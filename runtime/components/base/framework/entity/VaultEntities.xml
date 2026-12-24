@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     deliveries and events; V2 the deposit keys, leases and machine access; V4 the recovery tables. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/VaultRecord#di0ou -->
     <entity entity-name="Vault" package="moqui.security.vault" use="transactional" cache="never">
         <description>A vault (§3.1). Its kind (VaultKind: personal or operational) and lock (VaultLock: single-secret or
             shared-key) are chosen when it is made and never change. keyVersion is the vault key's current version, which a
@@ -73,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/VaultRecord#di0ou -->
     <entity entity-name="VaultKeyVersion" package="moqui.security.vault" use="transactional" cache="never">
         <description>One signed entry of a vault's member-list chain (§3.9, crates/moqui-vault keyversion.rs): a key version
             and a revision of its member list (an add is the next revision of the same version, a removal revision 1 of the
@@ -94,7 +96,9 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="signerKeyId" related="personalKeyId"/></relationship>
     </entity>
 
-    <entity entity-name="VaultMember" package="moqui.security.vault" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/VaultRecord#dqkwt -->
+    <entity entity-name="VaultMember" package="moqui.security.vault" use="transactional" cache="never"
+            generic-access="read">
         <description>A member's wrap of one key version of a vault key, to their personal key, with who made it and their
             signature (§3.9). The rows of the vault's current keyVersion are its members, with their role (VaultMemberRole:
             manage, write and read for a personal vault, manage, approve and reveal for an operational one), which the
@@ -125,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_MEMBER_USER"><index-field name="userId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/VaultRecord#dfhqj -->
     <entity entity-name="VaultItem" package="moqui.security.vault" use="transactional" cache="never">
         <description>One item of a vault, its own random item key wrapped by the vault key (itemKeyWrapEnumId VwVault) or,
             for an item the server deposits into an operational vault, to the deposit key (VwDeposit, V2). The body is the
@@ -168,6 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_ITEM_BINDING" unique="true"><index-field name="vaultId"/><index-field name="bindingKey"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/VaultRecord#dfhqj -->
     <entity entity-name="VaultItemHistory" package="moqui.security.vault" use="transactional" cache="never">
         <description>An earlier revision of an item, with its wrapped key and body as they were: a password's history, and
             a rotation's way back (§4.7). Written by update#VaultItem; kept for a retention period.</description>
@@ -227,7 +233,9 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_ITEM_PEND_VAULT"><index-field name="vaultId"/></index>
     </entity>
 
-    <entity entity-name="VaultPersonalKey" package="moqui.security.vault" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/VaultRecord#dqkwt -->
+    <entity entity-name="VaultPersonalKey" package="moqui.security.vault" use="transactional" cache="never"
+            generic-access="read">
         <description>A user's personal key (§3.5): a hybrid (MLKEM768-X25519) key pair to receive wraps and an Ed25519 key
             pair to sign. The public halves are in the clear; the two private halves are wrapped together by the key passphrase (Argon2id,
             its parameters in the wrap) and by the user's recovery code. The server keeps no hash of either and sends the
@@ -274,7 +282,9 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_KCHECK_CHECKER"><index-field name="checkerKeyId"/><index-field name="checkedKeyId"/></index>
     </entity>
 
-    <entity entity-name="VaultRecoveryKey" package="moqui.security.vault" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/VaultRecord#dbndh -->
+    <entity entity-name="VaultRecoveryKey" package="moqui.security.vault" use="transactional" cache="never"
+            generic-access="read">
         <description>An organization's recovery key (§3.10, V4): its public halves (the hybrid key to wrap to and Ed25519
             to sign, the vault crate's 1248 bytes as hex), signed by the holder who made it (makerUserId, makerKeyId), split k of n
             across its holders (Shamir, decision of §9), kept by user group or by instance. A vault with recovery on lists
@@ -301,7 +311,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserGroup"/>
     </entity>
 
-    <entity entity-name="VaultRecoveryHolder" package="moqui.security.vault" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/VaultRecord#dbndh -->
+    <entity entity-name="VaultRecoveryHolder" package="moqui.security.vault" use="transactional" cache="never"
+            generic-access="read">
         <description>A holder's share of a recovery key (V4), sealed to their personal key and signed by its
             maker.</description>
         <field name="recoveryKeyId" type="id" is-pk="true"/>
@@ -316,6 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/VaultRecord#dbndh -->
     <entity entity-name="VaultRecoverySession" package="moqui.security.vault" use="transactional" cache="never">
         <description>A recovery under way (§3.10, V4): the ephemeral public key the recovering holder's client made and
             keeps the private half of in memory, the vault, the member and their new personal key the vault key is to be
@@ -367,7 +380,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
     </entity>
 
-    <entity entity-name="VaultDelivery" package="moqui.security.vault" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/VaultRecord#dmhc4 -->
+    <entity entity-name="VaultDelivery" package="moqui.security.vault" use="transactional" cache="never"
+            generic-access="read">
         <description>A value sealed to one user's personal key (HPKE), from a user (senderKind user: their signing key,
             senderKeyId the personal key the server checked the signature with) or an instance (instance: its link key, M6),
             with its purpose and the sender's signature (§3.3). Only the recipient lists it; their client checks the
@@ -392,6 +407,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_DELIV_RECIPIENT"><index-field name="recipientUserId"/><index-field name="filedDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/VaultRecord#dzujh -->
     <entity entity-name="VaultLease" package="moqui.security.vault" use="transactional" cache="never">
         <description>A lease (§3.7, V2): the vault, the items it names (each id, type, binding and name, as JSON), the
             operation, the cluster member that runs it, the lease's ephemeral public key and the time limit, signed by the
@@ -432,7 +448,9 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_LEASE_VAULT"><index-field name="vaultId"/><index-field name="statusId"/></index>
     </entity>
 
-    <entity entity-name="VaultMachineAccess" package="moqui.security.vault" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/VaultRecord#d3so1 -->
+    <entity entity-name="VaultMachineAccess" package="moqui.security.vault" use="transactional" cache="never"
+            generic-access="read">
         <description>An environment's machine access to one item (§3.8, V2): its item key sealed by the vault crate's AEAD
             under the server's machine key, with the environment, vault and item ids as associated data. The column is not
             an entity encrypt="true" field, so no find, cache, export or sync decrypts it.</description>
@@ -444,6 +462,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="grantedDate" type="date-time"/>
         <field name="staleDate" type="date-time"><description>When the item was written with a new item key, which this
             sealed key no longer opens: a lease under it is refused until machine access is given again</description></field>
+        <field name="places" type="text-long"><description>Where the environment's operations took the item, for a value
+            that goes into a container: a line for each, with its Docker host and image. An operation that would take it
+            elsewhere needs a lease a member approves, once</description></field>
         <relationship type="one" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.security.vault.VaultItem"/>
         <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">
@@ -470,12 +491,13 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VAULT_DEVMEM_USER"><index-field name="userId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/VaultRecord#de3y6 -->
     <entity entity-name="VaultEvent" package="moqui.security.vault" use="transactional" cache="never">
         <description>An event of §3.13 (VaultEventType), written in the transaction of the change it records: a vault made
             or deleted, a wrapped key fetched, a member added or removed, a key rotation, a delivery sent or filed, and the
             later phases' leases, machine access, recoveries and reveals. userId acted; subjectUserId is whom it was about
-            (the member, the recipient). detail is words, never a key or a value. Kept as long as the audit log; a deleted
-            vault's events stay.</description>
+            (the member, the recipient). detail is words, never a key or a value. A deleted vault's events stay. Kept
+            until purge#AccessRecords is turned on, and then its vaultDays.</description>
         <field name="vaultEventId" type="id" is-pk="true"/>
         <field name="eventTypeEnumId" type="id"/>
         <field name="vaultId" type="id"/>

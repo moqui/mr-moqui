@@ -233,6 +233,8 @@ pub struct InProcess {
     /// The client's address (the SSH peer, the browser terminal's request), which a login checks `ipAllowed`
     /// against; with none, an account held to one is refused, as for any credential's sign-in.
     client_ip: Arc<Mutex<String>>,
+    /// The client came through an edge node's tunnel, which named that address.
+    via_edge: Arc<std::sync::atomic::AtomicBool>,
     /// The origin, transition gate and read fence of each render (plans/archive/LLM-A2A-Assist.md 4.7): a person's terminal,
     /// unless the owner of the link says otherwise (`agent-apps`, an agent's screen session).
     options: Arc<Mutex<RenderOptions>>,
@@ -252,6 +254,10 @@ pub struct InProcess {
     /// for a web sign-in ([`moqui_core::web::take_auth_failure`]): the SSH dialog counts it toward web protection's ban
     /// (plans/archive/Runtime-Config.md §3.9), and no other refusal (an expired password, a disabled account, a failure).
     invalid_login: Arc<std::sync::atomic::AtomicBool>,
+    /// The standing of the password the last login proved ([`HostLink::take_password_standing`]).
+    standing: Arc<Mutex<Option<moqui_core::user::PasswordStanding>>>,
+    /// The sign-in attempt the last code was sent for ([`moqui_core::user::send_login_code`]), until a login ends it.
+    code_attempt: Arc<Mutex<Option<String>>>,
     /// What the user turned off for agents, set on each call's context after its login: an agent's screen session of
     /// a drawer or terminal run ([`HostLink::set_withheld`]). None for a person's own terminal.
     withheld: Arc<Mutex<Option<Arc<moqui_core::user::withhold::Withheld>>>>,
@@ -396,6 +402,7 @@ impl HostLink {
             user: Arc::new(Mutex::new(None)),
             user_id: Arc::new(Mutex::new(None)),
             client_ip: Arc::new(Mutex::new(String::new())),
+            via_edge: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             options: Arc::new(Mutex::new(RenderOptions {
                 origin: RenderOrigin::Terminal,
                 ..RenderOptions::default()
@@ -404,6 +411,8 @@ impl HostLink {
             attributes: Arc::new(Mutex::new(BTreeMap::new())),
             listener: crate::term::Origin::default(),
             invalid_login: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            standing: Arc::new(Mutex::new(None)),
+            code_attempt: Arc::new(Mutex::new(None)),
             withheld: Arc::new(Mutex::new(None)),
         })
     }
@@ -419,6 +428,11 @@ impl HostLink {
         self.transport
             .invalid_login
             .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// What the last login's password stood on, for a transport that asks again while its connection is open; taken once.
+    pub(crate) fn take_password_standing(&self) -> Option<moqui_core::user::PasswordStanding> {
+        lock(&self.transport.standing).take()
     }
 
     /// The link with its calls marked as come over `listener` (`SSH`), which each call's context says
@@ -473,6 +487,15 @@ impl HostLink {
         self
     }
 
+    /// Whether the client came through an edge node's tunnel, so its address is never this machine's.
+    #[must_use]
+    pub fn through_edge(self, via_edge: bool) -> Self {
+        self.transport
+            .via_edge
+            .store(via_edge, std::sync::atomic::Ordering::Release);
+        self
+    }
+
     /// A link already logged in as `username`: `moqui tui --user` on a dev instance, and the tests.
     pub fn as_user(factory: &Arc<ExecutionContextFactory>, username: impl Into<String>) -> Self {
         Self::weak_as_user(Arc::downgrade(factory), username)
@@ -509,12 +532,17 @@ impl InProcess {
     {
         let factory = self.factory()?;
         let client_ip = lock(&self.client_ip).clone();
+        let via_edge = self.via_edge.load(std::sync::atomic::Ordering::Acquire);
         let listener = self.listener.get();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
-                moqui_core::user::with_client_ip(&client_ip, work)
+                if via_edge {
+                    moqui_core::user::with_edge_client_ip(&client_ip, work)
+                } else {
+                    moqui_core::user::with_client_ip(&client_ip, work)
+                }
             })
             .map_err(link_error)?;
         match rx.recv() {
@@ -617,19 +645,24 @@ impl Transport for InProcess {
     }
 
     /// The password, and for an account with a second factor the code, in one request: each call is its own context,
-    /// so nothing is left pre-authenticated between the dialog's tries.
+    /// so nothing is left pre-authenticated between the dialog's tries; a sent code's attempt is kept here for it.
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
         let (name, secret, code) = (username.to_string(), password.to_string(), code.to_string());
         let invalid = Arc::clone(&self.invalid_login);
+        let attempt = lock(&self.code_attempt).clone();
+        let kept = Arc::clone(&self.standing);
         let answer = self.on_pool_anonymous(move || {
-            let answer = moqui_core::user::login_with_code(&name, &secret, &code);
+            let standing = moqui_core::user::PasswordStanding::of(&name)?;
+            let answer = moqui_core::user::login_with_code(&name, &secret, &code, attempt.as_deref());
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(answer.is_err() && refused, std::sync::atomic::Ordering::Release);
+            *lock(&kept) = standing.filter(|_| matches!(answer, Ok(CodeLogin::LoggedIn)));
             answer
         })?;
         match answer {
             CodeLogin::LoggedIn => {
                 *lock(&self.user) = Some(username.to_string());
+                *lock(&self.code_attempt) = None;
                 Ok(())
             }
             CodeLogin::CodeNeeded { text, sendable } => Err(LinkError::Code(CodeAsk {
@@ -648,13 +681,14 @@ impl Transport for InProcess {
     fn send_code(&self, username: &str, password: &str, factor: &str) -> Result<String, LinkError> {
         let (name, secret, id) = (username.to_string(), password.to_string(), factor.to_string());
         let invalid = Arc::clone(&self.invalid_login);
-        self.on_pool_anonymous(move || {
+        let attempt = self.on_pool_anonymous(move || {
             // a full password check, counted as a login's is
             let sent = moqui_core::user::send_login_code(&name, &secret, &id);
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(sent.is_err() && refused, std::sync::atomic::Ordering::Release);
             sent
         })?;
+        *lock(&self.code_attempt) = Some(attempt);
         Ok(factor.to_string())
     }
 

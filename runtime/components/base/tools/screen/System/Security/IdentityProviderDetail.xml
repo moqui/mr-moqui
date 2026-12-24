@@ -24,19 +24,21 @@ along with this software (see the LICENSE.md file). If not, see
     and shows what a test identity's roles would give. The configuration needs ADMIN_CONNECTION_MANAGE; the role mappings,
     the link rule, the default group and enabling ADMIN_ACCESS_MANAGE; the service checks each, and every refusal comes
     back as a reason shown here. No part of it is the instance administrator's alone, so an app shows it by location. -->
+<!-- hemp: tools:outline/SignInRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Identity provider" default-menu-include="false">
     <parameter name="authFlowId" required="true"/>
 
-    <transition name="storeConfiguration">
+    <transition name="storeConfiguration" method="post">
         <actions>
             <!-- the secret comes as secretPassword: a name the framework takes for a credential, so a refused save keeps it
                 out of the session's saved parameters and of request details -->
             <service-call name="org.moqui.admin.ConfigurationServices.store#IdentityProvider" out-map="stored"
                     in-map="{authFlowId:authFlowId, expectedRevision:expectedRevision, description:(description ?? null),
                         sequenceNum:(sequenceNum ?? null), clientTypeEnumId:(clientTypeEnumId ?? null), clientId:(clientId ?? null),
-                        secret:(secretPassword || null), discoveryUri:(discoveryUri ?? null), realm:(realm ?? null), baseUri:(baseUri ?? null),
+                        secret:(secretPassword || null), discoveryUri:(discoveryUri ?? null), issuer:(issuer ?? null), realm:(realm ?? null), baseUri:(baseUri ?? null),
                         preferredJwsAlgorithmEnumId:(preferredJwsAlgorithmEnumId ?? null), useNonce:(useNonce ?? null),
+                        requiredAcr:(requiredAcr ?? null), requiredAmr:(requiredAmr ?? null), maxSignInMinutes:(maxSignInMinutes ?? null),
                         appleTeamId:(appleTeamId ?? null), appleKeyId:(appleKeyId ?? null), authorizeUrl:(authorizeUrl ?? null),
                         tokenUrl:(tokenUrl ?? null), userInfoUrl:(userInfoUrl ?? null), scope:(scope ?? null), reauthPrompts:(reauthPrompts ?? null),
                         serviceProviderEntityId:(serviceProviderEntityId ?? null),
@@ -51,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="storeAccess">
+    <transition name="storeAccess" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#IdentityProvider" out-map="stored"
                     in-map="{authFlowId:authFlowId, expectedRevision:expectedRevision, accountLinkEnumId:(accountLinkEnumId ?? null),
@@ -64,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
     <!-- the mappings change as one list at the revision read: the stored rows, with the row added or without the row removed -->
-    <transition name="changeFieldMap">
+    <transition name="changeFieldMap" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.find#IdentityProviders" out-map="found" in-map="{authFlowId:authFlowId}"/>
             <if condition="!ec.message.hasError() &amp;&amp; found.provider">
@@ -81,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="changeRoleMap">
+    <transition name="changeRoleMap" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.find#IdentityProviders" out-map="found" in-map="{authFlowId:authFlowId}"/>
             <if condition="!ec.message.hasError() &amp;&amp; found.provider">
@@ -98,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="testProvider">
+    <transition name="testProvider" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.test#IdentityProvider" out-map="tested"
                     in-map="{authFlowId:authFlowId, testRoles:(testRoles || null)}"/>
@@ -119,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="authFlowId"/></default-response>
         <error-response url="."><parameter name="authFlowId"/></error-response>
     </transition>
-    <transition name="setEnabled">
+    <transition name="setEnabled" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#IdentityProvider" out-map="stored"
                     in-map="{authFlowId:authFlowId, expectedRevision:expectedRevision, enabled:(enable === 'Y'), reason:(reason || null)}"/>
@@ -191,6 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <widgets>
                                     <container-dialog id="TestProvider" button-text="Test" icon="sym_o_network_check" title="Test ${provider.description}" type="primary">
                                         <label type="p" style="m-muted" text="Checks the configuration, the role mappings and that a sign-in can start at the provider. No account is made and nobody is signed in."/>
+                                        <!-- hemp: tools:outline/SignInRules#ei44n -->
                                         <form-single name="TestProvider" transition="testProvider" map="keyValues">
                                             <field name="authFlowId"><default-field><hidden/></default-field></field>
                                             <field name="testRoles">
@@ -207,6 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <widgets>
                                     <container-dialog id="TestProviderAgain" button-text="Test" icon="sym_o_network_check" title="Test ${provider.description}">
                                         <label type="p" style="m-muted" text="Checks the configuration, the role mappings and that a sign-in can start at the provider. No account is made and nobody is signed in."/>
+                                        <!-- hemp: tools:outline/SignInRules#ei44n -->
                                         <form-single name="TestProviderAgain" transition="testProvider" map="keyValues">
                                             <field name="authFlowId"><default-field><hidden/></default-field></field>
                                             <field name="testRoles">
@@ -262,6 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                         <section name="OidcConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftOidc'">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#e1e49 -->
                                 <form-single name="OidcConfiguration" transition="storeConfiguration" map="configurationValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -275,6 +280,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="clientId"><default-field title="Client ID"><text-line size="50"/></default-field></field>
                                     <field name="secretPassword"><default-field title="Client secret" tooltip="${secretText} For Apple, the private key."><password size="50"/></default-field></field>
                                     <field name="discoveryUri"><default-field title="Discovery URL" tooltip="The issuer's .well-known/openid-configuration; empty for Google, Apple and Azure AD, which have their own"><text-line size="70"/></default-field></field>
+                                    <field name="issuer"><default-field title="Issuer" tooltip="Who the provider must say it is. Empty takes the discovery URL without /.well-known/openid-configuration. Azure AD needs the tenant's own, https://login.microsoftonline.com/{tenant id}/v2.0, when the discovery URL is for more than one tenant or has the tenant's domain name or consumers in place of its id. When it is another one than the provider says, Test says which"><text-line size="70"/></default-field></field>
                                     <field name="baseUri"><default-field title="Keycloak base URL"><text-line size="50"/></default-field></field>
                                     <field name="realm"><default-field title="Keycloak realm"><text-line size="30"/></default-field></field>
                                     <field name="preferredJwsAlgorithmEnumId">
@@ -285,6 +291,9 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="useNonce">
                                         <default-field title="Nonce"><drop-down><option key="N" text="Not used"/><option key="Y" text="Used"/></drop-down></default-field>
                                     </field>
+                                    <field name="requiredAcr"><default-field title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></default-field></field>
+                                    <field name="requiredAmr"><default-field title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></default-field></field>
+                                    <field name="maxSignInMinutes"><default-field title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></default-field></field>
                                     <field name="appleTeamId"><default-field title="Apple team ID"><text-line size="20"/></default-field></field>
                                     <field name="appleKeyId"><default-field title="Apple key ID"><text-line size="20"/></default-field></field>
                                     <field name="reason"><default-field title="Reason" tooltip="Kept in the audit log beside the change"><text-line size="50"/></default-field></field>
@@ -294,8 +303,11 @@ along with this software (see the LICENSE.md file). If not, see
                                         <field-row><field-ref name="clientTypeEnumId"/><field-ref name="clientId"/></field-row>
                                         <field-ref name="secretPassword"/>
                                         <field-ref name="discoveryUri"/>
+                                        <field-ref name="issuer"/>
                                         <field-row><field-ref name="baseUri"/><field-ref name="realm"/></field-row>
                                         <field-row><field-ref name="preferredJwsAlgorithmEnumId"/><field-ref name="useNonce"/></field-row>
+                                        <field-ref name="requiredAcr"/>
+                                        <field-row><field-ref name="requiredAmr"/><field-ref name="maxSignInMinutes"/></field-row>
                                         <field-row><field-ref name="appleTeamId"/><field-ref name="appleKeyId"/></field-row>
                                         <field-ref name="reason"/>
                                         <field-ref name="submitButton"/>
@@ -305,6 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                         <section name="OauthConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftOauth'">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#e1e49 -->
                                 <form-single name="OauthConfiguration" transition="storeConfiguration" map="configurationValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -344,6 +357,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                         <section name="SamlConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftSaml'">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#e1e49 -->
                                 <form-single name="SamlConfiguration" transition="storeConfiguration" map="configurationValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -374,6 +388,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="AddFieldMapSection" condition="canConfigure &amp;&amp; !provider.fieldMapsAdvanced">
                             <widgets>
                                 <container-dialog id="AddFieldMap" button-text="Add mapping" icon="sym_o_add" title="Map a claim onto an account field">
+                                    <!-- hemp: tools:outline/SignInRules#emsyl -->
                                     <form-single name="AddFieldMap" transition="changeFieldMap" map="keyValues">
                                         <field name="authFlowId"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -393,6 +408,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Existing accounts are linked: ${provider.accountLinkName}." condition="!canGrant"/>
                         <section name="LinkRuleSection" condition="canGrant">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#emsyl -->
                                 <form-single name="LinkRule" transition="storeAccess" map="accessValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -408,6 +424,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </widgets>
                         </section>
                         <label type="p" style="m-muted" condition="!fieldMaps.length" text="No claim is mapped: a new account takes its sign-in name from the provider and nothing else."/>
+                        <!-- hemp: tools:outline/SignInRules#emsyl -->
                         <form-list name="IdentityMappings" list="fieldMaps" skip-form="true" paginate="false">
                             <field name="srcFieldName"><default-field title="Remote claim"><display text="${advanced ? (srcFieldName || 'An expression') : srcFieldName}"/></default-field></field>
                             <field name="targetText"><default-field title="Account field"><display/></default-field></field>
@@ -434,6 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <widgets>
                                 <container-dialog id="AddRoleMap" button-text="Add role mapping" icon="sym_o_add" title="Give a group to a remote role">
                                     <label type="p" style="m-muted" text="Only bundles you may assign are offered. A sign-in never gives a privileged group or one that grants a sealed permission."/>
+                                    <!-- hemp: tools:outline/SignInRules#emsyl -->
                                     <form-single name="AddRoleMap" transition="changeRoleMap" map="keyValues">
                                         <field name="authFlowId"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -451,15 +469,16 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                     </box-toolbar>
                     <box-body>
-                        <label type="p" text="Default group for a sign-in with no mapped role: ${defaultGroupText}." condition="!canGrant"/>
+                        <label type="p" text="Default group for a first sign-in with no mapped role: ${defaultGroupText}." condition="!canGrant"/>
                         <section name="DefaultGroupSection" condition="canGrant">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#emsyl -->
                                 <form-single name="DefaultGroup" transition="storeAccess" map="accessValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                     <field name="accountLinkEnumId"><default-field><hidden/></default-field></field>
                                     <field name="defaultUserGroupId">
-                                        <default-field title="Default group" tooltip="Given to a sign-in that has no group at all; empty for none. Now: ${defaultGroupText}">
+                                        <default-field title="Default group" tooltip="Given once, when a sign-in makes or first links the account and no mapped role gives a group; empty for none. Now: ${defaultGroupText}">
                                             <drop-down allow-empty="true"><list-options list="found.groupOptions || []" key="${value}" text="${label}"/></drop-down>
                                         </default-field>
                                     </field>
@@ -469,6 +488,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </widgets>
                         </section>
                         <label type="p" style="m-muted" condition="!roleMaps.length" text="No remote role is mapped: a sign-in gives no group but the default."/>
+                        <!-- hemp: tools:outline/SignInRules#emsyl -->
                         <form-list name="RoleMappings" list="roleMaps" skip-form="true" paginate="false">
                             <field name="roleName"><default-field title="Remote role"><display/></default-field></field>
                             <field name="groupText"><default-field title="Group"><display/></default-field></field>

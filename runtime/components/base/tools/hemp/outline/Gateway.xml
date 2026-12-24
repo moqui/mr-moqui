@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Gateway" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The programs that use the instance's models with a key of their own.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Gateway.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Gateway/ClientList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Gateway/ClientDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Gateway/AliasList.xml"/>
+    <section id="slsib" title="Clients">
+        <element id="ev4lu" kind="table" label="Clients">
+            <shows>each program with its user, what it may reach, its limits and its last use</shows>
+            <interaction>New Client, or a client chosen</interaction>
+            <response>the client's page opens</response>
+            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientList.xml#ClientList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientList.xml#CreateClient"/>
+        </element>
+        <element id="eljfu" kind="form" label="Client">
+            <shows>what the program may reach and its limits, on top of those of its user</shows>
+            <interaction>values changed, or the client disabled</interaction>
+            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="designs" ref="framework:story/AgentWork#a4uyg"/>
+            <link type="designs" ref="framework:story/AgentWork#a39fu"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientDetail.xml#EditClient"/>
+            <field id="fj3hl" label="Allowed Aliases">
+                <link type="maps" artifact="field:moqui.llm.LlmApiClient.allowedAliases"/>
+            </field>
+            <field id="fcwmr" label="Tokens a Day">
+                <link type="maps" artifact="field:moqui.llm.LlmApiClient.dailyTokens"/>
+            </field>
+            <field id="fqq9c" label="Cost a Day">
+                <link type="maps" artifact="field:moqui.llm.LlmApiClient.dailyCost"/>
+            </field>
+            <field id="fcxpz" label="Requests per Minute">
+                <link type="maps" artifact="field:moqui.llm.LlmApiClient.requestsPerMinute"/>
+            </field>
+        </element>
+        <element id="eyym7" kind="button" label="Make a key">
+            <response>after a recent sign-in the key is shown once; it opens the gateway alone, and the key made
+                before stops</response>
+            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientDetail.xml#SetLoginKey"/>
+        </element>
+        <element id="elw4r" kind="table" label="Recent Calls">
+            <shows>the program's last calls with their tokens and cost</shows>
+            <link type="designs" ref="story/ServeModels#ary1j"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/ClientDetail.xml#CallList"/>
+        </element>
+    </section>
+    <section id="sk345" title="Aliases">
+        <element id="e00rz" kind="table" label="Aliases">
+            <shows>each name programs ask for, with the model or the kind of work it stands for</shows>
+            <interaction>a name added, changed, disabled or removed</interaction>
+            <link type="designs" ref="story/ServeModels#au7ch"/>
+            <link type="designs" ref="framework:story/AgentWork#a39fu"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/AliasList.xml#AliasList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Gateway/AliasList.xml#CreateAlias"/>
+        </element>
+    </section>
+</screen-outline>

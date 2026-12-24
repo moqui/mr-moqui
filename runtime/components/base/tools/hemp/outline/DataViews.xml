@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Database views" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Views of an entity and its relationships kept in the database, made without a definition in a
+        file.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Views.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Views/FindDbView.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Views/EditDbView.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Views/ViewDbView.xml"/>
+    <section id="sazut" title="Views">
+        <element id="eusfk" kind="table" label="Data View Entity List">
+            <shows>each view with its package</shows>
+            <interaction>one created with a name and package, edited or viewed</interaction>
+            <response>Edit opens its fields; View opens its rows in the data grid &gt; outline/DataGrid</response>
+            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/FindDbView.xml#ListDbViewEntities"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/FindDbView.xml#CreateDbViewEntity"/>
+        </element>
+    </section>
+    <section id="sqqhe" title="Edit view">
+        <element id="eqm6w" kind="form" label="Set Master">
+            <interaction>the entity the view begins from chosen, and whether the view is kept in the cache</interaction>
+            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/EditDbView.xml#SetMasterEntity"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/EditDbView.xml#UpdateDbViewEntity"/>
+        </element>
+        <element id="ermzr" kind="form" label="Select Fields">
+            <shows>the entity's fields and those of its related entities</shows>
+            <interaction>fields chosen, each with a function such as sum or count where one is wanted</interaction>
+            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/EditDbView.xml#SetMasterFields"/>
+        </element>
+    </section>
+    <section id="sqvg7" title="Rows">
+        <element id="ei7nm" kind="table" label="Data View Results">
+            <shows>the view's rows</shows>
+            <interaction>filtered by a field, or taken out with Get as CSV</interaction>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/ViewDbView.xml#FilterDbView"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Views/ViewDbView.xml#ViewList"/>
+        </element>
+    </section>
+</screen-outline>

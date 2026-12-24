@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Repositories" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Repositories.xml"/>
+    <link type="code" file="src/repos.rs"/>
+    <link type="code" file="src/template.rs"/>
+    <link type="code" file="src/site.rs"/>
+    <link type="code" file="src/hosted.rs"/>
+    <section id="slq2h" title="Repositories">
+        <element id="ehb2s" kind="table" label="Repositories">
+            <shows>each root with its components, branch, how far ahead and behind, changes and last fetch</shows>
+            <interaction>Fetch all, Pull all, or a root opened</interaction>
+            <response>each root is fetched or pulled in turn, a failure told for its root; the broken extensions and
+                links are counted &gt; outline/Workspace</response>
+            <link type="designs" ref="story/TakeUpdates#ataz2"/>
+            <link type="designs" ref="story/TakeUpdates#avrfb"/>
+            <link type="designs" ref="story/SetUpInstance#a3tds"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#RepositoryList"/>
+        </element>
+    </section>
+    <section id="sn238" title="Add">
+        <element id="epq1v" kind="form" label="Create site component">
+            <interaction>a name given</interaction>
+            <response>the component is made with its extension files and named as the site component</response>
+            <link type="designs" ref="story/SetUpInstance#aqewq"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#CreateSiteForm"/>
+        </element>
+        <element id="eapcn" kind="form" label="Create component">
+            <interaction>a kind (app, data only, native, theme, skill pack, dev tool), a name and a remote
+                given</interaction>
+            <response>the component is made with the first files of its kind, and says whether it needs a restart or
+                a rebuild</response>
+            <link type="designs" ref="story/SetUpInstance#auih6"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#CreateComponentForm"/>
+        </element>
+        <element id="egqcx" kind="form" label="Get a component, Clone a URL">
+            <interaction>a component of the catalog or an address given; Load now chosen</interaction>
+            <response>the repository is there; a component that needs no restart loads</response>
+            <link type="designs" ref="story/SetUpInstance#aeyhf"/>
+            <link type="designs" ref="story/SetUpInstance#aszz4"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#GetComponentForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#CloneForm"/>
+        </element>
+        <element id="ep3k3" kind="form" label="Add hosted root">
+            <interaction>a repository this server hosts and a branch chosen</interaction>
+            <response>the branch is a root whose every save is a commit</response>
+            <link type="designs" ref="story/SetUpInstance#a7z0m"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#AddHostedRootForm"/>
+            <field id="fxjbk" label="Repository">
+                <link type="maps" artifact="field:moqui.dev.DevAideRoot.gitRepositoryId"/>
+            </field>
+            <field id="frirv" label="Branch">
+                <link type="maps" artifact="field:moqui.dev.DevAideRoot.gitBranch"/>
+            </field>
+        </element>
+    </section>
+</screen-outline>

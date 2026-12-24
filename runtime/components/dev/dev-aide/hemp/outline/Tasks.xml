@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Tasks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Tasks.xml"/>
+    <link type="code" file="src/tasks.rs"/>
+    <section id="sxqq0" title="Tasks">
+        <element id="eeok5" kind="form" label="Tasks from">
+            <interaction>this instance or another chosen, another's address and access token given</interaction>
+            <response>the tasks of that source show</response>
+            <link type="designs" ref="story/PickUpTask#a2mym"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskSourceForm"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskSourceAddForm"/>
+            <field id="fqhdn" label="Base URL">
+                <link type="maps" artifact="field:moqui.dev.DevAideTaskSource.baseUrl"/>
+            </field>
+            <field id="fr50h" label="User name">
+                <link type="maps" artifact="field:moqui.dev.DevAideTaskSource.username"/>
+            </field>
+        </element>
+        <element id="e3rf4" kind="table" label="Open tasks">
+            <shows>the developer's open tasks with key, status and project, and which is current</shows>
+            <interaction>Set current, Branch, Use in commit, Copy key or Open</interaction>
+            <response>the task is current for commit messages, a branch named for it is made, or it opens in its
+                application</response>
+            <link type="designs" ref="story/PickUpTask#adypm"/>
+            <link type="designs" ref="story/PickUpTask#au15s"/>
+            <link type="designs" ref="story/PickUpTask#awe29"/>
+            <link type="designs" ref="story/PickUpTask#aq3m1"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#TaskList"/>
+        </element>
+        <element id="etx5g" kind="form" label="Quick create">
+            <shows>only when the tasks come from this instance</shows>
+            <interaction>a name given, and a project if it has one</interaction>
+            <response>the task is made and listed</response>
+            <link type="designs" ref="story/PickUpTask#ak5y6"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Tasks.xml#QuickCreateForm"/>
+        </element>
+        <element id="ek46y" kind="table" label="Issues">
+            <shows>in the Workspace, the hosted repository's open issues, those of its linked projects first</shows>
+            <interaction>Use in commit, Branch or New issue</interaction>
+            <link type="designs" ref="story/PickUpTask#akj5u"/>
+        </element>
+    </section>
+</screen-outline>

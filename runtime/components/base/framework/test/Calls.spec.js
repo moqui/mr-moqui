@@ -571,6 +571,46 @@ feature("a room's group call: members join, a non-member cannot, the host's leav
     }
 })
 
+feature("a member who leaves the room or is taken out of it is out of its call, which goes on, and joins it as a member again", {
+    when() {
+        const chat = "org.moqui.chat.ChatServices."
+        ec.user.internalLoginUser("calls.spec.a")
+        const chatRoomId = sys(() => ec.service.sync().name(chat + "create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Calls spec members", memberUserIdList: [B, C]}).call()).chatRoomId
+        const {callSessionId} = as(A, "start#Call", {chatRoomId})
+        const joined = as(B, "join#Call", {callSessionId})
+        // C is still rung when they leave the room by themselves; B is in the call when A takes them out. Both are after the commit
+        const person = userId => as(A, "get#Call", {callSessionId}).call.participants.find(p => p.userId === userId)
+        const out = userId => {
+            const until = Date.now() + 5000
+            while (person(userId).admission !== "revoked" && Date.now() < until) sleep(20)
+            return person(userId)
+        }
+        const left = as(C, chat + "remove#Member", {chatRoomId})
+        const c = out(C)
+        const removed = as(A, chat + "remove#Member", {chatRoomId, userId: B})
+        const b = out(B)
+        const going = as(A, "get#Call", {callSessionId}).call
+        const inCallAfter = {a: inCall(A), b: inCall(B)}
+        as(A, chat + "add#Member", {chatRoomId, userId: B})
+        const again = as(B, "join#Call", {callSessionId})
+        const ended = as(A, "end#Call", {callSessionId})
+        return {joined, left, c, removed, b, going, inCallAfter, again, ended}
+    },
+    then({joined, left, c, removed, b, going, inCallAfter, again, ended}) {
+        joined.call.myLegStatus == "answered"
+        left.errors == "" && removed.errors == ""
+        c.admission == "revoked" && c.ringing == false
+        b.admission == "revoked" && b.inCall == false
+        b.legs.every(leg => leg.status == "left")
+        going.status == "active" && going.myLegStatus == "answered"
+        inCallAfter.a == "Y" && inCallAfter.b == "N"
+        again.call.myLegStatus == "answered"
+        again.call.participants.find(p => p.userId == B).admission == "admitted"
+        ended.call.status == "ended"
+    }
+})
+
 feature("an active room board grants drawing until the host restricts it and becomes call history at hangup", {
     when() {
         const {callSessionId} = as(A,"start#Call",{chatRoomId:room})
@@ -858,6 +898,58 @@ feature("a link that lets guests straight in, guests who leave, and a meeting no
         before.statusId == "CssActive"
         expired.endedCount >= 1
         emptied.endReasonEnumId == "CerEmpty"
+    }
+})
+
+feature("after a guest was removed the meeting's guests wait to be let in, also by a link that lets them straight in", {
+    when() {
+        const open = as(A, "create#CallLink", {name: "Guarded door", policy: "link"})
+        const opened = as(A, "open#CallLink", {callLinkId: open.callLinkId})
+        const first = anon("join#AsGuest", {token: open.token, displayName: "First"})
+        const guestNamed = (name, admission) => as(A, "get#Call", {callSessionId: opened.callSessionId}).call.participants
+            .find(p => p.displayName == name && p.admission == admission)
+        as(A, "remove#Participant", {callSessionId: opened.callSessionId, callParticipantId: guestNamed("First", "admitted").callParticipantId})
+        const page = anon("check#CallLinkToken", {token: open.token})
+        const second = anon("join#AsGuest", {token: open.token, displayName: "Second"})
+        as(A, "admit#Guest", {callSessionId: opened.callSessionId, callParticipantId: guestNamed("Second", "waiting").callParticipantId})
+        const state = anon("get#GuestState", {credential: second.credential})
+        as(A, "end#Call", {callSessionId: opened.callSessionId})
+        const next = anon("join#AsGuest", {token: open.token, displayName: "Next meeting"})
+        anon("leave#AsGuest", {credential: next.credential})
+        return {first, page, second, state, next}
+    },
+    then({first, page, second, state, next}) {
+        first.admission == "admitted"
+        page.routeContext.policy == "lobby"
+        second.admission == "waiting"
+        state.admission == "admitted"
+        next.admission == "admitted"
+    }
+})
+
+feature("a call link works while its owner's account is open, and again once it is enabled", {
+    when() {
+        const made = as(B, "create#CallLink", {name: "Owner's link", policy: "link"})
+        const guest = anon("join#AsGuest", {token: made.token, displayName: "Visitor"})
+        const disabled = value => sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", B).one()
+            account.set("disabled", value)
+            account.update()
+        })
+        const works = () => anon("check#CallLinkToken", {token: made.token}).valid
+        const admission = () => anon("get#GuestState", {credential: guest.credential}).admission
+        const open = {works: works(), admission: admission()}
+        disabled("Y")
+        const closed = {works: works(), admission: admission()}
+        disabled("N")
+        const again = {works: works(), admission: admission()}
+        anon("leave#AsGuest", {credential: guest.credential})
+        return {open, closed, again}
+    },
+    then({open, closed, again}) {
+        open.works == true && open.admission == "admitted"
+        closed.works == false && closed.admission == "gone"
+        again.works == true && again.admission == "admitted"
     }
 })
 

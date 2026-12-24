@@ -37,8 +37,13 @@ mod vaults;
 const SERVICES: &str = "org.moqui.security.VaultServices.";
 
 pub(super) fn setup() -> (ExecutionContext, EntityFacade) {
+    setup_with("")
+}
+
+/// [`setup`] with a conf of the test's own.
+pub(super) fn setup_with(conf: &str) -> (ExecutionContext, EntityFacade) {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
     );

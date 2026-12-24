@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Edge clients" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>On an edge node: the local nodes paired with it and what each has there.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeClients.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeClients/Clients.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeClients/Domains.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeClients/Ports.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeClients/Balancing.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeClients/EdgeCluster.xml"/>
+    <section id="sk30v" title="Clients">
+        <element id="e4nlp" kind="form" label="Make a pairing code">
+            <interaction>how long it is good for and for which node chosen</interaction>
+            <response>the code shows once, and pairs one node</response>
+            <link type="designs" ref="story/ConnectSystems#aq367"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9jqc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#PairingCode"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#LinkKey"/>
+        </element>
+        <element id="e7125" kind="table" label="Clients">
+            <shows>each local node with its link, version, what waits for it and the records it copied here</shows>
+            <interaction>Ping, Resume or Revoke chosen</interaction>
+            <response>a node that is revoked links again only by pairing with a new code</response>
+            <link type="designs" ref="story/ConnectSystems#ayw7h"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#ador3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#ClientList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#CursorList"/>
+        </element>
+        <element id="eh7ye" kind="form" label="Queue cap, New nodes, Deliver again">
+            <interaction>how much may wait for a node set; a new node that takes its place admitted or held; what
+                was delivered since a time sent again</interaction>
+            <link type="designs" ref="story/ConnectSystems#ayw7h"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#QueueCap"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#NewNodes"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#DeliverAgain"/>
+        </element>
+        <element id="elh0c" kind="table" label="Members, Takeovers">
+            <shows>the members of each local node's cluster, and a node that took a pairing over with the one it
+                displaced</shows>
+            <interaction>Drain or Resume chosen; a held member approved; the displaced node let in again</interaction>
+            <link type="designs" ref="story/ConnectSystems#a00mx"/>
+            <link type="designs" ref="story/ConnectSystems#ayw7h"/>
+            <link type="designs" ref="framework:story/Operate#aow1i"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#MemberList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#TakeoverList"/>
+        </element>
+    </section>
+    <section id="s4hds" title="Domains and ports">
+        <element id="ezu9k" kind="table" label="Host names">
+            <shows>each public name, the node it leads to and whether its traffic is opened here</shows>
+            <interaction>a name added or removed, or the cookie changed that keeps a browser on one member</interaction>
+            <link type="designs" ref="story/ConnectSystems#azdg4"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9n8k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Domains.xml#HostList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Domains.xml#AddHost"/>
+        </element>
+        <element id="e97xj" kind="table" label="What each local node claims">
+            <shows>the mail domains, numbers and sites of each node, and what one was refused because another holds
+                it</shows>
+            <interaction>Check again chosen</interaction>
+            <link type="designs" ref="story/ConnectSystems#azdg4"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Domains.xml#DomainList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Domains.xml#ConflictList"/>
+        </element>
+        <element id="ec7do" kind="table" label="Tunnel ports">
+            <shows>each port that leads unopened to one local node</shows>
+            <interaction>one added or removed</interaction>
+            <link type="designs" ref="story/ConnectSystems#azdg4"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9n8k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Ports.xml#PortList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Ports.xml#AddPort"/>
+        </element>
+    </section>
+    <section id="sdy21" title="Balancing and edge cluster">
+        <element id="enzq8" kind="table" label="Balancing">
+            <shows>how much work went to each member, how often it failed and until when it is set aside</shows>
+            <link type="designs" ref="story/ConnectSystems#ayw7h"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Balancing.xml#Defaults"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Balancing.xml#BalanceList"/>
+        </element>
+        <element id="ep093" kind="table" label="Edge cluster">
+            <shows>the members of this edge node's own cluster with their link addresses, and the front node before
+                them</shows>
+            <link type="designs" ref="story/ConnectSystems#ayw7h"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#ador3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/EdgeCluster.xml#ClusterList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/EdgeCluster.xml#FrontList"/>
+        </element>
+    </section>
+</screen-outline>

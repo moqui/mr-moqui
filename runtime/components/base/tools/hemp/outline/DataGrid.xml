@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Data grid and record" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The records of any entity as a grid that is changed in place, or as a sheet to calculate in. In the
+        terminal the grid is a list to read, whose rows open the record.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Grid.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Record.xml"/>
+    <section id="s8sd0" title="Source">
+        <element id="emwp7" kind="field" label="Entity, File">
+            <interaction>an entity chosen, or a file uploaded or named by its location, with its sheet and header
+                row</interaction>
+            <response>its rows show</response>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v"/>
+        </element>
+        <element id="e1za9" kind="button" label="Load into…">
+            <shows>for a file, its columns beside the fields of the entity chosen, and its first rows as they would
+                be converted, with what is wrong</shows>
+            <interaction>columns matched to fields; Convert sample, Check, Load or Save mapping</interaction>
+            <response>the rows are loaded as a run, or the mapping is kept for later &gt; outline/EtlMappings</response>
+            <link type="designs" ref="story/WorkWithRecords#at82f"/>
+            <link type="designs" ref="story/TransferBetweenSources#a5qtx"/>
+            <link type="designs" ref="framework:story/Operate#aausk"/>
+        </element>
+    </section>
+    <section id="s5qkq" title="Records">
+        <element id="ep0w8" kind="table" label="Records">
+            <shows>the records page by page, with the columns and in the order chosen; the changed cells are
+                marked</shows>
+            <interaction>rows filtered; cells changed, rows added or marked for deletion, Undo and Redo</interaction>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="designs" ref="story/WorkWithRecords#aia6k"/>
+        </element>
+        <element id="e33yc" kind="button" label="Save, Discard">
+            <response>all changes are saved together or none is; a refused row says why and keeps what was typed;
+                one that someone else changed can be loaded again</response>
+            <link type="designs" ref="story/WorkWithRecords#aia6k"/>
+            <link type="designs" ref="story/WorkWithRecords#a71cm"/>
+        </element>
+        <element id="ebmjj" kind="button" label="Views">
+            <interaction>Save this view, with a description and whether others may use it; one opened or
+                deleted</interaction>
+            <response>the entity, filters, columns and order are kept</response>
+            <link type="designs" ref="story/WorkWithRecords#ayfya"/>
+            <field id="flx7t" label="Share with the other users of the grid"/>
+        </element>
+        <element id="e22r2" kind="button" label="Export">
+            <interaction>CSV, XLSX or a location on the server</interaction>
+            <response>the rows the filter finds are downloaded or written there</response>
+            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+        </element>
+    </section>
+    <section id="s6jqj" title="Calc">
+        <element id="edp77" kind="table" label="Calc">
+            <shows>the records as a data sheet, and sheets beside it for formulas and charts</shows>
+            <interaction>formulas typed; Refresh, Save document, XLSX, Open as a workbook</interaction>
+            <response>the document is kept without the records, which are read again each time it opens &gt;
+                outline/CalcDocuments</response>
+            <link type="designs" ref="story/WorkWithRecords#atr30"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v"/>
+        </element>
+    </section>
+    <section id="s18lg" title="Record">
+        <element id="egrhw" kind="form" label="Record">
+            <shows>every field of one record; what is protected can only be read</shows>
+            <interaction>values changed, and Update</interaction>
+            <response>the record is saved through its entity, with its rules</response>
+            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Record.xml#UpdateEntityValue"/>
+        </element>
+        <element id="eywdg" kind="table" label="Related entities, JSON with Dependents">
+            <shows>each entity related to the record; the record and those that depend on it as JSON</shows>
+            <interaction>Find or Edit, or how many levels of dependents to follow</interaction>
+            <response>the records that belong to this one show</response>
+            <link type="designs" ref="story/WorkWithRecords#ahmzh"/>
+            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Record.xml#RelatedEntities"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Record.xml#LevelsForm"/>
+        </element>
+    </section>
+</screen-outline>

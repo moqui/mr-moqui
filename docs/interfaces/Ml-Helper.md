@@ -18,7 +18,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   `scripts/check-packages.sh` checks that the packages' trees hold no candle or gemm. The desktop and Android apps
   keep the engine in their own process (`moqui_client::speech`).
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
-  its first session, it holds every one of its threads with Landlock (Linux) to:
+  its first session, it holds its process with Landlock (Linux; on a kernel before Landlock's ABI 8 not the threads a GPU
+  driver has started by then) to:
   - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`, and each catalog model's own
     files location, `LlmLocalModel.filesLocation`, resolved and checked by the server, each kept only while it still
     resolves to itself), the components' script libraries and model scripts, its own executable file (not the
@@ -39,7 +40,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   with its `moqui_conf__` settings). It cannot connect or bind TCP, reach an abstract Unix socket or signal a process
   outside itself (Landlock's scopes), and a seccomp filter refuses every new socket (`socket` and `io_uring_setup`), so
   it cannot reach a pathname Unix socket (a local Postgres's) or send UDP; on a kernel with Landlock's ABI 9 Landlock
-  refuses a pathname Unix socket too. It writes no core dump. What stays in its reach: the system's libraries and the
+  refuses a pathname Unix socket too. It writes no core file; a program the system hands crashes to decides what it
+  keeps ([Media-Helper](Media-Helper.md)). What stays in its reach: the system's libraries and the
   device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
   state and sockets it opened at its hello, before it was held. The directories are its configure's and Landlock cannot
   be widened, so a change of the files locations stops the running helper, and the next is configured with them
@@ -128,6 +130,10 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   the server reads slowly does not hold them back, and they are not dropped while it fills the helper's queue.
 - **`shutdown`**, or the end of its input, shuts the engine down (sessions stopped, their threads waited for, bounded)
   and the helper exits 0.
+- **A GPU that takes no more work** ends it too, with exit code 4. After a fault in a kernel CUDA answers every later
+  call of the process with the same error, and a Vulkan device whose work was lost does the same; a GPU is opened once
+  a process, so only another process can use it again. The helper looks at its GPUs after a call that failed (its answer
+  goes out first) and says in its log which one it was; the server starts the next helper as after any other end.
 
 ## Messages
 
@@ -256,7 +262,7 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   `localhost` or a loopback address (any port), and an `Origin`, when it has one, the same (`null` is refused), each
   given once, else 403 `host_not_allowed`, `origin_not_allowed` or `duplicate_header` and the connection closed; so neither a blind cross-site request nor
   a name a page rebinds to 127.0.0.1 reaches it.
-- **Types**: every route but the transcription's takes `application/json` alone (415 `unsupported_media_type`), keys
+- **Types**: every route but the transcription's and the image edit's takes `application/json` alone (415 `unsupported_media_type`), keys
   or not, so a cross-site "simple" request (a form, `text/plain`) reaches none without a preflight.
 - **TLS** (`--tls-cert`, `--tls-key`, PEM, the chain's leaf first): rustls on aws-lc, TLS 1.2 and 1.3, HTTP/1.1.
   Without them off loopback the log says to put a reverse proxy that terminates TLS in front of it.
@@ -270,6 +276,8 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   | `POST /v1/embeddings` | embed | text input, `float` or `base64`, `dimensions` only the model's own |
   | `POST /v1/audio/transcriptions` | stt | a `multipart/form-data` form, WAV or Ogg Opus, at most 10 minutes |
   | `POST /v1/audio/speech` | tts | `wav` (the default) and `opus` whole, `pcm` streamed as it is spoken |
+  | `POST /v1/images/generations` | image | the gateway's body ([Gateway](../ai/Gateway.md#images)); a size over the model's own is 400 |
+  | `POST /v1/images/edits` | image | the gateway's `multipart/form-data` form ([Gateway](../ai/Gateway.md#images)), for a model that takes images; more than its `max_images` is 400 |
   | `POST /v1/rerank` | classify | llama.cpp's and vLLM's shape; each document's score is the model's P(yes) to the query (a boolean classify with the query as its instruction, and the reranker's retrieval task unless the model's settings name one) |
 
 - **Calls** run each on a thread of their own through the engine's sessions, as the stdin mode's do: the engine's

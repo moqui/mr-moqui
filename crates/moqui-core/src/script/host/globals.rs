@@ -83,10 +83,10 @@ const GLOBALS_JS: &str = concat!(
         secretCodeHash: hidden.secretCodeHash };
     const web = helpers.WebUtilities, string = helpers.StringUtilities, collection = helpers.CollectionUtilities;
     for (const name of ["encodeHtml", "encodeHtmlJsSafe", "fieldValuesEncodeHtmlJsSafe", "ipMatches",
-        "isSafeSinglePathSegment", "isSameOriginRedirect", "lastPathSegment", "reportSaveLocationProblem"]) web[name] = hidden[name];
+        "isSafeSinglePathSegment", "isSameOriginRedirect", "lastPathSegment", "reportSaveLocationProblem", "urlParts"]) web[name] = hidden[name];
     for (const name of ["encodeForXmlAttribute", "base64UrlEncode", "base64UrlDecode", "base64Encode", "base64Decode",
         "cleanHtml", "cleanChatHtml", "cleanMarkdown", "regexTest", "regexMask",
-        "urlEncodeIfNeeded"]) string[name] = hidden[name];
+        "stripTags", "stripStyleScript", "urlEncodeIfNeeded"]) string[name] = hidden[name];
     // the checks Security.eecas.xml runs, a global of a whole runtime (`oxide::engine`) as the helpers are
     helpers.UserSecurityChecks = {
         assertPrivilegedGroupMembership: hidden.assertPrivilegedGroupMembership,
@@ -96,6 +96,7 @@ const GLOBALS_JS: &str = concat!(
         assertDocumentCondition: hidden.assertDocumentCondition,
         assertStoredTemplate: hidden.assertStoredTemplate,
         assertStoredExpression: hidden.assertStoredExpression,
+        assertFormAttribute: hidden.assertFormAttribute,
         assertTranslation: hidden.assertTranslation,
         assertSealedGroupMembership: hidden.assertSealedGroupMembership,
         privilegedGroups: hidden.privilegedGroups,
@@ -108,6 +109,8 @@ const GLOBALS_JS: &str = concat!(
         seedLoadRunning: hidden.seedLoadRunning,
         assertUsernameFree: hidden.assertUsernameFree,
         assertCanonicalForm: hidden.assertCanonicalForm,
+        assertJobChange: hidden.assertJobChange,
+        jobAsksRecentAuth: hidden.jobAsksRecentAuth,
         noteSecurityEvent: hidden.noteSecurityEvent
     };
     collection.flattenNestedMap = hidden.flattenNestedMap;
@@ -313,6 +316,7 @@ pub(crate) static SHIM: Shim = Shim {
             leaf,
             report_save_location_problem
         ),
+        method!("WebUtilities", "urlParts", [OptNullableText], None, leaf, url_parts),
         method!(
             "StringUtilities",
             "encodeForXmlAttribute",
@@ -369,6 +373,22 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             leaf,
             regex_mask
+        ),
+        method!(
+            "StringUtilities",
+            "stripTags",
+            [OptNullableText, OptNullableText],
+            None,
+            leaf,
+            strip_tags
+        ),
+        method!(
+            "StringUtilities",
+            "stripStyleScript",
+            [OptNullableText, OptNullableText],
+            None,
+            leaf,
+            strip_style_script
         ),
         method!(
             "StringUtilities",
@@ -535,6 +555,13 @@ pub(crate) static SHIM: Shim = Shim {
         ),
         method!(
             "UserSecurityChecks",
+            "assertFormAttribute",
+            [OptValue, OptValue],
+            None,
+            assert_form_attribute
+        ),
+        method!(
+            "UserSecurityChecks",
             "assertTranslation",
             [OptValue, OptValue],
             None,
@@ -607,6 +634,20 @@ pub(crate) static SHIM: Shim = Shim {
             None,
             assert_canonical_form
         ),
+        method!(
+            "UserSecurityChecks",
+            "assertJobChange",
+            [OptValue, OptValue, OptValue, OptValue],
+            None,
+            assert_job_change
+        ),
+        method!(
+            "UserSecurityChecks",
+            "jobAsksRecentAuth",
+            [OptValue],
+            None,
+            job_asks_recent_auth
+        ),
     ]],
 };
 
@@ -661,6 +702,13 @@ fn assert_stored_expression(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Undefined)
 }
 
+/// `UserSecurityChecks.assertFormAttribute(attributeName, value)`: a `DbFormFieldAttribute` that is not a text shown, a
+/// number, a flag, a date type or a format needs `DATABASE_ADMIN`.
+fn assert_form_attribute(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::service::assert_form_attribute(&super::entity_facade()?, &id_text(call, 0), &id_text(call, 1)).map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
 /// `UserSecurityChecks.assertTranslation(original, localized)`: a translation that adds an expression to its original,
 /// or a message key's template with one, needs `DATABASE_ADMIN` (SEC-SCR-06).
 fn assert_translation(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -684,6 +732,29 @@ fn assert_sealed_group_membership(call: &mut Call<'_>) -> Result<Ret, HostError>
     crate::service::assert_sealed_group_membership(&super::entity_facade()?, &id_text(call, 0), ends_sooner)
         .map_err(lib)?;
     Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.assertJobChange(jobName, serviceName, parameterName, parameterValue)`, the `SnapshotImportJob*` rules'
+/// check (`Security.eecas.xml`) of a write of a service job, or with a parameter's name of that parameter: a person is asked
+/// for a recent sign-in when the job imports a data snapshot, before the write or with it.
+fn assert_job_change(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (name, value) = (id_text(call, 2), id_text(call, 3));
+    let parameter = (!name.is_empty()).then_some((name.as_str(), value.as_str()));
+    crate::service::assert_job_change(
+        &super::entity_facade()?,
+        &id_text(call, 0),
+        &id_text(call, 1),
+        parameter,
+    )
+    .map_err(lib)?;
+    Ok(Ret::Undefined)
+}
+
+/// `UserSecurityChecks.jobAsksRecentAuth(jobName)`: whether a person who starts or changes the job is asked for a recent
+/// sign-in, for a page that asks before it sends.
+fn job_asks_recent_auth(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let asks = crate::service::job_asks(&super::entity_facade()?, &id_text(call, 0), "", None).map_err(lib)?;
+    Ok(Ret::from(asks))
 }
 
 /// `UserSecurityChecks.privilegedGroups()`: the effective privileged group ids, sorted.
@@ -738,10 +809,11 @@ fn new_device_code(_call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `UserSecurityChecks.redeemDeviceCode(code)`: redeem a registration code for the browser of the request under way
 /// (`user::device::redeem`): `{redeemed, reasonCode, deviceId, routeGroupId}`. The device cookie goes on the response
-/// and is never given to the script. Outside a request nothing is redeemed.
+/// and is never given to the script. Outside a request nothing is redeemed, nor in a sim, whose response is its caller's.
 fn redeem_device_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let mut out = moqui_lib::object::ValueMap::default();
-    let Some(request) = crate::web::current_request() else {
+    let request = crate::web::current_request().filter(|_| !crate::entity::cache::sim_entered());
+    let Some(request) = request else {
         out.insert("redeemed".to_string(), Value::Bool(false));
         out.insert("reasonCode".to_string(), Value::string("NO_REQUEST"));
         return Ok(Ret::from(Value::Map(out)));
@@ -756,6 +828,9 @@ fn redeem_device_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match outcome {
         Ok(redeemed) => {
             crate::web::add_header("Set-Cookie", redeemed.set_cookie);
+            // the browser is nobody's from here on: what its users left in it goes, the chat keys among it (a person's own
+            // browser keeps those at a sign-out)
+            crate::web::add_header("Clear-Site-Data", "\"storage\"".to_string());
             out.insert("redeemed".to_string(), Value::Bool(true));
             out.insert("deviceId".to_string(), Value::String(redeemed.device_id));
             out.insert("routeGroupId".to_string(), Value::String(redeemed.route_group_id));
@@ -796,13 +871,15 @@ fn assert_canonical_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `UserSecurityChecks.noteSecurityEvent(event, detail)`: a security event for the alert outside the server
-/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access` and
-/// `privileged_member`. Another kind is refused, so a script cannot make the alerts of the server's own events.
+/// (`crate::security_events`, plans/archive/Sealed-Secrets.md §3.12), of a kind a script may record: `revoke_all_access`,
+/// `privileged_member` and `factor_recovery`. Another kind is refused, so a script cannot make the alerts of the server's
+/// own events.
 fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let event = id_text(call, 0);
     if ![
         crate::security_events::REVOKE_ALL,
         crate::security_events::PRIVILEGED_MEMBER,
+        crate::security_events::FACTOR_RECOVERY,
     ]
     .contains(&event.as_str())
     {
@@ -810,7 +887,10 @@ fn note_security_event(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "{event} is not a security event a script records"
         )));
     }
-    crate::security_events::note(&event, &id_text(call, 1));
+    // what a try or a preview did only in the sim's copy is no event
+    if !crate::entity::cache::sim_entered() {
+        crate::security_events::note(&event, &id_text(call, 1));
+    }
     Ok(Ret::Undefined)
 }
 
@@ -1105,6 +1185,25 @@ fn report_save_location_problem(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(crate::context::report_save_location_problem(&location, &roots).into())
 }
 
+/// `WebUtilities.urlParts(text)`: `{scheme, host, port, path, query, userInfo}` of a URL as the parser of every outbound
+/// fetch reads it ([`moqui_lib::net::url_parts`]), so a script that checks where a URL goes and the call that goes there
+/// read one host; null for text that is not an absolute URL.
+fn url_parts(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let Some(parts) = call.opt_text(0).and_then(|text| moqui_lib::net::url_parts(&text)) else {
+        return Ok(Ret::Value(Value::Null));
+    };
+    let text = |part: Option<String>| part.map_or(Value::Null, Value::String);
+    let mut out = moqui_lib::object::ValueMap::default();
+    out.insert("scheme".to_string(), Value::String(parts.scheme));
+    out.insert("host".to_string(), text(parts.host));
+    let port = parts.port.map_or(Value::Null, |port| Value::I32(port.into()));
+    out.insert("port".to_string(), port);
+    out.insert("path".to_string(), Value::String(parts.path));
+    out.insert("query".to_string(), text(parts.query));
+    out.insert("userInfo".to_string(), text(parts.user_info));
+    Ok(Ret::from(Value::Map(out)))
+}
+
 fn safe_segment(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(call
         .opt_text(0)
@@ -1184,7 +1283,8 @@ fn linear_cache() -> &'static std::sync::Mutex<std::collections::HashMap<(String
 /// `pattern` compiled by the Rust `regex` crate, whose matching takes time linear in the text: no back-references or
 /// look-around, so a pattern a user writes (a forum's content rule, SEC-PFS-90) cannot backtrack for as long as the
 /// request lasts. Kept compiled in a bounded cache ([`LINEAR_CACHE_MAX`]). An error for a pattern over
-/// [`LINEAR_PATTERN_MAX`] characters or one that does not compile.
+/// [`LINEAR_PATTERN_MAX`] characters or one that does not compile. `\<` and `\>` are the characters `<` and `>`, as in a
+/// script's `RegExp` ([`plain_angles`]).
 fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostError> {
     if pattern.chars().count() > LINEAR_PATTERN_MAX {
         return Err(HostError::message(format!(
@@ -1195,7 +1295,7 @@ fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostEr
     if let Some(found) = moqui_lib::sync::lock(linear_cache()).get(&key) {
         return Ok(found.clone());
     }
-    let compiled = regex::RegexBuilder::new(pattern)
+    let compiled = regex::RegexBuilder::new(&plain_angles(pattern))
         .case_insensitive(ignore_case)
         .size_limit(1 << 20)
         .build()
@@ -1206,6 +1306,24 @@ fn linear_regex(pattern: &str, ignore_case: bool) -> Result<regex::Regex, HostEr
     }
     cache.insert(key, compiled.clone());
     Ok(compiled)
+}
+
+/// `pattern` with each `\<` and `\>` as the plain character. The `regex` crate reads the two as the start and the end of a
+/// word, so a pattern written for a `RegExp` (a mail rule's `List-Id: \<news`) would match other text with no error.
+fn plain_angles(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match (ch, chars.clone().next()) {
+            ('\\', Some('<' | '>')) => {}
+            ('\\', Some(escaped)) => {
+                out.extend([ch, escaped]);
+                chars.next();
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// `StringUtilities.regexTest(pattern, text, ignoreCase)`: whether `text` has a match of `pattern`, in linear time
@@ -1227,6 +1345,62 @@ fn regex_mask(call: &mut Call<'_>) -> Result<Ret, HostError> {
         out.push_str(&text[last..found.start()]);
         out.extend(std::iter::repeat_n(mask, found.as_str().chars().count()));
         last = found.end();
+    }
+    out.push_str(&text[last..]);
+    Ok(out.into())
+}
+
+/// `StringUtilities.stripTags(text, replacement)`: `text` with each `<...>` replaced (by nothing by default), as
+/// `/<[^>]*>/g` does but in linear time: a script's own pattern reads on to the end of the text from every `<` that is
+/// never closed. What is left is text to show or search, not cleaned HTML.
+fn strip_tags(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = call.opt_text(0).unwrap_or_default();
+    let replacement = call.opt_text(1).unwrap_or_default();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some((before, tag)) = rest.split_once('<') {
+        let Some((_, after)) = tag.split_once('>') else {
+            break;
+        };
+        out.push_str(before);
+        out.push_str(&replacement);
+        rest = after;
+    }
+    out.push_str(rest);
+    Ok(out.into())
+}
+
+/// `StringUtilities.stripStyleScript(text, replacement)`: `text` with each closed `<style>` and `<script>` element
+/// replaced, its content too, in linear time.
+fn strip_style_script(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = call.opt_text(0).unwrap_or_default();
+    let replacement = call.opt_text(1).unwrap_or_default();
+    // the same byte positions as `text`
+    let lower = text.to_ascii_lowercase();
+    // each element with its end tag, until no more end tags of it follow
+    let mut elements = vec![("<style", "</style>"), ("<script", "</script>")];
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (at, _) in lower.match_indices('<') {
+        if at < last {
+            continue;
+        }
+        let Some(index) = elements.iter().position(|(open, _)| lower[at..].starts_with(open)) else {
+            continue;
+        };
+        let (open, close) = elements[index];
+        let content = at + open.len();
+        let end = lower[content..].find('>').and_then(|tag_end| {
+            let from = content + tag_end + 1;
+            lower[from..].find(close).map(|found| from + found + close.len())
+        });
+        let Some(end) = end else {
+            elements.remove(index);
+            continue;
+        };
+        out.push_str(&text[last..at]);
+        out.push_str(&replacement);
+        last = end;
     }
     out.push_str(&text[last..]);
     Ok(out.into())

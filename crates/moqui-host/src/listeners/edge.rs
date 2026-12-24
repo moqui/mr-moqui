@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 use moqui_core::listeners::Cause;
 use moqui_core::startup::State;
 use moqui_lib::error::Error;
+use moqui_lib::source_guard::SourceSlots;
 use moqui_lib::sync::lock;
 use tokio::sync::watch;
 
@@ -292,7 +293,7 @@ pub(crate) struct EdgeTunnels {
     /// The ports the last start opened or took over, which the next start takes over while their address is the same.
     current: Mutex<Vec<Weak<PortRun>>>,
     /// The XMPP ports' connections at once, the two together, for as long as the server runs.
-    xmpp_permits: OnceLock<Arc<tokio::sync::Semaphore>>,
+    xmpp_slots: OnceLock<SourceSlots>,
     /// Why each kind's port last did not open, so a retry that fails the same way logs nothing new.
     failing: Mutex<Vec<(&'static str, String)>>,
 }
@@ -306,14 +307,14 @@ impl EdgeTunnels {
         kind: &'static str,
         bind: SocketAddr,
     ) -> Result<PortRun, Error> {
-        let (route, permits) = if kind == TUNNEL_SSH {
+        let (route, slots) = if kind == TUNNEL_SSH {
             let most = tunnels.server.config().max_ssh_tunnels.max(1);
-            (PortRoute::OnlyPairing, Arc::new(tokio::sync::Semaphore::new(most)))
+            (PortRoute::OnlyPairing, tunnel::port_slots(most))
         } else {
             let shared = self
-                .xmpp_permits
-                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(tunnel::MAX_XMPP_TUNNELS)));
-            (PortRoute::ByDomain, Arc::clone(shared))
+                .xmpp_slots
+                .get_or_init(|| tunnel::port_slots(tunnel::MAX_XMPP_TUNNELS));
+            (PortRoute::ByDomain, shared.clone())
         };
         let target = target_of(kind, bind);
         // the loop is spawned on the web runtime from this plain thread
@@ -331,7 +332,7 @@ impl EdgeTunnels {
             kind,
             bind,
             route,
-            permits,
+            slots,
         };
         let address = tunnel::serve_port(
             &tunnels.server,

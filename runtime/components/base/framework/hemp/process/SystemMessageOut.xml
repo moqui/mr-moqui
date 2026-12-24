@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Send a system message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/SystemMessages#almzz"/>
+    <link type="designs" ref="story/SystemMessages#aew1o"/>
+    <link type="designs" ref="story/SystemMessages#a72bk"/>
+    <link type="designs" ref="story/SystemMessages#a3rz8"/>
+    <link type="designs" ref="story/SystemMessages#aqmpx"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.queue#SystemMessage"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#AllProducedSystemMessages"/>
+    <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.send#SystemMessageSftp"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.send#SystemMessageRest"/>
+    <trigger>Something happened that a partner is to know.</trigger>
+    <step id="t1wop"><text>Record the message in a transaction of its own.</text></step>
+    <step id="t3mwm"><text>Send it at once in the background, or with the next run of the job, by its type's
+        service: a REST call, a file, or a call of another instance.</text></step>
+    <step id="t28ho"><text>Sign it or sign in as the remote's settings say.</text></step>
+    <step id="t96fr"><text>Mark it sent, or put it back with the error to be sent again until its tries are used
+        up.</text></step>
+</process-outline>

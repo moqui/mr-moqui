@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Changes and commit" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Workspace's Changes tab of a git root, with Publish.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Workspace.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/WorkspaceTui.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/OverviewList/Publish.xml"/>
+    <link type="code" file="src/git.rs"/>
+    <link type="code" file="src/vcs.rs"/>
+    <section id="saxb6" title="Changed files">
+        <element id="eubrn" kind="table" label="Staged and unstaged">
+            <shows>each changed file with its kind of change</shows>
+            <interaction>Stage, Unstage or Discard on a file; a file opened</interaction>
+            <response>the file moves between the lists, or its change is discarded after confirming</response>
+            <link type="designs" ref="story/VersionAndPublish#ax60b"/>
+            <link type="designs" ref="story/VersionAndPublish#a1228"/>
+            <link type="designs" ref="story/VersionAndPublish#a8o2m"/>
+        </element>
+        <element id="ezunr" kind="table" label="Difference">
+            <shows>the file before and after, part by part</shows>
+            <interaction>a part staged, unstaged or discarded</interaction>
+            <link type="designs" ref="story/VersionAndPublish#ax60b"/>
+            <link type="designs" ref="story/VersionAndPublish#a1228"/>
+            <link type="designs" ref="story/VersionAndPublish#a8o2m"/>
+        </element>
+    </section>
+    <section id="swri5" title="Commit">
+        <element id="ein34" kind="form" label="Commit">
+            <shows>the message with the current task's line; that the author has not signed the agreement, where one
+                is asked</shows>
+            <interaction>a message written; Amend or Skip hooks chosen; Commit, or Commit and Push</interaction>
+            <response>the staged changes are committed, and pushed when asked</response>
+            <link type="designs" ref="story/VersionAndPublish#a9eh6"/>
+            <link type="designs" ref="story/PickUpTask#au15s"/>
+            <field id="f5sdv" label="Message"/>
+            <field id="fg8my" label="Amend"/>
+        </element>
+        <element id="ei73u" kind="button" label="Fetch, Pull, Push">
+            <shows>the branch, how far it is ahead and behind, and the progress of a running command</shows>
+            <interaction>a command chosen, or canceled while it runs</interaction>
+            <response>after a pull, how many extensions and design links it broke, with a list of them</response>
+            <link type="designs" ref="story/VersionAndPublish#anow4"/>
+            <link type="designs" ref="story/TakeUpdates#avrfb"/>
+            <link type="designs" ref="story/TakeUpdates#ataz2"/>
+        </element>
+        <element id="e4qsj" kind="form" label="Publish">
+            <shows>the unpublished files of the site, the message, and the activities the changes deliver, each with
+                why</shows>
+            <interaction>activities left out or added; Publish</interaction>
+            <response>the site's changes are committed and pushed, and a merge request opens when they went to a
+                publish branch of a hosted repository</response>
+            <link type="designs" ref="story/VersionAndPublish#afvhf"/>
+            <field id="flb94" label="Activities delivered"/>
+        </element>
+    </section>
+</screen-outline>

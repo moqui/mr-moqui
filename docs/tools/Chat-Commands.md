@@ -91,9 +91,10 @@ comes back ([below](#admin-over-a-mesh)).
 - **One line, one answer:** a multi-line `js` block is not offered, and nor are `sh`, `attach`, `apps`, `sessions`,
   `capture`, `send`, `wait` or the vault leases: such a command says it is not offered in chat.
 - **What is checked for sealed values,** from any origin (an answer is kept in the room, synced to devices and shown
-  again): an `entity` find of an entity with an encrypted field (`encrypt="true"`) is refused before it runs, and a JSON
-  answer of `service`, `entity` or `js` with a field that names a secret (`moqui_core::context::secret_parameter`) or has
-  the name of a field some entity encrypts (`configJson`) is withheld after; the command's one audit row says which.
+  again): an `entity` find of an entity with an encrypted field (`encrypt="true"`), or of a view that gives one under any
+  name, is refused before it runs, and a JSON answer of `service`, `entity` or `js` with a field that names a secret
+  (`moqui_core::context::secret_parameter`) or has the name of a field some entity encrypts or a view gives one under
+  (`configJson`) is withheld after; the command's one audit row says which.
   Nothing more: a plain value `js` gives (a string, a number) is not filtered for a local session. Its answer is private,
   as every answer of the node (below): no room snippet, push text or search document.
 - **From a bridge,** even a verified one, they run only inside an unlocked admin session of a registered address
@@ -155,7 +156,7 @@ built against fake radios.
 | 3 | The user turned it on for this address: Settings › Chat › Mesh, Turn on, a dialog with the radio's key and what it opens, an optional end date (`enable#AddressAdmin`: their own address, a signed-in request over IP, a strong sign-in, a password and a second factor or SSO, in the last hour) | `ChatAddress.adminEnabled`, `adminThruDate` |
 | 4 | An unlocked session of this address (below) | `MeshAdminSession` |
 | 5 | A changing command is confirmed (below) | `MeshAdminConfirm` |
-| 6 | No replays: a line seen before (the SHA-256 of address, timestamp and text, kept a day, and past the day while it is at the last accepted timestamp), one whose sender timestamp is earlier than the last accepted from the address (two in one second share one, CM0), and one whose app counter is not past the last are dropped with no answer, audited, and neither counted nor ending a session, so a recorded line sent again locks no one out; an app's MAC must be good (below) | the adapter's `accept#Line`, `MeshAdminLine` |
+| 6 | No replays: a line seen before (the SHA-256 of address, timestamp and text, kept a day, and past the day while it is at the last accepted timestamp; on a network whose messages carry no time of the sender's, Meshtastic, of address, packet id and text, kept 30 days), one whose sender timestamp is earlier than the last accepted from the address (two in one second share one, CM0), and one whose app counter is not past the last are dropped with no answer, audited, and neither counted nor ending a session, so a recorded line sent again locks no one out; an app's MAC must be good (below) | the adapter's `accept#Line`, `MeshAdminLine` |
 | 7 | A direct message over a trusted link: the bridge the line came through verifies its senders (`sender_verified`: a serial radio, a loopback TCP one, or a network an administrator trusts), for the command lines and for `unlock`, `lock` and `where` alike (a `lock` through an untrusted link is dropped silently); a channel never posts as a user and a prefix two contacts share is refused (CM3) | `accept#Line` with the receiving bridge (kept on `MeshAdminLine`), and the origin |
 
 The adapter accepts a line before it posts it, under the event id it posts it as; the node finds the accepted line by
@@ -164,7 +165,8 @@ that id (`MeshAdminLine.externalEventId`). A line that came any other way, anoth
 
 **The session.** `unlock <code>`, with a code of the user's authenticator or one of their single-use codes
 (`validate#UserAuthcFactorCode`, which takes it: a single-use code ends, a TOTP step is used). `unlock` alone opens one for
-a user an administrator marked trusted (System › Mesh Admin, `grant#AdminTrust`: by another holder of `MESH_ADMIN_TRUST`,
+a user an administrator marked trusted, where the radio's messages carry its own time (MeshCore) or the address has a
+command key: a radio running Meshtastic without one always needs a code, and is told so (System › Mesh Admin, `grant#AdminTrust`: by another holder of `MESH_ADMIN_TRUST`,
 never oneself, with a reason and an optional end date; the dialog says what it trades away; the user sees it on their
 radios in Settings; setting or ending it writes an audit row and tells the user and the administrators). A session is
 that address's alone, for `chat/mesh@admin-session-minutes` (10), and ends on `lock`, at its time, and on any refusal,
@@ -254,7 +256,8 @@ Service Run). Silence leaves it for the web.
 
 **The app's command MAC.** An mr-moqui app's address gets a command key at linking, over IP (`create#CommandKey`: 32
 random bytes, answered once, kept encrypted on the address, with a strong sign-in in the last hour; the desktop app calls
-it, CM9). A kept key that does not read (it did not decrypt) refuses every command line of the address. Each command line from that
+it, CM9). A kept key that does not read (it did not decrypt) refuses every command line of the address. The key ends with the
+device whose app made it (its sign-out, or the device revoked), and admin is then off for the address until turned on again. Each command line from that
 address, the `unlock` and a confirmation number included, then ends with ` ~<counter>.<mac>`: the counter in decimal,
 greater than the last accepted; the MAC the first 8 bytes of HMAC-SHA256 under the key over `moqui-mesh-cmd`, a zero
 byte, the counter as 4 bytes big-endian and the text before the suffix, in unpadded base64url (11 characters). It is
@@ -264,6 +267,8 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
   and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
+- **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
+  taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
   try doubles from 30 seconds to an hour for that address, and each tenth in a row tells the user and the administrators
   (`MeshAdminFailures`). A right code starts the count again. `unlock` with no code and no mark is refused, not counted;
@@ -293,8 +298,9 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
   whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
-- What a command read is shown in the room only: the node's answers are sent with `send#Message`'s `privateText`, so the
-  room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
+- What a command read is shown in the room, and goes to a network or radio the room is mapped to as its other messages
+  do: run a command whose answer should stay here in a room that has no such link. The node's answers are sent
+  with `send#Message`'s `privateText`, so the room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
   preview or links list.
 
 ## Audit

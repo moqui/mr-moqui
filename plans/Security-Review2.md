@@ -1,6 +1,27 @@
 # Security review, round 2
 
-> Status 2026-12-15: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
+> **Status 2026-12-24: under way.** Done: phase 0's threat model, phase 1, the scripted parts of units E1 to E5 and E7
+> and of passes P1, P2, P4, P5 and P6, the reading of the anonymous surface, and the reading units with passes P3, P8
+> and P9 ([Coverage](#coverage)). Every finding of this review that is above Low after its check is fixed. The Low
+> ones that are open are given as counts by area ([Open Low findings](#open-low-findings)). The organization filter
+> rules that the owner asked for are built ([Organization filter rules](#organization-filter-rules)). Not done: pass
+> P7, and the final pin with the check of every entry against it ([What is left](#what-is-left)).
+>
+> The scripted runs of December 20 and 21 found one High (fixed the day it was found), 8 Medium and 7 Low, all fixed.
+> Their reports, tables and scripts are in
+> [mr-moqui-info](https://github.com/moqui/mr-moqui-info/tree/master/security-review2).
+>
+> The reading of the anonymous surface (pass P1, the release gate) was done on December 22 and 23, in four waves: fifteen
+> readers by component, nine by an attacker's route, and two for the 95 entries that a first or second reading had only
+> sampled. Each of the 590 entries was read whole or traced in both readings. The High, Medium
+> and Low findings are fixed; 22 Info are open. The final pin and the check of every entry come just before the release.
+>
+> The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
+> changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
+> 15 High and 112 Medium findings listed from it are fixed, and 55 Low ones are fixed or accepted, each with its row;
+> 171 Low and 122 Info are open.
+>
+> Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
 > commit `8304034`), from a measure of what changed in the code since round 1 read it, and from the security items of this
 > week's three reviews ([Redundancy](proposals/Redundancy-Review.md), [Gotcha](proposals/Gotcha-Review.md),
@@ -9,7 +30,6 @@
 > agrees with all fifteen. Nothing is left for the owner to decide before it starts.
 >
 > Big-Reviews1's security items were fixed on 2026-12-16; [check first](#state-after-the-fix-pass-of-december-16) says where each row stands.
-> The review itself (threat model, inventories, units, passes) is not started.
 >
 > Order, decided 2026-12-16: [Big-Reviews1](Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
 > that the two share, and this review pins its commits after it. That pass read the items again on 2026-12-16, and its
@@ -20,8 +40,9 @@ record: the same areas and finding ids (`SEC-<AREA>-<nn>`), the same severity sc
 form, units cut by exposure, a lead's Re-check, fixes in batches each with its regression test, and the same closing
 sections (coverage, found sound, what is left, counts, findings by area). What it adds comes from the gap analysis: a
 threat model the owner writes, a second check of every finding, nine passes that cut across the units, a unit group for
-the build and the release, and checks that run something. Its scope is the whole release set, nine repositories: the
-five round 1 read and mr-l10n, mr-home, mr-three and mr-gpl-helper.
+the build and the release, and checks that run something. Its scope is the whole release set, seven repositories: the
+five round 1 read, mr-l10n and mr-gpl-helper. (It was nine: mr-home and mr-three have since left the 0.1 series, so
+unit E8 is dropped.)
 
 "Round 1" here means the whole of Security-Review: its three rounds of reading, the findings the proofs added, and its
 fixes. Inside this plan the cross-cutting steps are called passes (P1 to P9), so "round 3" keeps meaning round 1's third
@@ -30,7 +51,8 @@ round of reading and its units A1 to D15.
 Sections: [what was read](#what-was-read) · [gap analysis](#gap-analysis) · [what changed since round 1](#what-changed-since-round-1) ·
 [method](#method) · [units](#units) · [passes](#passes) · [check first](#check-first) · [round 1's remainders](#round-1s-remainders) ·
 [severity, status and ids](#severity-status-and-ids) · [order of work](#order-of-work) · [decisions](#decisions) ·
-[coverage](#coverage) · [found sound](#found-sound) · [what is left](#what-is-left) · [counts](#counts) ·
+[coverage](#coverage) · [found sound](#found-sound) · [what is left](#what-is-left) · [counts](#counts) · [findings by area](#findings-by-area) ·
+[organization filter rules](#organization-filter-rules) · [open Low findings](#open-low-findings) · [closed leads](#closed-leads) ·
 [after the release](#after-the-release).
 
 ## What was read
@@ -317,7 +339,7 @@ dependency, a contributor or a release channel reaches.
 | E5 | Native code: every `unsafe` site, the JNI and `extern "C"` exports, the vendored patches, the parsers that come from dependencies; which of them see untrusted bytes; whether fuzzing a few is worth it before the release | The proofs' count of `unsafe` sites covers the server only |
 | E6 | mr-gpl-helper, whole (31 Rust files, about 13,000 lines): the media helper's jobs, probe, transcode and Landlock sandbox, the Meshtastic framing, link and session, the JSON lines protocol with the server, `build.rs` and the FFmpeg build script, its own lock and `deny.toml`, and its pin of mr-moqui's `moqui-mesh` and `moqui-media` by commit. Read with A22 and A23 | It links FFmpeg, the one C library that is fed untrusted media, and talks to a radio; never read |
 | E7 | mr-l10n, whole (301 data files for Spanish and Chinese, 73,572 localized messages, and a docs wiki seed): every message scanned by script for markup, expressions and placeholders that differ from the English; every message the scan flags read against how the framework renders a localized message; the messages that carry consent, sign-in, permission and warning text compared with the English. That is what "in full" means here; the meaning of every string is not checked (decision 11) | A translation is text the server shows as its own; 186 of the files hold markup or an expression somewhere |
-| E8 | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
+| E8 (dropped 2026-12-22, out of the 0.1 series) | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
 
 ### Carried over from round 1
 
@@ -446,8 +468,8 @@ Open when round 1 closed, and carried into round 2's scope so that one document 
   (SEC-DAT-82, Medium), session attributes encrypted for every app (SEC-PSF-07), the dialog-aware SIP target
   (SEC-COM-84), the `mysql` fork's column count (SEC-DAT-94), `rustup-init.sh` pinned (SEC-OUT-91).
 - **The owner's decisions left** (Remaining-Work): the identity model for public accounts (SEC-PSA-11), the SMS
-  bridges' webhook secret (SEC-COM-89), verified sending domains (SEC-BAP-100), factor reset by an administrator
-  (SEC-BOS-145), credentials on the OpenSearch child.
+  bridges' webhook secret (SEC-COM-89), verified sending domains (SEC-BAP-100), credentials on the OpenSearch
+  child. (Factor reset by an administrator, SEC-BOS-145, was decided and built 2026-12-23.)
 - **Checks that need a device or a tool** (Testing-Needed): the desktop's lock (SEC-CLI-104), `cargo deny` over the
   whole graph (SEC-DAT-13, which unit E1 does), real phones against the SIP target.
 - **Proposed:** SEC-CLI-128 and SEC-CLI-129, with App-Startup's decisions.
@@ -492,6 +514,11 @@ dependencies, build and release, for group E (SEC-SUP-201 up); and `MAR`, Marble
 Local models, mesh and Agent Code fit `AI`, `COM` and `AI`. Findings in the four added repositories take the area of
 what they reach: the GPL helper's under `OUT` (its radio link under `COM`, its build and dependencies under `SUP`),
 localized text and wiki seed data under `SCR`, agent cast files under `AI`.
+
+**Open Low findings** (decided by the owner, 2026-12-23): a Low finding that is open is listed here only as a count of
+its area. Its details stay private, are given to whoever takes it up, and become its row here, with the next free
+number of its area, once the fix is in master. The same holds for [Remaining-Work](Remaining-Work.md) and for the
+evidence.
 
 ## Order of work
 
@@ -541,6 +568,15 @@ where the plan carries it.
 | 14 | After 0.1.0, where a change review's report goes | To the maintainers only. The public log shows only that the review ran | [After the release](#after-the-release) |
 | 15 | The baseline file | In the repository | [After the release](#after-the-release) |
 
+Decided on 2026-12-22, with the results of the scripted runs. Decision 1's scope is now seven repositories.
+
+| # | Point | Decided 2026-12-22 | Where |
+| --- | --- | --- | --- |
+| 16 | What a demo visitor may put on its public sites | No text of their own. A message is generated from a seed, the only thing the form submits, and the button still works | SEC-DEV-201 |
+| 17 | Findings that touch the live demo | Recorded openly now, as decision 6 has it for the rest; the demo is updated as needed | This document, the evidence |
+| 18 | Per-client limits on a server with no proxy in front | The default stays (off until `trusted-proxies` is set). A production server says so at start and under Needs attention, and `MoquiDemoConf.xml` turns them on | SEC-WEB-201 |
+| 19 | Signing a release | `SHA256SUMS` is signed with an SSH key the owner holds | SEC-SUP-203 |
+
 ### How two of the answers fit the rest
 
 - **Decision 12 and step 8's "no network".** A registry check needs a network, and step 8 gave the four kinds of
@@ -560,27 +596,763 @@ SECURITY.md's private report to the Board is the model).
 
 ## Coverage
 
-Filled as the units report: one row for each unit and pass, with the commit it read, what was read whole, sampled
-and not reached, and its state. Beside it, one table of unit against class group (the eleven groups of the gap
-analysis), each cell covered, partly, not reached or not applicable, so a class with no reader shows as an empty cell.
+Three scripted runs, each approved by the owner and made in a cloud container, are recorded with their pinned commits,
+tools and commands: [chunk 1](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-20-rc2-chunk1/index.md) at `v0.1.0-rc2`,
+[chunk 2](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-20-master-chunk2/index.md) and [chunk 3](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-21-master-chunk3/index.md) at master
+(mr-moqui `5c22ecc4a` and `84d9310f5`). What they left were leads. Each lead above Low, and each Low one listed here, was
+read again against the code of 2026-12-22 before it was fixed or closed. That is a first reading, not the independent
+second check of step 6.
+
+| Unit or pass | Read at | State | What is left |
+| --- | --- | --- | --- |
+| Threat model | mr-moqui `3885baa6` | Done, with the owner's answers: [Threat-Model](../docs/security/Threat-Model.md) | |
+| Check first | rc2 | Done; its specs pass (429 features) and both lints are clean | |
+| E1, by script | rc2 | Scripts done: no advisory in the four lock files and the desktop app's | The licenses check over the whole graph |
+| E2 | rc2 | Scripts done: no npm advisory (656 packages); the 49 webroot libraries rebuilt and match | Gradle resolved (no Android SDK there), and a Gradle lock |
+| E3, E4, first | rc2 | Read by script and by hand: 10 Medium leads, fixed below or closed | |
+| E5, by script | chunk 3 | Inventory done: 864 `unsafe` sites, the server's 20 exactly the reviewed list | Below |
+| E6, by script | rc2 | Advisories only: none | Read with A22 and A23 |
+| E7 | rc2 | The scan done: 74,547 messages, no markup, script or link added | The sensitive messages compared with the English |
+| P1 | chunk 2; mr-moqui `6098c8331` | The table done: 3,734 screens, 13,231 transitions, 1,792 other entries. The anonymous ones, 590, were read twice, each whole or traced in both readings (the release gate): 495 at `6098c8331`, and the other 95 at `536ca487d` | The peers compared; what changed since, at the final pin |
+| P2 | chunk 2 | The corpus done: 222 requests from loopback and from another address, no bypass, no traversal | The reading of each pair of readers |
+| P4 | chunk 3 | The table done: 4,012 bounds; no reader is unbounded on an anonymous path | The PDF, media, ML and audio parsers |
+| P5 | chunk 3 | 202 High and Medium rows of round 1 in 24 shapes, searched for over the tree: no variant an anonymous caller reaches; 12 of the 13 second-path fixes hold and the owner superseded the 13th | Four shapes to triage; the 246 security commits to read |
+| P6 | rc2 | The proofs run: none failed; the 333 places the threat model names exist | Round 1's found sound list line by line |
+| A20, A21 local models | a, e | Read: 332 whole, 15 traced, 32 sampled, with our Candle fork | 99 files of the fork: 40 are tests, benchmarks and examples, most of the others GPU kernels, module lists and manifests. Nothing was run on a GPU |
+| A22 media, E6 media | a | Read whole: 50 | Which FFmpeg versions refuse a frame of another size |
+| A23 mesh radios, E6 mesh | a | Read: 56 whole, 1 traced, 4 sampled (examples and the airtime table) | What a radio's own firmware does |
+| A24 bridges and federation | e | Read: 58 whole, 57 traced | Real servers and phones on the other side |
+| A25 MCP, A2A, gateway | c | Read: 44 whole, 31 traced, 11 sampled (skills, constitution, settings) | |
+| A26 Agent Code | c | Read: 28 whole, 1 traced | What the plan's later phases add |
+| A27 presenter and browser worker | a | Read: 30 whole, 1 traced, 1 sampled | The presenter with other sites on, which is off |
+| A28 listeners, links, shedding | e | Read: 39 whole, 86 traced | |
+| A29 secrets as built | b, c | Read whole: 138, and 1 sampled | The clients' own key stores on Windows and macOS |
+| B18 desktop web tabs and vault fill | a | Read: 103 whole, 24 traced, 24 sampled (the window and display code of the patched CEF runtime) | Filling a field, and a passkey, tried by a person in the real app |
+| B19, B20 phone and desktop apps | a, c | Read: 264 whole, 75 traced, 115 sampled (commands whose work other units read, and the parts of wry that equal its release) | iOS, which has no build yet; autofill with real browsers on a phone |
+| B21 workbooks and co-editing | b, e | Read: 37 whole, 1 traced, 3 sampled, with our forks of IronCalc and yrs | |
+| B22 configuration, install, upgrade | c | Read: 90 whole, 8 traced | |
+| B23 maps and location sharing | c | Read: 66 whole, 9 traced, 2 sampled. The map files were read by a reader of their own | The real time and memory of the largest files |
+| B24 terminal | c | Read: 36 whole, 42 traced, 3 sampled | |
+| B25 Dev AIDE and Dev HEMP | c | Read: 172 whole, 26 traced, 9 sampled | The page's own scripts were searched, not read |
+| B26 framework services and screens | c | Read: 424 whole, 141 traced, 241 sampled | The largest part sampled: 30 screens of System under Llm, 31 service files, the shell's style sheets and libraries, the pages of Tools. The snapshot tools were read for what they open, call and log |
+| B27 agents and models | c | Read: 111 whole, 11 traced, 2 sampled | |
+| C10 forum and Smithy | b | Read: 190 whole, 84 traced, 14 sampled (settings pages and page scripts) | Those pages, beyond the services they call |
+| D16 Marble | b | Read by four readers: 358 whole, 1,742 traced, 432 sampled. Then twice more by route: what a person can change, and what a person can see (c) | Of the sampled ones most are assets, accounting reports, manufacturing and shipment pages whose widgets were not read line by line |
+| D17 Mantle's services | b | Read: 465 whole, 173 traced, 23 sampled (people, work and requests) | The bodies of those 23, beyond their checks |
+| D18 BOSS | b | Read: 153 whole, 1,153 traced, 327 sampled | People is the weakest: many of its screens were followed to their service and no further. The settings and report pages of Accounting, Warehouse and Purchasing |
+| D19 access rules across the components | b | Read: 384 whole, 353 traced, 26 sampled | The largest service files were searched for the rules, not read again |
+| D20 Mantle's REST root | b | Read: 45 whole, 427 traced, 7 sampled. The methods that only `ADMIN` reaches were followed to their grant and their service's name | The bodies of those services |
+| Changed files on no unit's list, framework | e | Read: 271 whole, 485 traced, 48 sampled (entity files) | |
+| Changed files on no unit's list, Mantle, BOSS and Marble | e | Read: 166 whole, 181 traced, 112 sampled (entity, view and demo files, compared by script with the earlier state) | |
+| E1 our forks of dependencies | e | Read: quickjs-oxide, IronCalc, stun-proto, rust-mysql-simple, yrs: 134 whole, 42 traced of 264 changed files | 88 files, the tests, benchmarks and examples of the two largest. `ring` and the build scripts of dependencies |
+| E3, E4 release scripts, containers, units | e | Read: 45 whole, 41 traced, 2 sampled | A release build made and compared at the final pin |
+| E5 native code | a, c | The patch sites of the desktop and phone runtimes were read with B18 to B20 | The MySQL driver's `transmute`; fuzzing |
+| P3 stored credentials | d | Done: 141 families of credentials followed from their making to their end | Backups that are kept elsewhere |
+| P7 chains | | Not started | All: the open Low findings and the closed leads are its start |
+| P8 second check | a to e | Most of the findings above Info were read again by a second reader who did not write them, the High ones first; others by the reviewer of the fix. A few were refuted, and one could not be settled by reading | The final pin |
+| P9 second reading | c | Done by an attacker's route for A22, A23, A27, B18 to B20, B23's files and D16. 169 paths were followed to a sound end | The other units have had one reading |
+
+The rows from A20 on are of the reading of December 23. **Whole** is a file read to its end. **Traced** is an entry
+followed to the check that decides it. **Sampled** is one that was opened or listed and not followed. The counts are
+of the entries on the readers' lists: files, screens, transitions, services, exports and commands. An entry that two
+readers held counts once, at its deepest reading. A letter under "Read at" stands for these commits, all of
+2026-12-23:
+
+| | mr-moqui | mr-mantle | mr-boss | mr-marble | mr-pass |
+| --- | --- | --- | --- | --- | --- |
+| a | `27a4089c3` | `6edb171d` | `70eeb8c7` | `9d024618` | `984a098` |
+| b | `260eca3d8` | `6edb171d` | `70eeb8c7` | `9d024618` | `984a098` |
+| c | `6c54af9ae` | `f5785bd6` | `f4f2d655` | `9d024618` | `f0267f8` |
+| d | `30d05ccbc` | `0f3fe621` | `3f6ad4d5` | `fba471d9` | `f0267f8` |
+| e | `83d497229` | `3f62e488` | `36bfc18f` | `0c3f4c9c` | `e1c8191` |
+
+How it was read: each unit by a reader with its list of files and entries; the largest ones, and what faces other
+people, once more by a second reader who followed an attacker's route and not the files. A finding was then read by a
+checker who did not write it, against the code and its callers, for whether it holds, how bad it is and what a fix
+must leave working. Each fix was read by a reviewer before it was merged, and its corrections read again. What was
+read is code. Nothing was run, so times, amounts and races are judged from the text.
+
+### Gaps
+
+- **Not read:** the largest sampled parts in the table: the framework's administration screens under Llm and Tools,
+  some screens of People and the settings and report pages of Accounting, Warehouse and Purchasing in BOSS, and
+  Marble's pages of assets, accounting reports, manufacturing and shipments. They were followed to the services that
+  they call; what the pages themselves show was not read line by line.
+- **Read once:** all but the units that P9 names.
+- **Not run:** what depends on a device, a browser, a radio, a GPU, another server or a real provider. See
+  [Testing-Needed](Testing-Needed.md).
+- **Not started:** P7, whether several small findings together make a larger one.
+- **Read by change only:** what was merged on December 23 and 24 beside the fixes (custom fields, billing by a line's
+  unit, encrypted fields left out of answers, the task page). Its own authors' reviews and the merge were read, not
+  each file again.
+- **The organization filter rules** ([below](#organization-filter-rules)) were written after this reading. Each step
+  was read by a reviewer who did not write it, and its corrections were read again.
 
 ## Found sound
 
-Filled from the reports. Round 1's list is the start; pass P6 says which of its lines still hold at the pinned commit.
+From the scripted runs, each at the commit its run read:
+
+- No screen that needs a sign-in opened without one (3,490 asked); no request of the corpus reached a page or file it
+  should not, and only `/health` and `/metrics` answer loopback otherwise than another address.
+- Every router reads its body with a limit of its own, and the decoders carry caps.
+- The server's `unsafe` sites are the reviewed ones, and the GPL helper forbids them.
+- No known advisory in a Cargo or npm dependency. No live credential in the history of seven repositories.
+- The 154 places in JavaScript that turn authorization off put it back. The HTTP clients built outside
+  `moqui_lib::http` use its resolvers.
+- No localized message adds an expression the English lacks and gets it rendered: the framework refuses it.
+- On the demo server's conf the sign-in, burst and forwarded-address limits hold from another address, and the 12 stubbed
+  screens stay stubbed. On `MoquiDemoConf.xml`, where those three proofs failed on December 20, they pass since the fix
+  (run on 2026-12-22 from a container's gateway address).
+
+From the readers of December 23, each at the commit of its unit:
+
+- **Sessions and sign-in.** A session cookie carries a code that is made with a key outside the database; a new id
+  comes with each change of user. Every credential goes through one gate, and every password path asks for the second
+  factor. A wrong name and a wrong password cost the same and answer the same.
+- **Agents.** Tools run as the user. An approval holds for the arguments and the record that were shown. A policy that
+  cannot be read refuses. MCP's codes and tokens are used once and end with their grant. A remote service's text is
+  marked as such.
+- **Agent Code and Dev AIDE.** Another user's thread is not found, whatever is asked of it. An agent's container has
+  no network, no engine socket and no secret of the server's, it gets only the files that git lists, and what comes
+  back stays inside its folder.
+- **Vault.** An encrypted value opens only in its own place, for its own item. Taking a member out makes the keys
+  anew.
+- **Seal and encrypted fields.** With the keys away a write fails and never falls back to clear text. A value copied
+  to another row does not open.
+- **Links between instances and members.** Both ends hold the other's key before anything is answered, a pairing works
+  once, and an old link's messages cannot be sent again.
+- **The approval engine.** Who asks for something and whom it is about do not decide it, also with another account of
+  the same person, and a decision is of one revision.
+- **Money.** Payment runs are fixed when they are approved and checked again when they are paid. Bank lines,
+  statements and bank files ask for the account they belong to. Payroll's runs, results and payslips stay with the
+  employer and the employee.
+- **Warehouse and production in BOSS.** Receiving, picking, packing, moves, counts and returns ask for the permission,
+  and for the facility or a check of their own.
+- **Forum and Smithy.** "Not found" comes before any other answer for what is private, in pages, lists, counts,
+  search, mail and references. Nobody gives a role above their own.
+- **REST and DAV.** REST's entity operations refuse the entities that no tool may open, and a `/mantle/my` operation
+  takes no other person's id. A DAV request has the scope of the path that is served, and another user's name is not
+  found.
+- **Files.** Drive paths cannot leave their drive, a public link asks its maker's right at each use, and trash asks
+  for the place a file came from.
+- **Chat, calls and bridges.** A room's pages and messages ask for its access each time they are opened. A guest's
+  credential is bound to its call. Another XMPP server speaks only for a domain it has proved.
+- **Outside requests.** Internal addresses are refused at the start, at each redirect and at the address that is
+  connected to, and a credential stays with its origin.
+- **Media helper.** It reads what it is given and opens no address and no second file, and no request carries an
+  option of FFmpeg.
+- **The apps.** A page in a web tab has none of the app's commands. The parts of the Android app that act are closed
+  to other apps, or ask for the system's own permission. Vault values are filled only after a person's pick. The
+  service worker keeps static files alone.
+- **Bulk writes and rules.** The rules on records run for each row of a bulk write.
+- **Releases.** Most of what the build downloads is held to sums in the repository (the rest is SEC-OUT-91 and
+  SEC-CLI-104), and a signature is verified after it is made.
+
+Round 1's list is the start for the rest; pass P6 says which of its lines still hold at the pinned commit.
 
 ## What is left
 
-Filled at the close, in round 1's form: the second checks not done, what each unit did not reach, the fixes and what
-they left, and the owner's decisions.
+Filled at the close, in round 1's form. As of 2026-12-24, besides the units and passes [Coverage](#coverage) shows as
+left:
+
+- **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
+  still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
+- **The open Low findings**: 171, by area ([below](#open-low-findings)), and about 150 smaller points from the
+  reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
+  after this part.
+- **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
+  one ([Gaps](#gaps)).
+- **Left by the owner's decision, 2026-12-23**: the 22 Info findings of the anonymous surface, and the two Medium
+  findings of round 1 that are fixed in part, SEC-DAT-82 and SEC-CLI-81
+  ([Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)).
+- **The open findings of the anonymous surface**: 22 Info. What the readers found wrong in the maps is corrected, and
+  the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
+- **Decided by the owner, 2026-12-23:** with pipelines off, the managers of a repository still see its past runs, and
+  nobody else does; a commit's `.diff` past its limit is refused with an error, never cut short; 120 delivery steps and a
+  voicemail box of 500 messages stay the defaults; other XMPP servers are blocked in a screen (System, Mail and
+  protocols, XMPP servers), and the edge node refuses them too, for the node that blocks them alone; username look-ups of
+  a vault key stay open to every signed-in user, 30 a minute; a confirmed move of a managed instance that no link uses
+  ends after 24 hours (`manage@address-confirm-hours`), and a link names the cluster member that holds it.
+- **For a person to check before the release**, as no test covers it: a checkout with a real carrier and tax service; the
+  limits with real IPv6 clients and behind a proxy; calls over TCP and TURN from browsers; mail from slow and non-ASCII
+  senders behind a PROXY front; a block between two real XMPP servers; the full mailbox's announcement on a phone; a PASS
+  frontend and a long telemetry stream on the HTTPS port with web protection on; `/health` through a local proxy; static file
+  names on Windows (SEC-WEB-209); a managed instance that moves while a manager is down.
+- **Decided by the owner, 2026-12-22:** someone of another server whom a moderator took out of a room comes back by a button
+  there, and one who left by themselves stays an outside member until a moderator removes them; a room linked to a group
+  of another network counts as one with outside people from the link on; a password change offers to end the account's
+  keys too; rsipstack is looked at again near the release ([Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)).
+- **Untested change:** SEC-COM-225 was made from reading alone; a person checks a JMP number's texts and calls before the
+  release.
+- **The final pin**, and the check of every entry here at those commits, just before the release.
+- **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
+  P5 (unbounded work, git, sign-in entry points, global flags).
+- **For Remaining-Work** ([its row](Remaining-Work.md#sessions-notifications-and-security)): the entry points as a baseline,
+  the l10n scan as a lint, gitleaks in the release audit, LIKE escaping, a Gradle lock, and fuzzing the MMS, mesh and GGUF parsers.
+
+### Untested changes
+
+By rule, a fix of a High finding has no test that names what it closed. The ordinary specs of the same pages and
+services run. Beyond these, no test covers the following, and a person looks at them before the release
+([Testing-Needed](Testing-Needed.md)):
+
+- the desktop app's filling of a sign-in and its passkeys, and the phone's autofill and contacts sync, which no test
+  builds or runs;
+- the limits on what other XMPP servers, bridges and call signaling may cost, beyond the unit tests of the counters;
+- a shape check in the GPU kernels, where no GPU was at hand;
+- a rotation of stored passwords against real container hosts, and a new root key on a cluster of processes;
+- the organization filter rules on a copy of real data, and the time of the largest lists;
+- a direct message and a command from a real radio that runs Meshtastic;
+- the release archives, made from fresh clones.
+
+### What the reading started from
+
+| Unit or pass | Started from (folders of the evidence) |
+| --- | --- |
+| A20, A21 | chunk 3 `e5-native/` (the GGUF map), `p4-limits/` (the ML rows) |
+| A22, E6 | chunk 1 `e6-helper/` |
+| A23, B19 | chunk 3 `e5-native/`: radio frames and MMS messages into their parsers, the 65 JNI exports |
+| A26, A28, B24 | chunk 3 `p4-limits/`; chunk 2 `c-request-corpus/`, `d-remote-proofs/` |
+| A27 | chunk 3 `p4-limits/` (the DevTools pipe) |
+| B18 | chunk 3 `e5-native/`: the 13 sites the desktop patch adds, 8 with no SAFETY comment |
+| D16 to D20 | chunk 2 `a-entry-points/`, `b-demo-exposure/`; chunk 3 `p5-history/` |
+| P3 | Nothing yet |
+| P7, not begun | The Low findings and the closed leads |
 
 ## Counts
 
-Filled at the close: round 2's findings by area and severity, and a second table of both reviews together.
+As of 2026-12-24; filled at the close with a table of both reviews together.
+
+**The scripted runs and the anonymous surface.** The 16 from the scripted runs and
+SEC-COM-225 are fixed; of the rest the Medium, the Low and 3 Info are fixed, and 22 Info are open. The hardening
+listed under the table of findings has no numbers and is not counted.
+
+| Area | Critical | High | Medium | Low | Info | All |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AI | | | 1 | 6 | 3 | 10 |
+| CLI | | | | 2 | | 2 |
+| CLU | | | 2 | 6 | 3 | 11 |
+| COM | | 1 | 9 | 13 | 5 | 28 |
+| DAT | | | | 1 | | 1 |
+| DEV | | | 2 | | | 2 |
+| FIL | | | 1 | 5 | | 6 |
+| GIT | | | 2 | 1 | 1 | 4 |
+| MAIL | | | 3 | 5 | | 8 |
+| OUT | | 1 | 2 | 1 | | 4 |
+| PFS | | | 4 | 10 | 5 | 19 |
+| PSA | | | 1 | 2 | | 3 |
+| PSF | | | 1 | 2 | 1 | 4 |
+| PSS | | | | 3 | 3 | 6 |
+| SCR | | | | 1 | | 1 |
+| SUP | | | 3 | | | 3 |
+| TLS | | | 1 | 2 | 1 | 4 |
+| WEB | | | 4 | 13 | 3 | 20 |
+| **All** | **0** | **2** | **36** | **73** | **25** | **136** |
+
+**What a signed-in user reaches, and the units.** Every High and Medium finding is fixed. Of the Low ones that have a
+row 3 are accepted and the others fixed. The list is not complete yet: a row that needs more time before it is public
+is added later, and the counts with it.
+
+| Area | High | Medium | Low, fixed or accepted | Low, open | Info, open | All |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ADM | | 5 | 1 | 5 | 3 | 14 |
+| AI | | 6 | 6 | 19 | 19 | 50 |
+| BAP | 3 | 7 | 3 | 20 | 5 | 38 |
+| BOS | 2 | 23 | 4 | 18 | 10 | 57 |
+| CLI | | 4 | | 23 | 18 | 45 |
+| CLU | 1 | 2 | 2 | 7 | 3 | 15 |
+| COM | | 16 | 9 | 14 | 10 | 49 |
+| DAT | | 5 | 6 | 20 | 17 | 48 |
+| DEV | 1 | 4 | 2 | 10 | 11 | 28 |
+| FIL | 1 | 6 | 1 | 9 | 4 | 21 |
+| GIT | | 7 | 5 | 3 | 2 | 17 |
+| MAIL | | 1 | 1 | | | 2 |
+| MAR | 2 | 1 | 2 | 5 | 3 | 13 |
+| OUT | | 2 | | 4 | 4 | 10 |
+| PSA | | 1 | | | | 1 |
+| PSF | | 3 | | 3 | | 6 |
+| PSS | | 1 | | 1 | | 2 |
+| SCR | 1 | 4 | 2 | 1 | 2 | 10 |
+| SUP | 1 | 2 | 1 | 2 | 1 | 7 |
+| TLS | 2 | 11 | 7 | 7 | 8 | 35 |
+| WEB | 1 | 1 | 3 | | 2 | 7 |
+| **All** | **15** | **112** | **55** | **171** | **122** | **475** |
+
+SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
 ## Findings by area
 
-Filled by the area writers, in round 1's columns: ID, Location, Finding, Severity, Status. Critical and High entries
-in full after the tables, each with **Holds if**, **Re-check** and **Fix**.
+Filled by the area writers, in round 1's columns. Each fix has a regression test, named in its commit, unless its row says it is untested.
+
+The rows that end in a reader's number (F1-1 and on) are from the first reading of the anonymous surface; what each rests
+on is in that reader's report ([evidence](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-22-anonymous-surface/index.md)). `reported` is the reader's word alone; `confirmed` means the
+lead read the cited code again. The Medium ones are fixed after the second reading, once with their variants; the Low ones
+are the owner's to pick from. Fixes are made from reading, with no test that reproduces the fault, and their rows say so.
+
+In each area the rows from the reading of December 23 follow the earlier ones; they begin at SEC-ADM-201, SEC-AI-211,
+SEC-BAP-201, SEC-BOS-201, SEC-CLI-203, SEC-CLU-212, SEC-COM-229, SEC-DAT-202, SEC-DEV-203, SEC-FIL-207, SEC-GIT-205,
+SEC-MAIL-209, SEC-MAR-201, SEC-OUT-205, SEC-PSA-204, SEC-PSF-205, SEC-PSS-207, SEC-SCR-202, SEC-SUP-204, SEC-TLS-205
+and SEC-WEB-225. One row stands for one cause, and names every reader who found it. The severity is the one after the
+check. `confirmed` means there that someone who did not write the finding read the cited code again. The Medium and
+Low fixes have a regression test of the correct behavior unless the commit says otherwise. The High ones have none, by
+rule: they were made and reviewed from reading ([Untested changes](#untested-changes)). A row is in `MAR` when the way
+in is one of Marble's screens, whichever component holds the corrected code.
+
+| ID | Location | Finding | Severity | Status |
+| --- | --- | --- | --- | --- |
+| SEC-ADM-201 | `moqui-core/src/user/authz.rs`; `mr-mantle` `party/Identity.js` | An identity operator could act on the account of an administrator whose rights they do not hold | Medium | confirmed, fixed 2026-12-23: an account in a group that a wider administrator assigns is changed only by such an administrator (G4a-2) |
+| SEC-ADM-202 | framework `impl/UserServices.xml` `update#UserAccount`, `patch#UserAccount` | An account's own user may change fields of it that an administrator sets | Medium | confirmed, fixed 2026-12-23: a list names what a person changes of their own account; the rest asks `ADMIN_IDENTITY_MANAGE` (N2-1, N2-2) |
+| SEC-ADM-203 | `moqui-core/src/user/session.rs`; framework `impl/UserServices.xml` | A browser's push subscription outlived the session it was made in | Medium | confirmed, fixed 2026-12-23: it ends with its session, and follows a new sign-in in the same browser (P3a-1) |
+| SEC-ADM-204 | framework `chat/Mesh.js`; `mr-mantle` `party/Identity.js` | A mesh radio linked to an account outlived the account's other credentials, and was linked with no recent sign-in | Medium | confirmed, fixed 2026-12-23: the ways that end an account's credentials end its radios, and the link code asks for a recent sign-in (P3a-9, U4-9) |
+| SEC-ADM-205 | `moqui-core/src/service/system_sync/entity_sync.rs` | An entity sync can carry changes to accounts' sign-in fields | Medium | confirmed, fixed 2026-12-23: refused unless `entity-facade@sync-account-identity` is on, for a replica that must have them (N7-1) |
+| SEC-ADM-206 | framework `admin/Identity.js` `revoke#AccountAccess` | Ending an account's access left some of its machine credentials | Low | confirmed, fixed 2026-12-23: it ends every kind the account has, goes on past one that fails, and says what ended (P3c-3) |
+| SEC-AI-201 | framework `admin/Identity.js`, `moqui-llm/src/mcp/oauth/` | Ending an account's access leaves its MCP OAuth grants alive, and their refresh tokens go on making access tokens | Medium | confirmed, fixed 2026-12-22: every way an account's keys are ended revokes the grants too (F4-1, S3-1) |
+| SEC-AI-202 | `moqui-llm/src/mcp/oauth/clients.rs` `clean_name` | A registered client's name can carry bidirectional and invisible characters onto the consent page | Low | reported, fixed 2026-12-23: visible characters only, set apart from the text around it (F4-2, S3-5) |
+| SEC-AI-203 | `moqui-llm/src/mcp/resources/wiki.rs` | A wiki page read by its old address after a move skips the rule that keeps a room's pages from agents | Low | reported, fixed 2026-12-23: the rule is asked of the space the page is in now. No test covers a moved page (F4-3) |
+| SEC-AI-204 | `moqui-ml-api/src/chat.rs` | A request's tool results are matched to its calls in quadratic time, and in the gateway before its quota and limits | Low | reported, fixed 2026-12-23: calls are found by id in a table, and the messages are read once the quota and limits have passed (F9-1) |
+| SEC-AI-205 | `moqui-llm/src/gateway/pictures.rs` `remote_content` | The gateway's check for inline content knows four key names, so other media addresses pass (SEC-AI-100) | Low | reported, fixed 2026-12-23: media is inline under every name a part has for it; only the conversation's own text may be an address (F9-2) |
+| SEC-AI-206 | `moqui-ml-proto/src/message.rs` | The server reads an answer of up to 4 GiB from its helper into memory | Info | reported, open (F9-3) |
+| SEC-AI-207 | `moqui-llm/src/gateway/mod.rs` `forward` | In a stream, a model server's own error frame reaches the caller | Info | reported, open (F9-4) |
+| SEC-AI-208 | `moqui-ml-helper/src/api/calls.rs` | Engine error detail is kept for the helper's management log | Info | reported, open (F9-5) |
+| SEC-AI-209 | `moqui-llm/src/a2a/`; the run event streams | The event streams of runs and A2A tasks never look at their credential again | Low | reported, fixed 2026-12-23: asked again every 60 seconds (S3-3) |
+| SEC-AI-210 | `moqui-llm/src/a2a/push.rs` | An A2A task's push notifications go on after the key, client or permission that asked for them ended | Low | reported, fixed 2026-12-23: asked before each notification; the config goes when its access has ended (S3-4) |
+| SEC-AI-103, -105, -107, -109 | The presenter ([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)) | Outside a content session's fence; a removed director; a page's title unwrapped; handshakes held open | | fixed, December 2026 |
+| SEC-AI-104 | The browser worker's link | `ws://` carries the token in the clear | | kept by decision until after 0.1.0; a readiness check warns |
+| SEC-AI-106, -108 | The content tab's popups; the call tab's session | WebRTC outside the proxy; the call tab's session not held to its page | | -108 fixed in part; the rest deferred with the external web (AP5) |
+| SEC-AI-211 | `moqui-code/src/command/` | An Agent Code command could change a setting of a conversation that is not Agent Code's | Medium | confirmed, fixed 2026-12-23: a thread's command acts on Agent Code threads only (G1-1) |
+| SEC-AI-212 | `moqui-code/src/command/thread.rs`, `shell.rs` | A thread's options had no longest size, and a snapshot built all of them in memory | Medium | confirmed, fixed 2026-12-23: options, tags and names have one, and a backlog comes in passes (G1-2) |
+| SEC-AI-213 | `moqui-llm/src/tools/screen.rs`; `moqui-host/src/llm/screens.rs` | The card for a write an agent makes on a screen showed the agent's changes, not all that the form posts | Medium | confirmed, fixed 2026-12-23: the card lists the rest too (G8b-1) |
+| SEC-AI-214 | framework `agent/AgentEval.js`, `SelfAudit.js` | Evaluations and self audits could give another model service a conversation that keeps to local models | Medium | confirmed, fixed 2026-12-23: they go by the server's own rule for Local models only (G9-1, G9-2) |
+| SEC-AI-215 | `moqui-ml/src/grammar/schema.rs` | The grammar made from a tool's schema had no bound on its size | Medium | confirmed, fixed 2026-12-23: each kind of a list of types counts once (U1-1) |
+| SEC-AI-216 | `moqui-ml-meta/src/store/gguf.rs` | The server read a hand-added model file's header at the sizes the file states | Medium | confirmed, fixed 2026-12-23: only what sizes the model is kept, within a limit (U1-2) |
+| SEC-AI-217 | `moqui-llm/src/tools/delegate.rs`, `lazy.rs` | Approval cards left out some arguments and did not say so | Low | confirmed, fixed 2026-12-23: a card names what it does not show (G8b-2) |
+| SEC-AI-218 | `moqui-ml/src/ops/glimmer/vision.rs` | One call's images are encoded before the calls take turns, so other callers of that model wait | Low | confirmed, fixed 2026-12-23: images are encoded one at a time, between the other calls' steps (N16a-1) |
+| SEC-AI-219 | framework `ml/lib/chat_text.js`; `moqui-llm/src/local/chat.rs` | A built-in model may read a mark in an assistant's earlier text as a real one | Low | confirmed, fixed 2026-12-23: an assistant's text is always text (N16b-1) |
+| SEC-AI-220 | `moqui-ml-api/src/request.rs` | The size of a prompt leaves out part of a call's arguments | Low | confirmed, fixed 2026-12-23: arguments count as they are rendered (N16b-2) |
+| SEC-AI-221 | our Candle fork, quantized and attention kernels; `moqui-ml/src/ops/` | Two GPU kernels rely on a model file's shapes without checking them | Low | confirmed, fixed 2026-12-23: shapes that do not agree are refused when the model loads, and in the kernels (N23-1, N23-2) |
+| SEC-AI-222 | `moqui-ml/src/device.rs` | After a GPU fault every later session of the helper fails | Low | confirmed, fixed 2026-12-23: the helper sees that its device is lost and starts again (N23-3) |
+| SEC-BAP-201 | `mr-mantle` `order/OrderServices.xml`, `OrderNotes.js` | An approved order's lines, customer or supplier could change while the order stayed approved | High | confirmed, fixed 2026-12-23: a change waits for the approval of its revision (T2-3, T2b-1) |
+| SEC-BAP-202 | `mr-mantle` `work/Production.js`, `ProductionSubcontracts.js` | A work order could name another organization's order as its demand, and then showed it | High | confirmed, fixed 2026-12-23: a run's demand belongs to the run's organization, and the page asks the same (T3c-1, B2c-1) |
+| SEC-BAP-203 | `mr-mantle` `marketing/MarketingAutomations.js`; `moqui-llm/src/run/` | Work done in another user's name could leave the caller's own session, or an agent's step, with that user's rights | High | confirmed, fixed 2026-12-23: it runs in a scope of that user's own, and what was there before comes back whatever happens (T4b-1, G8a-2) |
+| SEC-BAP-204 | `mr-mantle` `order/OrderServices.xml`, `SalesApprovals.js` | The sales approval rules did not see every entered price | Medium | confirmed, fixed 2026-12-23: every entered price is seen, and every line is judged (M2-7, T2b-2) |
+| SEC-BAP-205 | `mr-mantle` `order/ReturnPolicies.js` | Who changed a return's lines could approve its exception | Medium | confirmed, fixed 2026-12-23: they are its contributor, so another decides (T2b-6, B2d-4) |
+| SEC-BAP-206 | `mr-mantle` `order/Awards.js`, `OrderBatch.js` | The approval of a supplier award was not asked on every way a quote becomes an order, and judged each award alone | Medium | confirmed, fixed 2026-12-23: a supplier's quote is placed by its award, and the awards of a request count together (T2b-8, T2b-9) |
+| SEC-BAP-207 | `mr-mantle` `product/StoreSubscriptions.js` | A store could sell access to another organization's paid forum or articles | Medium | confirmed, fixed 2026-12-23: only to what a site of the user's own organization serves (T2c-2) |
+| SEC-BAP-208 | `mr-mantle` `marketing/MarketingForms.js` | A form's report showed who answered to a reader who may not see that | Medium | confirmed, fixed 2026-12-23: typed answers are for `MARKETING_AUDIENCE_VIEW`; others see choices and scores (T4b-2) |
+| SEC-BAP-209 | `mr-boss` `projects/ProjectRequestServices.xml` | Triage in Projects reached requests that belong to other apps | Medium | confirmed, fixed 2026-12-23: it goes by the request's type, as the triage list does (B2b-2) |
+| SEC-BAP-210 | `mr-mantle` `order/StoreOperations.js` | A store's workers saw the cases of a restricted queue | Medium | confirmed, fixed 2026-12-23: those cases are for the queue's team (B2d-2) |
+| SEC-BAP-211 | `mr-boss` `customerservice/Customers.js` | Customer Service showed a customer's tax registration numbers whole to every agent | Low | confirmed, fixed 2026-12-23: its last four characters show (R1c-6) |
+| SEC-BAP-212 | `mr-boss` `shared/RecordFilesServices.xml`; `mr-mantle` `order/OrderFiles.js` | An order's issued documents were kept like any other file, so a person could replace one | Low | confirmed, fixed 2026-12-23: the files that Mantle's services issue are not added, replaced or removed by a person, and one that is not as it was stored is left out (N19-1) |
+| SEC-BAP-213 | `mr-mantle` `request/Channels.js` | A support channel's route could name the forum of another organization's site | Low | confirmed, fixed 2026-12-24: a new route takes a site of the queue's own organization; one that names another keeps it (B2d-7) |
+| SEC-BOS-201 | `mr-mantle` `work/TimesheetServices.xml`, `TimeServices.xml` | A project's manager got the whole week of any person they put on the project | High | confirmed, fixed 2026-12-23: they approve the week of a person who works for the project's organization, for their own, or for none; of others they have the project's own entries, and who may be put on a project has a rule (T3-1) |
+| SEC-BOS-202 | `mr-boss` `commons/ContactServices.xml` `get#ContactRecord` | The contact record showed employees' private contact and personal data to BOSS users outside People | High | confirmed, fixed 2026-12-23: these fields follow People's own rule, on the pages, in exports and for a stored id (R3-1) |
+| SEC-BOS-203 | `mr-mantle` `account/InvoiceServices.xml` | Who changed a bill's lines through the older pages was not known to its approval, and could approve it | Medium | confirmed, fixed 2026-12-23: who edits a draft is its contributor on every way, so another person approves it (T1-4) |
+| SEC-BOS-204 | `mr-mantle` `account/InvoiceWorkflow.js` | The rule on who approves a customer's credit did not hold for every credit | Medium | confirmed, fixed 2026-12-23: it holds for each, and a credit of no invoice asks `INVOICE_APPROVE` (T1-5) |
+| SEC-BOS-205 | `mr-mantle` `account/GatewayConnections.js` `store#PaymentGatewayOrganization` | An organization's administrator of connections could take over a gateway that is another organization's | Medium | confirmed, fixed 2026-12-23: a gateway is permitted to an organization only by who may change that gateway (T1b-1) |
+| SEC-BOS-206 | `mr-mantle` `ledger/SetupServices.xml` `store#SettlementTerm` | One organization's accounting administrator changed payment terms that every organization uses | Medium | confirmed, fixed 2026-12-23: a term another organization uses is changed by who administers all of them (T1b-2, B1-3, R1b-6) |
+| SEC-BOS-207 | `mr-mantle` `account/BankFiles.js` | A payroll run's bank file could be read from the bank account's page without `PAYROLL_VIEW` | Medium | confirmed, fixed 2026-12-23: a file that pays payroll is listed, read and sent by payroll's readers only (B1-1) |
+| SEC-BOS-208 | `mr-mantle` `request/WorkRequirements.js` | A project's client contact could read its requirements, and the names of work not shared with them | Medium | confirmed, fixed 2026-12-23: a project's requirements are for its staff, and work the reader may not open is only counted (B1-2) |
+| SEC-BOS-209 | `mr-boss` `projects/ProjectServices.xml`, `purchasing/Settings.js` | The settings of Projects and Purchasing changed vocabulary and queues that other apps use | Medium | confirmed, fixed 2026-12-23: each changes its own flows and categories (B1-5, B1-4) |
+| SEC-BOS-210 | `mr-boss` `Admin/Users/UserDetail.xml` `loginAs` | Login as did not ask whether the person also works for another organization | Medium | confirmed, fixed 2026-12-23: only an administrator of all the organizations that the person works for, by the owner's decision (B1-6) |
+| SEC-BOS-211 | `mr-boss` `Admin/Users/UserDetail.xml`, `Admin/Access/GroupDetail.xml` | The groups of a person who works for two organizations were changed by the access administrator of either | Medium | confirmed, fixed 2026-12-23: only an administrator of all of that person's organizations changes them, in BOSS and in Marble, by the owner's decision (B1b-7) |
+| SEC-BOS-212 | `mr-mantle` `humanres/`, `request/PeopleCases.js` | A past tie to an employer (a panel, a decision, a case, an old employment) still opened a person's records of today | Medium | confirmed, fixed 2026-12-23: each asks for the tie as it is now; a past employer keeps the employment itself (T3b-3, T3b-7, T3b-9, T3b-13, B1b-1, B1b-9) |
+| SEC-BOS-213 | `mr-mantle` `party/Invitations.js`, `Identity.js` | An identity administrator could give an account, or a membership, to a person of another organization | Medium | confirmed, fixed 2026-12-23: it takes `ADMIN_IDENTITY_GLOBAL` where none of the caller's organizations knows the person (T4-12, B1b-8) |
+| SEC-BOS-214 | `mr-mantle` `humanres/PeopleApprovalKinds.js`, `Offers.js` | Who set an offer's terms or pay, or planned a position, could approve it | Medium | confirmed, fixed 2026-12-23: who wrote it decides no step of it (B1b-4, R1b-3) |
+| SEC-BOS-215 | `mr-mantle` `humanres/PayInputs.js` | A payroll editor could withdraw an approved adjustment of their own pay | Medium | confirmed, fixed 2026-12-23: another payroll editor does (B1b-6, T3b-6) |
+| SEC-BOS-216 | `mr-mantle` `request/PurchaseRequests.js` | A purchase request's largest amount could change without its approvers seeing it | Medium | confirmed, fixed 2026-12-23: the amount and the description are part of what is approved, and are kept after it (T3b-14, B1b-3) |
+| SEC-BOS-217 | `mr-mantle` `humanres/Recruiting.js` | A change of many applications at once named applicants of another employer | Medium | confirmed, fixed 2026-12-23: only applicants of the caller's own recruiting are named (R1b-4) |
+| SEC-BOS-218 | `mr-boss` `projects/BillingServices.xml` `find#RateRows` | Pay rates of other employers' people were shown to a user with both the money and the payroll permission | Medium | confirmed, fixed 2026-12-23: another organization's employee's pay is hidden, whatever the user holds (R1c-2) |
+| SEC-BOS-219 | `mr-mantle` `work/TimeServices.xml` `find#TimeEntries` | The totals of a list of time gave an employee's pay rate without `PAYROLL_VIEW` | Medium | confirmed, fixed 2026-12-23: the cost is left out where hidden pay is in it; a whole project's own total stays (B1c-2) |
+| SEC-BOS-220 | `mr-boss` `shared/ChatterServices.xml` `get#RecordCard` | The card of an order showed its total to whoever sees that the order exists | Medium | confirmed, fixed 2026-12-23: the total is for who reads the order's amounts, in Commons Search too (R1c-4) |
+| SEC-BOS-221 | `mr-mantle` `party/PartyServices/findParty.js`; `mr-boss` `commons/ContactServices.xml` | A person known by a job application alone was listed in Contacts and the look-ups | Medium | confirmed, fixed 2026-12-23: they are left out, but for recruiters and the panel (R3-3) |
+| SEC-BOS-222 | `mr-mantle` `work/ProductionShopFloor.js` | Completing an operation could change a time entry after its week was approved | Medium | confirmed, fixed 2026-12-23: an operation's pieces follow the time's own rules (T3c-2) |
+| SEC-BOS-223 | `mr-mantle` `work/ResourceServices.xml`; `mr-boss` `projects/ResourceServices.xml` | Staffing candidates and the allocation search answered people of every organization | Medium | confirmed, fixed 2026-12-23: the people the user may put on a project, with a rate of their own organization or of none (T3c-3, R2-4, T3c-6) |
+| SEC-BOS-224 | `mr-boss` `Commons/Calendar/EventDetail.xml`, `Shared/WorkItemDetail.xml` | Some detail pages put a value of their address into a script of the page | Medium | confirmed, fixed 2026-12-23: it is encoded for the script it stands in, on the event, request, work item and contact pages (B2-1, B2b-1) |
+| SEC-BOS-225 | `mr-boss` `data/BossSetupData08CapabilityRegistry.xml`, `BossSetupPeopleReportData.xml` | An identity operator may give the bundles of payroll, HR, cases and payments, and change the sign-in of who holds them | Medium | confirmed, fixed 2026-12-23: `ADMIN_ACCESS_MANAGE` gives them, and the sign-in of who holds one is no longer an identity operator's (N21-1, N21-3) |
+| SEC-BOS-226 | `mr-mantle` `entity/account/`, `humanres/`; framework `UserAccount.partyId` | A change of one's own bank account's numbers, of a rate, and of an account's person was not in the audit log | Low | confirmed, fixed 2026-12-23: all three are audited, the account number encrypted (N19-2) |
+| SEC-BOS-227 | `mr-mantle` `account/PaymentRuns.js`; `mr-boss` `data/BossAccountingSetupData.xml` | One person could make, deliver and reconcile a single outgoing payment of any amount | Low | confirmed, fixed 2026-12-23: above an amount the organization sets, another person approves it. No amount is set by default, and who raises or removes the amount holds `ACCOUNTING_SELF_APPROVAL`, also when preferences are copied. Each payment is judged alone, also several to one payee in a day (N21-2) |
+| SEC-BOS-228 | `mr-mantle` `ledger/AccountingSetup.js` `clone#Preferences` | A copy of accounting preferences took the self-approval setting along without asking its permission | Low | confirmed, fixed 2026-12-23: it stays off in the copy unless its maker holds `ACCOUNTING_SELF_APPROVAL`, and the preview says so (T1b-4) |
+| SEC-BOS-229 | `mr-mantle` `humanres/Employment.js` | A hire from an offer does not ask whether the applicant works for another organization | Low | confirmed, accepted: refusing it would stop ordinary hires (B1b-5) |
+| SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
+| SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, fixed 2026-12-23: control characters and direction overrides are shown escaped (F15-5) |
+| SEC-CLI-203 | webroot `js/WebrootVue.qvt.js` | HTML in a text shown as markdown kept enough of its own styling to cover other parts of the page, and the editor's preview was less strict | Medium | confirmed, fixed 2026-12-23: only the renderer's own classes stay, and the preview goes by the same rule (G6a-1, G6a-3) |
+| SEC-CLI-204 | `moqui-desktop/src/browser/fill.rs` | The desktop app checked a field and then typed into whatever had the focus | Medium | confirmed, fixed 2026-12-23: the script that finds the field fills it. To be checked by a person in the real app (U6-1, X2-3) |
+| SEC-CLI-205 | `moqui-client-tauri/src/vault.rs` | The apps did not tell well enough which page is the vault's own | Medium | confirmed, fixed 2026-12-23: only the window's main page counts, by a mark that no page can set. To be checked by a person on a phone (U8-1) |
+| SEC-CLI-206 | `moqui-mobile` `MoquiAutofillService.kt`; `moqui-mobile/src/autofill.rs` | The phone's autofill took one site for the whole screen | Medium | confirmed, fixed 2026-12-23: it fills and saves the fields of one site, that of the field in focus. To be checked by a person on a phone (U8-2, X3-1) |
+| SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
+| SEC-CLU-202 | `moqui-host/src/lan/mod.rs` | Any TLS client can ask for the link key's certificate, which names the product | Info | reported, open (F10-7) |
+| SEC-CLU-203 | `moqui-host/src/manage_link/accept.rs`, `edge_link/accept.rs` | A pairing or check connection may send messages of the link's full size (4 and 16 MiB), decoded before the call is refused. The manager's is on the default HTTPS port. Round 1 rated this class Low (SEC-TLS-17, SEC-AI-88); Medium here, as it needs no credential | Medium | confirmed in code, fixed 2026-12-22: 64 KiB a message until the caller is known (F15-1) |
+| SEC-CLU-204 | `moqui-host/src/manage_link/accept.rs` `serve_up` | The manager link has no limit on refused up connections | Low | reported, fixed 2026-12-23: a source refused often is refused before the look-up, unless its key is one pinned here, as on the edge link (F15-2, S5 E044-1) |
+| SEC-CLU-205 | `moqui-host/src/manage_link/accept.rs` `pair_allowed` | The manager's Pair limit counts exact addresses in a table with no bound | Low | reported, fixed 2026-12-23: counted by network in the bounded table the edge link uses (F15-3, S5 E044-1) |
+| SEC-CLU-206 | `moqui-host/src/manage_link/accept.rs` `admit_address` | The manager forgets each instance's last address when it restarts, and another cluster member never knows it | Low | confirmed, fixed 2026-12-23: the address, the link's state and an operator's confirmation are on the instance's row (F15-4, R2-1; Info until R2) |
+| SEC-CLU-207 | `moqui-host/src/ssh/server.rs`, `moqui-core/src/user/setup.rs` `initial_admin_local` | Over an edge node's SSH tunnel, first-administrator setup takes a loopback address the edge node names as this machine, and asks no setup secret. Needs SSH open through the tunnel and no account yet. The reader rated it Low; Medium here for what it gives | Medium | confirmed, fixed 2026-12-22: a client through an edge node gives the setup secret (S5 E029-2) |
+| SEC-CLU-208 | `moqui-host/src/edge_link/tunnel.rs` | An edge node's tunnel ports have no share for each source | Low | reported, fixed 2026-12-23: a source has at most a quarter of a tunnel port's connections (S5 E042-1) |
+| SEC-CLU-209 | `moqui-host/src/edge_link/accept.rs`, `hosts.rs` | A refused pairing attempt reloads the edge node's host table | Low | reported, fixed 2026-12-23: only a pairing that was made loads the table again (S5 E043-1) |
+| SEC-CLU-210 | `moqui-host/src/edge_link/accept.rs` | The edge link's Probe answers anyone | Info | reported, open (S5 E043-3) |
+| SEC-CLU-211 | `moqui-instance/src/shares.rs` | An instance whose own server was taken over while unsealed can deposit seal bundles and share sets without limit | Info | reported, open (R1-4) |
+| SEC-CLU-212 | `moqui-host/src/notws/rtc.rs` | A paired node could name what this server runs for one of its calls | High | confirmed, fixed 2026-12-23: only the services the conf lists run, and for a paired node's call only a delegated one on that node (N8-1) |
+| SEC-CLU-213 | `moqui-instance/src/plan.rs`, `rotate/` | What is approved when logins are given to an instance's containers does not name every place they go to | Medium | confirmed, fixed 2026-12-23: the lease names the image and the Docker host of each container (K2a-3) |
+| SEC-CLU-214 | `moqui-host/src/manage_link/` | Revoking an instance's link closes it only on the cluster member that ran it | Medium | confirmed, fixed 2026-12-23: a link whose key is no longer pinned ends on every member (K2a-4, P3c-6) |
+| SEC-CLU-215 | `moqui-host/src/guard.rs`, `http/serve.rs` | Load shedding leaves out anonymous requests on the monitoring receiver's paths | Low | confirmed, fixed 2026-12-23: only what the receiver serves to a known sender is left out (N11a-1) |
+| SEC-CLU-216 | `moqui-host/src/edge_link/tunnel.rs` | On a server that is its own edge node, its XMPP ports pass a client to a paired node without that node's bans | Low | confirmed, fixed 2026-12-23: web protection and the node's bans are asked, as at a tunnel port (N11a-2) |
+| SEC-COM-201 | basic-comms `ChatJoin.xml`, `CallGuest.xml` | Joining by an invitation link, and a call guest's transitions, run on a plain GET | Info | reported, open (F3-4) |
+| SEC-COM-202 | framework `ChatServices.xml` `remove#Member`; `chat/XmppFederation.js` | Someone of another server taken out of a room keeps getting its messages, and may join again. Needs federation, off by default | Medium | confirmed in code, fixed 2026-12-22: taken out, they are an occupant no more, and come back only by a moderator's invitation (F11-1, S4-2) |
+| SEC-COM-203 | `moqui-llm/src/chat.rs` `external_members` | Someone of another server who joined a room and has not written is not counted as an outside member, so agents act there and their answers go out. Needs federation | Medium | confirmed in code, fixed 2026-12-22: an outside member from joining on (F11-2, S4-2) |
+| SEC-COM-204 | framework `ChatBridgeServices.xml` `process#InboundItem` | Files a remote sender names are fetched one after another on a request worker, in the message's transaction. Needs federation | Medium | confirmed in code, fixed 2026-12-22: fetched outside the transaction on threads of their own, with a limit on time and bytes (F11-3, S4-5) |
+| SEC-COM-205 | framework `chat/XmppFederation.js` `messageAllowed`, `presenceIn` | A stranger's contact request makes the roster row that "contacts only", the default, then accepts. Needs federation | Medium | confirmed in code, fixed 2026-12-22: a request is no contact until the user answers it (F12-1, F11-4, S4-3) |
+| SEC-COM-206 | `moqui-xmpp/src/s2s/stream.rs` | An answer to a dialback request that was never made is kept, with no cap. Needs federation | Medium | confirmed in code, fixed 2026-12-22: an answer counts only for a request the stream made and waits for (F12-2) |
+| SEC-COM-207 | `moqui-xmpp/src/s2s/pool.rs` | One stranger's domains can use up the outbound streams of all. Needs federation | Medium | confirmed in code, fixed 2026-12-22: shares for the domains of one parent and for streams that only verify (F12-3, S4-4) |
+| SEC-COM-208 | `moqui-xmpp/src/s2s/limits.rs`; `moqui-host/src/xmpp/edge_s2s.rs` | The stanza rate is for each exact domain, with no total, and feeds the shared request pool or an unbounded channel. Needs federation | Medium | confirmed in code, fixed 2026-12-22: rates for a parent domain, a source and all together, and bounded work and queue (F12-4) |
+| SEC-COM-209 | `moqui-xmpp/src/s2s/limits.rs` `block`; `chat/XmppFederation.js` | An administrator's block of a domain does not reach the streams, calls or rooms | Low | reported, fixed 2026-12-23: a block reaches streams both ways, calls and rooms, on every node within seconds and at the edge node, subdomains with it, with a screen for the list (F12-5, S4-2) |
+| SEC-COM-210 | `chat/XmppFederation.js` | Another server can fill a user's roster and a room's occupant list | Low | reported, fixed 2026-12-23: at most 50 requests and 500 room members from one server, 1,000 outside people in a room, and ten apps of one person (F12-6, S4-10) |
+| SEC-COM-211 | `chat/XmppFederation.js`; `ChatBridgeServices.xml` `note#DeliveryReceipt` | A delivery receipt is not tied to the person the message went to | Low | reported, fixed 2026-12-23: a receipt counts only in the conversation the message went to (F12-7, F11-5, S4-7) |
+| SEC-COM-212 | `moqui-host/src/xmpp/edge_s2s.rs` | An edge node tells a stranger which usernames exist | Low | reported, fixed 2026-12-23: a stanza to an unknown username is dropped with no answer, as the node does (F12-8) |
+| SEC-COM-213 | `chat/XmppFederation.js` `roomPresence` | Someone of another server can take a room name that looks like a member's | Low | reported, fixed 2026-12-23: names are compared without case, width, spaces and invisible characters. Look-alike letters of two alphabets are not compared: the server shown with an outside person's name tells them apart (F12-9, F11-6, S4-9) |
+| SEC-COM-214 | `moqui-xmpp/src/session/auth.rs` | Sign-ins started and never finished are not counted | Low | reported, fixed 2026-12-23: counted at a tenth of a failure (F12-10) |
+| SEC-COM-215 | `moqui-host/src/sip/jingle.rs` | A call's later signalling is matched by session id alone, not by who sends it | Low | reported, fixed 2026-12-23: by session, sender and the way it came (F12-11, F14-7) |
+| SEC-COM-216 | `moqui-sip/src/ua.rs`; rsipstack 0.8.13 | Challenged INVITEs are kept for 32 seconds outside `max-transactions`, and each one's clean-up scans them all. Needs the SIP server on a public address | Medium | confirmed in code, fixed 2026-12-22: unknown sources share a rate and three quarters of the transactions; the scan itself is rsipstack's and stays (F14-1, S5 E038-1) |
+| SEC-COM-217 | `moqui-host/src/rtc/tcp.rs`, `driver.rs` | ICE-TCP frames of any peer share the signalling queue, which is emptied with no limit before media is read. Needs `media-server@tcp-port`, empty by default | Medium | confirmed in code, fixed 2026-12-22: a queue of their own, a few taken in a turn, with limits for each connection (F14-2) |
+| SEC-COM-218 | `moqui-host/src/notws/rtc.rs` `guest_frame` | A call guest's join, offer, candidate, publish and subscribe frames have no rate, and some leave state without bound | Low | reported, fixed 2026-12-23: the frames have a rate, and what a leg names is bounded (F14-3) |
+| SEC-COM-219 | framework `call/Calls.js` `guestJoin` | A removed or denied call guest comes back by the same link | Low | reported, fixed 2026-12-23: after a removal or a refusal every later guest of that meeting waits to be let in (F14-4) |
+| SEC-COM-220 | framework `call/CallRecordings.js` | A guest can give and withdraw consent without limit, pausing everyone's recording each time | Low | reported, fixed 2026-12-23: consent is given again at most five times in ten minutes; a withdrawal is always taken (F14-5) |
+| SEC-COM-221 | framework `call/Voicemail.js`, `Voice.js` | There is no limit on the messages one caller leaves or one voicemail box holds | Low | reported, fixed 2026-12-23: a box holds 500 messages (`voicemail@max-messages`) and takes ten an hour from one caller; a full one says so (F14-8) |
+| SEC-COM-222 | framework `call/MeetingBoardAccess.js` | A meeting board's guest reaches every image of the board's wiki page, not only those on the board | Info | reported, open (F14-6) |
+| SEC-COM-223 | framework `call/CallRecordings.js` `recordingView` | A guest is told the recorder's internal error text | Info | reported, open (F14-9) |
+| SEC-COM-224 | rsipstack 0.8.13 | A malformed UDP SIP request is answered before the block list and the rate see it | Info | reported, open (F14-10) |
+| SEC-COM-225 | `moqui-xmpp/src/client.rs`; `moqui-channels/src/jmp_client.rs` | The client of a JMP number's account on another server takes message copies as XEP-0280 asks | High | fixed 2026-12-22 from reading, no test written for it (S4-1) |
+| SEC-COM-226 | `moqui-host/src/rtc/tcp.rs`, `turn.rs` | A media connection over TCP keeps its slot without ever authenticating | Low | reported, fixed 2026-12-23: a connection that has not proved itself in 15 to 20 seconds is closed (S5 E037-1) |
+| SEC-COM-227 | `moqui-host/src/xmpp/wire.rs`; framework `chat/XmppFederation.js` | A stanza from the edge node may name the local node's own domain as its sender. Needs `s2s-through-edge`, off by default | Low | reported, fixed 2026-12-23: a stanza is taken only from its stream's own domain, never from one of ours (S5 E043-2) |
+| SEC-COM-228 | framework `chat/ChatExternal.js`, `XmppFederation.js` | The name one user gave a contact on another server is the contact's name for everyone, until the contact next writes in or joins a room | Info | confirmed, open (found while fixing) |
+| SEC-COM-229 | framework `call/Calls.js`; `chat/ChatServices.xml` | A person taken out of a room could stay in the room's call | Medium | confirmed, fixed 2026-12-23: who leaves a room, or is taken out of it, leaves its call (G6b-1) |
+| SEC-COM-230 | `moqui-channels/src/jmp_commands.rs` | A person with a number of their own could change more of its voice trunk than their own account | Medium | confirmed, fixed 2026-12-23: a number's own trunk carries that number alone, at an address that is checked (G6b-5) |
+| SEC-COM-231 | `moqui-mesh/src/helper/network.rs`; the GPL helper | A direct message over Meshtastic was tied to a radio's number, not to the key it was registered with | Medium | confirmed, fixed 2026-12-23: the server names the key it means, the helper sends only while the radio holds that key, and a radio with a new key is linked again (U4-2) |
+| SEC-COM-232 | `moqui-channels/src/mesh/inbound.rs`; framework `chat/Mesh.js` | A radio reached over the network was trusted for more than its Trust this network switch says, and whoever adds a radio decided on that trust | Medium | confirmed, fixed 2026-12-23: the switch asks for `MESH_ADMIN_TRUST` and a recent sign-in. Accepted: posts and follows go on over an untrusted link, as its page and the documents say (U4-3, X2-1, U4-4) |
+| SEC-COM-233 | framework `chat/Mesh.js` | A line from a mesh radio could start an agent as the user the radio is linked to | Medium | confirmed, fixed 2026-12-23: a message that came through a bridge starts no agent, except from an unlocked admin session (U4-5) |
+| SEC-COM-234 | `moqui-host/src/sip/mod.rs` | A call that a paired node asks for by Jingle skipped checks that its other calls have | Medium | confirmed, fixed 2026-12-23: it has a trunk call's checks (N8-2) |
+| SEC-COM-235 | `moqui-host/src/sip/jingle.rs`; `xmpp/s2s.rs` | Deciding on calls from other XMPP servers can hold up the engine that serves all calls | Medium | confirmed, fixed 2026-12-23: decided off the engine's loop, for a limited number at once (N8-5) |
+| SEC-COM-236 | `moqui-host/src/xmpp/s2s.rs` | A room copies the whole of an outside person's message for each outside occupant | Medium | confirmed, fixed 2026-12-23: only known parts are copied, one copy at a time (N10-1) |
+| SEC-COM-237 | `moqui-xmpp/src/s2s/limits.rs` | A server past its own rate still uses up what other servers may send | Medium | confirmed, fixed 2026-12-23: all limits are asked before any is taken from (N10-2) |
+| SEC-COM-238 | `moqui-xmpp/src/s2s/mod.rs`, `stream.rs` | Returned messages and calls of other servers do not count toward the bound on those servers' work | Medium | confirmed, fixed 2026-12-23: they are worked in the same places (N10-3) |
+| SEC-COM-239 | `moqui-host/src/notws.rs` | One client's refused topics can fill the server's log | Medium | confirmed, fixed 2026-12-23: refusals are written once, and names are limited (N11b-1) |
+| SEC-COM-240 | `moqui-core/src/service/chat_bridge.rs` | All chat bridges share one delivery thread, so one slow server on the other side holds up everybody's | Medium | confirmed, fixed 2026-12-23: a few threads, with a share for each person's bridges and for slow ones (N12-1) |
+| SEC-COM-241 | `moqui-channels/src/bluebubbles/` | An answer from a person's own Mac may be as large as a file, and is read whole | Medium | confirmed, fixed 2026-12-23: answers have a limit of their own, and lists come in pages (N12-2) |
+| SEC-COM-242 | `moqui-channels/src/bluebubbles/mod.rs`; `moqui-host/src/channels.rs` | iMessage webhooks have no check for repeats and no limit for each bridge | Medium | confirmed, fixed 2026-12-23: a webhook only names a message, which the bridge fetches once, and a bridge's requests are limited (N12-3) |
+| SEC-COM-243 | framework `call/Voice.js`, `chat/Jmp.js`; `moqui-channels/src/jmp_client.rs` | A JMP number given to another person, or a changed account, does not end the first connection | Medium | confirmed, fixed 2026-12-23: the first person's bridge and its kept password end with the number, and a changed account is signed in to anew (N12-4, N12-5) |
+| SEC-COM-244 | framework `chat/GroupMe.js`, `IMessage.js`, `Jmp.js` | A bridge that an administrator disabled can be turned on again by its owner | Low | confirmed, fixed 2026-12-23: only an administrator undoes it (G6c-2, N12-6) |
+| SEC-COM-245 | `moqui-host/src/rtc/agent.rs` | Voice agents were found by an id that two paired servers may both use | Low | confirmed, fixed 2026-12-23: they are found by their call and leg (N8-3) |
+| SEC-COM-246 | `moqui-host/src/rtc/driver.rs` | A guest who joined after the stage was set could get video the host withholds from guests | Low | confirmed, fixed 2026-12-23: a room made after its stage has the stage's rule (N8-4) |
+| SEC-COM-247 | `moqui-host/src/xmpp/s2s.rs`; `moqui-xmpp/src/session/` | Presence from other servers, and what a user sends to them, have no allowance of their own | Low | confirmed, fixed 2026-12-23: each has one (N10-4, N10-6) |
+| SEC-COM-248 | `moqui-xmpp/src/framing.rs` | Before its sender is authenticated a stream may send as much at once as after, and only bytes are counted | Low | confirmed, fixed 2026-12-23: less until then, and the parts are counted too (N10-5) |
+| SEC-COM-249 | `moqui-host/src/notws/rtc.rs` | Some messages of a call page have no rate, and a rate counts by what the message names | Low | confirmed, fixed 2026-12-23: each kind has a rate, counted by the person who sends (N11b-3, N11b-4) |
+| SEC-COM-250 | framework `chat/Jmp.js`; `moqui-channels/src/jmp_commands.rs` | A person's JMP account is connected, and its commands started, without a recent sign-in | Low | confirmed, fixed 2026-12-23: both ask for one (N12-7) |
+| SEC-COM-251 | our fork of stun-proto; `turn-server-proto` | The limit on what the TURN server keeps for unknown addresses does not hold for those that have signed in | Low | confirmed, fixed 2026-12-23: theirs expire too (N24-5) |
+| SEC-COM-252 | `moqui-host/src/command/chat.rs` | The chat command that shows records does not see that a view renames an encrypted field | Low | confirmed, fixed 2026-12-23: it goes by the field itself (N11b-6) |
+| SEC-COM-253 | `moqui-channels/src/mesh/inbound.rs`, `moqui-mesh`; the GPL helper | A message of a radio that runs Meshtastic, heard again later, counted as a new one | Medium | confirmed, fixed 2026-12-24: a message is known by its sender's key and its own packet's id, not by when it was heard, and unlocking the admin commands on such a network asks for a code or a command key (U4-1, X2-2) |
+| SEC-DAT-201 | `moqui-vault-server/src/personal.rs` | Any signed-in user can test usernames and get their user ids | Low | reported, fixed 2026-12-23: an account with no key is answered as one that does not exist, and look-ups by username are counted, 30 a minute; who has a key can still be asked, by the owner's decision (F15-6) |
+| SEC-DAT-202 | `moqui-core/src/seal/keyring.rs`, `bootstrap.rs` | A new root key keeps the data keys that the old one wrapped | Medium | confirmed, fixed 2026-12-23: a new root key brings new ones, and the rows move to them once every live cluster member has it (K1a-1) |
+| SEC-DAT-203 | `moqui-core/src/seal/mod.rs` | A running server takes a changed seal file from disk without checking that the seal's own key signed it | Medium | confirmed, fixed 2026-12-23: the file's authentication code is checked first, and `dev` is refused on a production instance (K1a-2) |
+| SEC-DAT-204 | `moqui-vault/src/ops.rs`, `fingerprint.rs` | A check made for one purpose, the server's lease key, counts for another: who is in a vault | Medium | confirmed, fixed 2026-12-23: only a check signed by a person's key counts there (K1b-1) |
+| SEC-DAT-205 | `moqui-entity/src/entity/sensitive.rs` | The generic data tools' list of refused entities leaves out sign-in codes, sessions and grants | Medium | confirmed, fixed 2026-12-23: an entity says itself whether generic tools may read or write it, and the entity lint asks for that on every credential (N7-3, N18a-1) |
+| SEC-DAT-206 | `moqui-core/src/service/status_check.rs` | The rules on a record's status were not asked when the user does not find the record, or gives an empty status | Medium | confirmed, fixed 2026-12-23: a record the user does not find is not changed, and a request does not clear a status that a flow governs (Zd-3, N3b-2) |
+| SEC-DAT-207 | `moqui-core/src/seal/keyring.rs` | Some keys stay in memory after `moqui operator seal`; their use is refused | Low | confirmed, fixed 2026-12-23: they are dropped too (K1a-4) |
+| SEC-DAT-208 | `moqui-core/src/seal/keyring.rs` | One failed read of the keyring makes the server give up good keys for a moment | Low | confirmed, fixed 2026-12-23: the keys held stay in use until a new read succeeds (K1c-2) |
+| SEC-DAT-209 | `moqui-entity/src/entity/sensitive.rs`; framework `entity/SecurityEntities.xml` | The generic data tools can change the rows of the server's own keys; they give no key | Low | confirmed, fixed 2026-12-23: refused, by the same mark (N7-4) |
+| SEC-DAT-210 | framework `entity/TerminalEntities.xml` | The generic data tools can set the system account of a person's terminal, past the service's checks | Low | confirmed, fixed 2026-12-23: refused, by the same mark (N7-5) |
+| SEC-DAT-211 | framework `entity/Security.eecas.xml` | Two kinds of stored script have no rule that asks for `DATABASE_ADMIN` | Low | confirmed, fixed 2026-12-23: both have it (N18a-2) |
+| SEC-DAT-212 | `moqui-core/src/seal/mod.rs` | An older form of the seal's file is still opened when the recovery shares are given | Low | confirmed, accepted: it is how an older instance is recovered, and the documents say so (K1a-5) |
+| SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)); live since 2026-12-22, when the demo went from rc2 to the latest code |
+| SEC-DEV-202 | `components/dev/demo/test/Demo.spec.js` | The spec that checks what the demo's ADMIN keeps reads four base components, not the add-ons, which give it 177 permissions and 37 grants | Medium | fixed: each is listed, and a new one fails the spec |
+| SEC-DEV-203 | `moqui-host/src/devtools_cmd.rs`; `moqui-core/src/context/factory.rs` | Commands that only read another project did more of its start than reading | High | confirmed, fixed 2026-12-23: they start it for its files only (N9-1) |
+| SEC-DEV-204 | dev-aide `hosting/review.rs` | Check out took the merge request as it was at that moment, not as it was read | Medium | confirmed, fixed 2026-12-23: the commit shown is checked out, or nothing (G2a-1) |
+| SEC-DEV-205 | dev-aide `entities.rs` `get#EntityView` | The entity view showed rows of credential entities, which the export refuses | Medium | confirmed, fixed 2026-12-23: the view goes by the export's rule, and leaves out password and encrypted fields everywhere (G2b-1, G2c-1) |
+| SEC-DEV-206 | `moqui-devkit/src/deploy/services.rs` `load#Component`, `load#ComponentData` | An `ADMIN` could load a component's demo data, and its accounts, on a running server | Medium | confirmed, fixed 2026-12-23: data of a type other than an install's needs `COMPONENT_DEPLOY` (G4b-1) |
+| SEC-DEV-207 | `moqui-core/src/context/factory.rs`; `moqui-lib/src/env.rs` | Reading another project's files took over some of that project's settings into the running server | Medium | confirmed, fixed 2026-12-23: the server's own settings, locale and time zone stay (N9-2) |
+| SEC-DEV-208 | `moqui-devkit/src/index/` | Making the artifact index asked servers for the addresses that files name | Low | confirmed, fixed 2026-12-23: an address is taken as written (N9-3) |
+| SEC-DEV-209 | `moqui-devkit/src/index/mod.rs` | The index's walk followed links out of the component | Low | confirmed, fixed 2026-12-23: links to folders are not followed, and one to a file only inside the component (N9-4) |
+| SEC-FIL-201 | `moqui-host/src/termws.rs` | `/termws` sets no message size, so the library's 64 MiB stands for a signed-in user | Low | fixed: 1 MiB, and the browser sends a long paste in pieces |
+| SEC-FIL-202 | framework `FileServices.xml` `list#` and `download#PublicShare` | A folder link's `path` may hold a `#`, which `get#DriveAccess` refuses: earlier versions of its files can be read, and the walk for a zip counts files but not folders | Medium | confirmed, fixed 2026-12-22: one path check for users and links, and a walk that counts folders, 32 deep at most (F3-2) |
+| SEC-FIL-203 | `FileServices.xml` `check#PublicShareToken`; `call/Calls.js` | File links and call links go on working after the account that made them is disabled. Whether a leaver's file links should end is the owner's to say | Low | reported, fixed 2026-12-23: call links end with their maker's account; file links stay, and an administrator lists and ends them (the owner's choice) (F3-3) |
+| SEC-FIL-204 | `moqui-host/src/termws.rs`, `agentws.rs` `still_signed_in` | An open terminal or Agent Code socket outlives the disabling of its account; `/notws` checks for it (threat model W8) | Low | confirmed, fixed 2026-12-23: every socket opened by a session asks for the account (F10-3, S3-2) |
+| SEC-FIL-205 | `moqui-host/src/termws.rs` | `/termws` does not count a refused login key | Low | reported, fixed 2026-12-23: counted as `/notws` counts it (F10-4, S1-5) |
+| SEC-FIL-206 | `moqui-host/src/ssh/server.rs` `permissions_of` | An open SSH connection goes on opening channels after the key or app password it signed in with is removed | Low | reported, fixed 2026-12-23: asked at each channel and every 60 seconds (S5 E029-1) |
+| SEC-FIL-207 | `moqui-host/src/term/runas.rs` | With `terminal@run-as`, what a user sets for their own terminal reached a step that still had the server's rights | High | confirmed, fixed 2026-12-23: that step gets a fixed environment, and the user's own comes in only after the change of account (G5b-1) |
+| SEC-FIL-208 | `moqui-host/src/term/share.rs`, `session.rs` | A terminal share lowered to watch did not reach a window already open | Medium | confirmed, fixed 2026-12-23: the open window goes to watching, and each write asks the share (G5b-2) |
+| SEC-FIL-209 | `moqui-host/src/term/recording.rs` | A terminal recording was read and deleted wherever its record said | Medium | confirmed, fixed 2026-12-23: only under its owner's own folder, and the generic tools do not write these records (G5b-9) |
+| SEC-FIL-210 | `moqui-host/src/ssh/server.rs` | An SSH connection signed in by the account's password was not asked again whether the password still holds | Medium | confirmed, fixed 2026-12-23: it follows the password, as one signed in by a key follows the key (P3a-2, N11b-2) |
+| SEC-FIL-211 | framework `resource/FileServices.xml` `check#RecordPaths` | The records drive gave out files that the record's own Files panel holds back | Medium | confirmed, fixed 2026-12-23: both ask one rule, and Mantle's folders have their own readers (G7b-6) |
+| SEC-FIL-212 | `moqui-core/src/script/host/files.rs` | A picture's preview read the whole file before it was known to be one | Medium | confirmed, fixed 2026-12-23: its head is read first, the size is limited, and a file with no preview is remembered (X1-4) |
+| SEC-FIL-213 | framework `resource/WikiServices.xml` `move#WikiPage`, `clone#WikiSpace` | Moving or copying wiki pages, and a chat room's space, did not ask the restriction of each page | Medium | confirmed, fixed 2026-12-23: each page's own is asked, and a copy leaves out the pages its maker may not view (B2d-1, G7b-9, G7b-7) |
+| SEC-FIL-214 | `moqui-dav/src/elfinder.rs` | The file manager writes a script page without `DATABASE_ADMIN`, which the wiki asks for | Low | confirmed, fixed 2026-12-23: the same permission is asked (N18a-3) |
+| SEC-GIT-201 | `moqui-git/src/ci/runner/mod.rs` | A job that prints one unbroken line, or prints faster than the server takes it, grows the runner's memory without end | Low | fixed: a line is cut at a cap, and the channel is bounded |
+| SEC-GIT-202 | `moqui-git/src/hosting.rs`, `lib.rs` `indexed_at`; `compare` | The path index is built for each commit id asked for, with no limit on time or on builds at once, and compare has no limit | Medium | confirmed in code, fixed 2026-12-22: one shared build an index, two at once, each caller waits a limited time; compare has limits (F7-2, S9-3) |
+| SEC-GIT-203 | `moqui-git/src/ci/runner_http.rs` | The runner endpoint returns internal error text | Info | reported, open (F13-8) |
+| SEC-GIT-204 | `moqui-git/src/diff.rs` `walk`, `index.rs` `diff_trees` | Comparing two trees has no limit on depth, trees read or files listed, so an abnormal tree pushed to a public repository makes one anonymous read costly | Medium | confirmed in code, fixed 2026-12-22: every comparison goes through one walk with limits on depth, trees, files, path bytes and time (S9-2) |
+| SEC-GIT-205 | framework `git/GitReviewServices.xml`; `mr-mantle` `smithy/SmithyReviews.js`; `mr-boss` and `mr-pass` review pages | An approval did not say which commit its reviewer had read | Medium | confirmed, fixed 2026-12-23: every approval names the commit, and one of another commit is refused (G2a-2) |
+| SEC-GIT-206 | `moqui-git/src/mirror.rs`; `moqui-core/src/user/mod.rs` | A push mirror went on after the account that gave its credential was closed | Medium | confirmed, fixed 2026-12-23: a closed account decides nothing as its user, so the mirror pauses and says so (P3c-1) |
+| SEC-GIT-207 | `moqui-git/src/service.rs`; `mr-boss` `projects/CodeServices.xml` | The check for internal addresses does not hold for every import | Medium | confirmed, fixed 2026-12-23: the address is judged by its scheme as it is fetched (N13-1) |
+| SEC-GIT-208 | `moqui-git/src/ci/service/`, `queue.rs` | A pipeline run made again may get secrets that its commit should not have | Medium | confirmed, fixed 2026-12-23: it has them only for a commit that its branch or tag has now (N13-2) |
+| SEC-GIT-209 | `moqui-git/src/rules.rs`, `ci/trust.rs` | The rule on secrets and the rule on merges do not agree about a branch kept to a push group | Medium | confirmed, fixed 2026-12-23: it is merged by the group's members where no approval is asked (N13-3) |
+| SEC-GIT-210 | `moqui-git/src/ci/artifact.rs` | The caches of trusted and other runs are not kept apart | Medium | confirmed, fixed 2026-12-23: a cache has a mark for who wrote it and one for what may be in it (N13-4) |
+| SEC-GIT-211 | `moqui-git/src/lib.rs`; framework `resource/FileServices.xml` | The size of a drive kept in git is counted with no limit | Medium | confirmed, fixed 2026-12-23: counted within one, and a copy too (N13-5) |
+| SEC-GIT-212 | `moqui-git/src/ci/service/deploys.rs` | A deployment's report from its target is shown to every signed-in viewer | Low | confirmed, fixed 2026-12-23: for maintainers only (N13-6) |
+| SEC-GIT-213 | `moqui-git/src/fs.rs`, `lib.rs` | An import or a fetch has no limit of time or size | Low | confirmed, fixed 2026-12-23: `git-server` sets both (N13-7) |
+| SEC-GIT-214 | `moqui-git/src/ci/runner/` | A job may keep its runner busy after its time is over | Low | confirmed, fixed 2026-12-23: a step past its time ends, whoever holds its output (N13-8) |
+| SEC-GIT-215 | `moqui-git/src/ci/trust.rs` | The repository of a drive or a wiki space runs pipelines that nobody turned on | Low | confirmed, fixed 2026-12-23: it runs none until they are turned on (N13-9) |
+| SEC-GIT-216 | `mr-mantle` `work/GitServices.xml` `find#TaskReferences` | A commit that names a task is listed on that task, whatever its project | Low | confirmed, accepted: it is how commits are linked, and the guide to Git hosting says so (T3-11) |
+| SEC-MAIL-201 | `moqui-mail/src/auth.rs` `verify_with` | A message the authentication library cannot read is accepted with no SPF, DKIM or DMARC decision, and the mailbox still reads its From. Needs the mail listener in internet mode | Medium | confirmed in code, fixed 2026-12-22: such a message is refused in internet mode (F13-1) |
+| SEC-MAIL-202 | `moqui-host/src/smtp.rs` | One list serves as the trusted proxies and the allowed clients, so with internet mode and PROXY on and the list empty any peer states its own address | Medium | confirmed in code, fixed 2026-12-22: `smtp-server@proxy-addresses` names the proxies, and with none named the listener does not start (F13-2) |
+| SEC-MAIL-203 | `moqui-mail/src/store.rs` `find_thread` | Finding a message's thread makes a query for each id in References, with no limit. Reached by mail through a gateway or a synced mailbox too | Medium | confirmed in code, fixed 2026-12-22: one query for the nearest 20 (F13-3) |
+| SEC-MAIL-204 | `moqui-mail/src/store.rs`; framework `EmailClientServices.xml` | The automatic reply uses the stored From text as a list of recipients | Low | reported, fixed 2026-12-23: one plain address, else no automatic reply (F13-4) |
+| SEC-MAIL-205 | `moqui-host/src/smtp.rs` `rspamd` | A name that does not fit an HTTP header turns the Rspamd check off for the message | Low | reported, fixed 2026-12-23: names are sent in UTF-8, so Rspamd is always asked (F13-5) |
+| SEC-MAIL-206 | `moqui-host/src/smtp.rs` `sender_key` | A forged envelope sender uses up the real sender's hourly allowance | Low | reported, fixed 2026-12-23: a sender's allowance is charged only for mail SPF passed; other mail is counted with its network (F13-6, S4-8) |
+| SEC-MAIL-207 | `moqui-host/src/smtp.rs` `connection` | A few addresses can hold every SMTP connection | Low | reported, fixed 2026-12-23: one network holds at most a quarter of the connections (F13-7) |
+| SEC-MAIL-208 | mr-mantle `humanres/Expense.js`, `Recruiting.js` | Two mail rule actions, for an expense line and an application, act on a From nobody proved | Low | reported, fixed 2026-12-23: both ask whether the sender is proved (S4-6) |
+| SEC-MAIL-209 | framework `mail/EmailClientServices.xml` `unsubscribe#Message` | Unsubscribe could send a message that the list's sender wrote without showing it to the reader | Medium | confirmed, fixed 2026-12-23: the reader sees the message first, and it goes only when they send it (G6b-6) |
+| SEC-MAIL-210 | `moqui-host/src/smtp.rs` | In internet mode a message refused after it was read counted toward no limit | Low | confirmed, fixed 2026-12-23: every message read counts (N8-6) |
+| SEC-MAR-201 | `mr-mantle` `work/GitServices.xml` `add#ProjectRepository`; `mr-boss` the new project wizard | A repository could be linked to a project by who may only view it, and the link gave the project's people more | High | confirmed, fixed 2026-12-23: the project's manager links one, with the right to change the repository's settings or `GIT_REPOSITORY_ADMIN` (M3-8, B1c-1) |
+| SEC-MAR-202 | `mr-marble` `Party/FinancialInfo.xml` | A person's Financial Info counted payroll for users who may not see it | High | confirmed, fixed 2026-12-23: payroll's invoices, payments and entries are for `PAYROLL_VIEW`, on every page of Marble's accounting (R1-5, X5-3) |
+| SEC-MAR-203 | `mr-marble` `Accounting/Reports/SalesAnalysis.xml` | Sales Analysis under Order showed cost and margin to users without the cost permission | Medium | confirmed, fixed 2026-12-23: the columns, and a search or an order by them, take `PRODUCT_COST_VIEW` (X5-8) |
+| SEC-MAR-204 | `mr-marble` `template/party/SalesAgreement.js` | An approved purchase agreement could be changed with no new revision and no new approval | Low | confirmed, fixed 2026-12-23: it changes through Mantle's services, which ask for the approval again (N22-1) |
+| SEC-MAR-205 | `mr-marble` `Customer/CustomerData.xml` | Customer Data could list people known by a job application alone | Low | confirmed, fixed 2026-12-23: employees and applicants are left out for who may not see them (X5-12) |
+| SEC-OUT-201 | `chromium/process.rs`, `backup.rs`, `ci/runner/mod.rs`, `cdp.rs` | Ending a process group can end every process of the server's user | High | fixed (below) |
+| SEC-OUT-202 | `systemd/moqui.service`; Run-Deploy's `chown` lines | The ML and GPL helpers stay writable by the server that runs them (SEC-OUT-13 did the binary only) | Medium | fixed |
+| SEC-OUT-203 | `podman/quadlet/moqui-browser-worker.container` | The browser worker, which one bearer token drives, is published on every address | Medium | fixed: on loopback, with a comment for a private address |
+| SEC-OUT-204 | `podman/quadlet/moqui.container`, `systemd/moqui.service` | The server's units leave out hardening that costs nothing | Low | fixed: `NoNewPrivileges` and seven settings. Not `PrivateDevices` or an empty capability set, which break the TPM seal, GPUs, radios and port 443 |
+| SEC-OUT-205 | GPL helper `media/sandbox.rs` | The media helper's sandbox left it more of the network and of the server's own sockets than it needs | Medium | confirmed, fixed 2026-12-23: no new sockets, a narrower scope and no core dumps, where the kernel has them (X1-1) |
+| SEC-OUT-206 | `moqui-audio/src/ogg.rs` | Reading a sound file took many times its size in memory, in the server's own process | Medium | confirmed, fixed 2026-12-23: a page or an element is read at a time (U3-1, X1-2) |
+| SEC-PFS-201 | mr-mantle `forum/Forum.js` `searchForum` | The search cursor counts matches in help topics the member may not open, so it tells whether a phrase is in them | Medium | confirmed in code, fixed 2026-12-22: a cursor is given only when one more result the reader may open follows (F6-1, S7-2) |
+| SEC-PFS-202 | mr-mantle `forum/Forum.js` `bounce`, `messageIds` | A delivery report's whole text goes through a backtracking pattern before its sender is checked. Needs mail-in lists, off by default | Medium | confirmed in code, fixed 2026-12-22: only a mail system's report is read, and a bounded part of it (F6-2, S7-4) |
+| SEC-PFS-203 | mr-mantle `forum/Forum.js` `findTopics` | A title word that matches nothing evaluates up to 1,000 topics for one anonymous GET | Low | reported, fixed 2026-12-23: a page for a visitor ends with a cursor after 200 topics, and a batch's titles are read in one query (F6-3) |
+| SEC-PFS-204 | mr-mantle `forum/Forum.js` `findTags` | The tag list gives the ids of categories the reader cannot discover | Low | reported, fixed 2026-12-23: only the categories the reader may discover (F6-4, S7-6) |
+| SEC-PFS-205 | mr-mantle `forum/ForumLists.js` `hold` | One outside domain can use up a list's day of held mail | Info | reported, open (F6-5) |
+| SEC-PFS-206 | mr-mantle `smithy/Smithy.js` `getCommit` | A public commit's checks show the user id and login name of who set them, which is the email address for a public account | Medium | confirmed in code, fixed 2026-12-22: the checks say nothing of the account (F7-1, S9-1) |
+| SEC-PFS-207 | mr-mantle `smithy/SmithyIssues.js` | The title of a merge request held for moderation, or refused, shows on the public issue it names | Low | reported, fixed 2026-12-23: only requests the reader may see (F7-3, S9-5) |
+| SEC-PFS-208 | mr-mantle `smithy/SmithyAgreements.js` | A group's agreement setting tells how many repositories it has, private ones included; two other lists count or name what the reader may not see | Info | reported, open (F7-4, S9-8) |
+| SEC-PFS-209 | mr-mantle `forum/Forum.js` `processInbound` | A member's signed message to someone else, sent on to a list, is posted as theirs: the list is taken from the delivery, and To and Cc are not compared with it. Needs mail-in lists, off by default | Medium | confirmed in code, fixed 2026-12-22: held for a moderator unless To or Cc names the list, by `mantle@forum-inbound-addressed-only` (S7-1) |
+| SEC-PFS-210 | mr-mantle `forum/ForumCore.js` | A post with no author counts as an anonymous visitor's own. Whether such posts exist is not known | Low | reported, fixed 2026-12-23: a visitor is the author of nothing (S7-3) |
+| SEC-PFS-211 | mr-mantle `forum/Forum.js` `getProfile` | A suspended or expired member still reads profiles shown to members only | Low | reported, fixed 2026-12-23: members by a standing membership (S7-5) |
+| SEC-PFS-212 | mr-mantle `forum/ForumCore.js` `site` | A visitor can tell an unpublished site's id from one that does not exist | Low | reported, fixed 2026-12-23: an unpublished site is Not Found to all who may not see it (S8-3) |
+| SEC-PFS-213 | mr-mantle `smithy/Smithy.js` `findRefs`; mr-pass `script/SmithyApi.js` | Visitors' comparisons have no limit on how many run at once; the branch list runs one for each branch, and a commit's `.diff` one for each file | Low | reported, fixed 2026-12-23: visitors' comparisons have a share of their own, the branch list spends at most 5 seconds on them, and a `.diff` is one read, refused past 4 MiB (S9-3) |
+| SEC-PFS-214 | mr-mantle `smithy/SmithyAgreements.js` `told` | The agreement check's status text names members whose profile is not shown | Low | reported, fixed 2026-12-23: the public handle only (S9-4) |
+| SEC-PFS-215 | mr-mantle `smithy/SmithySite.js` `targetViewable` | An old address can redirect a visitor to a private repository's path | Low | reported, fixed 2026-12-23: no redirect to what the visitor may not see (S9-6) |
+| SEC-PFS-216 | mr-mantle `smithy/SmithyPipelines.js` | With pipelines off, the API still answers old runs, their commands and failed tests | Info | reported, fixed 2026-12-23: the runs and jobs of a repository with pipelines off are Not Found for all but its Maintainers (S9-7) |
+| SEC-PFS-217 | mr-mantle `smithy/SmithyReviews.js` | A group's merge requests are read whole, however many there are, for one page of them | Low | confirmed, fixed 2026-12-23: counted and paged in the database (R1-2) |
+| SEC-PFS-218 | mr-mantle `forum/ForumModeration.js` `decideReview` | A site's row is locked before the caller's right is asked (what was left of SEC-PFS-105) | Info | confirmed, fixed 2026-12-23: the right is asked first, then again under the lock (R2-3) |
+| SEC-PFS-219 | mr-mantle `forum/Forum.js` `categoryProjection` | A visitor is given a category's policy revision and qualifying sources, which no page shows them | Info | confirmed, fixed 2026-12-23: for signed-in readers only (R2) |
+| SEC-PSA-201 | framework `public/Account.js`; mr-mantle `request/SupportPortal.js` `plain` | Backtracking patterns run on anonymous text before any length limit. The tag pattern also stands in `Channels.js`, `SalesIntake.js`, `SalesPortal.js`, `MarketingContent.js` and `ForumCore.js` | Medium | confirmed in code, fixed 2026-12-22: lengths are checked first, and tags are taken out in linear time (F8-1) |
+| SEC-PSA-202 | framework `public/Account.js` `requesterKey` | The PASS limits count an IPv6 caller by its full address, not its network | Low | reported, fixed 2026-12-23: an IPv6 caller is counted by its /64 (F8-3, S6-4) |
+| SEC-PSA-203 | framework `public/Account.js` `requesterKey` | A wrong client secret is tested without a count outside the REST servlet (rest of SEC-PSA-03) | Low | reported, fixed 2026-12-23: the count goes by what the authority set for a client it verified (S6-3) |
+| SEC-PSA-204 | framework `public/Account.js`; `impl/UserServices.xml` | What an administrator closed or corrected on an account does not hold on every way back in | Medium | confirmed, fixed 2026-12-23: what an administrator closed stays closed, and disabling an account or changing its address ends what was mailed (N18b-1, P3a-5) |
+| SEC-PSF-201 | mr-pass `service/pass/Account.js` `clearRemoteSession` | Sign-out on a remote frontend keeps the session's guest order links for the next person at that browser | Low | reported, fixed 2026-12-23: the browser's session starts over, as at a local sign-out (F5-4, S6-2) |
+| SEC-PSF-202 | `moqui-core/src/script/theme/markup.rs` | The theme check reads comments in `<title>` and `<textarea>`, and by the reader's word CDATA in an `<svg>`, unlike a browser, so markup it refuses can reach a site's pages (threat model I57). The site's CSP stops script and other origins' forms and frames, not a page refresh | Medium | confirmed in code, fixed 2026-12-22: what the two would read differently is refused in each part of a theme; the composed page is not checked (F8-2, S8-1) |
+| SEC-PSF-203 | `moqui-core/src/script/theme/markup.rs`, `svg.rs` | A CSS function name written with escapes skips the address check in SVG presentation attributes; the site's CSP stops the load | Low | reported, fixed 2026-12-23: the attributes are checked as CSS, escapes decoded (S8-2) |
+| SEC-PSF-204 | mr-pass `screen/Shared/Headers.js` | The page cache rule does not know a dev instance's session cookie | Info | reported, open (S8-4) |
+| SEC-PSF-205 | `mr-mantle` `smithy/SmithyCore.js`, `forum/Forum.js` | A member whom a site's staff suspended or removed kept their roles in Smithy | Medium | confirmed, fixed 2026-12-23: staff's decision counts in Smithy too: pages, REST, git and mail (T5-1) |
+| SEC-PSF-206 | `mr-mantle` `forum/Forum.js` `leaveSite` | A suspended member who left the site could join it again | Medium | confirmed, fixed 2026-12-23: leaving keeps the staff's decision (T5b-2) |
+| SEC-PSF-207 | `mr-mantle` `smithy/SmithyAgreements.js` | The agreement panel named the account behind a commit's email address | Medium | confirmed, fixed 2026-12-23: it shows the commit's own author name and what is missing (T5-4) |
+| SEC-PSS-201 | mr-mantle `product/ShopCatalog.js` `findProducts`, `getSitemap` | The product list searches by text without the shop search limit | Low | reported, fixed 2026-12-23: a list with a query counts as a search, and the sitemap is kept a minute (F5-1, S6-5) |
+| SEC-PSS-202 | mr-mantle `order/ShopCheckout.js` | Guest checkout calls the carrier and tax services with only the cart lookup limit | Low | reported, fixed 2026-12-23: the steps that ask a carrier or the tax service count against `mantle@shop-delivery-calls`, 120 in ten minutes (F5-2, S6-6) |
+| SEC-PSS-203 | mr-mantle `product/ShopCatalog.js` `getCategory` | A category outside the browse tree can be read by its id | Info | reported, open (F5-3) |
+| SEC-PSS-204 | mr-mantle `order/ShopCheckout.js` `requireCartWrite` | Checkout steps read the checkout's status without a lock, so one can land after the submit and change the shopper's own order. Whether a later step refuses it is not settled | Low | confirmed, fixed 2026-12-23: each step holds the order's lock. Two calls at once were not tested (S6-1) |
+| SEC-PSS-205 | mr-mantle `order/ShopCart.js` | Attaching a guest cart at sign-in does not ask whether its payment is in progress | Info | reported, open (S6-7) |
+| SEC-PSS-206 | mr-mantle `order/ShopCheckout.js` | The count of free guest orders takes a tagged address as a new one | Info | reported, open (S6-8) |
+| SEC-PSS-207 | `mr-mantle` `party/ExternalAccess.js` | Staff could not end an outside contact's access to a customer's or supplier's portal pages | Medium | confirmed, fixed 2026-12-23: End access is on the customer's, the supplier's and the contact's page, and access ends with the relationship (T5b-1, P3b-1) |
+| SEC-SCR-201 | `moqui-core/src/script/oxide/convert.rs` | An array's claimed `length` sizes an allocation, so a script can ask for all the memory in one line | Low | fixed |
+| SEC-SCR-202 | `moqui-lib/src/barcode.rs` | The text under a barcode was compiled as part of the label's page | High | confirmed, fixed 2026-12-23: it is encoded so that it stays text (B2b-3) |
+| SEC-SCR-203 | `moqui-lib/src/safe_html.rs`; the HTML parser | Some HTML cost far more to parse than its size | Medium | confirmed, fixed 2026-12-23: every text for the parser is bounded in one place first (N4-1) |
+| SEC-SCR-204 | `moqui-core/src/user/session.rs`, `cluster/conditional.rs`, `script/host/cache.rs` | A try or a preview in the sim could change sessions, rows and cached values of the live server | Medium | confirmed, fixed 2026-12-23: raw statements ask the sim in one place, and the cache a try changes is a copy (N5-1, N5-2, N5-3) |
+| SEC-SCR-205 | `moqui-lib/src/pim/` | Some contact and calendar files take far more work and memory than their size | Medium | confirmed, fixed 2026-12-23: read in one pass, with a bound on what is copied (N14-1, N14-2) |
+| SEC-SCR-206 | our fork of quickjs-oxide, `builtins/` | The time and memory limits of a script do not hold inside some built-in functions | Medium | confirmed, fixed 2026-12-23: their loops count as the script's own do (N24-1) |
+| SEC-SCR-207 | `moqui-core/src/context/resource.rs` | The hold on proposed code was not asked for every way of reading another storage | Low | confirmed, fixed 2026-12-23: it is asked where the storage is found, so by every use (N4-2) |
+| SEC-SCR-208 | `moqui-lib/src/html_md.rs` | A web page kept as a note is measured only after it is converted, and may leave HTML in the note | Low | confirmed, fixed 2026-12-23: the limit holds while it is converted, and the note has no HTML (N14-3, N14-4) |
+| SEC-SUP-201 | `scripts/moq/release.sh` | `release-archives` packs a component that is no git clone, and does not check the GPL helper, so an archive can hold what no tag names | Medium | fixed: it refuses both |
+| SEC-SUP-202 | `ci.xml`, `scripts/moq/` | The release pipeline builds the tag of mr-moqui with whatever the add-ons' and the helper's `master` holds then | Medium | fixed: all at the tag |
+| SEC-SUP-203 | `scripts/moq/release.sh`, [Downloads](../docs/Downloads.md) | A download has a checksum from the page it came from and no signature, so who can change one can change both | Medium | fixed: `--sign`, `--check` and how to verify. **Holds once** the owner's public key is in `docs/release-signers` |
+| SEC-SUP-204 | `runtime/conf/MoquiDevConf.xml` | The development conf served the demo accounts to the whole network | High | confirmed, fixed 2026-12-23: HTTPS listens on the machine itself, unless `http_bind` says otherwise (N17-2) |
+| SEC-SUP-205 | `scripts/moq/release.sh` | A release's archives could take in components and files that its readiness check does not look at | Medium | confirmed, fixed 2026-12-23: one that is not listed stops the release and is named (N17-1) |
+| SEC-SUP-206 | `scripts/moq/archive.sh` | An archive made without data could still hold some of the instance's data | Medium | confirmed, fixed 2026-12-23: hosted repositories and terminal recordings are left out too (N17-3) |
+| SEC-SUP-207 | `moqui-release/src/advisories.rs`; `SECURITY.md` | The GPL helper's crates are in no advisory check | Low | confirmed, fixed 2026-12-23: they are checked with the others, and `SECURITY.md` says that FFmpeg and its codecs are in no check (N17-4) |
+| SEC-TLS-201 | `moqui-core/src/telemetry/received.rs`, `ingest.rs` | The stores of received metrics are capped by a count of series for all senders, not by size, and record before the queue accepts, so one ingest key can grow memory and shut others' new series out | Medium | confirmed in code, fixed 2026-12-22: bounded in bytes too, shared by the senders, and only what the queue took is counted (F10-1) |
+| SEC-TLS-202 | `moqui-host/src/http/serve.rs` `h2_answer` | A gRPC telemetry call on the HTTPS listener has no time limit while it holds a shared permit | Low | reported, fixed 2026-12-23: a call waits as long as on the gRPC listener's own port (F10-5) |
+| SEC-TLS-203 | `moqui-host/src/http.rs` `status_allowed` | Behind a proxy on the same machine, `/health` and `/metrics` answer everyone until `client-ip-header` is set | Low | reported, fixed 2026-12-23: a request a local proxy passed on without a believed header is answered 404, on `/status` too (SEC-WEB-224) (F10-6) |
+| SEC-TLS-204 | `moqui-report/src/annotations.rs` | An ingest key can write a release or a marker in another sender's name | Info | reported, open (F10-8) |
+| SEC-TLS-205 | `moqui-collab/src/nesting.rs`; our fork of yrs | The numbers in a co-editing update were not all checked before the library added them up, which could end the server | High | confirmed, fixed 2026-12-23: an update whose numbers do not fit is refused, by our check and in the fork (G3-1) |
+| SEC-TLS-206 | tools `Tools/Data/Grid.qvue`, the SQL result grid | The data grid and the SQL result grid put stored text into the page as HTML | High | confirmed, fixed 2026-12-23: a value is shown as text (Zc-1) |
+| SEC-TLS-207 | `moqui-collab/src/markdown.rs` | A co-edited page's text could be written out far larger than the page | Medium | confirmed, fixed 2026-12-23: the text has a largest size, and a version past it is refused with the reason (G3-2) |
+| SEC-TLS-208 | `moqui-collab/src/markdown.rs` | Writing one page's text could hold up every open document of the server | Medium | confirmed, fixed 2026-12-23: the work grows with the text alone, and each round of writing has a time after which the next goes on (G3-3) |
+| SEC-TLS-209 | `moqui-calc/src/upload.rs`; our fork of IronCalc | The time limit of a workbook's calculation did not hold in every place | Medium | confirmed, fixed 2026-12-23: an upload is calculated by its room, within `calc@max-ms`, and conditional formats and matrix functions keep to the same time (G3-5, X1-3) |
+| SEC-TLS-210 | our fork of IronCalc, `functions/` | A formula's limits are for each list it makes, not for all it holds at once, and one function does not ask them | Medium | confirmed, fixed 2026-12-23: all that a calculation holds counts (N24-2, N24-4) |
+| SEC-TLS-211 | our fork of IronCalc, `xlsx/src/import/drawings.rs` | A chart of a workbook is read and kept again for each drawing that names it | Medium | confirmed, fixed 2026-12-23: kept once (N24-3) |
+| SEC-TLS-212 | `moqui-lib/src/geo/overlay/` | Reading some map files took work far beyond their size | Medium | confirmed, fixed 2026-12-23: a file is read a feature at a time, and what it leaves out counts toward a limit (G5a-1, G5c-1, G5c-2) |
+| SEC-TLS-213 | `moqui-lib/src/geo/simplify.rs`, `tiles.rs` | Preparing a large overlay could hold a job worker for long and did not hear a cancel | Medium | confirmed, fixed 2026-12-23: the work is limited by the length of a line, a cancel is heard, and one job leaves a worker for the others (G5c-4) |
+| SEC-TLS-214 | `moqui-lib/src/geo/overlay.rs` | Reading an overlay took many times the file's size in memory | Medium | confirmed, fixed 2026-12-23: features are kept compactly, and large files are read in turns (G5c-5) |
+| SEC-TLS-215 | `moqui-tools/src/etl/access.rs`, `mapping.rs` | The rules on what an ETL mapping may call did not know every way a service's name is written | Medium | confirmed, fixed 2026-12-23: the name is made one before the rules are asked (G7a-2) |
+| SEC-TLS-216 | tools `Tools/Data/Snapshots.xml` | A full snapshot could be downloaded without the permission it takes to make one | Medium | confirmed, fixed 2026-12-23: a file's name says whether it is full, and a full one needs `ADMIN_BACKUP_DOWNLOAD` (G7b-8, Zb-1) |
+| SEC-TLS-217 | `moqui-report/src/business.rs` | Who keeps a saved dataset may change parts of a report document that they did not add | Medium | confirmed, fixed 2026-12-23: what a dataset added is known by its document too (N6-1) |
+| SEC-TLS-218 | `moqui-calc/src/room.rs`; our fork of IronCalc | A calculation that failed inside the engine left its open workbook unusable | Low | confirmed, fixed 2026-12-23: the room is opened anew from what was saved, and the engine ends the calculation cleanly (N24-6) |
+| SEC-TLS-219 | `moqui-host/src/notws/calc.rs` | A viewer's place in a workbook is sent to all other viewers with no rate | Low | confirmed, fixed 2026-12-23: the latest place goes out at intervals (N11b-5) |
+| SEC-TLS-220 | framework `entity/Security.eecas.xml`; `impl/BackupDestination.js` | The rule on changing where backups go did not watch the host key or the private network rule | Low | confirmed, fixed 2026-12-23: both are watched as the address is (N3b-3) |
+| SEC-TLS-221 | `moqui-report/src/recovery/execute.rs` | Recovery calls that may go to internal addresses are not held to the deployer's list of hosts | Low | confirmed, fixed 2026-12-23: they are (N6-2) |
+| SEC-TLS-222 | `moqui-host/src/http.rs` | Which requests are traced may follow a value that an anonymous caller sends | Low | confirmed, fixed 2026-12-23: it goes by a key that no caller knows (N6-3) |
+| SEC-TLS-223 | `moqui-collab/src/board.rs` | On a board, a changed value under a key that the board has already was not checked as a new one is | Low | confirmed, fixed 2026-12-24: each element that an update adds or changes is checked (found in the review of a fix) |
+| SEC-TLS-224 | `tools/screen/Tools/Database/SpeedTest.xml` | The database speed test ran when its page was opened, with any number of calls | Low | confirmed, fixed 2026-12-23: it runs on its button alone, for a bounded number of calls (Zc-4) |
+| SEC-WEB-201 | `moqui-host/src/guard.rs` | A production server reached directly has no limit for each client, on sign-ins or requests, and nothing says so: three proofs failed on `MoquiDemoConf.xml` | Medium | fixed: a warning at start, an item under Needs attention, on in `MoquiDemoConf.xml` (decision 18) |
+| SEC-WEB-202 | `moqui-core/src/web/address.rs` | With `client-ip-header` set and no `trusted-proxies`, any caller names itself loopback, which no limit counts | Low | fixed: a peer elsewhere cannot name a loopback address |
+| SEC-WEB-205 | `moqui-host/src/guard.rs` `client_of`, `http.rs` `forwarded` | The guard reads the first line of the client address header and the handlers join them all. Holds if the proxy adds a line of its own | Medium | confirmed, fixed 2026-12-22: every reader takes the header's lines as one list (F1-1, S1-3) |
+| SEC-WEB-206 | the same, and `http.rs` `header_map` | A forwarding header with a byte that is not ASCII counts as absent, so the client counts as the proxy. Holds if the proxy appends and passes such bytes | Medium | confirmed, fixed 2026-12-22: such a header is there, and a client it does not name counts as no machine's address (F1-2) |
+| SEC-WEB-207 | `moqui-host/src/http/serve.rs` `h2_answer` | A gRPC call on the HTTPS listener passes no web protection check | Low | confirmed, fixed 2026-12-23: a call passes the checks of any request first (F1-3, S1-4) |
+| SEC-WEB-208 | webroot `ProxyServlet.js` | The search and dashboard proxies pass on this server's own key and session token names | Low | reported, fixed 2026-12-23: the server's own names are taken out of the headers, the query and the Referer (F1-5) |
+| SEC-WEB-209 | `moqui-core/src/screen/static_files.rs` | On Windows a trailing dot or space may pass the blocked file types | Low | not confirmed (needs Windows); fixed 2026-12-23: a name that ends in a dot or a space is refused on every platform (F1-6) |
+| SEC-WEB-210 | `moqui-host/src/http/serve.rs` | An HTTP/2 stream its client resets leaves the connection counted as busy | Info | reported, open (F1-4) |
+| SEC-WEB-211 | `moqui-core/src/user/login.rs` `old_password_ok` | A password change does not check the account's `ipAllowed` | Low | reported, fixed 2026-12-23: asked as at a sign-in (F2-2) |
+| SEC-WEB-212 | `moqui-core/src/screen/mod.rs` `authenticate` | Sign-in names are taken from a link's query, so a link can sign a visitor in to the sender's account | Low | reported, fixed 2026-12-23: from the request's body only (F2-3) |
+| SEC-WEB-213 | framework `UserServices.xml` `update#Password` | A mailed reset password and a second-factor code sign in without the password being changed | Low | reported, fixed 2026-12-23: one marker of what the session proved; a reset password leads to a password change only (F2-4, S2-3) |
+| SEC-WEB-214 | framework `UserServices.xml` `reset#Password` | Anyone can replace an account's mailed reset password every five minutes | Low | reported, fixed 2026-12-23: each mailed password stays good for its own time, three at most (F2-5) |
+| SEC-WEB-215 | `moqui-core/src/user/session.rs` `end_sessions_using` | A session waiting for its second factor outlives a password change | Low | reported, fixed 2026-12-23: the marker ends with the password it was made on, and after ten minutes (F2-6, S2-4) |
+| SEC-WEB-216 | framework `UserServices.xml` `send#ExternalAuthcCode` | A session waiting for its second factor reads the whole address or number, and has no hourly limit on codes | Info | reported, open (F2-7) |
+| SEC-WEB-217 | `moqui-host/src/shed.rs` `select_targets` | Load shedding turns away known clients before a new one that caused the load | Low | reported, fixed 2026-12-23: all of a new client's traffic counts as growth (F10-2) |
+| SEC-WEB-218 | `moqui-core/src/screen/cache.rs`, `url.rs` `resolve_with` | The cache of resolved paths is limited by count, not size, and is filled before sign-in with the caller's whole path | Medium | confirmed in code, fixed 2026-12-22: a path with parameters of its own or a long one is not kept (S1-2) |
+| SEC-WEB-220 | `moqui-core/src/service/user_keys.rs`, `user/session.rs` | A cookie session begun with an unscoped login key goes on after the key is revoked or ends | Low | reported, fixed 2026-12-23: it ends with the key, at the session's next request; a socket already open goes on until then (S2-5) |
+| SEC-WEB-221 | mr-boss `Admin/Users/UserDetail.xml` | Login as writes a log line but no audit row | Info | reported, open (S2-6) |
+| SEC-WEB-223 | `moqui-core/src/screen/render.rs` `save_parameters` | A request another site started can change the signed-in user's saved screen parameters | Low | confirmed, fixed 2026-12-23: such a request saves nothing (R2-2) |
+| SEC-WEB-224 | webroot `webroot.xml` `status` | Behind a proxy on the same machine, `/status` answers everyone until `client-ip-header` is set, as `/health` did (SEC-TLS-203) | Low | fixed 2026-12-23: `/status` answers by the rule of `/health` and `/metrics`, one function for the three (`moqui-core/src/web/status.rs`), and others get 404 |
+| SEC-WEB-225 | tools `System/Security/UserAccount/UserAccountDetail/VerifyTotp.xml` | The page that shows an authenticator's QR code put a value of its address into the page as HTML | High | confirmed, fixed 2026-12-23: the page draws the code itself and shows only what the service answers (S1-1) |
+| SEC-WEB-226 | `moqui-core/src/screen/` | A session had no limit on the size of what it keeps | Medium | confirmed, fixed 2026-12-23: bounded for each value and in all (N1-1, N1-2) |
+| SEC-WEB-227 | `moqui-core/src/user/login.rs` | While a right password still waited for its second factor, the session it was sent in could count as the person's | Low | confirmed, fixed 2026-12-23: nobody new is signed in until the second factor is given, and another user of the session is signed out (N1-3) |
+| SEC-WEB-228 | `moqui-core/src/user/session.rs` | On several servers, the end of a user's sessions could miss one that another server had not written yet, and an ended one could be written back | Low | confirmed, fixed 2026-12-23: the other servers are told whose sessions end, and an ended session is not written again (N1-4, N1-5) |
+| SEC-WEB-229 | `moqui-core/src/web/status.rs` | Where `status-ips` names a proxy, the status pages answered whoever came through it | Low | confirmed, fixed 2026-12-23: a request with a forwarding header is never taken as the proxy's own (N1-6) |
+
+Improved the same day, with no numbers: the Login, second factor and error screens (sign-in goes by the service's own
+answer, and what a page is given is encoded), and scheduled screens, which render with their user's own access. Their
+tests are `screen/tests/authc.rs`, `user/system_tests.rs`, `ScheduledScreen.spec.js` and `SecurityHeaders.spec.js`.
+
+### SEC-OUT-201: ending a process group could end every process of the user
+
+**High, fixed 2026-12-20** (mr-moqui `d21b12cd8`, `6131c5c54`). Four places ran `kill -KILL -<group>`. The `kill` of
+procps-ng 4.0.4, before Debian's 4.0.4-8, misreads the group as an option and signals `-<its first digit>`: for a group
+whose number starts with 1, every process the user has. On Ubuntu 24.04 the first PDF's browser to close could take the
+server down, and the CI runner did it as root after a step.
+
+- **Holds if:** the host's `kill` is that build. Debian 13 ships 4.0.4-9, so the project's demo server was not open to it.
+- **Fix:** the group is signalled by `kill(2)`, with no program between.
+- **Re-check:** `ending_a_group_leaves_the_users_other_processes` (moqui-git).
+
+### Organization filter rules
+
+The organization filter limits people to the records of their own organizations. Many kinds of record have no
+organization of their own: the lines of a shipment, the messages of a case, the tasks of a project. Each service
+checked these itself. The owner decided to give them a rule in the filter too, before 0.1.0, and they are built
+(2026-12-24):
+
+- **Whoever finds a record finds what belongs to it**, in lists, views, reports and the data tools alike. The
+  entity says by which record (`relationship@filter-through`). The other kinds have a rule of their own: work, weeks, requests and cases, people's records, rates, shipments, contact books and public sites.
+- **Writes are held as finds are.** A write outside the filters of the user's grant is refused by default
+  (`write-filters`).
+- **Every entity of Mantle has a rule or a written reason why it has none.** A test fails for a new one with neither.
+- **One set of rules for both apps:** Marble's set includes Mantle's.
+- **The rules stand behind the checks of the services** and do not take their place. A service that has to work past
+  them checks the user first.
+
+What each kind of record goes by is in [Attack-Surface-Data](../docs/security/Attack-Surface-Data.md#entity-authorization-and-row-filters).
+What an existing installation loads and looks for first is in
+[Run-Deploy](../docs/Run-Deploy.md#what-an-existing-installation-loads-and-looks-for-first), and what the owner decided
+with them is under [Closed leads](#closed-leads). Two findings of the reading are closed by this work and the work
+beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
+
+### Open Low findings
+
+171 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 150 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+them up. When one is fixed in master its row joins the table above, and its area's count goes down.
+
+| Area | What it covers | Open Low |
+| --- | --- | ---: |
+| ADM | Accounts and the administrator's tools | 5 |
+| AI | Agents, models and the model helper | 19 |
+| BAP | Orders, products, marketing and customer service | 20 |
+| BOS | People, projects, purchasing and accounting | 18 |
+| CLI | The browser pages, the desktop app and the phone app | 23 |
+| CLU | Managed instances and links between servers | 7 |
+| COM | Chat, calls, location sharing and mesh radios | 14 |
+| DAT | The seal, vaults and stored credentials | 20 |
+| DEV | Dev AIDE and components | 10 |
+| FIL | Files, shares and the terminal | 9 |
+| GIT | Hosted repositories | 3 |
+| MAR | Marble's screens | 5 |
+| OUT | Media and the browser worker | 4 |
+| PSF | The forum and Smithy | 3 |
+| PSS | Stores and the messages to customers | 1 |
+| SCR | Reading data files | 1 |
+| SUP | The container image and the units | 2 |
+| TLS | Maps, workbooks, co-editing and the data tools | 7 |
+| **All** | | **171** |
+
+### Info findings of December 23
+
+122 findings are Info: a sentence in the documentation, a small limit, or something that is so by design. They are
+open unless this list says otherwise. What an administrator may want to know:
+
+- After a restore, credentials that were ended since the backup work again. Who restores ends them again, with `moqui
+  operator end-links` and the accounts' own page (P3a-7, P3c-4). A restore does not compare the bundle's database with
+  its keyring (K1a-11).
+- Where a system cannot hold the media helper in its sandbox, the helper still counts as ready, with a warning in its
+  log. `media@require-sandbox` makes it refuse instead (U3-4).
+- By design, and documented: an administrator switches self-approval on for production and procedures (B2c-2), opening
+  balances are entered by one person (T1b-6), and an Android build with no Firebase takes the push service that the
+  phone has (X3-5).
+
+### Closed leads
+
+Read again and closed, so that a tool's next report of them is not a new question.
+
+- **Mistaken, or nothing to change:** the POP3 reader's size (bounded in `inbound.rs`, SEC-MAIL-85). `SharedLocation/read` with no
+  session token (a route token and a secret in the body stand in for it). The transitions `exportCsv` (writes nothing) and
+  `exportMembers` (writes its audit record), which are read-only as marked. `sendUrl` and the sender's expansion (entity
+  rules guard them). `ring`, which is in the lock and never built. The community Semgrep rules' 2,507 findings, none of
+  which was a fault.
+- **Accepted:** demo data loads only when all data is asked for (as SEC-BOS-09). GitHub's actions and the base images named
+  by tag, not digest (the token is read-only and there are no secrets). The legacy DES field cipher, which reads old data. OpenSearch
+  with no login on its compose file's private network. The size of a DevTools pipe message from the server's own browser.
+- **Superseded:** SEC-BOS-02, -94, -140 and SEC-BAP-86, by the owner's decision of 2026-12-18 that an app's administrator with
+  no organization active reaches every internal one.
+- **Not security, fixed:** 668 Chinese messages had a translated text inside a `${}` expression, so the framework
+  refused them and showed the English (mr-l10n).
+
+From the reading of December 23:
+
+- **Mistaken, or nothing to change:** a store editor who binds a shipping gateway of another organization (gateways
+  serve every organization by decision, SEC-PSS-83; T2c-1). An author who sets another author's unsaved changes aside
+  in a shared document (decided so; G3-6). An order line's change on a way that skips the order's rules (the rules
+  hold there; T2-9).
+- **Accepted:** the older form of the seal's file, opened with the recovery shares (K1a-5). A hire that does not ask
+  whether the applicant works for another organization (B1b-5); the groups that a hire gives do ask. A commit that
+  names a task is listed on it, whatever its project (T3-11). They are closed in the table.
+- **Kept by the owner's decision:** either project's manager approves the whole week of a contractor who belongs to no
+  organization. "Login as" writes a log line and no audit row (SEC-WEB-221, which stays open). Several payments to one
+  payee on one day are not added up for the amount that needs a second person. A phone number that passes to another
+  person keeps a trunk that others use, with a warning to the administrator.
+- **Changed by the owner's decision, with no finding:**
+  - A refund by hand takes the payment edit permission, and raising or removing the amount above which a payment needs
+    a second person takes `ACCOUNTING_SELF_APPROVAL`.
+  - Two organizations that share a customer see what the other recorded, but not identification numbers. Those who
+    sell to or buy from a shared party correct its name, details and contact information, if it has no account and no
+    other role.
+  - A task is moved only by its project's team.
+  - A support case's internal notes show, in Commons and in Marble too, to who may open the case, to the case's
+    assignee and to its queue's service team. In a restricted queue being the assignee is not enough. Commerce shows
+    none.
+  - A password change ends the account's other sign-ins unless the person says otherwise.
+  - Demo data on a production server warns and asks. The development and load test configurations answer HTTPS on the
+    machine itself.
+  - The capability bundles of payroll, treasury, HR and cases are given by access administrators.
+  - `media@require-sandbox` refuses to convert media where the kernel cannot hold the helper; it is off by default.
+  - A changed Docker host holds back only the password rotations that use it.
+- **Built with the organization filter rules, by the owner's decision:** a task or event open to "all users" is open
+  to those of its organization. Work that belongs to no project and no organization shows to the people on it.
+  Statuses, flows and labels that all organizations share are changed only by a Projects administrator who is not
+  limited to one. An agent may hand a part of a case, or a follow-up of it, to another team's queue in the case's own
+  organization. A public site belongs to an organization, and its operators administer the sites of their own.
+- **Not security, fixed:** a contacts sync dropped a whole address book when the server's list left it out once.
 
 ## After the release
 

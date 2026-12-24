@@ -24,7 +24,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -34,6 +35,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::llm_hooks::{SpeakRequest, SpeechError, SpeechFormat, SpeechRequest, Spoken};
+use crate::web::made::{self, send_chunk, MadeSource, Place};
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -410,122 +412,14 @@ fn refusal_status(code: &str) -> u16 {
     }
 }
 
-/// The audio of a stream as the model makes it: the chunks the speaking thread sends, read in order by the host as the
-/// client takes them. A failure after the first chunk ends the body abnormally (once what came before it is sent); the
-/// end of the channel is its end.
-struct SpeechSource {
-    state: Mutex<StreamState>,
-}
+/// The audio of a stream as the model makes it ([`crate::web::made`]).
+type SpeechSource = MadeSource<SpeechError>;
 
 /// A chunk of spoken audio, or why the rest did not come.
-type Chunk = Result<Vec<u8>, SpeechError>;
-
-struct StreamState {
-    receiver: Receiver<Chunk>,
-    /// Audio come and not yet read.
-    held: Vec<u8>,
-    position: u64,
-    /// A failure that came after audio still held: the next read once that is sent.
-    failed: Option<SpeechError>,
-}
-
-impl SpeechSource {
-    fn new(receiver: Receiver<Chunk>, first: Vec<u8>) -> Self {
-        SpeechSource {
-            state: Mutex::new(StreamState {
-                receiver,
-                held: first,
-                position: 0,
-                failed: None,
-            }),
-        }
-    }
-}
-
-impl crate::resource::source::ByteSource for SpeechSource {
-    fn len(&self) -> u64 {
-        crate::web::ResponseStream::UNKNOWN_LENGTH
-    }
-
-    fn read_at(&self, offset: u64, max: usize) -> Result<Vec<u8>, LibError> {
-        let mut guard = moqui_lib::sync::lock(&self.state);
-        let state = &mut *guard;
-        if offset != state.position {
-            return Err(LibError::new(format!(
-                "spoken audio is read in order: asked for {offset}, at {}",
-                state.position
-            )));
-        }
-        if state.held.is_empty() {
-            if let Some(error) = state.failed.take() {
-                return Err(LibError::new(error.to_string()));
-            }
-            match state.receiver.recv_timeout(STREAM_WAIT) {
-                Ok(Ok(bytes)) => state.held = bytes,
-                Ok(Err(error)) => return Err(LibError::new(error.to_string())),
-                Err(RecvTimeoutError::Disconnected) => return Ok(Vec::new()),
-                Err(RecvTimeoutError::Timeout) => return Err(LibError::new("the spoken audio stopped coming")),
-            }
-        }
-        // what else is ready now goes in the same window, without waiting for more
-        while state.held.len() < max && state.failed.is_none() {
-            match state.receiver.try_recv() {
-                Ok(Ok(bytes)) => state.held.extend_from_slice(&bytes),
-                Ok(Err(error)) => state.failed = Some(error),
-                Err(_) => break,
-            }
-        }
-        let count = state.held.len().min(max.max(1));
-        let out: Vec<u8> = state.held.drain(..count).collect();
-        state.position += out.len() as u64;
-        Ok(out)
-    }
-}
-
-/// Send `chunk` to the stream's reader, waiting while its channel is full; false when the reader is gone (the client
-/// went away) or took nothing for `stall` (a client that stopped reading), which stops the model.
-fn send_chunk(sender: &SyncSender<Chunk>, chunk: Chunk, stall: Duration) -> bool {
-    let started = std::time::Instant::now();
-    let mut chunk = chunk;
-    loop {
-        match sender.try_send(chunk) {
-            Ok(()) => return true,
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
-            Err(std::sync::mpsc::TrySendError::Full(back)) => {
-                if started.elapsed() >= stall {
-                    tracing::warn!("a speech stream's client took nothing for {stall:?}: the model is stopped");
-                    return false;
-                }
-                chunk = back;
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
-}
+type Chunk = made::Chunk<SpeechError>;
 
 /// The streams running now ([`MAX_STREAMS`]); a stream's place is given back when its thread ends.
-static STREAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// A place among [`MAX_STREAMS`], given back when dropped.
-struct StreamPlace;
-
-impl StreamPlace {
-    fn take() -> Option<StreamPlace> {
-        use std::sync::atomic::Ordering;
-        STREAMS
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
-                (running < MAX_STREAMS).then_some(running + 1)
-            })
-            .ok()
-            .map(|_| StreamPlace)
-    }
-}
-
-impl Drop for StreamPlace {
-    fn drop(&mut self) {
-        STREAMS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
+static STREAMS: AtomicUsize = AtomicUsize::new(0);
 
 /// Speak `asked` on a thread of its own, in an execution context of `factory`, sending each chunk of encoded audio to
 /// `sender` ([`send_chunk`]) and an error at the end when there is one. The thread holds `place` until it ends.
@@ -537,7 +431,7 @@ fn speak_into(
     factory: Arc<ExecutionContextFactory>,
     asked: SpeakParameters,
     sender: SyncSender<Chunk>,
-    place: StreamPlace,
+    place: Place,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("moqui-speech-stream".to_string())
@@ -579,7 +473,7 @@ fn stream_speech(
         Err(error) => return Ok(answer(error)),
     };
     let (format, rate) = (asked.format, asked.rate);
-    let Some(place) = StreamPlace::take() else {
+    let Some(place) = Place::take(&STREAMS, MAX_STREAMS) else {
         crate::web::send_json_error(
             503,
             "the server is speaking as many streams as it takes: try again shortly",
@@ -607,20 +501,8 @@ fn stream_speech(
         SpeechFormat::OggOpus => 48_000,
         _ => rate.unwrap_or(24_000),
     });
-    let source = SpeechSource::new(receiver, first);
-    crate::web::send_stream(
-        200,
-        vec![
-            ("Content-Type".to_string(), media_type),
-            ("Cache-Control".to_string(), "no-store".to_string()),
-            ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
-        ],
-        crate::web::ResponseStream {
-            source: Arc::new(source),
-            offset: 0,
-            length: crate::web::ResponseStream::UNKNOWN_LENGTH,
-        },
-    );
+    let source = SpeechSource::new("spoken audio", receiver, first, STREAM_WAIT);
+    made::send(&media_type, source);
     Ok(BTreeMap::new())
 }
 

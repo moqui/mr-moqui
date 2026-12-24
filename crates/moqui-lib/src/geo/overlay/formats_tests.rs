@@ -17,6 +17,7 @@
 
 use std::io::Write;
 
+use super::tests::Read;
 use super::*;
 
 const LIMITS: OverlayLimits = OverlayLimits {
@@ -24,15 +25,17 @@ const LIMITS: OverlayLimits = OverlayLimits {
     max_features: 10,
 };
 
-fn read(bytes: &[u8], format: OverlayFormat) -> Overlay {
-    convert_overlay_bytes(bytes, format, &LIMITS).expect("the file reads")
+fn read(bytes: &[u8], format: OverlayFormat) -> Read {
+    convert_overlay_bytes(bytes, format, &LIMITS)
+        .expect("the file reads")
+        .into()
 }
 
 fn refused(bytes: &[u8], format: OverlayFormat) -> OverlayError {
     convert_overlay_bytes(bytes, format, &LIMITS).expect_err("the file is refused")
 }
 
-fn notes(overlay: &Overlay) -> String {
+fn notes(overlay: &Read) -> String {
     overlay.notes.join("\n")
 }
 
@@ -265,6 +268,22 @@ fn delimited_wkt_wkb_and_point_columns() {
     );
     assert_eq!(points.features[0]["geometry"]["coordinates"], json!([-71.06, 42.36]));
     assert_eq!(refused(b"a,b\n1,2\n", OverlayFormat::Csv).code, "NOT_FORMAT");
+}
+
+#[test]
+fn delimited_rows_take_their_names_from_the_header_columns() {
+    // the first of name, title and label with something in it; rows shorter and longer than the header
+    let text = "Title,lon,lat,Name,floors,desc\nHall,1,2,,3,\"Old, red\"\n,3,4,Barn\nMill,5,6,,,,extra\n";
+    let overlay = read(text.as_bytes(), OverlayFormat::Csv);
+    let properties: Vec<&Value> = overlay.features.iter().map(|feature| &feature["properties"]).collect();
+    assert_eq!(properties[0], &json!({"label": "Hall", "description": "Old, red"}));
+    assert_eq!(properties[1], &json!({"label": "Barn"}));
+    assert_eq!(properties[2], &json!({"label": "Mill"}));
+    assert!(
+        notes(&overlay).contains("1 features had other properties"),
+        "{:?}",
+        overlay.notes
+    );
 }
 
 #[test]
@@ -669,11 +688,13 @@ fn registry() -> crate::geo::proj::Registry {
     registry
 }
 
-fn read_with(bytes: &[u8], format: OverlayFormat) -> Overlay {
-    convert_overlay_with(bytes, format, &LIMITS, &registry()).expect("the file reads")
+fn read_with(bytes: &[u8], format: OverlayFormat) -> Read {
+    convert_overlay_with(bytes, format, &LIMITS, &registry())
+        .expect("the file reads")
+        .into()
 }
 
-fn point_of(overlay: &Overlay, index: usize) -> (f64, f64) {
+fn point_of(overlay: &Read, index: usize) -> (f64, f64) {
     let coordinates = &overlay.features[index]["geometry"]["coordinates"];
     (coordinates[0].as_f64().unwrap(), coordinates[1].as_f64().unwrap())
 }

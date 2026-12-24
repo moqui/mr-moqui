@@ -111,6 +111,7 @@ fn small_runtime(root: &Path) -> (PathBuf, PathBuf) {
         put(&dir.join(extra), "<x/>");
         put(&dir.join("test/Spec.js"), "// test");
         put(&dir.join("plan/Plan.md"), "# plan");
+        put(&dir.join("hemp/actors.xml"), "<actors/>");
         put(&dir.join(".git/HEAD"), "ref");
         put(&dir.join("target/debug/out"), "build");
         put(&dir.join("src/target/kept.rs"), "// kept");
@@ -219,7 +220,7 @@ fn each_level_packs_its_components_less_tests_plans_and_the_archive_excludes() {
     assert!(!production.contains(&super::select::PLACEHOLDER.to_string()));
     for name in &production {
         assert!(
-            !name.contains("/test/") && !name.contains("/plan/") && !name.contains(".git"),
+            !name.contains("/test/") && !name.contains("/plan/") && !name.contains("/hemp/") && !name.contains(".git"),
             "{name}"
         );
         assert!(!name.contains("/shop/target/") && !name.ends_with('~'), "{name}");
@@ -238,6 +239,7 @@ fn each_level_packs_its_components_less_tests_plans_and_the_archive_excludes() {
         "framework/test/Spec.js",
         "components/addon/shop/test/Spec.js",
         "components/addon/shop/plan/Plan.md",
+        "components/addon/shop/hemp/actors.xml",
         "components/dev/example/screen/Example.xml",
         "components/test/fixture/data/Fixture.xml",
     ] {

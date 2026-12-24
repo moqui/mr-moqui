@@ -50,6 +50,7 @@ pub mod service;
 mod shortcut_lint;
 pub mod testkit;
 pub mod typegen;
+pub mod walk;
 #[cfg(feature = "watch")]
 pub mod watch;
 

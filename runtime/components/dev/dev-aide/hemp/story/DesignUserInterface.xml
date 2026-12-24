@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The third high-level activity of the Story of HEMP in detail: chapter 2's paragraphs for it, with the screen
         outline, wireframe, screen flow and design review of chapter 5 (book/User-Interface-Design.md). Graphic design,
-        which that chapter also describes, is later in Dev AIDE (plans/Dev-HEMP.md H1) and has no activity here.</description>
+        which that chapter also describes, has no activity here, as Dev AIDE has no screen for it.</description>
     <activity id="a7h09" actors="UIDesigner"><action>reviews the activities of the business process story</action></activity>
     <activity id="abwbk" actors="UIDesigner">
         <condition>If gap descriptions are available</condition>
@@ -53,7 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="akvw0" actors="UIDesigner"><action>plays the role of the system, describing the response to each user
         action, including changing from one wireframe to another as screens change</action></activity>
     <activity id="abhb7" actors="ProspectiveUser">
-        <condition>After the reviews with Expert User, especially for screens used infrequently and without training</condition>
+        <condition>After the reviews with Expert User, especially for screens used infrequently and without
+            training</condition>
         <action>plays their own role in the same review</action>
     </activity>
     <break/>

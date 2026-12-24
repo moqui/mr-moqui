@@ -17,9 +17,9 @@ Java's Spock suite (`Security*.groovy`) was not ported. A row below that names o
 ./moq test-client framework --serve
 ```
 
-`--serve` starts `moqui test framework --spec ClientFixtures --db snapshot --serve` on a scratch database, under `conf/MoquiLoadTestConf.xml` (`test/client/suite.js`, and `test/acceptance/client/suite.js` for the acceptance specs). That file is the production conf with the screen, transition, and service tarpits off, so `LoadBasic` (an acceptance test) is not answered 429. `SecurityTarpit`, an acceptance test too (`./moq accept framework`), skips on that conf. A skip there is the expected result of `--serve`.
+`--serve` starts `moqui test framework --spec ClientFixtures --db snapshot --serve` on a scratch database, under `conf/MoquiLoadTestConf.xml` (`test/client/suite.js`, and `test/acceptance/client/suite.js` for the acceptance specs). That file is the production conf with the screen, transition, and service tarpits off, so `LoadBasic` (an acceptance test) is not answered 429. `SecurityTarpit`, an acceptance test too (`./moq accept framework`), skips on that conf. A skip there is the expected result of `--serve`, as it is for `ClientLimits`, which is opt-in; `./moq test-limits` runs both.
 
-The cross-origin proofs (`V3WebFrontend` and `V4ApiWebService` in `test/proofs/`) fail when the server allows every origin (the dev conf, `moqui_conf__webapp_list__webapp__WEBROOT__allow_origins=*`), as they should. The client specs run on any conf.
+The cross-origin proofs (`V3WebFrontend` and `V4ApiWebService` in `test/proofs/`) fail when the server allows another origin than its own, as they should: the dev conf allows this machine on any port (`moqui_conf__webapp_list__webapp__WEBROOT__allow_origins=localhost,127.0.0.1`). The client specs run on any conf.
 
 Fixture users come from `runtime/components/base/framework/test/ClientFixtures.spec.js`. They are not demo seed. `sec.ip.v4`, `sec.ip.loop`, and `sec.mfa.totp` are rows only. Against a server `--serve` did not start:
 
@@ -30,19 +30,17 @@ moqui test framework --spec ClientFixtures --db existing
 
 Features that need a missing fixture user skip and name that command. The other proofs log in as `john.doe` / `moqui` (`--param user=`, `--param password=`). None sends that user a wrong password (the fourth failure locks the account, `max-failures="3"`), and none logs it out over REST (`UserAccount.hasLoggedOut` ends its other sessions). Wrong-password and lockout use `sec.lock.test`.
 
-### Tarpit on the production conf
-
-`runtime/conf/MoquiProductionConf.xml` leaves the tarpits on. Start a scratch server with the fixtures, then run only `SecurityTarpit` against it. Both features must be 429. A skip on this conf means the tarpit or the fixture did not engage.
+### The limits on one client, and the tarpits
 
 ```sh
-MOQUI_CONF=conf/MoquiProductionConf.xml \
-  ./moq test framework --spec ClientFixtures --db snapshot \
-  --serve 127.0.0.1:0 --ready-file /tmp/moqui-tarpit.url
-# when the ready file holds a URL:
-./moq test-client framework --acceptance --spec SecurityTarpit --server "$(cat /tmp/moqui-tarpit.url)"
+./moq test-limits
 ```
 
-Stop the server when the client exits (its standard input is the terminal). The screen proof is the demo `ALL_SCREENS` row (120 hits in 60 seconds) on `GET /apps/tools/Home` as `john.doe`. The transition proof is `sec.tap.user`, 3 hits in 60 seconds, on `POST /apps/setPreference`.
+starts a server with web protection and the tarpits on, at an address that is not loopback (which web protection exempts),
+and runs the proofs of the limits, `ClientLimits` and `SecurityTarpit` against it; there a skip fails the run
+([Build-Test](../Build-Test.md#the-limits-on-one-client)). In `SecurityTarpit` the screen proof is the demo `ALL_SCREENS`
+row (120 hits in 60 seconds) on `GET /apps/tools/Home` as `john.doe`, and the transition proof is `sec.tap.user`, 3 hits
+in 60 seconds, on `POST /apps/setPreference`.
 
 ## Catalog
 
@@ -83,6 +81,9 @@ A spec marked (proof) is one of the security proofs in `test/proofs/`, named for
 | `/htmlr` and `/htmlr/...` are 404, not a PDF and not a stack trace | A10 | `SecurityScreens` (the renderer is not mounted) |
 | `/status` from loopback is public JSON (no heap, datasources, or VmVendor) | A01 | `SecurityAccess` |
 | `X-Forwarded-For` and `Forwarded` do not change that loopback result | A01 | `SecurityAccess` |
+| A client's connections past 64 at once are closed, and its anonymous uploads past 16 are 503 | A06 | `ClientLimits` (`./moq test-limits`) |
+| Anonymous git past 240 requests at once is 429; other requests and a signed-in client are not | A06 | `ClientLimits` (`./moq test-limits`) |
+| Twenty failed sign-ins ban the client, for the right password too | A07 | `ClientLimits` (`./moq test-limits`) |
 | `/search` and `/dashboard` without a login are 401; without `SearchRemote` the denial is not 401 | A01 | `SecurityAccess` |
 | Basic and `api_key` on `/search`: no permission 403, bad password 401, garbage key does not authenticate, `SearchRemote` is past authorization | A01 | `SecurityAccess` |
 | Entity REST and service REST authz, method override, CSRF on create, password fields omitted, identity fields, email server host, `UserLoginKey` | A01 | `SecurityRest`; the method override is `V8Authorization` and CSRF on create `V3WebFrontend` (proof) |
@@ -184,7 +185,7 @@ Crate tests for [Threat model: stored secrets](Attack-Surface-Data.md#threat-mod
 | A repository whose relative `localPath` meant a place under the runtime before S8a, and whose new place under `runtime/git` holds nothing, is refused naming both places rather than opened empty; a db repository's refused `localPath` exports under `runtime/git/<id>`, logged (S8a) | `a_repository_left_at_its_old_relative_place_is_refused_naming_both_places` (`crates/moqui-git/src/tests.rs`) |
 | A script's data and document writers write only under `runtime/export` or the snapshot directory: a path of a form's own (Tools › AutoEdit's export) is refused, and so is a place a link under the root carries out of it | `a_script_writes_data_only_under_export_or_the_snapshot_directory`, `a_link_under_export_does_not_carry_a_write_out_of_it` (`crates/moqui-core/src/script/host/tools_tests.rs`) |
 | The server's own code reads a secret by its handle, not as a `String` through the conf shim, but at the listed sites; the attestation secret an operator puts is the one checked | `a_secret_is_read_by_its_handle_or_the_site_is_listed` (`crates/moqui-host/src/lib_tests.rs`), `the_attestation_secret_comes_from_the_seal_store_when_the_conf_leaves_it` (`crates/moqui-devkit/src/deploy/gate_tests.rs`) |
-| Gap: DES ciphertext still decrypts | `known_gap_des_ciphertext_still_decrypts_through_the_alternates` (`crypto_tests.rs`) |
+| A value in a format of Moqui Java (AES-CBC, DES-CBC, hex) is refused unless `entity-facade@crypt-read-java` is on: it reads as the failed placeholder and is kept as stored through a write of another field and a rewrap; a migration reads and moves it; a `v2` value, also under the crypt pass before this one, reads all along; a server that holds some starts and logs an error naming the first it finds, what it is (Java's or plain text), the setting and the rewrap, and a start that finds none marks the database, so none looks again until an import | `the_java_formats_open_only_with_crypt_read_java` (`crates/moqui-entity/src/entity/tests.rs`), `a_java_value_is_refused_by_default_and_kept_until_a_migration_reads_it`, `the_first_old_value_is_found_with_what_it_is` (`rewrap_tests.rs`), `a_start_looks_for_old_values_until_it_finds_none` (`crates/moqui-core/src/seal/v2_only_tests.rs`), `encrypt_audit_and_localized_reads` (`crates/moqui-host/tests/it/field_rw.rs`), `a_server_that_holds_java_values_starts_and_names_the_setting_and_the_rewrap` (`crates/moqui-host/tests/it/server_restart.rs`) |
 
 ### Sealed start
 
@@ -203,6 +204,8 @@ Crate tests for [Sealed start](../Run-Deploy.md#sealed-start) and [where secrets
 | A Shamir seal opens with its threshold of shares and refuses a wrong one when it is entered; a conf naming another method is ignored | `a_shamir_seal_opens_with_its_threshold_of_shares_and_refuses_a_wrong_one_on_entry` (`seal/tests.rs`), `a_shamir_server_counts_a_wrong_share_ignores_another_conf_method_and_unseals_by_its_shares` (`sealed_start.rs`) |
 | A `tpm` first start holds the recovery shares once; a failed automatic unseal waits sealed for the recovery shares | `a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_recovery_shares` (`seal/tests.rs`), `a_tpm_first_start_holds_its_shares_once_and_a_failed_auto_unseal_waits_for_the_recovery_shares` (`sealed_start.rs`) |
 | The recovery shares open any method; `rekey` changes only the method; `rotate-root` rewraps everything, and one stopped before its rename keeps the old root | `the_recovery_shares_open_any_method_and_rekey_changes_only_the_method`, `rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_old_root` (`seal/tests.rs`) |
+| After a new root key the rows of the keyring and of the stored secrets move to its keys and stay readable at each step, across a restart and a second new root key, during a pass too; on a cluster they wait for every live member; a rotation after it is made under its keys, and with the members not readable the rows stay under the keys before; a server with the seal from before makes no key and writes no secret, and a cleaned database has its keys made again | `after_a_new_root_key_the_rows_move_to_its_keys_and_stay_readable`, `a_root_key_replaced_twice_before_the_rows_moved_still_opens_them`, `a_root_key_replaced_during_a_pass_keeps_every_key_a_row_is_under`, `the_new_keys_wait_for_every_live_member`, `a_rotation_after_a_new_root_key_is_made_under_its_keys`, `the_new_keys_are_not_put_to_use_while_the_members_cannot_be_read`, `a_server_with_the_seal_from_before_makes_no_key_of_its_own`, `a_cleaned_database_after_a_new_root_key_has_its_keys_made_again` (`seal/settle_tests.rs`) |
+| Before a write the server takes what another holder of the root key wrote to `seal.json`, and signs the file again | `a_write_takes_what_another_holder_of_the_root_key_wrote_and_signs_the_file_again` (`seal/tests.rs`) |
 | A recovery bundle restored on a new runtime unseals with the recovery shares, then rekeys and rotates; a bundle that is not sound is refused | `a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares`, `a_restore_refuses_a_bundle_that_is_not_sound` (`seal/tests.rs`), `a_restore_of_the_bundle_on_a_new_runtime_unseals_with_the_shares_then_rekeys_and_rotates` (`sealed_start.rs`) |
 | `seal.json` refuses what it does not read; a write stopped before its rename leaves the old file; two processes end with one seal, keep each other's changes, and a stale rekey is refused | `the_seal_file_round_trips_and_refuses_what_it_does_not_read`, `a_write_stopped_before_its_rename_leaves_the_old_file`, `two_processes_making_a_seal_at_once_end_with_one`, `writes_from_two_processes_keep_each_others_changes_and_a_stale_rekey_is_refused` (`seal/tests.rs`) |
 | The operator socket, the unseal pacing and the `tpm` program come only from the conf files | `the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files` (`seal/tests.rs`) |
@@ -339,7 +342,7 @@ Three `SecurityScreens` assertions are tighter than the Python ones they port. A
 ## Proof strength
 
 - `--serve` does not prove the tarpit. `SecurityTarpit` skips while the status is not 429, which is correct for the load-test conf and is a failed proof on the production conf.
-- `/status` is requested from loopback. The three features prove the public JSON shape and that forwarded headers do not hide it. They do not prove that a TCP source outside `webapp-list/webapp[webroot]@status-ips` is rejected.
+- `/status` is requested from loopback. The three features prove the public JSON shape and that a request with a forwarding header is answered 404, as `/health` answers it. That a TCP source outside `webapp-list/webapp[webroot]@status-ips` is told nothing is the 13.4.5 proof of `V13Configuration`, which `./moq test-limits` runs.
 - The HMAC replay keys are rows of `moqui.security.SignatureReplay`, which every server of a cluster sees; the proof runs one server, so it does not show a replay refused on a second one (`replay_store_tests` `a_replay_key_is_taken_once_across_members` does).
 - With `search-facade@backend` at its default `postgres`, `/search` and `/dashboard` are 404 after authentication. The `SearchRemote` feature asserts the response is neither 401 nor 403.
 - The `/resources` feature posts `cmd=put` at the volume root `v0_cm9vdA` and expects JSON containing `write not allowed` or `error`, and not `changed`. That is the root-refusal on every conf. It does not prove a production-only block of writes under `component://`.

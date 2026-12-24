@@ -14,12 +14,12 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Menu" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Dev AIDE's menu by the HEMP process (plans/Dev-HEMP.md §4, H6), outlined as a shared section as chapter 5
-        asks: the Overview, then an entry for each phase in the order of the Story of HEMP, each opening its page
-        (Summary) with the screens of the phase's artifacts under it in the book's names, then Boards (opening the
-        component's boards), the tools and the Book. The menu is DevAide.xml's subscreens, and a phase's entry is its
-        screen with the subscreens of its artifacts. Its elements name no target, so the Screen Flow
-        shows the screens and not the menu that every screen has.</description>
+    <description>Dev AIDE's menu by the HEMP process, outlined as a shared section as chapter 5 asks: the Overview,
+        then an entry for each phase in the order of the Story of HEMP, each opening its page (Summary) with the screens
+        of the phase's artifacts under it in the book's names, then Boards (opening the component's boards), the tools
+        and the Book. The menu is DevAide.xml's subscreens, and a phase's entry is its screen with the subscreens of its
+        artifacts. Its elements name no target, so the Screen Flow shows the screens and not the menu that every screen
+        has.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories.xml"/>
@@ -35,12 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>first and the default: the HEMP artifacts of a component by group</shows>
             <interaction>clicked</interaction>
             <response>the Overview opens</response>
-            <link type="designs" ref="story/HempProcess#a55og"/>
-            <link type="designs" ref="story/HempProcess#ash91"/>
-            <link type="designs" ref="story/HempProcess#as0if"/>
-            <link type="designs" ref="story/HempProcess#aor5q"/>
-            <link type="designs" ref="story/HempProcess#a5pzm"/>
-            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <link type="designs" ref="story/DevelopSite#ap6cv"/>
         </element>
         <element id="eqr2v" kind="link" label="Requirements">
             <shows>its Summary, Business Case, Process Story (Find, Edit and View as tabs), Actor Definition, Requirement
@@ -93,22 +88,17 @@ along with this software (see the LICENSE.md file). If not, see
     </section>
     <section id="sp5ga" title="Tools and the book">
         <element id="ewk3r" kind="link" label="Tools">
-            <shows>after the process: Workspace, Repositories, Artifacts, Tasks and Settings, as they were before the menu
-                was by process</shows>
+            <shows>after the process: Workspace, Repositories, Artifacts, Tasks and Settings</shows>
             <interaction>clicked</interaction>
             <response>the tool opens</response>
             <link type="designs" ref="story/Implement#ar4da"/>
+            <link type="designs" ref="story/Implement#afp4r"/>
         </element>
         <element id="eg2yn" kind="link" label="Book">
             <shows>last: the HEMP book</shows>
             <interaction>clicked</interaction>
             <response>the Book opens at its first page</response>
-            <link type="designs" ref="story/HempProcess#a55og"/>
-            <link type="designs" ref="story/HempProcess#ash91"/>
-            <link type="designs" ref="story/HempProcess#as0if"/>
-            <link type="designs" ref="story/HempProcess#aor5q"/>
-            <link type="designs" ref="story/HempProcess#a5pzm"/>
-            <link type="designs" ref="story/HempProcess#ahcod"/>
+            <link type="designs" ref="story/DevelopSite#ar8bk"/>
         </element>
     </section>
 </screen-outline>

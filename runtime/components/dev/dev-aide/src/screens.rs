@@ -19,6 +19,7 @@
 //! buffer and not the file; the stamps of a stamped render resolved to their files (F10); and a new subscreen from an
 //! archetype of the style guide's gallery.
 
+// hemp: dev-aide:outline/ScreenTree
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext, ExecutionContextFactory};

@@ -360,10 +360,15 @@ impl Session {
             ("Agent", Act::Agent),
             (follow, Act::Follow),
             ("Mode", Act::Modes),
+            ("Private", Act::Privacy),
             ("Settings", Act::Settings),
         ]
         .into_iter()
-        .filter(|(_, act)| *act != Act::Modes || !self.assist.modes().is_empty())
+        .filter(|(_, act)| match act {
+            Act::Modes => !self.assist.modes().is_empty(),
+            Act::Privacy => self.assist.private().offered,
+            _ => true,
+        })
         .map(|(label, act)| MenuEntry {
             label: label.to_string(),
             act: MenuAct::Assist(act),
@@ -434,6 +439,8 @@ impl Session {
             }
             Act::Modes => self.modes_menu(),
             Act::Mode(mode) => self.choose_mode(&mode),
+            Act::Privacy => self.private_menu(),
+            Act::Private(on) => self.choose_private(on),
             Act::Settings => {
                 self.overlays
                     .push(Overlay::AssistSettings(Box::new(Settings::loading())));
@@ -956,6 +963,7 @@ impl Session {
                 self.assist.agent_id.clone()
             };
             params.insert("agentId".to_string(), agent);
+            self.private_goes_with(&mut params);
         } else {
             params.insert("conversationId".to_string(), conversation);
             // refused when the conversation is in another mode than the one shown here
@@ -1107,6 +1115,11 @@ impl Session {
                 self.assist.thread.turn_answered(message_id, &value, &client);
                 self.server_mode(&asked, &shell::json_text(&value, "mode"));
                 self.tell_mode();
+                if std::mem::take(&mut self.assist.thread.private_new) {
+                    // the server has it now, with its date
+                    let id = self.assist.thread.conversation_id.clone();
+                    self.read_conversation(&id);
+                }
                 self.assist_poll(true);
             }
             "conversation" => {
@@ -1144,6 +1157,7 @@ impl Session {
             "mode" => {
                 self.mode_answered(lane, &value);
             }
+            "private" => self.private_answered(lane, &value),
             // its card as it stands now, and the manager that may go on
             "taskAnswer" | "stopWorker" => {
                 let said = if call == "stopWorker" { "Stopped." } else { "Decided." };
@@ -1175,8 +1189,16 @@ impl Session {
                         } else {
                             ""
                         };
+                        let private = if row.get("private").and_then(Value::as_bool).unwrap_or(false) {
+                            " · private"
+                        } else {
+                            ""
+                        };
                         MenuEntry {
-                            label: format!("{}{mark}", if title.is_empty() { "(untitled)" } else { &title }),
+                            label: format!(
+                                "{}{private}{mark}",
+                                if title.is_empty() { "(untitled)" } else { &title }
+                            ),
                             act: MenuAct::Assist(Act::Open(shell::json_text(row, "conversationId"))),
                         }
                     })

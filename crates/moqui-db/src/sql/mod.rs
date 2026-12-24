@@ -24,7 +24,9 @@
 
 pub mod catalog;
 mod condition;
+mod exists;
 mod ident;
+mod json;
 mod statement;
 mod vector;
 mod view;
@@ -36,17 +38,19 @@ pub use condition::{
     comparison, render_condition, typed_value, CompareOp, Condition, FieldRef, LimitOffset, Nulls, OrderBy,
     CONTAINS_WORDS,
 };
+pub use exists::Exists;
 pub use ident::{
     is_mysql, is_sqlite, legacy_name, physical_column_name, physical_name, quote_column, quote_ident,
     quote_physical_ident,
 };
+pub use json::{is_key_index_name, json_negation, key_index, KeyIndex, ORDERED_CHARS};
 pub use statement::{
     add_column, count, count_with, create_fk_index, create_foreign_key, create_index, create_table, delete,
     drop_fts_index, field_sql_type, foreign_key_index_name, foreign_key_indexes, foreign_key_name, fts_column_name,
-    fts_index_name, fts_index_sql, fts_old_index_name, index_is_partial, index_is_unique, index_marks, insert,
-    insert_if_missing, insert_or_update, insert_rows, online_create_index, online_drop_index, online_foreign_key,
-    select, select_head, select_with, select_with_head, supports_insert_if_missing, supports_insert_rows,
-    supports_upsert, update, Lock, SelectOptions, TableShadow,
+    fts_index_name, fts_index_sql, fts_old_index_name, index_applies, index_is_partial, index_is_unique, index_marks,
+    insert, insert_if_missing, insert_or_update, insert_rows, online_create_index, online_drop_index,
+    online_foreign_key, select, select_head, select_with, select_with_head, supports_insert_if_missing,
+    supports_insert_rows, supports_upsert, update, Lock, SelectOptions, TableShadow,
 };
 pub use vector::{
     count_pending_vectors, select_nearest, select_pending_vectors, touch_vector, update_vector, vector_add_sql,
@@ -99,6 +103,8 @@ impl ConditionValues for PlainValues {
 
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod json_tests;
 #[cfg(test)]
 mod names_tests;
 #[cfg(test)]

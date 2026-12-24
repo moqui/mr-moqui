@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Calendars, contacts and files for devices" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Sync.md. An application gives the calendars and contacts.</description>
+    <link type="designs" ref="story/FilesAndPages#avosv"/>
+    <link type="designs" ref="story/SignIn#a3ehx"/>
+    <link type="implements" artifact="service:org.moqui.resource.DavServices.serve#DavRequest"/>
+    <link type="implements" artifact="service:org.moqui.resource.DavServices.get#SyncAddresses"/>
+    <link type="implements" artifact="service:org.moqui.impl.UserServices.create#UserAppPassword"/>
+    <link type="code" file="crate://moqui-dav/src/dav/mod.rs"/>
+    <link type="code" file="crate://moqui-host/src/ssh/sftp_fs.rs"/>
+    <format>iCalendar, vCard and files.</format>
+    <transport>WebDAV, CalDAV and CardDAV over HTTPS at /dav, and SFTP, each signed in to with a password for that
+        device.</transport>
+</system-interface>

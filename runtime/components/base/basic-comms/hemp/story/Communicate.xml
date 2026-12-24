@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User, Call Agent and Correspondent communicate"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The summary story of Comms. How messages travel between servers and networks is in the framework's
+        stories (framework:story/Mail, framework:story/Chat, framework:story/CallRouting).</description>
+    <activity id="atw3w" actors="framework:User">
+        <action>sees what is new across mail, chat and calls</action>
+    </activity>
+    <activity id="a2mb3" actors="framework:User" detail="story/ReadInbox">
+        <action>reads and sorts mail</action>
+    </activity>
+    <activity id="a4l8h" actors="framework:User framework:Correspondent" detail="story/HandleMail">
+        <action>write to each other by mail</action>
+    </activity>
+    <activity id="a7x92" actors="framework:User AccountManager" detail="story/MailAccounts">
+        <action>set up mail accounts, also shared ones</action>
+    </activity>
+    <activity id="azgrh" actors="framework:User framework:Correspondent" detail="story/TalkInRooms">
+        <action>talk in rooms and directly</action>
+    </activity>
+    <activity id="ayvw9" actors="framework:User" detail="story/EncryptedChat">
+        <action>keeps a conversation to its members</action>
+    </activity>
+    <activity id="ab9ug" actors="framework:User framework:Host framework:Guest" detail="story/MeetInCalls">
+        <action>meet in calls</action>
+    </activity>
+    <activity id="an4c1" actors="framework:User framework:Correspondent" detail="story/CallsAndVoicemail">
+        <action>call and text by phone</action>
+    </activity>
+    <activity id="a0x3p" actors="CallAgent" detail="story/AnswerQueues">
+        <action>answers the calls of a queue</action>
+    </activity>
+    <activity id="a0xd7" actors="framework:User framework:Guest" detail="story/DrawOnBoards">
+        <action>draw on a board together</action>
+    </activity>
+    <activity id="ar10d" actors="CommsAdministrator" detail="story/ConnectNetworks">
+        <action>connects phone, text and chat networks</action>
+    </activity>
+</process-story>

@@ -12,14 +12,15 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/AgentOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overview" default-menu-index="1">
 
-    <transition name="callDetail"><default-response url="../Calls/CallDetail"/></transition>
-    <transition name="callList"><default-response url="../Calls/CallList"/></transition>
-    <transition name="runDetail"><default-response url="../Runs/RunDetail"/></transition>
-    <transition name="usage"><default-response url="../Usage"/></transition>
-    <transition name="models"><default-response url="../Models"/></transition>
+    <transition name="callDetail" method="get"><default-response url="../Calls/CallDetail"/></transition>
+    <transition name="callList" method="get"><default-response url="../Calls/CallList"/></transition>
+    <transition name="runDetail" method="get"><default-response url="../Runs/RunDetail"/></transition>
+    <transition name="usage" method="get"><default-response url="../Usage"/></transition>
+    <transition name="models" method="get"><default-response url="../Models"/></transition>
 
     <actions>
         <service-call name="org.moqui.agent.AgentAdminServices.get#DashboardTotals" out-map="totals"/>
@@ -61,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container-row>
 
         <container-box><box-header title="Recent Failed Runs"/><box-body>
+            <!-- hemp: tools:outline/AgentOverview#efzp5 -->
             <form-list name="FailedRunList" list="failedRunList" skip-form="true">
                 <field name="agentRunId"><default-field title="Run"><link url="runDetail" text="${agentRunId}" link-type="anchor"
                         parameter-map="{runId:agentRunId}"/></default-field></field>
@@ -72,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Recent Failed Calls"/><box-body>
+            <!-- hemp: tools:outline/AgentOverview#efzp5 -->
             <form-list name="FailedCallList" list="failedCallList" skip-form="true">
                 <field name="callId"><default-field><link url="callDetail" text="${callId}" link-type="anchor"/></default-field></field>
                 <field name="modelId"><default-field><display/></default-field></field>

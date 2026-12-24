@@ -108,8 +108,9 @@ Against `./moq run` (the dev conf) the specs that pass on any conf pass, and two
   `MOQUI_CONF`.
 
 From another machine, copy the binary and the component's `test/client` directory (a checkout is simplest) and pass
-`--server https://<host>`, with `--insecure` for a self-signed certificate. The specs read only their own component's
-files.
+`--server https://<host>`, with `--insecure` for a self-signed certificate. A server on the dev or the load test conf
+listens on its own machine only until
+[`http-bind` opens it](../Run-Deploy.md#develop-on-your-machine). The specs read only their own component's files.
 
 ### `--serve`
 
@@ -124,12 +125,14 @@ suite(["SecurityAccess", "SecurityHeaders", "SecurityAuthn", "SecurityScreens", 
 `components` are what the server loads (the suite's own component when empty), `specs` the server specs that run first
 as fixtures (with their `dependsOn`, looked up across the named components), `conf` the runtime conf, relative to
 the runtime as `MOQUI_CONF` is, and `properties` conf properties set in the server's environment (mr-boss's walks
-send invoices and reminders, so its suite has `properties: { moqui_conf__email_client__capture_sends: "true" }`). The file is read as
-literals, not run.
+send invoices and reminders, so its suite has `properties: { moqui_conf__email_client__capture_sends: "true" }`). With `scanner: true` a stand-in for a
+malware scanner runs beside the server, which scans with it ([Run-Deploy](../Run-Deploy.md#malware-scan)): it finds the
+EICAR test string, which a spec writes in two halves so that no scanner takes the repository for infected. The file is
+read as literals, not run.
 
 `moqui test-client --serve` groups the selected components by their declaration: components with the same one, or
 with the same `conf` and `properties` and named `specs` on both, share a server, which loads the components of all of
-them and runs all of their specs (an empty `specs` list, every spec of its components, stays on a server of its own). For each group it starts this binary as `moqui test <components> --spec <specs> --db snapshot --serve
+them, runs all of their specs and has a scanner when one of them wants it (an empty `specs` list, every spec of its components, stays on a server of its own). For each group it starts this binary as `moqui test <components> --spec <specs> --db snapshot --serve
 127.0.0.1:0 --ready-file <file>`, with `MOQUI_CONF` set to the conf, the properties in its environment and a pipe on
 the child's standard input. The
 child's output goes to `server-<n>.log` in the output directory. Once the ready file names the URL, the group's specs
@@ -250,7 +253,7 @@ skips when its fixtures are missing:
 spec({
     setupSpec() {
         try {
-            login("test.load", params.loadPassword ?? "TestLoad1!!")
+            login("test.load", params.loadPassword ?? "Iris-ridge-84!")
         } catch (e) {
             skip(`test.load is not on this server (${e.message}): ` +
                 "run moqui test framework --spec ClientFixtures --db existing")
@@ -302,7 +305,7 @@ response and a session are objects the calls return; their classes are not globa
 | Request option | |
 |---|---|
 | `params` | Query parameters; an array value repeats the name |
-| `form`, `json`, `body`, `multipart` | The body: URL-encoded, JSON, text, or parts (`{ name: value }`, or `{ name: { fileName, text, contentType } }` with `base64` in place of `text` for bytes) |
+| `form`, `json`, `body`, `base64`, `multipart` | The body: URL-encoded, JSON, text, bytes in Base64, or parts (`{ name: value }`, or `{ name: { fileName, text, contentType } }` with `base64` in place of `text` for bytes) |
 | `headers` | Request headers. A header given here wins over the session's; a `Cookie` given here replaces the jar's |
 | `follow` | Follow redirects, up to 10. Off by default, so a test sees each 3xx and its `Location` |
 | `csrf` | The session token on POST, PUT, PATCH and DELETE: sent when the session has one by default, `false` to leave it out, or a text to send instead |
@@ -341,6 +344,8 @@ page's `moqui-config` JSON. The session sends it as `X-CSRF-Token`.
 **Logins.** `login(user, password)`, on `http` or any session, posts `/rest/login`, the API login, which needs no
 session token, and returns that response. The password is `moqui` when left out. It throws when the login fails
 (`login of no.such.user failed: HTTP 401: ...`) or needs a second factor (`login of <user> needs a second factor`).
+In the `deployment` profile a request to `/rest/login` or `/Login/...` that the server's limit refuses (429) waits as long
+as its `Retry-After` says, up to 90 seconds, and is sent once more; `waitLimit: false` in its options leaves the 429.
 `logout()` gets `/rest/logout`. `formLogin(user, password, { returnTo, headers })` gets `/Login` for its cookie, then posts `/Login/login` with
 redirects off and returns that response, for the redirect proofs.
 
@@ -383,7 +388,7 @@ http.raw("GET /js/../../Login.xml HTTP/1.1\r\nHost: localhost\r\nConnection: clo
 
 ### WebSocket
 
-`ws.connect(path, { session, headers, origin, timeout })` opens a socket with the session's cookies (`http` by default)
+`ws.connect(path, { session, headers, origin, timeout })` opens a socket to the server, or to the server of a full URL (`http://host/notws`), with the session's cookies (`http` by default)
 and returns `{ status, headers, open, send(text), receive({ timeout }), close() }`. `headers` are the handshake
 response's, by lower-case name. A refused handshake does not throw: `open` is false and `status` is the HTTP answer,
 such as 401 or 403, because the security proofs check refusals. `receive` returns the next text frame, or null on
@@ -682,7 +687,7 @@ feature("mixed reads and writes", {
     when() {
         return load({
             users: Number(params.users ?? 4), duration: Number(params.duration ?? 10), rampUp: 2, think: [50, 200],
-            args: { user: "test.load", password: params.loadPassword ?? "TestLoad1!!" },
+            args: { user: "test.load", password: params.loadPassword ?? "Iris-ridge-84!" },
             setup(user, args) { login(args.user, args.password) },          // once per user, not timed
             scenario(user, args) {                                           // repeated until the duration ends
                 http.get("/rest/s1/moqui/basic/enums", { params: { enumTypeId: "UserPreferenceKey" },
@@ -754,7 +759,9 @@ that a builder or a certifier runs against their own deployment. What a proof is
 - **Configuration rows.** A requirement the deployment meets by a setting is proved against the deployment: such a
   proof skips when the run cannot show it (`server.secure` false for a TLS proof, `server.insecure` for a certificate
   proof, the fixtures profile for a limit loopback is exempt from), and one that changes the client's standing (a rate
-  limit, a ban) is opt-in by a param (`--param bruteForce=yes`). Each says in its comment what it needs.
+  limit, a ban) is opt-in by a param (`--param bruteForce=yes`). Each says in its comment what it needs. The proofs of
+  the per-client limits run in the project too, by `./moq test-limits`, in the deployment profile against a server that
+  is not on loopback ([Build-Test](../Build-Test.md#the-limits-on-one-client)); a new one is added to its list.
 - **The summary.** After the run, `proofs.json` and `proofs.md` in the output directory list, for each component, the
   rows of its matrix (the requirement, its level, topic and status) with the run's proofs of each requirement and a
   result: `passed`, `partial` (some passed, the rest skipped), `failed`, `skipped` or `none`. A row marked `Inherited`

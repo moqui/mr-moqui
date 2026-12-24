@@ -13,6 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:interface/MlHelper -->
     <service verb="get" noun="MlHelpers" type="rust" location="moqui_llm::helpers::get_ml_helpers" transaction="ignore">
         <description>Last observed status. Viewing the page never wakes a helper.</description>
         <in-parameters><parameter name="helperId"/></in-parameters>
@@ -23,7 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mayManageHelpers" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="refresh" noun="MlHelpers" type="rust" location="moqui_llm::helpers::refresh_ml_helpers" transaction="ignore" outside-effect="remote-call"/>
+    <!-- hemp: framework:interface/MlHelper -->
     <service verb="manage" noun="MlHelper" type="rust" location="moqui_llm::helpers::manage_ml_helper" transaction="ignore" outside-effect="remote-call">
         <description>One audited helper action. Registration persists replacement keys before remote handover.</description>
         <in-parameters>

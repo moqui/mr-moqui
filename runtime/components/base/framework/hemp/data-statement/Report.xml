@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Report" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dkh4m">
+        <text>Dataset has fields, conditions, a steward and the rule for which rows a user sees.</text>
+        <link type="designs" ref="story/Reporting#aax68"/>
+        <link type="designs" ref="story/Reporting#apfwp"/>
+        <link type="implements" artifact="entity:moqui.report.BusinessDataset"/>
+        <link type="implements" artifact="entity:moqui.report.BusinessDatasetField"/>
+    </statement>
+    <statement id="d4ge0">
+        <text>Definition is a query, chart, dashboard or alert, is a user's or a group's, and has its versions.</text>
+        <link type="designs" ref="story/Reporting#aeouu"/>
+        <link type="designs" ref="story/Reporting#a7089"/>
+        <link type="implements" artifact="entity:moqui.report.ReportDefinition"/>
+        <link type="implements" artifact="entity:moqui.report.ReportDefinitionVersion"/>
+    </statement>
+    <statement id="d15e7">
+        <text>Schedule sends a definition to its recipients at its times.</text>
+        <link type="designs" ref="story/Reporting#anjkk"/>
+        <link type="implements" artifact="entity:moqui.report.ReportSchedule"/>
+        <link type="implements" artifact="entity:moqui.report.ReportScheduleRecipient"/>
+    </statement>
+    <statement id="dbyex">
+        <text>Each time a report goes out has the version it used and what became of it for each recipient.</text>
+        <link type="designs" ref="story/Reporting#afrez"/>
+        <link type="designs" ref="story/Reporting#af5kf"/>
+        <link type="implements" artifact="entity:moqui.report.ReportOccurrence"/>
+        <link type="implements" artifact="entity:moqui.report.ReportRecipientDelivery"/>
+    </statement>
+    <statement id="dp61n">
+        <text>Alert has a state for each series it watches and whom it told.</text>
+        <link type="designs" ref="story/Reporting#af5ih"/>
+        <link type="designs" ref="story/Reporting#at7fb"/>
+        <link type="implements" artifact="entity:moqui.report.AlertInstance"/>
+        <link type="implements" artifact="entity:moqui.report.AlertNotification"/>
+    </statement>
+</data-concept>

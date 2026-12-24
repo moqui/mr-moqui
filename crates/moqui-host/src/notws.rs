@@ -121,6 +121,8 @@ const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// Topics one socket may follow; a subscribe past it is ignored, so one socket cannot grow its set without end.
 const MAX_TOPICS: usize = 256;
+/// The bytes of one topic command, room for every topic a socket may follow; a longer one is ignored.
+const MAX_TOPIC_COMMAND: usize = 64 * 1024;
 
 /// Send `message` on `socket` within [`SEND_STALL`]. False when the socket is gone or the client took nothing.
 pub(crate) async fn send_within(socket: &mut WebSocket, message: Message) -> bool {
@@ -134,21 +136,20 @@ enum Credential {
 }
 
 impl Credential {
+    /// Stand on the id the session has now, when a re-authentication gave it a new one
+    /// ([`moqui_core::user::session::current_id`]).
+    fn follow(&mut self, factory: &ExecutionContextFactory) {
+        if let Self::Session(id) = self {
+            *id = moqui_core::user::session::current_id(factory, id);
+        }
+    }
+
     /// The user the credential is for now, from a request worker, awaited without a waiting thread.
     async fn user(&self, factory: &Arc<ExecutionContextFactory>) -> Result<Option<String>, CoreError> {
         match self {
-            // the session's user, while the account is not disabled for good or past its end date (impl-admin F42): a
-            // live socket of an account disabled since it opened closes at the next check, as a revoked login key does
             Self::Session(id) => {
                 let (looked, id) = (Arc::clone(factory), id.clone());
-                on_pool(factory, move || {
-                    let user = user_of(&looked, &id)?;
-                    match user {
-                        Some(user_id) if !moqui_core::user::user_account_closed(&user_id)? => Ok(Some(user_id)),
-                        _ => Ok(None),
-                    }
-                })
-                .await
+                on_pool(factory, move || user_of(&looked, &id)).await
             }
             Self::LoginKeyHash(hash) => {
                 let hash = hash.clone();
@@ -172,7 +173,7 @@ struct Slot {
     id: u64,
     user_id: String,
     session_id: String,
-    topics: Mutex<HashSet<String>>,
+    topics: Mutex<Topics>,
     tx: tokio::sync::mpsc::Sender<Push>,
     /// Set when the queue overflowed, so the socket loop closes the socket.
     overflow: tokio::sync::Notify,
@@ -183,9 +184,18 @@ struct Push {
     message_id: String,
 }
 
+/// The topics a socket follows.
+#[derive(Default)]
+struct Topics {
+    names: HashSet<String>,
+    /// Whether the log was told that the socket asked for more than it may follow: once a socket.
+    warned: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TopicCommand {
-    Subscribe(Vec<String>),
-    Unsubscribe(Vec<String>),
+    Subscribe,
+    Unsubscribe,
 }
 
 /// What one socket may hold of presence (SEC-TLS-113), from the webroot webapp: the clients it keeps in one CalcGrid
@@ -527,7 +537,19 @@ pub(crate) fn key_login(key: &str, client: &str) -> Result<(Option<String>, bool
     Ok((user, failed))
 }
 
+/// The user logged in to an HTTP session now, on a request worker: none when no one is, or when the account is disabled
+/// for good or past its end date (impl-admin F42), as a login key's user is ([`moqui_core::user::login_key_user_by_hash`]).
+/// Every upgrade and recheck of a socket or stream by a session cookie asks here, so an open one of an account closed
+/// since then ends at its next check.
 pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
+    match session_user_id(factory, session_id)? {
+        Some(user_id) if !moqui_core::user::user_account_closed(&user_id)? => Ok(Some(user_id)),
+        _ => Ok(None),
+    }
+}
+
+/// The userId of an HTTP session, whatever the state of its account.
+fn session_user_id(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
     // a presenter's content tab only reads (plans/archive/Assist-Presenter.md §2.3): its screen requests run in the
     // read fence, and the sockets and streams that check the cookie here (notifications, terminals, agents, run
     // events, uploads) are refused it, as no user; so is the browser that takes a picture of a page as its user
@@ -536,25 +558,7 @@ pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Re
     {
         return Ok(None);
     }
-    // a login the eventual flush has not written yet is in the live session of this node
-    if let Some(user_id) = moqui_core::user::live_session_user_id(factory, session_id) {
-        return Ok(user_id);
-    }
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz)
-        .ok_or_else(|| CoreError::new("no execution context is entered"))?;
-    let facade = factory
-        .entity()
-        .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    let row = facade
-        .find("moqui.server.HttpSession")?
-        .eq("sessionId", Value::string(session_id))
-        .one()?;
-    Ok(row.and_then(|row| {
-        row.get("userId")
-            .and_then(Value::as_str)
-            .filter(|user_id| !user_id.is_empty())
-            .map(str::to_string)
-    }))
+    moqui_core::user::session::session_user_id(factory, session_id)
 }
 
 async fn run_socket(
@@ -562,7 +566,7 @@ async fn run_socket(
     factory: Arc<ExecutionContextFactory>,
     session_id: String,
     user_id: String,
-    credential: Credential,
+    mut credential: Credential,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(SOCKET_QUEUE);
@@ -571,7 +575,7 @@ async fn run_socket(
         id,
         user_id,
         session_id,
-        topics: Mutex::new(HashSet::new()),
+        topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
     });
@@ -605,6 +609,7 @@ async fn run_socket(
                 break;
             }
             _ = check.tick() => {
+                credential.follow(&factory);
                 let current = credential.user(&factory).await;
                 if !matches!(current, Ok(Some(ref user)) if user == &slot.user_id) {
                     let _ = send_within(&mut socket, Message::Close(Some(axum::extract::ws::CloseFrame {
@@ -695,8 +700,8 @@ async fn handle_incoming(
                 return true;
             }
             // A topic change is a set update on this socket; it needs no execution context or worker.
-            if let Some(command) = parse_command(&text) {
-                apply_command(slot, command);
+            if let Some((command, names)) = parse_command(&text) {
+                apply_command(slot, command, names);
             }
             true
         }
@@ -706,42 +711,40 @@ async fn handle_incoming(
     }
 }
 
-fn parse_command(text: &str) -> Option<TopicCommand> {
+/// A topic command, `subscribe:` or `unsubscribe:`, and its comma separated names.
+fn parse_command(text: &str) -> Option<(TopicCommand, &str)> {
     let text = text.trim();
-    let (subscribe, names) = if let Some(rest) = text.strip_prefix("subscribe:") {
-        (true, rest)
-    } else {
-        (false, text.strip_prefix("unsubscribe:")?)
-    };
-    let names = names
-        .split(',')
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect();
-    if subscribe {
-        Some(TopicCommand::Subscribe(names))
-    } else {
-        Some(TopicCommand::Unsubscribe(names))
+    if let Some(names) = text.strip_prefix("subscribe:") {
+        return Some((TopicCommand::Subscribe, names));
     }
+    text.strip_prefix("unsubscribe:")
+        .map(|names| (TopicCommand::Unsubscribe, names))
 }
 
-fn apply_command(slot: &Slot, command: TopicCommand) {
+/// Change the topics `slot` follows by the comma separated `names`. What is past [`MAX_TOPICS`] or
+/// [`MAX_TOPIC_COMMAND`] is left out, and the log says so once a socket, with no name: a client writes those.
+fn apply_command(slot: &Slot, command: TopicCommand, names: &str) {
     let mut topics = lock(&slot.topics);
-    match command {
-        TopicCommand::Subscribe(names) => {
-            for name in names {
-                if topics.len() >= MAX_TOPICS && !topics.contains(&name) {
-                    tracing::warn!(session_id = %slot.session_id, "notification socket over {MAX_TOPICS} topics; {name} not followed");
-                    continue;
-                }
-                topics.insert(name);
+    let mut left_out = names.len() > MAX_TOPIC_COMMAND;
+    if !left_out {
+        let mut names = names.split(',').map(str::trim).filter(|name| !name.is_empty());
+        for name in names.by_ref().take(MAX_TOPICS) {
+            if command == TopicCommand::Unsubscribe {
+                topics.names.remove(name);
+            } else if topics.names.len() < MAX_TOPICS {
+                topics.names.insert(name.to_string());
+            } else {
+                left_out |= !topics.names.contains(name);
             }
         }
-        TopicCommand::Unsubscribe(names) => {
-            for name in names {
-                topics.remove(&name);
-            }
-        }
+        left_out |= names.next().is_some();
+    }
+    if left_out && !topics.warned {
+        topics.warned = true;
+        tracing::warn!(
+            session_id = %slot.session_id,
+            "a notification socket asked for more topics than the {MAX_TOPICS} it may follow; the rest are not followed"
+        );
     }
 }
 
@@ -871,7 +874,7 @@ fn fan_out_notice(message: &TopicMessage) -> usize {
     let visited = slots.len();
     for slot in slots {
         let wanted = {
-            let topics = lock(&slot.topics);
+            let topics = &lock(&slot.topics).names;
             topics.contains("ALL") || (!topic.is_empty() && topics.contains(&topic))
         };
         if !wanted {

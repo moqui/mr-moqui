@@ -189,8 +189,9 @@ Recordings screen offers the files to download.
 - Staying on the call after the notice is consent. With `calls/recording@ack-required`, the recording pauses while any
   current leg has not acknowledged (`ack#RecordingNotice`, the Acknowledge button); the host's own leg counts as
   acknowledged when they start it. Any leg can withdraw (`withdraw#RecordingConsent`), which pauses the recording while
-  it is in the call; acknowledging again takes it back. A leg that leaves no longer holds the recording. Resuming
-  always starts a new period.
+  it is in the call; acknowledging again takes it back, for a recording or a transcript at most 5 times in 10 minutes
+  for one person (`tooManyChanges`, and it stays paused meanwhile), while a withdrawal is always taken. A leg that
+  leaves no longer holds the recording. Resuming always starts a new period.
 - **A withdrawal holds for its party.** A rejoin, a reconnect or a move to another device (`move#Call`) is a new leg of
   the same participant, and a phone that calls back has the same number: such a leg's notice starts withdrawn when its
   party's latest answer on another leg was a withdrawal, so the recording stays paused until that person consents

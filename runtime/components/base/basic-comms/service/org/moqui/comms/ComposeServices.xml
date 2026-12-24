@@ -385,6 +385,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: basic-comms:process/SendFromComposer -->
     <service verb="save" noun="ComposeDraft">
         <description>Save an email draft (org.moqui.mail.EmailClientServices.save#Draft) from the composer: the identity
             (fromValue identity:id or account:id of an account the user may send from), the recipient chips, subject and
@@ -685,6 +686,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: basic-comms:process/SendFromComposer -->
     <service verb="send" noun="Compose">
         <description>
             Send what the composer has: the draft is saved (strict about recipients), then sent through
@@ -794,6 +796,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: basic-comms:process/SendFromComposer -->
     <service verb="cancel" noun="ComposeSend">
         <description>Undo send. An email waiting in the Outbox (the undo hold or a scheduled send) goes back to Drafts
             (org.moqui.mail.EmailClientServices.cancel#ScheduledSend); one sent already cannot come back.</description>

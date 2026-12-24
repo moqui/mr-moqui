@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Moqui REST API" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What programs may ask of the framework's own services. Each call has the rights of the account
+        whose key it brings; an application's REST API is its own.</description>
+    <link type="designs" ref="story/LookUpDefinitions#ag8ru"/>
+    <link type="designs" ref="framework:story/SystemMessages#auak5"/>
+    <link type="designs" ref="framework:story/Reporting#azhd4"/>
+    <link type="designs" ref="framework:story/Reporting#auvai"/>
+    <link type="designs" ref="framework:story/GitHosting#ah6ro"/>
+    <link type="designs" ref="framework:story/GitHosting#ai69z"/>
+    <link type="designs" ref="framework:story/GitHosting#a75tb"/>
+    <link type="designs" ref="framework:story/PrintAndConvert#a83io"/>
+    <link type="implements" artifact="rest:/moqui"/>
+    <format>JSON</format>
+    <transport>REST over HTTPS at /rest/s1/moqui, with a sign-in or a key; a key may be limited to one kind of work,
+        such as git or terminals.</transport>
+</system-interface>

@@ -1058,10 +1058,15 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         &factory,
         "john.doe",
         &format!("{HS}checkout#MergeRequest"),
-        &[("rootId", "my-site"), ("mergeRequestNum", &number)],
+        &[
+            ("rootId", "my-site"),
+            ("mergeRequestNum", &number),
+            ("headCommitId", &proposed_head),
+        ],
     )
     .unwrap();
     let branch = text(&checked, "branch");
+    assert_eq!(text(&checked, "headCommitId"), proposed_head);
     assert_eq!(branch, format!("mr/{number}"));
     assert_eq!(git(&site, &["rev-parse", &branch]), proposed_head);
     assert!(text(&checked, "warning").contains("someone else's code"), "{checked:?}");
@@ -1206,6 +1211,7 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         &[
             ("rootId", "my-site"),
             ("mergeRequestNum", &number),
+            ("headCommitId", &text(&changes, "headCommitId")),
             ("decision", "comment"),
             ("body", "Read"),
         ],

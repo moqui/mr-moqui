@@ -19,6 +19,7 @@
 //! task panel's reads go with a key for tasks alone, and an application's REST with the installed app's key, which is
 //! all it takes (question 18); a pasted token goes everywhere, as before.
 
+// hemp: dev-aide:interface/GroupServer
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -137,9 +138,13 @@ pub(crate) struct Server {
     pub app_token: Option<String>,
 }
 
-/// A key field of a server's row, when it is set.
+/// A key field of a row, when it is set. One that could not be decrypted is logged and is as none, so the user is asked
+/// to connect again and nothing else is sent in its place.
 fn key_field(row: &EntityValue, name: &str) -> Option<String> {
-    Some(field(row, name)).filter(|key| !key.is_empty())
+    row.secret_text(name).unwrap_or_else(|err| {
+        tracing::error!("Dev AIDE: {err}");
+        None
+    })
 }
 
 impl Server {
@@ -462,8 +467,7 @@ fn token_of(facade: &EntityFacade, id: &str, user_id: &str) -> Option<String> {
     let pick = |owner: &str| {
         rows.iter()
             .find(|row| field(row, "userId") == owner)
-            .map(|row| field(row, "token"))
-            .filter(|token| !token.is_empty())
+            .and_then(|row| key_field(row, "token"))
     };
     pick(&user).or_else(|| user_id.is_empty().then(|| pick("")).flatten())
 }

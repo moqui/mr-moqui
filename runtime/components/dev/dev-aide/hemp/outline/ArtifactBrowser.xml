@@ -14,11 +14,11 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Artifact Browser" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>The Artifact Browser with the trace (plans/Dev-HEMP.md H9, §3.5, §6, P6): an artifact in the center and its
-        neighbours in cards beside it, a row expanding into the next column. A HEMP item or file has its sides by the links'
-        flow, what it came from toward requirements and what it led to toward implementation, with the boards it is drawn
-        on; any other artifact has what uses it and what it uses, with the design items naming it. Its terminal form is
-        the Miller columns of BrowseTui, and Trace the whole trace both ways as a list, in both.</description>
+    <description>The Artifact Browser with the trace: an artifact in the center and its neighbours in cards beside
+        it, a row expanding into the next column. A HEMP item or file has its sides by the links' flow, what it came
+        from toward requirements and what it led to toward implementation, with the boards it is drawn on; any other
+        artifact has what uses it and what it uses, with the design items naming it. Its terminal form is the Miller
+        columns of BrowseTui, and Trace the whole trace both ways as a list, in both.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Browse.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/BrowseTui.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Trace.xml"/>
@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
                 label</shows>
             <interaction>Open in Text, Try, Data, Preview, List view, Doc or Copy name clicked</interaction>
             <response>the artifact opens in that tool</response>
+            <link type="designs" ref="story/FindArtifacts#aoptv"/>
             <link type="designs" ref="story/Implement#aq7zv"/>
         </element>
         <element id="ezq4m" kind="link" label="Trace">
@@ -71,6 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the row becomes the center, or its own side toward implementation shows in the next column</response>
             <link type="designs" ref="story/Implement#aq7zv"/>
             <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+            <link type="designs" ref="story/Implement#ak9e9"/>
+            <link type="designs" ref="story/Implement#afp4r"/>
             <field id="fw2ce" label="How"><description>the link's type (designs, analysed, prototype, implements), parent for
                 a design's file</description></field>
         </element>

@@ -26,8 +26,8 @@ use moqui_lib::object::{to_plain_string, Value};
 use serde_json::json;
 
 use super::{
-    register_adapter, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest,
-    Encryption, RetrySchedule, BACKOFF, MAX_ATTEMPTS,
+    current_factory, register_adapter, worker, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind,
+    DeliveryOutcome, DeliveryRequest, Encryption, FetchedMedia, RetrySchedule, BACKOFF, MAX_ATTEMPTS,
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -88,6 +88,8 @@ struct TestAdapter {
     network: Mutex<Network>,
     /// Its start fails: settings it refuses.
     start_fails: std::sync::atomic::AtomicBool,
+    /// It signs in with its owner's own account.
+    owners: std::sync::atomic::AtomicBool,
     /// Its own retry schedule, else the default.
     schedule: Mutex<Option<RetrySchedule>>,
 }
@@ -111,6 +113,7 @@ impl TestAdapter {
             },
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
+            owners: std::sync::atomic::AtomicBool::new(false),
             schedule: Mutex::new(None),
         })
     }
@@ -125,6 +128,7 @@ impl TestAdapter {
             caps,
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
+            owners: std::sync::atomic::AtomicBool::new(false),
             schedule: Mutex::new(None),
         })
     }
@@ -163,8 +167,29 @@ impl ChatBridgeAdapter for TestAdapter {
         self.caps.clone()
     }
 
+    fn signs_in_as_owner(&self) -> bool {
+        self.owners.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn retry_schedule(&self) -> RetrySchedule {
         self.schedule.lock().unwrap().unwrap_or_default()
+    }
+
+    /// The network keeps one file.
+    fn fetch_media(&self, _bridge: &BridgeInfo, url: &str, _max_bytes: u64) -> Result<FetchedMedia, String> {
+        if url == "https://files.example.test/notes.txt" {
+            Ok(FetchedMedia {
+                bytes: b"notes".to_vec(),
+                content_type: Some("text/plain".to_string()),
+            })
+        } else if url == "https://files.example.test/tool.bin" {
+            Ok(FetchedMedia {
+                bytes: crate::resource::malware::stand_in::eicar().into_bytes(),
+                content_type: Some("application/octet-stream".to_string()),
+            })
+        } else {
+            Err("no such file".to_string())
+        }
     }
 
     fn deliver(&self, _bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome {
@@ -335,6 +360,8 @@ fn bed(name: &str, a_edits: bool) -> Bed {
         crate::context::framework_dir(),
     );
     let facade = crate::testing::open();
+    // the files (dbresource://) are kept in tables the in-memory facade has
+    facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
     let a = TestAdapter::new(&format!("{name}-a"), true, a_edits);
     let b = TestAdapter::new(&format!("{name}-b"), false, false);
@@ -662,6 +689,63 @@ fn a_bridge_whose_start_failed_sends_nothing() {
     bed.b.start_fails.store(false, std::sync::atomic::Ordering::SeqCst);
     bed.round(1_000);
     assert_eq!(bed.delivery(one, "MB").0, "CdsAccepted", "sent once it starts");
+}
+
+/// A person's own bridge is held while their account is closed: its messages wait, its status says why, and it goes on by
+/// itself once the account is open again. Another bridge delivers meanwhile.
+#[test]
+fn a_persons_own_bridge_waits_while_their_account_is_closed() {
+    let bed = bed("owners", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    bed.b.owners.store(true, std::sync::atomic::Ordering::SeqCst);
+    let set = |entity: &str, key: &str, id: &str, field: &str, value: Value| {
+        let _authz = bed.ctx.disable_authz();
+        let find = bed.facade.find(entity).unwrap().eq(key, text(id));
+        find.update_all(vec![(field.to_string(), value)]).unwrap();
+    };
+    set(
+        "moqui.chat.ChatBridge",
+        "chatBridgeId",
+        "BB",
+        "ownerUserId",
+        text("dave"),
+    );
+    let one = bed.send("<p>one</p>");
+    bed.round(0);
+    assert_eq!(bed.delivery(one, "MB").0, "CdsAccepted");
+    set("moqui.security.UserAccount", "userId", "dave", "disabled", text("Y"));
+    let two = bed.send("<p>two</p>");
+    bed.round(1_000);
+    assert_eq!(bed.delivery(two, "MA").0, "CdsAccepted");
+    let waiting = bed.delivery(two, "MB");
+    assert_eq!((waiting.0.as_str(), waiting.2), ("CdsPending", 0));
+    let status = {
+        let _authz = bed.ctx.disable_authz();
+        let row = bed
+            .facade
+            .find("moqui.chat.ChatBridge")
+            .unwrap()
+            .eq("chatBridgeId", text("BB"))
+            .one()
+            .unwrap()
+            .unwrap();
+        ["statusId", "lastError"].map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
+    };
+    assert_eq!(status, ["CbsNotConnected", super::HELD]);
+    set("moqui.security.UserAccount", "userId", "dave", "disabled", text("N"));
+    bed.round(2_000);
+    assert_eq!(bed.delivery(two, "MB").0, "CdsAccepted");
+}
+
+/// A job that ran out of time is gone on with after the room it stopped at, so every room has its turn.
+#[test]
+fn the_rooms_of_a_bridge_are_served_in_turn() {
+    let rooms = || ["a", "b", "c"].map(str::to_string).into_iter().collect();
+    assert_eq!(super::in_turn(rooms(), None), ["a", "b", "c"]);
+    assert_eq!(super::in_turn(rooms(), Some("a")), ["b", "c", "a"]);
+    assert_eq!(super::in_turn(rooms(), Some("bb")), ["c", "a", "b"]);
+    assert_eq!(super::in_turn(rooms(), Some("c")), ["a", "b", "c"]);
 }
 
 /// SEC-COM-90: the hourly cleanup removes inbound batches done more than 30 days ago, and keeps a keyword's once-only
@@ -1692,4 +1776,95 @@ fn a_refused_file_goes_as_the_messages_words() {
         remote_event_id: "x".to_string(),
     };
     assert!(super::words_instead(&request, &accepted).is_none());
+}
+
+/// A message's files are fetched before it is posted, each on its own: one that is not there is named in the message. With
+/// `filesLater` and a bridge worker running, the message waits for them, and is posted with them once they are here.
+#[test]
+fn a_message_comes_with_its_files_at_once_or_once_they_are_fetched() {
+    let bed = bed("files", false);
+    let _entered = bed.ctx.enter();
+    let message = |id: &str, later: bool| {
+        json!([{"itemId": id, "type": "message", "externalRoomId": "+1555000A", "externalEventId": id,
+            "externalUserId": "dora@files.example.test", "displayName": "Dora", "text": "See these", "filesLater": later,
+            "media": [{"url": "https://files.example.test/notes.txt", "contentType": "text/plain"},
+                {"url": "https://files.example.test/gone.png", "contentType": "image/png"}]}])
+    };
+    let posted = |count: usize| {
+        let texts: Vec<String> = bed
+            .timeline()
+            .iter()
+            .map(|event| field(event, "bodyText"))
+            .filter(|text| text.contains("See these"))
+            .collect();
+        assert!(
+            texts.iter().all(|text| text.contains("A file not received: image/png")),
+            "{texts:?}"
+        );
+        let files = bed.count("moqui.chat.ChatAttachment", &[("chatRoomId", text(&bed.room))]);
+        texts.len() == count && files == i64::try_from(count).unwrap()
+    };
+    // no bridge worker runs in this process: fetched by the caller
+    let out = bed.ingest("BA", "token-a", "files-1", message("f1", true));
+    assert_eq!(outcomes(&out)[0].1, "accepted", "{out:?}");
+    assert!(posted(1));
+
+    let factory = current_factory().unwrap();
+    worker(&factory)
+        .started
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = bed.ingest("BA", "token-a", "files-2", message("f2", true));
+    let first = outcomes(&out)[0].clone();
+    assert_eq!((first.1.as_str(), first.2.as_str()), ("waiting", "files"), "{out:?}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let done = || {
+        bed.count(
+            "moqui.chat.ChatBridgeInbound",
+            &[("transactionId", text("files-2")), ("statusId", text("CbiDone"))],
+        ) == 1
+    };
+    while !done() {
+        assert!(std::time::Instant::now() < until, "the files were not fetched");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(posted(2));
+}
+
+/// A file from a bridge is scanned for malware before it is kept: one with something in it is named in the message as not
+/// received, and the finding names the bridge, not a user.
+#[test]
+fn a_bridge_file_that_the_malware_scan_refuses_is_not_kept() {
+    let _alone = moqui_lib::sync::lock(&crate::resource::malware::ALONE);
+    let bed = bed("scanned", false);
+    let _entered = bed.ctx.enter();
+    let scanner = crate::resource::malware::stand_in::StandIn::start().unwrap();
+    // set for the whole process: put back before the lock goes to the next test of the scan
+    struct Address(std::sync::Arc<ExecutionContextFactory>);
+    impl Address {
+        fn set(&self, value: Option<&str>) {
+            let set = self
+                .0
+                .set_conf_value("resource-facade/malware-scan@address", value, false);
+            assert!(set.is_ok() || std::thread::panicking(), "{set:?}");
+        }
+    }
+    impl Drop for Address {
+        fn drop(&mut self) {
+            self.set(None);
+        }
+    }
+    let address = Address(current_factory().unwrap());
+    address.set(Some(&scanner.address()));
+    let message = json!([{"itemId": "s1", "type": "message", "externalRoomId": "+1555000A", "externalEventId": "s1",
+        "externalUserId": "dora@files.example.test", "displayName": "Dora", "text": "See these",
+        "media": [{"url": "https://files.example.test/notes.txt", "contentType": "text/plain"},
+            {"url": "https://files.example.test/tool.bin", "contentType": "application/octet-stream"}]}]);
+    let out = bed.ingest("BA", "token-a", "scanned-1", message);
+    assert_eq!(outcomes(&out)[0].1, "accepted", "{out:?}");
+    let files = bed.count("moqui.chat.ChatAttachment", &[("chatRoomId", text(&bed.room))]);
+    assert_eq!(files, 1, "the ordinary file alone is kept");
+    assert_eq!(
+        bed.count("moqui.security.MalwareFinding", &[("sender", text("chat bridge BA"))]),
+        1
+    );
 }

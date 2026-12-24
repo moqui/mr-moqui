@@ -37,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="enable" noun="AddressAdmin" type="rust" location="moqui_core::service::mesh_admin::enable_address_admin">
         <description>Turn admin commands on for the current user's registered address chatAddressId, until thruDate when
             given: their own linked address, MESH_ADMIN, a signed-in request over IP (never an agent's run or a line over
@@ -81,6 +82,15 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="end" noun="DeviceCommandKey" type="rust" location="moqui_core::service::mesh_admin::end_device_command_key"
+            authenticate="anonymous-all" allow-remote="false">
+        <description>Internal: the command key the device key userLoginKeyId (its stored hash) made ends with it, its address's
+            open admin sessions too, and admin commands are off for the address until its user turns them on again; the
+            radio stays linked. Called where an account's keys are ended (Identity.js); the device's own sign-out and the
+            Devices list do the same (user/login.rs, user_keys.rs).</description>
+        <in-parameters><parameter name="userLoginKeyId" required="true"/></in-parameters>
+    </service>
+
     <!-- ========== Administration: System, Mesh Admin (MESH_ADMIN_TRUST) ========== -->
 
     <service verb="find" noun="MeshAdmins" type="rust" location="moqui_core::service::mesh_admin::find_mesh_admins">
@@ -96,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="grant" noun="AdminTrust" type="rust" location="moqui_core::service::mesh_admin::grant_admin_trust">
         <description>The trusted mark on userId: their registered addresses open an admin session with unlock alone,
-            without a second factor. By a holder of MESH_ADMIN_TRUST, never on themselves (reasonCode selfGrant), from a
+            without a second factor (on Meshtastic only with a command key). By a holder of MESH_ADMIN_TRUST, never on themselves (reasonCode selfGrant), from a
             signed-in request over IP (notOverIp), with a reason, after a recent sign-in (require#RecentAuth), until
             thruDate when given; a mark in force is replaced. Audited (TerminalSession mesh-session) and told to the user
             and ADMIN.
@@ -122,20 +132,26 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Internal: the mesh adapter (crates/moqui-channels/src/mesh/inbound.rs) ========== -->
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="accept" noun="Line" type="rust" location="moqui_core::service::mesh_admin::accept_line" allow-remote="false">
         <description>Internal (the adapter): the replay checks of a command line text (as it came, with the sending radio's
-            timestamp senderStamp, in seconds) from the registered address of key externalKey, heard through bridge
+            timestamp senderStamp, in seconds, or its packet's id packetId where the network's messages carry no time; never
+            the time it was heard) from the registered address of key externalKey, heard through bridge
             chatBridgeId: refused unless that bridge's link to its radio is trusted (sender_verified) and while the address
             waits after failures; dropped with no answer, audited and never counted, when its hash was seen before, its
             counter is not past the last or its timestamp is earlier than the last accepted; with a command key, its
             ~(counter).(MAC) suffix must be good (a bad or missing MAC is a failure: the wait doubles, the session ends; a
-            key that does not read refuses every line). With externalEventId, the line is kept under the event id it is
+            key that does not read refuses every line). A line by its packetId is known for 30 days, and only a counter gives
+            it an order; one with neither senderStamp nor packetId, from an address with no command key, is not taken when it
+            is to be posted (noMark, with the text to answer). With externalEventId, the line is kept under the event id it is
             then posted as (its CeoInbound ChatEventExternal) and the bridge, which the node looks it up by. Out outcome
-            (accepted, dropped, refused), text (the suffix taken off), lineHash, chatAddressId.</description>
+            (accepted, dropped, refused, clockAhead, noMark), text (the suffix taken off, or the answer of the last
+            two), lineHash, chatAddressId.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="externalKey" required="true"/>
             <parameter name="senderStamp" type="Long"/>
+            <parameter name="packetId" type="Long"/>
             <parameter name="text" required="true" allow-html="any"/>
             <parameter name="externalEventId"/>
         </in-parameters>
@@ -150,11 +166,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="unlock" noun="Session" type="rust" location="moqui_core::service::mesh_admin::unlock_session" allow-remote="false">
         <description>Internal (the adapter): unlock (with code: a TOTP or single-use code of the user's, taken by
             validate#UserAuthcFactorCode; without: the trusted mark) from the address of key externalKey, its line
-            accepted first, through bridge chatBridgeId, whose link must be trusted. Out text, the answer to send.</description>
+            accepted first, through bridge chatBridgeId, whose link must be trusted. With no code the line's order must be
+            known: by senderStamp, its sender's own timestamp, or by the address's command key; else it is refused with what
+            to do. Out text, the answer to send.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="externalKey" required="true"/>
             <parameter name="code"/>
+            <parameter name="senderStamp" type="Long"/>
         </in-parameters>
         <out-parameters><parameter name="text"/></out-parameters>
     </service>
@@ -163,7 +182,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (the adapter): lock (the address's session ends) or lock all (all: every session of the user
             ends and admin turns off for all their addresses) from the address of key externalKey, whatever its wait or
             MAC, since it only takes access away; heard through bridge chatBridgeId, whose link must be trusted, and as
-            text with the timestamp senderStamp, dropped with no answer (an empty text) when seen before or older than
+            text with the timestamp senderStamp or the packet's id packetId, dropped with no answer (an empty text) when
+            seen before or older than
             the last accepted. Out text.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
@@ -171,6 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="all" type="Boolean" default="false"/>
             <parameter name="text" allow-html="any"/>
             <parameter name="senderStamp" type="Long"/>
+            <parameter name="packetId" type="Long"/>
         </in-parameters>
         <out-parameters><parameter name="text"/></out-parameters>
     </service>

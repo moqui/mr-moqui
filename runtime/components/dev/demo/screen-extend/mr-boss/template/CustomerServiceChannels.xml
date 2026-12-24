@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A case's public forum reply on a demo server: the message is generated and shown, and the form submits its seed alone
+    (service/demo/PublicText.js), which the server makes the same message of. -->
+<!-- hemp: demo:outline/DemoPages -->
+<screen-extend xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
+    <form-single name="ForumReplyPreviewForm">
+        <field name="demoNote" from="'On this demo server the reply is written for you: a message with a few random words to know it by.'">
+            <default-field title=""><display/></default-field></field>
+        <field name="demoMessage" from="ec.resource.script('component://demo/service/demo/PublicText.js').shown(ec.context, 'forumReplyBody').body">
+            <default-field title="Public reply"><display/></default-field></field>
+        <field name="forumReplyBody" from="ec.resource.script('component://demo/service/demo/PublicText.js').shown(ec.context, 'forumReplyBody').value">
+            <default-field><hidden/></default-field></field>
+        <field name="demoNewMessage"><default-field title="">
+            <link url="." text="New message" icon="sym_o_refresh"><parameter name="requestId"/><parameter name="tab" value="conversation"/></link>
+        </default-field></field>
+    </form-single>
+</screen-extend>

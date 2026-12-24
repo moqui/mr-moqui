@@ -447,8 +447,7 @@ function limitNotes(location, size, driveId) {
     return notes
 }
 const plainAttribution = html =>
-    String(html || "")
-        .replace(/<[^>]*>/g, " ")
+    StringUtilities.stripTags(String(html || ""), " ")
         .replace(/&copy;/g, "©")
         .replace(/&amp;/g, "&")
         .replace(/\s+/g, " ")

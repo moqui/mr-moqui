@@ -23,7 +23,7 @@ use image::metadata::Orientation;
 use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage};
 
 use super::budget::{Budget, Permit};
-use super::frame::frame;
+use super::frame::{frame, Frame};
 use super::prepare::{check_size, target_grid, ImageLimits, OP, TOKEN_SIDE};
 use super::Pixels;
 use crate::error::{Error, Result};
@@ -41,17 +41,59 @@ pub(super) fn decode(bytes: &[u8], limits: &ImageLimits) -> Result<(Pixels, Perm
     decode_within(bytes, limits, &DECODING, WAIT)
 }
 
+/// As [`decode`], for a resampling that takes what `resampling` says for an upright width and height, the pixels
+/// themselves counted.
+pub(super) fn decode_for(
+    bytes: &[u8],
+    limits: &ImageLimits,
+    resampling: &dyn Fn(usize, usize) -> u64,
+) -> Result<(Pixels, Permit<'static>)> {
+    decode_resampled(bytes, limits, &DECODING, WAIT, resampling)
+}
+
 fn decode_within<'a>(
     bytes: &[u8],
     limits: &ImageLimits,
     budget: &'a Budget,
     wait: Duration,
 ) -> Result<(Pixels, Permit<'a>)> {
+    decode_resampled(bytes, limits, budget, wait, &|_, _| 0)
+}
+
+/// The upright width and height of the image `bytes`, from its headers: nothing of its pixels is read.
+pub(super) fn upright_size(bytes: &[u8], limits: &ImageLimits) -> Result<(usize, usize)> {
+    let (decoder, _, orientation, _) = open(bytes, limits)?;
+    let (width, height) = upright(decoder.dimensions(), orientation);
+    Ok((width as usize, height as usize))
+}
+
+fn upright((width, height): (u32, u32), orientation: Orientation) -> (u32, u32) {
+    if is_quarter(orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+fn is_quarter(orientation: Orientation) -> bool {
+    use Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
+    matches!(orientation, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH)
+}
+
+fn read_error(e: image::ImageError) -> Error {
+    Error::invalid(OP, format!("the image does not read: {e}"))
+}
+
+/// An image's headers read, its sides within `limits`: its decoder, its inner frame, its orientation and the bounds the
+/// decoder has.
+fn open<'b>(
+    bytes: &'b [u8],
+    limits: &ImageLimits,
+) -> Result<(impl ImageDecoder + 'b, Frame, Orientation, image::Limits)> {
     if bytes.len() > limits.bytes {
         let message = format!("{} bytes is too large: at most {}", bytes.len(), limits.bytes);
         return Err(Error::invalid(OP, message));
     }
-    let fail = |e: image::ImageError| Error::invalid(OP, format!("the image does not read: {e}"));
     let format = image::guess_format(bytes).ok().filter(|f| {
         use ImageFormat::{Gif, Jpeg, Png, WebP};
         matches!(f, Png | Jpeg | Gif | WebP)
@@ -66,7 +108,7 @@ fn decode_within<'a>(
     // before the permit a PNG's color profile is unpacked, which a small file can make as large as it is let
     bounds.max_alloc = Some(HEADERS);
     reader.limits(bounds.clone());
-    let mut decoder = reader.into_decoder().map_err(fail)?;
+    let mut decoder = reader.into_decoder().map_err(read_error)?;
     let (width, height) = decoder.dimensions();
     check_size(width.into(), height.into(), limits)?;
     let frame = frame(format, bytes).map_err(|why| Error::invalid(OP, why))?;
@@ -83,11 +125,23 @@ fn decode_within<'a>(
     }
     // an image with no orientation, or one that does not read, is as it is
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Ok((decoder, frame, orientation, bounds))
+}
 
+fn decode_resampled<'a>(
+    bytes: &[u8],
+    limits: &ImageLimits,
+    budget: &'a Budget,
+    wait: Duration,
+    resampling: &dyn Fn(usize, usize) -> u64,
+) -> Result<(Pixels, Permit<'a>)> {
+    let (mut decoder, frame, orientation, mut bounds) = open(bytes, limits)?;
+    let (width, height) = decoder.dimensions();
     let pixels = u64::from(width) * u64::from(height);
     let framed = frame.size.map_or(0, |(w, h)| u64::from(w) * u64::from(h)).max(pixels);
     let color = decoder.color_type();
     let of_pixel = u64::from(color.bytes_per_pixel());
+    let (w, h) = upright((width, height), orientation);
     let need = needed(
         framed,
         pixels,
@@ -96,7 +150,9 @@ fn decode_within<'a>(
         orientation,
         (width, height),
         limits,
-    ) + bytes.len() as u64;
+    )
+    .max(resampling(w as usize, h as usize))
+        + bytes.len() as u64;
     if need > limits.memory {
         let message = format!(
             "{width} by {height} pixels of this kind take {} MiB to read: at most {}",
@@ -111,10 +167,10 @@ fn decode_within<'a>(
     };
 
     bounds.max_alloc = Some(need);
-    decoder.set_limits(bounds).map_err(fail)?;
+    decoder.set_limits(bounds).map_err(read_error)?;
     // within usize: the need above is, and is more
     let mut data = vec![0u8; (pixels * of_pixel) as usize];
-    decoder.read_image(&mut data).map_err(fail)?;
+    decoder.read_image(&mut data).map_err(read_error)?;
     let rgb = on_white(data, color).ok_or_else(|| Error::invalid(OP, format!("pixels of {color:?} are not read")))?;
     let image = RgbImage::from_raw(width, height, rgb).ok_or_else(|| Error::invalid(OP, "the image is not whole"))?;
     let mut image = DynamicImage::ImageRgb8(image);
@@ -135,12 +191,10 @@ fn needed(
     size: (u32, u32),
     limits: &ImageLimits,
 ) -> u64 {
-    use Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
     let decoded = framed * of_frame.max(of_pixel);
     let grey = if of_pixel < 3 { pixels * (of_pixel + 3) } else { 0 };
-    let quarter = matches!(orientation, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH);
-    let turned = if quarter { pixels * 6 } else { 0 };
-    let (width, height) = if quarter { (size.1, size.0) } else { size };
+    let turned = if is_quarter(orientation) { pixels * 6 } else { 0 };
+    let (width, height) = upright(size, orientation);
     let (rows, cols) = target_grid(width as usize, height as usize, limits);
     let (w, h) = ((cols * TOKEN_SIDE) as u64, (rows * TOKEN_SIDE) as u64);
     // the pixels and the first pass, then the first pass and the second

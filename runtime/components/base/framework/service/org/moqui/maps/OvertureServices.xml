@@ -179,6 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/OvertureData.js').execute('startImport', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="run" noun="OvertureImport" transaction="ignore">
         <description>The OvertureImport ServiceJob's run of a pending run, as the administrator who started it (their own
             grant asked again, with the feature, outside requests and the license): read#OvertureTheme stages its rows or
@@ -209,6 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/OvertureData.js').execute('cancelImport', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="activate" noun="OvertureImport">
         <description>Activate a run that waits for review (OviReview), once its theme's acknowledgement covers the licenses
             it found (LICENSE_NOT_ACKNOWLEDGED otherwise) and it started after the active run (OLDER_THAN_ACTIVE otherwise):

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Recordings" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Calls that were recorded or written down, for those who may hear them. The terminal lists them and
+        shows the text.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/Recordings.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/RecordingsTui.xml"/>
+    <section id="sd7cv" title="Recordings">
+        <element id="e1kiq" kind="table" label="Recordings">
+            <shows>each recorded call with who was in it, how long it is, who recorded it, and whether it is
+                ready</shows>
+            <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/RecordingsTui.xml#RecordingList"/>
+        </element>
+        <element id="ee4as" kind="button" label="Play">
+            <shows>the sound of each person or of all, the picture, and the boards shown in the call</shows>
+            <link type="designs" ref="story/MeetInCalls#amf16"/>
+        </element>
+        <element id="e2z2l" kind="button" label="Transcribe, Save the transcript">
+            <response>who said what is written down in the background, and can be saved as a page</response>
+            <link type="designs" ref="story/MeetInCalls#amf16"/>
+            <link type="designs" ref="story/MeetInCalls#ae4ky"/>
+            <link type="designs" ref="framework:story/CallRouting#aeasi"/>
+        </element>
+        <element id="eyld3" kind="button" label="Export video, Export audio, Download">
+            <response>one file is made and put into the user's own files</response>
+            <link type="designs" ref="story/MeetInCalls#ae4ky"/>
+            <link type="designs" ref="framework:story/CallRouting#ayywu"/>
+        </element>
+        <element id="eq6ib" kind="button" label="Delete">
+            <shows>only for who recorded it</shows>
+            <link type="designs" ref="story/MeetInCalls#avudx"/>
+        </element>
+    </section>
+</screen-outline>

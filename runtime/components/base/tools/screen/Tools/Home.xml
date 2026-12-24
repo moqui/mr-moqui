@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     the counts are in the screen package of a server-static template; the page writes nothing (the database picker
     keeps the choice, as on the other Tools screens). The navigation is the catalog of template/HomeParts.xml. The
     server-static report of the screen lint (its qvt-static form) names nothing here. -->
+<!-- hemp: tools:outline/ToolsHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="1" menu-image="sym_o_home" menu-image-type="icon" default-menu-title="Home">
 
@@ -26,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="selectDatabase" location="component://tools/template/DatabaseParts.xml"/>
     <!-- the options of the two jump drop-downs: the entity names (kind entity) or the known service names (kind
         service) that hold the term, fifty at most, those whose own name (after the package) begins with it first -->
-    <transition name="searchNames" read-only="true" begin-transaction="false">
+    <transition name="searchNames" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const term = String(ec.web.parameters.term || '').trim().toLowerCase()
             const selected = String(ec.web.parameters.value || '').trim()
@@ -53,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the entity chosen in the jump row: its records in the grid, or its definition (the conditions exclude each
         other: of two that hold, the first response is taken) -->
-    <transition name="openEntity">
+    <transition name="openEntity" method="post">
         <actions><set field="openDefinition" from="jumpTo == 'definition'"/></actions>
         <conditional-response url="../Schema/Entity"><condition><expression>entityName &amp;&amp; openDefinition</expression></condition>
             <parameter name="selectedEntity" from="entityName"/></conditional-response>
@@ -62,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <!-- the service chosen in the jump row: its detail, which has Run -->
-    <transition name="openService">
+    <transition name="openService" method="post">
         <actions><set field="serviceName" from="String(serviceName || '').trim()"/></actions>
         <conditional-response url="../Service/ServiceDetail"><condition><expression>serviceName</expression></condition>
             <parameter name="serviceName"/></conditional-response>
@@ -135,6 +136,8 @@ along with this software (see the LICENSE.md file). If not, see
             tableCheckTitle = tableCheck ? L('Schema differences') + ' · ' + L('checked') + ' ' + ec.l10n.format(new Date(Number(tableCheck.time)), 'HH:mm') +
                 (tableCheck.failed ? ' · ' + number(tableCheck.failed) + ' ' + L('failed') : '') : ''
             tableCheckStyle = tableCheck && tableCheck.failed ? 'text-warning' : ''
+            // left out for a user who may not have the screens counted
+            screenCountShown = screens.screenCount != null || screens.counting === true
             screenCountText = screens.screenCount != null ? number(screens.screenCount) : '…'
             screenCountTitle = screens.screenCount != null ? L('Screens') : L('Screens') + ' · ' + L('being counted')
             databaseSizeText = facts.databaseSize != null ? bytes(facts.databaseSize) : DASH
@@ -279,6 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- jump: an entity's records (or its definition) and a service's detail, each one search away -->
         <container-row id="ToolsJump">
             <row-col md="6">
+                <!-- hemp: tools:outline/ToolsHome#ejgsc -->
                 <form-single name="JumpEntity" transition="openEntity">
                     <field name="entityName"><default-field title="Open an entity" tooltip="Type a part of the name; choosing one opens it">
                         <drop-down allow-empty="true" submit-on-select="true">
@@ -293,6 +297,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </row-col>
             <row-col md="6">
+                <!-- hemp: tools:outline/ToolsHome#ejgsc -->
                 <form-single name="JumpService" transition="openService">
                     <field name="serviceName"><default-field title="Open a service" tooltip="Type a part of the name; choosing one opens its detail, which has Run">
                         <drop-down allow-empty="true" submit-on-select="true">
@@ -310,7 +315,8 @@ along with this software (see the LICENSE.md file). If not, see
             <number-card id="EntitiesCard" title="Entities" value="${entityCountText}" icon="sym_o_table" link="../Schema/Entities?viewOption=exclude-views"/>
             <number-card id="ViewEntitiesCard" title="View entities" value="${viewEntityCountText}" icon="sym_o_join_inner" link="../Schema/Entities?viewOption=views"/>
             <number-card id="ServicesCard" title="Services" value="${serviceCountText}" icon="sym_o_bolt" link="../Service/ServiceReference"/>
-            <number-card id="ScreensCard" title="${screenCountTitle}" value="${screenCountText}" icon="sym_o_web_asset" link="../ArtifactStats"/>
+            <number-card id="ScreensCard" title="${screenCountTitle}" value="${screenCountText}" icon="sym_o_web_asset" link="../ArtifactStats"
+                    condition="screenCountShown"/>
             <number-card id="EcaRulesCard" title="ECA rules" value="${ecaCountText}" icon="sym_o_rule" link="../ArtifactStats"/>
             <number-card id="TableCheckCard" title="${tableCheckTitle}" value="${tableCheckText}" icon="sym_o_difference" style="${tableCheckStyle}"
                     link="../Schema/Entities" condition="tableCheckShown"/>
@@ -324,6 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
             <row-col md="6">
                 <section name="ToolsLeftOff" condition="hasRecent"><widgets>
                     <container-box id="ToolsLeftOff"><box-header title="Pick up where you left off"/><box-body-nopad>
+                        <!-- hemp: tools:outline/ToolsHome#e2fxy -->
                         <form-list name="LeftOffList" list="recentRows" skip-form="true" skip-header="true" paginate="false">
                             <field name="text"><default-field title="What">
                                 <link url="${rowLink}" text="${text}" link-type="anchor" parameter-map="rowParameters"/>
@@ -340,6 +347,7 @@ along with this software (see the LICENSE.md file). If not, see
             <row-col md="6">
                 <section name="ToolsRunning" condition="hasRunning"><widgets>
                     <container-box id="ToolsRunning"><box-header title="Running and recent"/><box-body-nopad>
+                        <!-- hemp: tools:outline/ToolsHome#e2fxy -->
                         <form-list name="RunningList" list="runningRows" skip-form="true" skip-header="true" paginate="false">
                             <field name="kindText"><default-field title="Kind"><display/></default-field></field>
                             <field name="text"><default-field title="What">

@@ -475,8 +475,8 @@ struct Slot {
     /// The affinities of the opens it served (OpenBounds::affinity), the most recent last, at most
     /// [`AFFINITIES_KEPT`].
     affinities: VecDeque<String>,
-    /// The sessions that may hold it at once, for a model whose script steps their calls together ([`batches`]); 0
-    /// for one.
+    /// The sessions that may hold it at once where another caller joins or waits for it ([`places_of`]); 0 for one that
+    /// is loaded again for another caller.
     capacity: usize,
     /// The sessions holding it.
     holders: usize,
@@ -1056,7 +1056,7 @@ impl Engine {
                     .0;
             }
         }
-        let capacity = batches(spec);
+        let capacity = places_of(spec);
         let wait = bounds
             .wait
             .map_or(inner.config.queue_timeout, |wait| wait.min(inner.config.queue_timeout));
@@ -1653,12 +1653,15 @@ struct Placement {
     gpu: Option<String>,
     /// The weights at the dtype they load at there, and the working memory.
     need: Need,
+    /// Of a model on a GPU, the weights its script keeps on the CPU in the process's own memory: none where the loader
+    /// maps them.
+    host_weights: u64,
     /// What of the weights the host holds as a file's pages, not the process's own memory: a GGUF's on the CPU, which
     /// the loader maps (weights/gguf.rs), and the experts a model that places itself keeps in RAM (Qwen4's, mapped
     /// from its body). Its quantized blocks are the file's; the repacked tiles built beside them at the first multiply
     /// are not counted, as they were not before the blocks were mapped.
     mapped: u64,
-    /// One of the small models (speech, embedding, reranking: every mode but a chat's), for which a large one steps
+    /// One of the small models (speech, embedding, reranking: every mode but [`Mode::large`]'s), for which a large one steps
     /// aside ([`MakeRoom::StepAside`]).
     small: bool,
 }
@@ -1731,7 +1734,11 @@ impl Placement {
     /// there already).
     fn split(&self, need_now: u64) -> (u64, u64) {
         match self.gpu {
-            Some(_) => (self.need.working_bytes.min(need_now), need_now),
+            Some(_) => {
+                let loads = need_now > self.need.working_bytes;
+                let weights = if loads { self.host_weights } else { 0 };
+                (self.need.working_bytes.min(need_now).saturating_add(weights), need_now)
+            }
             None => (need_now, 0),
         }
     }
@@ -1795,9 +1802,17 @@ fn places_itself(spec: &ModelSpec) -> bool {
 /// The bytes of the quantized tensors of `spec`'s GGUF files, which a load on the CPU maps rather than copies
 /// (weights/gguf.rs; its f32, f16 and bf16 tensors are dequantized into memory of its own); `None` when a header does
 /// not read (a file not there yet).
-fn gguf_quantized_bytes(spec: &ModelSpec) -> Option<u64> {
+fn gguf_quantized_bytes(spec: &ModelSpec, on_cpu: bool) -> Option<u64> {
+    let kept = |file: &String| {
+        let load = spec.file_loads.iter().find(|(path, _)| path == file);
+        load.is_some_and(|(_, load)| load.on_cpu(&spec.settings))
+    };
     let mut total = 0u64;
-    for file in spec.files.iter().filter(|f| extension(f) == "gguf") {
+    for file in spec
+        .files
+        .iter()
+        .filter(|f| extension(f) == "gguf" && (on_cpu || kept(f)))
+    {
         total = total.saturating_add(crate::weights::gguf::quantized_bytes(&spec.dir.join(file))?);
     }
     Some(total)
@@ -1816,6 +1831,16 @@ pub(super) fn batches(spec: &ModelSpec) -> usize {
         .and_then(serde_json::Value::as_f64)
         .filter(|n| n.is_finite() && n.fract() == 0.0 && *n >= 1.0)
         .map_or(1, |n| n as usize)
+}
+
+/// The sessions that may hold one loaded model of `spec` at once: [`batches`], and one of an image or a video model, whose
+/// next caller waits for it: a second copy would only take the GPU's memory from the first, and make neither sooner.
+/// 0 for a model that is loaded again for each caller at once.
+fn places_of(spec: &ModelSpec) -> usize {
+    match batches(spec) {
+        0 if matches!(spec.mode, Mode::Image | Mode::Video) => 1,
+        places => places,
+    }
 }
 
 /// The plan of a model that places itself on `device` at its settings, where the engine has its planner: Qwen4's
@@ -2016,7 +2041,7 @@ impl Inner {
     /// loads at there (kept per spec and device, as the files are read only for that), else
     /// [`Inner::effective_need`].
     fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
-        let small = spec.mode != Mode::Chat;
+        let small = !spec.mode.large();
         if places_itself(spec) {
             let mut working = working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb");
             if spec.script.ends_with("nemochonk.js") {
@@ -2039,6 +2064,7 @@ impl Inner {
                     working_bytes: working,
                     exact: true,
                 },
+                host_weights: 0,
                 mapped: self.mapped_bytes(spec, device),
                 small,
             };
@@ -2048,6 +2074,7 @@ impl Inner {
             return Placement {
                 gpu: None,
                 need,
+                host_weights: 0,
                 mapped: self.mapped_bytes(spec, device),
                 small,
             };
@@ -2058,7 +2085,8 @@ impl Inner {
             return Placement {
                 gpu: Some(gpu),
                 need: gpu_need(spec, *need),
-                mapped: 0,
+                host_weights: self.host_weights(spec),
+                mapped: self.mapped_bytes(spec, device),
                 small,
             };
         }
@@ -2081,9 +2109,21 @@ impl Inner {
         Placement {
             gpu: Some(gpu),
             need: gpu_need(spec, need),
-            mapped: 0,
+            host_weights: self.host_weights(spec),
+            mapped: self.mapped_bytes(spec, device),
             small,
         }
+    }
+
+    /// The bytes of the files `spec`'s script keeps on the CPU though the model is on a GPU (an image model's text
+    /// encoder), where they are not mapped.
+    fn host_weights(&self, spec: &ModelSpec) -> u64 {
+        if crate::weights::gguf::maps(self.config.map_weights) {
+            return 0;
+        }
+        let kept = spec.file_loads.iter().filter(|(_, load)| load.on_cpu(&spec.settings));
+        kept.filter_map(|(path, _)| std::fs::metadata(spec.dir.join(path)).ok())
+            .fold(0, |sum, file| sum.saturating_add(file.len()))
     }
 
     /// What `spec` keeps on the host as its files' mapped pages. Ordinary CPU models map a GGUF's quantized tensors
@@ -2103,7 +2143,7 @@ impl Inner {
         if !crate::weights::gguf::maps(self.config.map_weights) {
             return 0;
         }
-        if !places_itself(spec) && !device.is_cpu() {
+        if !places_itself(spec) && !device.is_cpu() && !spec.file_loads.iter().any(|(_, l)| l.on_cpu(&spec.settings)) {
             return 0;
         }
         let key = format!(
@@ -2117,7 +2157,7 @@ impl Inner {
             return *mapped;
         }
         let mapped = if !places_itself(spec) {
-            gguf_quantized_bytes(spec)
+            gguf_quantized_bytes(spec, device.is_cpu())
         } else if spec.script.ends_with("nemochonk.js") {
             self_plan(spec, device, &[])
                 .filter(|p| p.refused.is_none())
@@ -2161,6 +2201,8 @@ impl Inner {
             .iter()
             .filter(|f| matches!(extension(f).as_str(), "safetensors" | "gguf"))
             .map(|f| (spec.dir.join(f), load(f)))
+            // a file the script keeps on the CPU takes nothing of the GPU
+            .filter(|(_, load)| gpu.is_none() || !load.on_cpu(&spec.settings))
             .collect();
         if files.is_empty() || !files.iter().all(|(f, _)| f.is_file()) {
             return None;
@@ -2550,8 +2592,8 @@ impl Inner {
             .enumerate()
             .filter(|(_, s)| s.may_go() && (s.gpu.is_some() || !s.placed.is_empty()))
             .collect();
-        idle.sort_by_key(|(_, s)| (s.mode != Mode::Chat, s.last_used));
-        let idle: Vec<(usize, bool)> = idle.iter().map(|(i, s)| (*i, s.mode == Mode::Chat)).collect();
+        idle.sort_by_key(|(_, s)| (!s.mode.large(), s.last_used));
+        let idle: Vec<(usize, bool)> = idle.iter().map(|(i, s)| (*i, s.mode.large())).collect();
         let in_ram_by_choice = spec.settings.get("cpu_expert_layers").is_some_and(|n| !n.is_null());
         let (gone, plan) = unloads_for_plan(&idle, in_ram_by_choice, plan);
         st.unload(gone);

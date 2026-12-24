@@ -12,17 +12,18 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/ServerWork -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
 
-    <transition name="clearCache" authz-action="update">
+    <transition name="clearCache" method="post" authz-action="update">
         <actions><script>
             ec.cache.getCache(cacheName).clear()
             ec.message.addMessage(ec.resource.expand('Cleared cache ${cacheName}', '', {cacheName: cacheName}))
         </script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="clearArtifactCaches" authz-action="update">
+    <transition name="clearArtifactCaches" method="post" authz-action="update">
         <actions><script>
             ['entity.definition', 'entity.location', 'entity.data.feed.info', 'service.location',
             'screen.location', 'screen.location.perm', 'screen.url',
@@ -37,14 +38,14 @@ along with this software (see the LICENSE.md file). If not, see
         </script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="clearAllCaches" authz-action="update">
+    <transition name="clearAllCaches" method="post" authz-action="update">
         <actions><script>
             ec.cache.clearAllCaches()
             ec.message.addMessage(ec.l10n.localize('Cleared all caches'))
         </script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="cacheElements">
+    <transition name="cacheElements" method="get">
         <default-response url="../CacheElements"/>
     </transition>
 
@@ -71,6 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link text="Clear All" url="clearAllCaches"/>
             <link text="Clear All Artifact" url="clearArtifactCaches"/>
         </row-col><row-col lg="6" md="6">
+            <!-- hemp: tools:outline/ServerWork#ehgn6 -->
             <form-single name="FilterForm" transition=".">
                 <field name="filterRegexp"><default-field title="Cache name filter"
                         tooltip="Enter part of a name or a regular expression. Unsupported patterns are treated as literal text."><text-line size="30"/></default-field></field>
@@ -79,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </row-col></container-row>
 
+        <!-- hemp: tools:outline/ServerWork#ehgn6 -->
         <form-list name="CacheList" list="cacheList" skip-form="true">
             <field name="name">
                 <header-field show-order-by="true"/>

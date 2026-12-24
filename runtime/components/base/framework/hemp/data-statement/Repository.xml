@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Repository" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="d4wxy">
+        <text>Git Repository is hosted here, a copy of one here or a mirror of one elsewhere.</text>
+        <link type="designs" ref="story/GitHosting#axwo1"/>
+        <link type="designs" ref="story/GitHosting#a0tn4"/>
+        <link type="implements" artifact="entity:moqui.resource.GitRepository"/>
+        <link type="implements" artifact="entity:moqui.resource.GitRepositoryMirror"/>
+    </statement>
+    <statement id="djrrq">
+        <text>Branch Rule says who may push to branches of a name and what a merge into them needs.</text>
+        <link type="designs" ref="story/GitHosting#a3gqi"/>
+        <link type="implements" artifact="entity:moqui.resource.GitBranchRule"/>
+    </statement>
+    <statement id="do2yf">
+        <text>Merge Request is of one branch into another, also of a copy, and has reviewers with their verdicts.</text>
+        <link type="designs" ref="story/GitHosting#ah6ro"/>
+        <link type="designs" ref="story/GitHosting#ai69z"/>
+        <link type="designs" ref="story/GitHosting#ae8yh"/>
+        <link type="implements" artifact="entity:moqui.resource.GitMergeRequest"/>
+        <link type="implements" artifact="entity:moqui.resource.GitMergeRequestReviewer"/>
+    </statement>
+    <statement id="dac1f">
+        <text>Commit has the results of the checks that ran on it.</text>
+        <link type="designs" ref="story/GitHosting#a75tb"/>
+        <link type="implements" artifact="entity:moqui.resource.GitCommitStatus"/>
+    </statement>
+    <statement id="drewq">
+        <text>Webhook has an address, a secret and the events it is told of.</text>
+        <link type="designs" ref="story/GitHosting#apxkp"/>
+        <link type="implements" artifact="entity:moqui.resource.GitWebhook"/>
+    </statement>
+</data-concept>

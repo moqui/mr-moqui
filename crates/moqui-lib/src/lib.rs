@@ -41,6 +41,7 @@ pub mod fs_link;
 pub mod geo;
 pub mod git_read;
 pub mod histogram;
+pub mod html_bounds;
 pub mod html_md;
 #[cfg(feature = "http")]
 pub mod http;
@@ -52,12 +53,15 @@ pub mod markdown;
 pub mod net;
 pub mod node;
 pub mod object;
+#[cfg(feature = "http")]
+pub mod outbound_limits;
 pub mod pim;
 pub mod pmtiles;
 pub mod private_fs;
 pub mod proposal;
 pub mod reconnect;
 pub mod remote_login;
+pub mod remote_url;
 pub mod resource;
 #[cfg(feature = "s3")]
 pub mod s3;

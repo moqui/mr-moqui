@@ -41,7 +41,8 @@ pub struct Origin<'a> {
     pub schedule_own_ref: bool,
 }
 
-/// Whether `user_id` has the update right on the repository, decided as that user with authorization on.
+/// Whether `user_id` has the update right on the repository, decided as that user with authorization on; a closed
+/// account has none.
 pub(crate) fn has_update(repository_id: &str, user_id: &str) -> bool {
     let id = repository_id.to_string();
     moqui_core::user::as_user(user_id, move || crate::server::permitted(&id, "update")).unwrap_or(false)
@@ -69,8 +70,8 @@ pub fn is_trusted(event: Event, origin: &Origin<'_>) -> bool {
 }
 
 /// Whether `ref_name` is protected: a branch rule that names it restricts who pushes to it directly (a push group,
-/// or a merge request required with at least one approval), so what is on it was pushed by one of those or merged by
-/// review. A merge request with no approval required is no review (a Developer merges their own), and a rule that only
+/// or a merge request required with at least one approval), so what is on it was pushed or merged by one of those
+/// ([`check_merger`](crate::rules::check_merger)) or merged by review. A merge request with no approval required is no review (a Developer merges their own), and a rule that only
 /// keeps a branch from a force push or a delete protects nothing a secret needs. A secret of the `protected` or
 /// `tags` scope is given only then. Never for a merge request's run, whose commits are not the protected branch's yet.
 pub fn is_protected(entity: &EntityFacade, repository_id: &str, event: Event, ref_name: &str) -> Result<bool, Error> {
@@ -80,6 +81,27 @@ pub fn is_protected(entity: &EntityFacade, repository_id: &str, event: Event, re
     Ok(crate::rules::rules_for(entity, repository_id, ref_name)?
         .iter()
         .any(|rule| rule.push_group.is_some() || (rule.require_merge_request && rule.required_approvals >= 1)))
+}
+
+/// Whether the protected ref of `run` vouches for its commit when the run is made again: the run was a protected one,
+/// and the ref still has the commit. A run from before the ref was protected, or of a commit the ref was moved off or
+/// made anew without, builds what no rule of the ref let in; its new run has none of the ref's secrets.
+pub(crate) fn vouched_for(provider: &crate::GitProvider, run: &EntityValue) -> Result<bool, Error> {
+    if !is_yes(run, "protectedRef") {
+        return Ok(false);
+    }
+    let repository_id = field(run, "repositoryId").unwrap_or_default();
+    let (Some(ref_name), Some(commit)) = (
+        field(run, "refName"),
+        field(run, "commitId").and_then(|id| gix::ObjectId::from_hex(id.as_bytes()).ok()),
+    ) else {
+        return Ok(false);
+    };
+    let Some(head) = provider.resolve_commit(&repository_id, &ref_name)? else {
+        return Ok(false);
+    };
+    let repo = provider.repo(&repository_id)?;
+    crate::revwalk::is_ancestor(repo.store.as_ref(), &commit, &head)
 }
 
 /// A secret a job is given: the variable and the value.
@@ -211,8 +233,9 @@ pub(crate) fn environment_named(
         .cloned())
 }
 
-/// The secrets the job of `spec` (its `jobSpecJson`) is given in `run`: none for an untrusted run; otherwise each one it
-/// asks for whose scope the run meets, the repository's before its owner's. A secret that is not given leaves its
+/// The secrets the job of `spec` (its `jobSpecJson`) is given in `run`: none for an untrusted run or one its protected
+/// ref does not vouch for ([`vouched_for`]); otherwise each one it asks for whose scope the run meets, the repository's
+/// before its owner's. A secret that is not given leaves its
 /// variable unset. `touch` records the use (`GitCiSecretUse.lastUsedDate`).
 pub fn secrets_for(
     entity: &EntityFacade,
@@ -220,7 +243,7 @@ pub fn secrets_for(
     spec: &serde_json::Value,
     touch: bool,
 ) -> Result<Vec<Given>, Error> {
-    if !is_yes(run, "trusted") {
+    if !is_yes(run, "trusted") || is_yes(run, "outsideRef") {
         return Ok(Vec::new());
     }
     let asks: Vec<(String, String)> = spec["secrets"]
@@ -276,6 +299,8 @@ pub fn secrets_for(
         };
         // the use is the secret's GitCiSecretUse row, not the secret's own (D4)
         if touch {
+            // the job is given each secret it asks for as it was set, or it is not run
+            secret.secret_text("secretValue")?;
             if let Some(id) = field(secret, "secretId") {
                 let mut used = moqui_core::entity::EntityValue::make(entity, super::CI_SECRET_USE)?;
                 used.set("secretId", Value::string(&id));

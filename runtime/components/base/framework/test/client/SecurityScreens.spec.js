@@ -22,7 +22,7 @@ const formSession = (username, password) => {
 const USER = params.user ?? "john.doe"
 const PASSWORD = params.password ?? "moqui"
 const VIEW_USER = "sec.view.only"
-const VIEW_PASSWORD = "SecView1!!"
+const VIEW_PASSWORD = "Heath-ridge-83!"
 
 // test_a01_more.py: test_echopath_extra_path_is_html_escaped. Moqui Java's sample echopath screen is gone (SEC-RTE-89):
 // the path is not served, and nothing of it is echoed.
@@ -162,7 +162,7 @@ feature("a GET of a writing transition that another site started is refused; the
 // that says another site started it (a frame inside the page) is refused as a browser's is; the page's own, and a
 // program's with no fetch metadata, run. The login key is ClientFixtures' (sec.key.http).
 const KEY_USER = "sec.key.http"
-const KEY_PASSWORD = "SecKeyHttp1!!"
+const KEY_PASSWORD = "Nectar-ridge-64!"
 const KEY = "sec-test-login-key-fixed-40-chars-value"
 feature("a key-signed GET of a writing transition that says another site started it is refused", {
     when() {
@@ -199,8 +199,7 @@ feature("a GET of sso/logout, setPrefGoLast or createFieldDynamic changes nothin
         pref.status >= 400
         after == before
         after != "from-a-link"
-        field.status == 400
-        field.text.includes("URL parameters")
+        field.status == 405
         crossSite.status == 403
         still.status == 200
     },
@@ -235,6 +234,8 @@ feature("A01 the login form posts to the login path", {
         body.includes("Login/login")
         body.includes("Login/resetPassword")
         body.includes("Login/changePassword")
+        // the change form offers to end the account's keys and app passwords too, ticked
+        /<input type="checkbox" name="endCredentials" value="true" checked>/.test(body)
         body.includes("/js/login-water.js")
         !body.toLowerCase().includes("javascript:")
     },
@@ -354,11 +355,14 @@ feature("A01 the data grid does not run a SQL source from the query string", {
     when() {
         const s = formSession(USER, PASSWORD)
         const sourceJson = JSON.stringify({ type: "sql", db: "group:transactional", sql: "SELECT 1 AS sec_grid_probe" })
-        const res = s.get("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
+        const got = s.get("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
+        // the one method it takes, with the SQL still in the address
+        const res = s.post("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
         if (res.status == 401 || res.status == 403) skip("logged-in user cannot open the Tools app")
-        return { res, body: res.text.toLowerCase() }
+        return { got: got.status, res, body: res.text.toLowerCase() }
     },
-    then({ res, body }) {
+    then({ got, res, body }) {
+        got == 405
         !body.includes("sec_grid_probe")
         body.includes("request body")
     },

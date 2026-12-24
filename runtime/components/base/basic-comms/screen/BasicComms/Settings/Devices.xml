@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     keys only to verified devices" (keySettings, storeKeySettings). All through
     org.moqui.chat.ChatKeyServices, which acts only on the user's own devices, so these transitions run with authorization
     off as the call transitions do. The component is Devices.qvue next to this file; the terminal twin is DevicesTui. -->
+<!-- hemp: basic-comms:outline/EncryptedRooms -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="My devices" default-menu-index="10" menu-image="sym_o_devices" menu-image-type="icon"
         render-modes="vue,qvue,tui" server-static="vue,qvue">
@@ -33,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="rename">
+    <transition name="rename" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.update#ChatDevice').parameters({deviceId: deviceId || '',
                 displayName: displayName || ''}).requireNewTransaction(true).disableAuthz().call() || {}
@@ -43,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="revoke">
+    <transition name="revoke" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.revoke#ChatDevice').parameter('deviceId', deviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
@@ -77,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storeKeySettings">
+    <transition name="storeKeySettings" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatKeyServices.store#ChatKeySettings')
                 .parameter('verifiedDevicesOnly', String(verifiedDevicesOnly) === 'true').requireNewTransaction(true).disableAuthz().call() || {}

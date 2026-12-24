@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Certify the instance's names" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Operate#a47rm"/>
+    <link type="designs" ref="story/WorkByTheClock#azafy"/>
+    <link type="implements" artifact="service:org.moqui.admin.CertificateServices.setup#AcmeName"/>
+    <link type="implements" artifact="service:org.moqui.admin.CertificateServices.renew#AcmeCertificates"/>
+    <trigger>An administrator records a name to be certified, or the daily job runs.</trigger>
+    <step id="t143z"><text>Check that the name leads to this instance.</text></step>
+    <step id="tdivr"><text>Order the certificate and prove the name.</text></step>
+    <step id="tkn66"><text>Renew when a third of its life is left; wait six hours after a failure; go on with the
+        others.</text></step>
+</process-outline>

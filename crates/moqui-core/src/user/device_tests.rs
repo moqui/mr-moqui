@@ -267,6 +267,7 @@ fn a_display_account_never_signs_in_and_must_stay_fit_for_its_device() {
                 Value::string(super::super::password::hash_login_key("K1").unwrap()),
             ),
             ("userId", Value::string("WALL")),
+            ("scope", Value::string(login::ACCOUNT_KEY_SCOPE)),
             ("fromDate", stamp_value(1)),
         ],
     );
@@ -396,4 +397,44 @@ fn a_device_refused_for_now_is_a_503_and_for_good_a_403() {
     for refusal in [Refusal::Unknown, Refusal::Revoked, Refusal::Stopped] {
         assert_eq!(refusal.status(), 403, "{refusal:?}");
     }
+}
+
+/// v5.0.0-3.3.1, v5.0.0-3.3.3: over https the cookie is `__Host-`, which no other host of the domain can set, and the only
+/// one read: the plain name, which another host could have set, is no device there. Over plain http the plain name is.
+#[test]
+fn an_https_device_has_the_host_prefixed_cookie_only() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let set_cookie = redeem(&register(&facade), "", "", true).unwrap().unwrap().set_cookie;
+    assert!(
+        set_cookie.starts_with("__Host-moqui.device=D1.")
+            && set_cookie.contains("; Path=/;")
+            && set_cookie.ends_with("; Secure"),
+        "{set_cookie}"
+    );
+    assert!(!set_cookie.to_ascii_lowercase().contains("domain="), "{set_cookie}");
+    let secret = cookie_of_header(&set_cookie);
+    let is_device = |cookie: String, https: bool| {
+        let mut request = WebRequest::new("GET", "/apps/AppList");
+        request.https = https;
+        request.set_header("cookie", &cookie);
+        matches!(begin_request(&request).unwrap(), DeviceRequest::Active(_))
+    };
+    assert!(is_device(format!("__Host-moqui.device={secret}"), true));
+    assert!(
+        !is_device(format!("moqui.device={secret}"), true),
+        "the plain name over https"
+    );
+    assert!(is_device(format!("moqui.device={secret}"), false));
+    // a plain one another host planted beside it changes nothing
+    let planted = "x".repeat(SECRET_LENGTH);
+    assert!(is_device(
+        format!("moqui.device=D1.{planted}; __Host-moqui.device={secret}"),
+        true
+    ));
+    let removed = expired_cookie(true);
+    assert!(
+        removed.starts_with("__Host-moqui.device=.;") && removed.contains("Max-Age=0"),
+        "{removed}"
+    );
 }

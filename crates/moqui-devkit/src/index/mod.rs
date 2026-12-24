@@ -153,11 +153,102 @@ pub fn locate_indexed(factory: &ExecutionContextFactory, path: &Path) -> Option<
 
 fn locate_with(factory: &ExecutionContextFactory, path: &Path, code: bool) -> Option<Located> {
     let path = canonical(path);
+    let components = factory.components();
+    if let Some(component) = components
+        .iter()
+        .find(|component| path.starts_with(canonical(&component.location)))
+    {
+        return locate_in_with(&component.name, &canonical(&component.location), &path, code);
+    }
+    code.then(|| locate_in_crates(&crates_dir(factory)?, &path)).flatten()
+}
+
+/// The component the framework's Rust in `crates/` counts as, in a checkout: whoever may write the one may write the
+/// other.
+pub const CRATES_COMPONENT: &str = "framework";
+
+/// The `crates/` directory of the framework's checkout: beside the `runtime/` its framework component is in, else the
+/// one of this runtime. `None` where the framework is not a checkout (a package).
+#[must_use]
+pub fn crates_dir(factory: &ExecutionContextFactory) -> Option<PathBuf> {
     factory
         .components()
         .iter()
-        .find(|component| path.starts_with(canonical(&component.location)))
-        .and_then(|component| locate_in_with(&component.name, &canonical(&component.location), &path, code))
+        .find(|component| component.name == CRATES_COMPONENT)
+        .and_then(|component| crates_beside(&component.location))
+        .or_else(|| crates_in(factory.runtime_dir().parent()?))
+}
+
+/// The `crates/` of the checkout, or the worktree of one, that has the framework component at `framework`
+/// (`<checkout>/runtime/components/base/framework`).
+#[must_use]
+pub fn crates_beside(framework: &Path) -> Option<PathBuf> {
+    crates_in(canonical(framework).ancestors().nth(4)?)
+}
+
+fn crates_in(checkout: &Path) -> Option<PathBuf> {
+    let checkout = canonical(checkout);
+    let crates = checkout.join("crates");
+    (checkout.join("Cargo.toml").is_file() && crates.is_dir()).then_some(crates)
+}
+
+/// `path` as a Rust file of a crate in `crates` (canonical), read only for its HEMP tags (plans/Dev-HEMP.md §3.4), at
+/// `crate://<crate>/src/<path>`. The tests beside the code and in `tests` and `testdata` directories are not: their
+/// tags are fixtures' text.
+#[must_use]
+pub fn locate_in_crates(crates: &Path, path: &Path) -> Option<Located> {
+    let relative = path.strip_prefix(crates).ok()?.to_string_lossy().replace('\\', "/");
+    let (_, inside) = relative.split_once('/')?;
+    let name = inside.rsplit('/').next().unwrap_or(inside);
+    let read = inside.starts_with("src/")
+        && name.ends_with(".rs")
+        && !name.ends_with("_tests.rs")
+        && name != "tests.rs"
+        && !inside
+            .split('/')
+            .any(|part| matches!(part, "tests" | "testdata") || SKIPPED_DIRS.contains(&part));
+    read.then(|| Located {
+        location: format!("{}{relative}", hemp::CRATE_SCHEME),
+        component: CRATES_COMPONENT.to_string(),
+        kind: ArtifactKind::Rust,
+        path: path.to_path_buf(),
+    })
+}
+
+/// The Rust files of the crates in `crates` that have a HEMP tag ([`locate_in_crates`]), of the thousands that have
+/// none. A file that does not read is logged and passed over.
+#[must_use]
+pub fn tagged_crate_files(crates: &Path) -> Vec<Located> {
+    let crates = canonical(crates);
+    files_of(&crates)
+        .iter()
+        .filter_map(|path| locate_in_crates(&crates, path))
+        .filter(|file| has_tag(&file.path))
+        .collect()
+}
+
+/// Whether the file at `path` has a HEMP tag, remembered by its size and time: a project's files are looked at again
+/// at most twice a second ([`crate::project::cache::RECHECK`]), and the crates are some 70 MB of text.
+fn has_tag(path: &Path) -> bool {
+    type Looked = (u64, std::time::SystemTime, bool);
+    static LOOKED: Mutex<BTreeMap<PathBuf, Looked>> = Mutex::new(BTreeMap::new());
+    let stamp = std::fs::metadata(path).and_then(|meta| Ok((meta.len(), meta.modified()?)));
+    if let Ok((size, time)) = &stamp {
+        if let Some((_, _, tagged)) = lock(&LOOKED).get(path).filter(|(had, at, _)| had == size && at == time) {
+            return *tagged;
+        }
+    }
+    let tagged = match std::fs::read_to_string(path) {
+        Ok(text) => !hemp::tag_lines(&text).is_empty(),
+        Err(err) => {
+            tracing::error!("Artifact index: {} not read for its HEMP tags: {err}", path.display());
+            return false;
+        }
+    };
+    if let Ok((size, time)) = stamp {
+        lock(&LOOKED).insert(path.to_path_buf(), (size, time, tagged));
+    }
+    tagged
 }
 
 /// `path` as a file of the component `name` at `root`, when it is of a kind the index reads for its artifacts (not one
@@ -179,8 +270,8 @@ fn locate_in_with(name: &str, root: &Path, path: &Path, code: bool) -> Option<Lo
     let kind = super::reload::kind_of(name, relative);
     let relative = relative.to_string_lossy().replace('\\', "/");
     let location = format!("component://{name}/{relative}");
-    // a file read only for its HEMP tags (Rust, a `.qvue`, client JavaScript), else a data directory's other files
-    // (images, documents) are no data files, and of a template directory only the XML files (widget templates) are read
+    // a file read only for its HEMP tags (Rust, a `.qvue`, a `.fancy`, client JavaScript), else a data directory's other
+    // files (images, documents) are no data files, and of a template directory only the XML files are read
     let scanned = hemp::is_tag_scanned(kind, &location);
     if scanned && !code {
         return None;
@@ -201,44 +292,35 @@ fn locate_in_with(name: &str, root: &Path, path: &Path, code: bool) -> Option<Lo
     })
 }
 
-/// The files of every loaded component the index reads.
+/// The files the index reads: those of every loaded component, and in a checkout the framework's Rust with HEMP tags
+/// ([`tagged_crate_files`]).
 #[must_use]
 pub fn component_files(factory: &ExecutionContextFactory) -> Vec<Located> {
-    factory
+    let mut files: Vec<Located> = factory
         .components()
         .iter()
         .flat_map(|component| directory_files(&component.name, &component.location))
-        .collect()
+        .collect();
+    if let Some(crates) = crates_dir(factory) {
+        files.extend(tagged_crate_files(&crates));
+    }
+    files
 }
 
 /// The files the index reads of the component `name` at `dir`, loaded or not.
 #[must_use]
 pub fn directory_files(name: &str, dir: &Path) -> Vec<Located> {
     let root = canonical(dir);
-    let mut paths = Vec::new();
-    walk(&root, &mut paths);
-    paths
+    files_of(&root)
         .iter()
         .filter_map(|path| locate_in_with(name, &root, path, true))
         .collect()
 }
 
-fn walk(dir: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name) {
-                walk(&path, into);
-            }
-        } else {
-            into.push(path);
-        }
-    }
+/// The files under `root`, but in the directories the index does not walk.
+fn files_of(root: &Path) -> Vec<PathBuf> {
+    let enters = |name: &str| !name.starts_with('.') && !SKIPPED_DIRS.contains(&name);
+    crate::walk::files_under(root, &enters, &|_| true)
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -259,8 +341,9 @@ fn canonical(path: &Path) -> PathBuf {
 /// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column. 12 HEMP
 /// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
 /// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
-/// activity's summary cut to the column. 13 a screen's tools for agents and their includes.
-pub const EXTRACT_VERSION: u32 = 13;
+/// activity's summary cut to the column. 13 a screen's tools for agents and their includes. 14 a `code` link to a file of
+/// the framework's crates.
+pub const EXTRACT_VERSION: u32 = 14;
 
 /// A short hash of a file's text: whether it changed since it was read.
 #[must_use]
@@ -320,6 +403,9 @@ pub fn synthetic(files: &[Located], dir: &Path, factor: usize) -> Result<Vec<Loc
     for copy in 0..factor {
         let tag = format!("synth{copy}");
         for file in files {
+            if file.location.starts_with(hemp::CRATE_SCHEME) {
+                continue;
+            }
             let Ok(text) = std::fs::read_to_string(&file.path) else {
                 continue;
             };
@@ -370,8 +456,15 @@ fn component_roots(files: &[Located]) -> Vec<PathBuf> {
     roots
 }
 
-/// Whether a resource location names something that exists.
-fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
+/// Whether a resource location names something that exists. An address of another server is taken as it is written, as
+/// the check of a file takes it: reading files asks nothing of an address they name.
+pub(crate) fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
+    if location.starts_with("http:") || location.starts_with("https:") {
+        return true;
+    }
+    if location.starts_with(hemp::CRATE_SCHEME) {
+        return query::location_file(factory, location).is_some();
+    }
     factory
         .resource()
         .get(location)
@@ -591,23 +684,30 @@ impl MemoryIndex {
             resolver.add(artifact);
         }
         self.artifacts.extend(derived);
-        // what the services and forms declare to be filled in: in their files, from the artifacts known now
+        // what the services and forms declare to be filled in: in their files, from the artifacts known now. The places of
+        // each id are kept, so a set of many files does not go through all artifacts for each one
+        let mut places: HashMap<String, Vec<usize>> = HashMap::with_capacity(self.artifacts.len());
+        for (at, artifact) in self.artifacts.iter().enumerate() {
+            places.entry(artifact.id.clone()).or_default().push(at);
+        }
         for owner in resolver.expandable() {
             let expansion = resolver.expand(&owner);
             let Some(path) = resolver.owner_path(&owner) else {
                 continue;
             };
             for (id, summary) in &expansion.summaries {
-                for artifact in self
-                    .artifacts
-                    .iter_mut()
-                    .filter(|artifact| artifact.id == *id && artifact.path == path)
-                {
-                    artifact.summary.clone_from(summary);
+                for &at in places.get(id).into_iter().flatten() {
+                    if self.artifacts[at].path == path {
+                        self.artifacts[at].summary.clone_from(summary);
+                    }
                 }
             }
-            for artifact in &expansion.artifacts {
+            for (added, artifact) in expansion.artifacts.iter().enumerate() {
                 resolver.add(artifact);
+                places
+                    .entry(artifact.id.clone())
+                    .or_default()
+                    .push(self.artifacts.len() + added);
             }
             self.artifacts.extend(expansion.artifacts);
             self.bindings
@@ -1837,7 +1937,7 @@ fn apply(
             Change::Removed(path) => locate_indexed(factory, Path::new(path)).map(|file| (path, file)),
             _ => None,
         })
-        .filter(|(_, file)| hemp::is_tag_scanned(file.kind, &file.location))
+        .filter(|(_, file)| file.kind == ArtifactKind::ScreenText || hemp::is_tag_scanned(file.kind, &file.location))
         .map(|(path, file)| (format!("{}:{}", hemp::FILE_KIND, file.location), path.clone()))
         .collect();
     let file_ids: Vec<String> = files_gone.iter().map(|(id, _)| id.clone()).collect();

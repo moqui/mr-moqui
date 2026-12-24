@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The sign-in policy the server runs with (impl-admin P10, F110): a fixed list of nonsecret conf attributes
             no property holds, each by its key (user-facade/password/@min-length and the other password minimums, history
             and change rules; user-facade/login-key/@expire-hours and device-expire-hours; user-facade/login/@max-failures,
-            disable-minutes and history-store; webapp/session-config/@timeout) with the conf's value, else the one the code
+            disable-minutes and history-store; webapp/session-config/@timeout, absolute-hours and max-per-user) with the conf's value, else the one the code
             falls back to. get#EffectiveSettings shows them through the settings that name one as confAttribute. Needs
             ADMIN_SETTINGS_VIEW or ADMIN_ACCESS_VIEW.</description>
         <out-parameters><parameter name="valueMap" type="Map"/></out-parameters>
@@ -255,10 +255,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="clientId"/>
             <parameter name="secret"><description>Write-only: the client secret (Apple: the private key), replaced when given</description></parameter>
             <parameter name="discoveryUri"/>
+            <parameter name="issuer"><description>OpenID Connect: who the provider must be, where the discovery URL does not say
+                it (Azure AD by a tenant's domain name, consumers, or for several tenants); test#IdentityProvider says which
+                issuer the provider names</description></parameter>
             <parameter name="realm"/>
             <parameter name="baseUri"/>
             <parameter name="preferredJwsAlgorithmEnumId"/>
             <parameter name="useNonce"/>
+            <parameter name="requiredAcr"><description>OpenID Connect: the acr values of which an ID token must have one, separated
+                by spaces</description></parameter>
+            <parameter name="requiredAmr"><description>OpenID Connect: the amr values of which an ID token must have one, separated
+                by spaces</description></parameter>
+            <parameter name="maxSignInMinutes"><description>OpenID Connect: how many minutes ago the user may have signed in at the
+                provider</description></parameter>
             <parameter name="appleTeamId"/>
             <parameter name="appleKeyId"/>
             <parameter name="authorizeUrl"/>
@@ -551,6 +560,40 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="external" type="Boolean"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/ConfigurationProtocols.js').execute('testProtocol', context))</script></actions>
+    </service>
+    <service verb="find" noun="XmppBlocks" allow-remote="false">
+        <description>The other XMPP servers in the block list (moqui.xmpp.XmppRemoteDomain), by domain: serverList
+            [{remoteDomain, blocked, blockedDate, comments}], one with no block kept with its comment. federates: whether
+            this server speaks with other XMPP servers now (xmpp-server@enabled and s2s-enabled); a block is kept whether
+            it does or not. Needs ADMIN_CONNECTION_VIEW.</description>
+        <out-parameters>
+            <parameter name="serverList" type="List"/>
+            <parameter name="canManage" type="Boolean"/>
+            <parameter name="federates" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/ConfigurationXmppBlocks.js').execute('findXmppBlocks', context))</script></actions>
+    </service>
+    <service verb="store" noun="XmppBlock" allow-remote="false">
+        <description>Block another XMPP server by its domain, its subdomains with it, or lift the block (blocked false),
+            which keeps the server in the list. comments, when given, replaces the comment (empty clears it); a server
+            blocked already keeps its date. At once nothing from it reaches a user or a room and its people are out of
+            the rooms; its streams and calls end within seconds, here and at the edge node this server federates through,
+            which refuses it for this server alone. Refused, with the reason, for what is not a domain (DOMAIN_INVALID),
+            a domain of this server (OWN_DOMAIN) and a block lifted of a server not in the list (NOT_LISTED). Needs
+            ADMIN_CONNECTION_MANAGE.</description>
+        <in-parameters>
+            <parameter name="remoteDomain" required="true"/>
+            <parameter name="blocked" type="Boolean" default="true"/>
+            <parameter name="comments"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="applied" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="reason"/>
+            <parameter name="remoteDomain"/>
+            <parameter name="blocked" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/ConfigurationXmppBlocks.js').execute('storeXmppBlock', context))</script></actions>
     </service>
     <service verb="get" noun="ProtocolFacts" type="rust" location="moqui_core::service::protocol_admin::get_protocol_facts"
             allow-remote="false">

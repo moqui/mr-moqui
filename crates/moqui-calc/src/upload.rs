@@ -37,6 +37,7 @@
 //! inflated-size check and the stored overlay's 8 MB ([`prepare_for_room`]).
 
 use moqui_core::context::Error;
+use moqui_core::workbook::ironcalc::base::expressions::parser::Node;
 use moqui_core::workbook::ironcalc::base::types::{Cell, Col, Row, SheetState, Worksheet};
 use moqui_core::workbook::ironcalc::base::{
     Model, COLUMN_WIDTH_FACTOR, DEFAULT_COLUMN_WIDTH, DEFAULT_ROW_HEIGHT, ROW_HEIGHT_FACTOR,
@@ -278,7 +279,6 @@ fn rename_to_first(
 ///
 /// The refusal, or the engine's error.
 pub fn saved_overlay(mut model: Model<'static>, data_sheets: &[String]) -> Result<Model<'static>, Error> {
-    let engine = |message: String| Error::new(format!("Spreadsheet engine: {message}"));
     if let Some(refused) = refusal(&model, data_sheets, true) {
         return Err(Error::new(refused));
     }
@@ -310,7 +310,7 @@ pub fn saved_overlay(mut model: Model<'static>, data_sheets: &[String]) -> Resul
             to_stored_form(worksheet);
         }
     }
-    Model::from_workbook(workbook, "en").map_err(engine)
+    moqui_core::workbook::model_of(workbook)
 }
 
 /// An uploaded workbook's file name as a title may take it: its last part, no control character, at most 200.
@@ -392,8 +392,9 @@ pub fn prepare_for_room(model: Model<'static>, rows: &[SheetRows]) -> Result<Mod
 /// gave them; no row of theirs is written): each data sheet is added in its stored form, its header and the stub's
 /// empty rows ([`fill::fill`] with no row), and each formula of the workbook that named a data sheet's table before
 /// the sheet was there is typed again. The engine reads a table's name (`Orders[amount]`) only as a formula is typed,
-/// turning it into the table's range, so such a formula read from the file is an error until then; typed again over
-/// the stub, its range stretches with the rows a fill inserts, as the formulas of a saved document's do.
+/// turning it into the table's range, so such a formula read from the file does not parse until then; typed again over
+/// the stub, its range stretches with the rows a fill inserts, as the formulas of a saved document's do. Nothing is
+/// calculated here: the room that opens it does that, within `calc@max-ms`.
 ///
 /// # Errors
 ///
@@ -409,7 +410,6 @@ pub fn prepare(model: Model<'static>, data: &[SheetRows]) -> Result<Model<'stati
         })
         .collect();
     let mut model = fill::fill(model, &stubs)?;
-    model.evaluate();
     let mut again = Vec::new();
     for (index, worksheet) in model.workbook.worksheets.iter().enumerate() {
         let Ok(sheet) = u32::try_from(index) else {
@@ -419,11 +419,16 @@ pub fn prepare(model: Model<'static>, data: &[SheetRows]) -> Result<Model<'stati
             continue;
         }
         for (row, column, cell) in worksheet.sheet_data.cells() {
-            let failed = matches!(cell.as_ref(), Cell::CellFormula { .. })
-                && model
-                    .get_formatted_cell_value(sheet, row, column)
-                    .is_ok_and(|shown| shown == "#ERROR!");
-            if let (true, Ok(Some(formula))) = (failed, model.get_cell_formula(sheet, row, column)) {
+            let Cell::CellFormula { f, .. } = cell.as_ref() else {
+                continue;
+            };
+            let parsed = usize::try_from(*f)
+                .ok()
+                .and_then(|f| model.parsed_formulas.get(index)?.get(f));
+            if !parsed.is_some_and(|(node, _)| matches!(node.as_ref(), Node::ParseErrorKind(_))) {
+                continue;
+            }
+            if let Ok(Some(formula)) = model.get_cell_formula(sheet, row, column) {
                 again.push((sheet, row, column, formula));
             }
         }

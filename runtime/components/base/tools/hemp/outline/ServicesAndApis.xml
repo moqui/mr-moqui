@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Services, REST API and status flows" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Service.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Service/ServiceReference.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Service/ServiceDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Service/ServiceRun.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/RestApi.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/StatusFlows.xml"/>
+    <section id="su20e" title="Services">
+        <element id="e822d" kind="table" label="Services">
+            <interaction>a part of a name typed; Service Detail or Run Service</interaction>
+            <link type="designs" ref="story/LookUpDefinitions#azv4d"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceReference.xml#ServiceList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceReference.xml#SelectService"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceReference.xml#SelectServiceInput"/>
+        </element>
+        <element id="e67lt" kind="table" label="Service">
+            <shows>what the service takes and answers, who may call it, its transaction, its actions or script, the
+                rules that run on it, and how it was used in the last seven days</shows>
+            <link type="designs" ref="story/LookUpDefinitions#azv4d"/>
+            <link type="designs" ref="story/LookUpDefinitions#ao5dm"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceDetail.xml#InParameters"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceDetail.xml#OutParameters"/>
+        </element>
+        <element id="eulau" kind="link" label="Edit in Dev AIDE">
+            <shows>only on a development instance</shows>
+            <response>the definition opens in Dev AIDE</response>
+            <link type="designs" ref="story/LookUpDefinitions#a3kb3"/>
+        </element>
+        <element id="ek1io" kind="form" label="Run Service">
+            <interaction>values given for its parameters</interaction>
+            <response>it runs as the user, and its answer or its errors show once</response>
+            <link type="designs" ref="story/LookUpDefinitions#a6ya6"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceRun.xml#ServiceParameters"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceRun.xml#SelectServiceInput"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Service/ServiceRun.xml#ServiceResults"/>
+        </element>
+    </section>
+    <section id="shtwj" title="REST API">
+        <element id="e6akt" kind="table" label="Resources, Entity masters">
+            <shows>the services and the entities the instance offers to programs</shows>
+            <interaction>one followed</interaction>
+            <response>its description for programs opens as JSON</response>
+            <link type="designs" ref="story/LookUpDefinitions#ag8ru"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/RestApi.xml#RestResourceList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/RestApi.xml#MasterEntityList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/RestApi.xml#RestApiFilter"/>
+        </element>
+    </section>
+    <section id="so0j5" title="Status flows">
+        <element id="erc0x" kind="table" label="Status flow">
+            <shows>a drawing of the statuses and which leads to which, with both as lists</shows>
+            <interaction>a status type and a flow chosen</interaction>
+            <link type="designs" ref="story/LookUpDefinitions#a6td0"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#SelectStatusFlow"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#StatusItemList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/StatusFlows.xml#TransitionList"/>
+        </element>
+    </section>
+</screen-outline>

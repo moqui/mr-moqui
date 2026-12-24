@@ -5,7 +5,7 @@
 // account screens, while the full name changes as before. An empty value clears a stored one, and is a change like any
 // other: it does not re-enable such an account or lift its address rule.
 // Run: ./moq test tools --spec UsersRest
-const PASSWORD = "Users-rest-spec-7!"
+const PASSWORD = "Lagoon-quartz-7!"
 const ADMIN = "USERSREST_SPEC_ADMIN"
 const OTHER = "USERSREST_SPEC_OTHER"
 const SEALED = "USERSREST_SPEC_SEALED"
@@ -91,7 +91,7 @@ feature("an empty value given for a stored sign-in field is a change, refused on
     when() {
         sys(() => {
             const row = ec.entity.find(ACCOUNT).condition("userId", SEALED).one()
-            row.setFields({disabled: "Y", ipAllowed: "10.9.8.7"}, true, null, null)
+            row.setFields({disabled: "Y", ipAllowed: "10.9.8.7", requirePasswordChange: "Y"}, true, null, null)
             row.update()
         })
         return {
@@ -106,5 +106,6 @@ feature("an empty value given for a stored sign-in field is a change, refused on
         unforced.status != 200
         account(SEALED).disabled == "Y"
         account(SEALED).ipAllowed == "10.9.8.7"
+        account(SEALED).requirePasswordChange == "Y"
     },
 })

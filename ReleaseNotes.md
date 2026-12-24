@@ -25,6 +25,8 @@ What this release includes is recorded in these files, starting with the README'
 - [plans/Remaining-Work.md](plans/Remaining-Work.md), [plans/Testing-Needed.md](plans/Testing-Needed.md) and
   [plans/Future-Plans.md](plans/Future-Plans.md): what is not in this release, the testing still to do, and what
   comes after it
+- [docs/Downloads.md](docs/Downloads.md#check-what-you-downloaded): what you can verify of a download, its checksum and
+  the release key's signature over the checksums
 - [SECURITY.md](SECURITY.md): reporting a vulnerability, from this release on privately to the Board
 - [AUTHORS.md](AUTHORS.md) and [LICENSE.md](LICENSE.md): the contributors' signatures, and CC0 1.0 with a Grant of
   Patent License

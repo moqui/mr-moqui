@@ -41,7 +41,7 @@ impl EntityFacade {
         })?;
         let scope = Value::string(scope);
         let key = Value::string(key);
-        super::execute_tx(&tx, &sql, &[scope.clone(), key.clone(), self.write_stamp(LOCK)])?;
+        super::execute_own_tx(&tx, &sql, &[scope.clone(), key.clone(), self.write_stamp(LOCK)])?;
         self.find(LOCK)?
             .eq("lockScope", scope)
             .eq("lockKey", key)

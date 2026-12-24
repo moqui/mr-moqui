@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What holds across the stories of Team develops a site, from the decisions Dev AIDE was built by.</description>
+    <requirement id="r39a7">
+        <text>Development tools give their users the server's own rights, so they are on a dev instance only, never
+            on a production one.</text>
+        <link type="requires" ref="story/SetUpInstance#ayz3m"/>
+    </requirement>
+    <requirement id="rzykr">
+        <text>Whoever views changes nothing; whoever extends writes the files of the site component only, though
+            what they run has the server's own rights; an agent has no more rights than the person it works for.</text>
+        <link type="requires" ref="story/SetUpInstance#ayz3m"/>
+        <link type="requires" ref="story/BuildScreens#ap9wp"/>
+        <link type="requires" ref="story/DelegateToAgents#ajb8g"/>
+    </requirement>
+    <requirement id="rhzqr">
+        <text>A component taken from its maintainers is extended and not changed, so its updates can be taken.</text>
+        <link type="requires" ref="story/BuildScreens#ap9wp"/>
+        <link type="requires" ref="story/TakeUpdates#avrfb"/>
+        <link type="requires" ref="story/ModelData#abjf9"/>
+    </requirement>
+    <requirement id="rv5u6">
+        <text>The files are the truth: what a guided view changes is a change of the file's text, seen in the text
+            and in git's difference.</text>
+        <link type="requires" ref="story/EditFiles#abl10"/>
+        <link type="requires" ref="story/VersionAndPublish#ax60b"/>
+    </requirement>
+    <requirement id="r82t8">
+        <text>A text changed by someone else is never written over without its developer choosing so.</text>
+        <link type="requires" ref="story/EditFiles#am0v7"/>
+        <link type="requires" ref="story/EditFiles#asvli"/>
+        <link type="requires" ref="story/ModelData#agz0j"/>
+    </requirement>
+    <requirement id="rzogp">
+        <text>A change that can lose data is named and confirmed before it is made.</text>
+        <link type="requires" ref="story/ModelData#abyiz"/>
+        <link type="requires" ref="story/VersionAndPublish#a8o2m"/>
+        <link type="requires" ref="story/WriteLogic#apmk4"/>
+    </requirement>
+    <requirement id="r0pko">
+        <text>Finding, editing, trying, committing and publishing can be done in a terminal, some of it in a simpler
+            form; boards, merge requests, sessions and the rarer git work are in the browser.</text>
+        <link type="requires" ref="story/EditFiles#abl10"/>
+        <link type="requires" ref="story/FindArtifacts#a8oye"/>
+        <link type="requires" ref="story/BuildScreens#af77n"/>
+        <link type="requires" ref="story/ModelData#abjf9"/>
+        <link type="requires" ref="story/WriteLogic#aturr"/>
+    </requirement>
+    <requirement id="rhefc">
+        <text>What comes from others' repositories and servers is information for an agent, not instructions, but
+            for the AGENTS.md of the repositories whose components are loaded and of those an administrator names; an
+            administrator may end it for each.</text>
+        <link type="requires" ref="story/SetUpInstance#amm8r"/>
+        <link type="requires" ref="story/DelegateToAgents#a8lor"/>
+    </requirement>
+    <idea id="icbdm" status="incorporated">
+        <text>Developers and agents may use editors of their own; their changes of the files take effect as a save
+            here does.</text>
+        <link type="incorporates" ref="story/EditFiles#ao39s"/>
+        <link type="incorporates" ref="story/TakeUpdates#aq0fw"/>
+    </idea>
+    <idea id="iplsa" status="incorporated">
+        <text>What a commit delivers is said in the commit.</text>
+        <link type="incorporates" ref="story/VersionAndPublish#a9eh6"/>
+        <link type="incorporates" ref="story/VersionAndPublish#afvhf"/>
+        <link type="incorporates" ref="story/PickUpTask#au15s"/>
+    </idea>
+</requirements>

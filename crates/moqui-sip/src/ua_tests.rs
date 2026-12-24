@@ -154,7 +154,11 @@ impl FakeTrunk {
     }
 
     fn challenge(&self, header: &str) -> String {
-        let value = &self.nonces.challenges(now_secs(), &[Algorithm::Sha256], false, None)[0];
+        self.challenge_of(header, Algorithm::Sha256)
+    }
+
+    fn challenge_of(&self, header: &str, algorithm: Algorithm) -> String {
+        let value = &self.nonces.challenges(now_secs(), &[algorithm], false, None)[0];
         format!("{header}: {value}\r\n")
     }
 
@@ -250,6 +254,7 @@ fn trunk_config(trunk: &FakeTrunk, register: bool) -> TrunkConfig {
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: false,
+        own_number: None,
     }
 }
 
@@ -396,6 +401,51 @@ async fn a_trunk_registers_with_its_realm_and_a_foreign_realm_is_refused() {
         .is_none());
     h.ua.shutdown();
     h2.ua.shutdown();
+}
+
+/// A trunk that asks for the MD5 digest is answered with it, and not when `sip-server@md5-digest` is off, though its
+/// credentials allow MD5: no answer goes out, and the trunk is down with the reason (ASVS 11.4.1).
+#[tokio::test]
+async fn a_trunks_md5_challenge_is_answered_only_while_md5_is_on() {
+    for refuse_md5 in [false, true] {
+        let trunk = FakeTrunk::on("127.0.0.1").await;
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let ua = Ua::start(
+            UaConfig {
+                udp: Some("127.0.0.1:0".parse().unwrap()),
+                realm: "moqui.test".to_string(),
+                refuse_md5,
+                ..Default::default()
+            },
+            tx,
+        )
+        .await
+        .unwrap();
+        let mut config = trunk_config(&trunk, true);
+        config.credentials.algorithms = vec![Algorithm::Md5];
+        ua.set_trunks(vec![config]).await;
+        let (first, from) = trunk.request(Method::Register).await;
+        let challenge = trunk.challenge_of("WWW-Authenticate", Algorithm::Md5);
+        trunk.reply(&first, from, 401, "", &challenge, "").await;
+        let answer = trunk.try_request(Method::Register, Duration::from_millis(300)).await;
+        if refuse_md5 {
+            assert!(answer.is_none(), "{answer:?}");
+            match tokio::time::timeout(WAIT, events.recv()).await.unwrap().unwrap() {
+                UaEvent::TrunkStatus {
+                    state: TrunkState::Failed(why),
+                    ..
+                } => assert!(why.contains("asks for MD5"), "{why}"),
+                other => panic!("{other:?}"),
+            }
+        } else {
+            let (answer, _) = answer.expect("the challenge is answered");
+            let value = header_values(&answer.headers, "Authorization")
+                .pop()
+                .expect("credentials");
+            assert_eq!(Authorization::parse(&value).unwrap().algorithm, Some(Algorithm::Md5));
+        }
+        ua.shutdown();
+    }
 }
 
 #[tokio::test]
@@ -1124,6 +1174,7 @@ async fn a_call_over_tls_with_srtp_between_two_user_agents() {
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: true,
+        own_number: None,
     };
     near.set_trunks(vec![peer("FAR", far_tls.port(), Transport::Tls)]).await;
     far.set_trunks(vec![peer("NEAR", 1, Transport::Tls)]).await;
@@ -1450,6 +1501,7 @@ fn named_trunk(id: &str, host: &str, transport: Transport, register: bool) -> Tr
         inbound: Vec::new(),
         inbound_digest: false,
         srtp: false,
+        own_number: None,
     }
 }
 
@@ -1551,10 +1603,11 @@ async fn calls_in_are_taken_from_every_srv_target_of_a_trunk() {
     h.ua.set_trunks(vec![named_trunk("T1", "trunk.test", Transport::Udp, false)])
         .await;
     for ip in ["127.0.0.2", "127.0.0.3"] {
-        let trunk = h.ua.inner.trunk_by_address(ip.parse().unwrap()).map(|t| t.id);
+        let ip = ip.parse().unwrap();
+        let trunk = h.ua.inner.trunk_by_address(ip, "+15551230000").map(|t| t.id);
         assert_eq!(trunk.as_deref(), Some("T1"), "{ip}");
     }
-    assert!(h.ua.inner.trunk_by_address("127.0.0.4".parse().unwrap()).is_none());
+    assert!(!h.ua.inner.trunk_address("127.0.0.4".parse().unwrap()));
     // a call from the backup target is the trunk's
     let local = LocalMedia::new("127.0.0.1".parse().unwrap(), 4000, None);
     second
@@ -1567,6 +1620,32 @@ async fn calls_in_are_taken_from_every_srv_target_of_a_trunk() {
         }
         other => panic!("{other:?}"),
     }
+    h.ua.shutdown();
+}
+
+#[tokio::test]
+async fn trunks_at_one_address_each_take_their_own_number_s_calls() {
+    // a carrier's address with an administrator's trunk and two numbers' own ones, as two JMP numbers have; their hosts
+    // resolve to nothing here, so nothing is sent
+    let h = Harness::resolving(Some(Arc::new(Fixed::default()))).await;
+    let at_carrier = |id: &str, own: Option<&str>| TrunkConfig {
+        inbound: vec!["127.0.0.1".to_string()],
+        own_number: own.map(str::to_string),
+        ..named_trunk(id, "carrier.test", Transport::Udp, false)
+    };
+    h.ua.set_trunks(vec![
+        at_carrier("A1", Some("+15551230001")),
+        at_carrier("A2", Some("+15551230002")),
+        at_carrier("T1", None),
+    ])
+    .await;
+    let trunk = |called: &str| {
+        let found = h.ua.inner.trunk_by_address("127.0.0.1".parse().unwrap(), called);
+        found.map(|trunk| trunk.id).unwrap_or_default()
+    };
+    assert_eq!(trunk("+15551230001"), "A1");
+    assert_eq!(trunk("5551230002"), "A2");
+    assert_eq!(trunk("+15551230000"), "T1");
     h.ua.shutdown();
 }
 

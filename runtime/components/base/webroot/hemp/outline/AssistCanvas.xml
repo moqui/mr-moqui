@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Canvas" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Beside the drawer, or in place of the page.</description>
+    <link type="code" file="screen/webroot/js/WebrootAssistCanvas.js"/>
+    <section id="s8j6j" title="Canvas">
+        <element id="e3tu0" kind="label" label="Canvas">
+            <shows>the page the Agent drew, with live figures and lists the user may see</shows>
+            <link type="designs" ref="story/WorkWithAssist#a3prh"/>
+        </element>
+        <element id="e1e6a" kind="form" label="Form or button">
+            <interaction>value changed or button clicked</interaction>
+            <response>figures are read again; a change of data goes through an approval</response>
+            <link type="designs" ref="story/WorkWithAssist#arf7x"/>
+        </element>
+    </section>
+</screen-outline>

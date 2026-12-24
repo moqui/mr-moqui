@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Print and convert" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/PrintAndConvert#a83io"/>
+    <link type="designs" ref="story/PrintAndConvert#amejr"/>
+    <link type="designs" ref="story/PrintAndConvert#al4ug"/>
+    <link type="designs" ref="story/PrintAndConvert#ayy8k"/>
+    <link type="implements" artifact="service:org.moqui.impl.PrintServices.print#Document"/>
+    <link type="implements" artifact="service:org.moqui.impl.PrintServices.print#ScreenDocument"/>
+    <link type="implements" artifact="service:org.moqui.impl.PrintServices.send#PrintJob"/>
+    <link type="implements" artifact="service:org.moqui.media.MediaServices.transcode#Media"/>
+    <link type="implements" artifact="service:org.moqui.media.MediaServices.get#MediaVariant"/>
+    <trigger>A user prints a document or opens a file their device cannot play.</trigger>
+    <step id="te2lv"><text>Take the file as it is, or make a PDF of a screen's document.</text></step>
+    <step id="tm9ma"><text>Record the print job and send it to the printer; keep it with its error when that
+        fails.</text></step>
+    <step id="tdzab"><text>Convert sound or film in a separate program, within limits of size and time, and keep the
+        result for a while.</text></step>
+</process-outline>

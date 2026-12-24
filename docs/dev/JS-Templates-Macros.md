@@ -144,7 +144,7 @@ rendered, and `html` and `qvt` write a placeholder, `xml` a comment, the other m
 | `include-screen` | `sri.renderIncludeScreen(location, shareScope)` |
 | `render-mode`, `text` | The text for this mode ([below](#per-mode-text-and-files)). `S.anyMacros(mode, fieldValue)` with a `fieldValue(node)` (csv and text pass one) writes a field's value for a `render-mode` in a field with no text for the mode |
 | `render-dynamic-form` | `sri.renderDynamicForm(name)` |
-| `form-list-user-columns` | The form with the user's columns, else the form as defined |
+| `form-for-user` | The form with the user's custom fields and columns, else the form as defined |
 | `subscreens-menu` | Nothing |
 
 Helpers a macro uses from `S`:
@@ -179,7 +179,8 @@ is put in as written and reads bare names from the context.
 1. **The tree.** A section's `widgets` (or `fail-widgets`) is the tree; the root section's is wrapped in a `screen`
    element. Before the walk, each `form-single` and `form-list` is replaced by its assembled form (`screen/form.rs`).
    A dynamic form, or one with database extensions, becomes a `render-dynamic-form` call, assembled when it renders.
-   A form-list whose columns or saved finds the user may choose is wrapped in `form-list-user-columns`.
+   A form-list whose columns or saved finds the user may choose, and a form with `auto-fields-custom`, is wrapped in
+   `form-for-user`.
 2. **The walk.** The tree goes to the generator as JSON. The generator is a script runtime of its own on each thread,
    with no `ec` and no host, a 64 MiB heap and the thread's script deadline; the modules are loaded on it once and
    kept. The walker calls the macros in post-order. A stamped element's code is wrapped in `sri.stamp(src)` calls.
@@ -223,6 +224,8 @@ Writing and the render:
 | `isAgentRender()` | Whether the render is an agent's (an Assist screen session, the data tool, the canvas read proxy, `agent-apps`) or runs inside one; the `tui` macros then write a placeholder for an `ai-opt-out` field, section or screen ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)) |
 | `isOverlaid()` | Whether the screen rendering now stands at a preview's proposed text (an overlay: a dev-aide change set or a `screen-xml` canvas, its file or a screen-extend of it); the macros then write a placeholder for its render-mode text, qvt and templates, so model-written client code does not run in the application's origin (plans/archive/Security-Review-Medium.md SEC-AI-82) |
 | `doBoundaryComments()` | Whether the screen facade's `boundary-comments` is on |
+| `getListRows()` | `{formId, view}` in a request for the rows of one view of a form-list alone ([Qvt-Client.md](../ui/Qvt-Client.md#the-rows-of-a-view)); null in any other render |
+| `startListRows()`, `endListRows()` | What is written between them is the answer to such a request, with the text their widgets hold for the end of the page. The render ends there |
 | `once(key)` | True the first time this render sees the key, for output a page needs once |
 | `stamp(src)` | Sets the source stamp of the next element written, in a render that writes stamps; `null` clears it |
 | `sendRedirectAndStopRender(url)` | Sends a redirect and stops the render |
@@ -250,7 +253,7 @@ Screens, sections and text:
 | `writeInlineText(body)` | The same, written as it renders, so a screen it renders keeps its place |
 | `takeTemplateWrite()` | Asked by a trusted template as it starts: whether it writes its output as it goes. Not for macros |
 | `renderDynamicForm(name)` | Assembles a `dynamic="true"` form from the context, generates its code (once for each different result) and runs it |
-| `renderUserColumnsForm(name)` | Renders a form-list with the columns the user chose. Returns false, rendering nothing, when the user has none |
+| `renderFormForUser(name)` | Renders a form with the custom fields the user sees ([Custom-Fields.md](../data/Custom-Fields.md#on-screens)) and a form-list with the columns the user chose. Returns false, rendering nothing, when the user has neither |
 | `getActiveScreenDef()` | The screen being rendered: `location`, `screenName`, `getLocation()`, `getScreenName()`, `getDefaultMenuName()` |
 | `getScreenUrlInfo()` | The request's target: `targetScreen` and `parentScreen` (as `getActiveScreenDef` gives), the path name lists (`fullPathNameList`, `minimalPathNameList`, `preTransitionPathNameList`, `extraPathNameList`) and `density` |
 | `holdNodeLits(literals)` | Converts and freezes a unit's element literals once. Generated code calls it; a macro does not |
@@ -275,6 +278,8 @@ Fields:
 | `getFieldValueTexts(widget, withString)` | `[value string, plain string, value class]` of a display widget's field in one call |
 | `getNamedValuePlain(fieldName, form)` | A value by name as plain text: from a form-single's map, else from the context |
 | `getFieldEntityValue(widget)` | The text of the entity value a `display-entity` field's value points at |
+| `hasCustomFields(entityName, record, screenPath, mayChange)` | Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at `screenPath`; with `mayChange`, whether they may change one |
+| `customFieldText(entityName, key, value)` | The value of a custom list or yes/no field as people read it: the labels of its options, joined with commas |
 | `getFieldOptions(widget)` | A `Map` of key to text, in order: the options of a drop-down, check or radio |
 | `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value |
 | `getFieldValidation(sub)` | `{classes, regexp?, message?}` for a field sub-node |

@@ -936,7 +936,7 @@ fn template_specs_run_with_no_entity_facade() {
     let _entered = context.enter();
     for (name, count) in [
         ("ScreenHtml", 16),
-        ("ScreenQvt", 18),
+        ("ScreenQvt", 19),
         ("DatePeriod", 8),
         ("FieldTitle", 6),
     ] {
@@ -1085,6 +1085,24 @@ feature("a secret attribute is null to a script, and a malformed selector throws
         None,
         "put back after cleanupSpec"
     );
+}
+
+#[test]
+fn closed_filters_answers_after_its_function_also_when_it_throws() {
+    let result = run(r#"
+feature("no filter closed", {
+    when() {
+        let thrown = null
+        try { closedFilters(() => { throw new Error("out of it") }) } catch (e) { thrown = String(e) }
+        return {none: closedFilters(() => 1), thrown}
+    },
+    then({none, thrown}) {
+        none == []
+        thrown.includes("out of it")
+    },
+})
+"#);
+    assert_eq!(outcomes(&result)[0].1, "passed", "{:?}", result.cases[0].outcome);
 }
 
 #[test]

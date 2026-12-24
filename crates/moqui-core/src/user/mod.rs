@@ -20,13 +20,17 @@ pub mod canonical;
 pub mod device;
 mod factor;
 mod filter;
+mod kept;
 mod login;
 mod password;
 pub(crate) mod policy;
+mod pre_authc;
 mod preference;
+mod screen;
 pub mod session;
 mod setup;
 pub mod signin_core;
+mod standing;
 mod system;
 mod totp;
 mod visit;
@@ -34,70 +38,86 @@ pub mod withhold;
 
 pub use setup::{initial_admin_allowed, initial_admin_local, log_initial_admin_setup};
 pub use system::as_system;
-pub(crate) use system::system_scope_allowed;
+pub(crate) use system::{in_own_scope, system_scope_allowed};
 
 pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_unrecorded, context_entered};
 pub use authz::{current_user_groups, held_beyond, membership_open, view_only_problem};
 pub(crate) use authz::{
-    denied, denied_by_record, entity_permitted, grant_not_ended, grant_open, is_authz_entity, is_permitted,
-    note_entity_write, permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
+    denied, denied_by_record, grant_not_ended, grant_open, is_authz_entity, is_permitted, note_entity_write,
+    permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
 #[cfg(any(test, feature = "test-support"))]
 pub use factor::totp_code_now;
+pub(crate) use factor::{code_attempt, match_single_use_code, printed_code_hashes, sign_in_factors};
 pub use factor::{
     login_with_code, random_code, random_string, reauth_email_code_offered, reauth_sendable_factors, reauthenticate,
     second_factor_required, send_login_code, send_reauth_code, send_reauth_email_code, single_use_hash, totp_code_step,
     totp_code_valid, totp_secret, totp_uri, CodeLogin, SendableFactor,
 };
 pub(crate) use factor::{CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
-pub(crate) use filter::apply_view_filters;
-pub use filter::{apply_entity_filters, entity_filters_apply, find_filters_for_user};
+pub use filter::{
+    apply_entity_filters, begin_closed_filters, end_closed_filters, entity_filters_apply, find_filters_for_user,
+    ClosedFilter,
+};
+pub(crate) use filter::{
+    apply_view_filters, document_unheld_entity, note_entity_read, outside_write, permitted_unfiltered, write_filter,
+};
+pub(crate) use login::client_ip;
 pub(crate) use login::end_replaced_keys;
 pub(crate) use login::login_user_local;
+pub(crate) use login::make_access_token;
 #[cfg(test)]
 pub(crate) use login::note_recent_auth;
+#[cfg(test)]
+pub(crate) use login::note_recent_auth_at;
 pub use login::stamp_value;
 pub use login::RENEWED_MARK;
-pub use login::{account_may_sign_in, account_open, user_account_closed, username_account_closed};
+pub use login::{account_may_sign_in, account_open, closed_accounts, user_account_closed, username_account_closed};
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
-    apply_header_keys, change_password, check_old_password, get_device_key, get_login_key, header_login_session,
-    internal_login_queued_user, internal_login_user, internal_login_user_verified, issue_device_key, login_anonymous,
-    login_app_password, login_external_user, login_key_user_by_hash, login_ssh_key_user, login_user, login_user_key,
+    app_password_user, apply_header_keys, change_password, check_old_password, get_device_key, get_login_key,
+    header_login_session, internal_login_queued_user, internal_login_user, internal_login_user_verified,
+    issue_device_key, login_anonymous, login_app_password, login_external_user, login_key_user_by_hash,
+    login_request_user, login_ssh_key_user, login_user, login_user_key, login_user_with_code_to_come,
     login_verified_app_password, logout, logout_anonymous_only, logout_local, looks_like_app_password,
     new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
+    with_edge_client_ip,
 };
 pub use login::{
     apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,
-    scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, KEY_SCOPES, MCP_GRANT_MARK, MCP_KEY_SCOPE,
+    scoped_login_is_not, LoginKeyKind, ACCESS_TOKEN_SCOPE, ACCOUNT_KEY_SCOPE, KEY_SCOPES, MCP_GRANT_MARK,
+    MCP_KEY_SCOPE,
 };
-pub use login::{check_counted_code, count_failed_login, take_factor_code};
+pub use login::{check_counted_code, check_counted_recovery_code, count_failed_login, take_factor_code};
 pub use login::{last_auth_millis, last_strong_auth_millis, recent_auth, strong_recent_auth};
 pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
 pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
-pub(crate) use login::{AUTHC_FACTOR_REQUIRED, PRE_AUTHC_USERNAME};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
-pub use policy::password_acceptable;
+pub use policy::{log_sign_in_settings, password_acceptable};
+pub(crate) use pre_authc::{keep_password_proof, open_enrolment, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
+pub use pre_authc::{PreAuthenticated, Proof};
 pub use preference::{
     current_user_external, get_preference, get_preference_for, get_preferences, has_permission, is_external_user,
     is_in_group, set_preference, user_group_ids, user_has_permission, EXTERNAL_USER, EXTERNAL_WITHHELD,
 };
+pub use screen::password_refused;
 pub(crate) use session::Memory;
 pub use session::{
-    bind, csrf_token, current_log_actor, current_user_id, current_username, end_marked_sessions, end_request,
-    end_user_sessions, end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie,
-    http_log_identity, invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark,
-    presenter_mark_of, saved_parameters, screen_history, session_attribute_values, session_attributes,
-    session_cookie_name, set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone,
-    verify_session_cookie, visit_id, visitor_id, HttpLogIdentity, SessionCookies, SessionGuard,
-    SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
+    bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
+    end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
+    invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark, presenter_mark_of,
+    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name,
+    set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone, try_current_log_actor,
+    verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, with_session_in_use, HttpLogIdentity,
+    SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
 };
 pub use session::{derived_cookie_key, purpose_keys};
 pub use session::{login_key_id, login_key_kind};
+pub use standing::PasswordStanding;
 pub use visit::record_visit;
 
 /// The minimums of the password policy.
@@ -118,6 +138,12 @@ pub(crate) struct LoginRules {
     pub(crate) email_expire_hours: i64,
     /// `password/email-require-change`
     pub(crate) email_require_change: bool,
+    /// `login/sent-code-minutes`
+    pub(crate) sent_code_minutes: i64,
+    /// `login/sent-codes-per-hour`
+    pub(crate) sent_codes_per_hour: i64,
+    /// `login/phone-codes`
+    pub(crate) phone_codes: bool,
 }
 
 pub(crate) fn policy_login_rules() -> LoginRules {
@@ -127,6 +153,9 @@ pub(crate) fn policy_login_rules() -> LoginRules {
         history_limit: policy::history_limit(),
         email_expire_hours: policy::email_expire_hours(),
         email_require_change: policy::email_require_change(),
+        sent_code_minutes: policy::sent_code_minutes(),
+        sent_codes_per_hour: policy::sent_codes_per_hour(),
+        phone_codes: policy::phone_codes(),
     }
 }
 
@@ -143,9 +172,19 @@ pub(crate) fn stored_password_matches(
 
 /// Run `work` as the user `user_id`, with authorization on: in a context of its own, entered on this thread, so it
 /// shares the caller's transaction but not the caller's user, authorization or messages. None when there is no
-/// context or the user is not found. For deciding what another user may see or do (the chat record rule, the
-/// approvals a merge request counts).
+/// context, the user is not found, or their account is closed ([`user_account_closed`]: disabled for good or past its
+/// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
+/// another user may see or do (the chat record rule, the approvals a merge request counts).
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, false, work)
+}
+
+/// [`as_user`] for a closed account too: only for what its user held, asked to hand over what they left.
+pub fn as_user_even_closed<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, true, work)
+}
+
+fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> Option<T> {
     use crate::context::ExecutionContext;
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
@@ -156,6 +195,7 @@ pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
             .and_then(|find| find.eq("userId", moqui_lib::object::Value::string(user_id)).one())
     };
     let username = match account {
+        Ok(Some(account)) if !even_closed && login::account_closed(&account, login::now_millis()) => None,
         Ok(Some(account)) => account
             .get("username")
             .map(moqui_lib::object::to_plain_string)

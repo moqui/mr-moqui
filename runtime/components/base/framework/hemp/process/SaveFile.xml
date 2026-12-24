@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Save a file or page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/data/Revision-Management.md.</description>
+    <link type="designs" ref="story/FilesAndPages#a0ym3"/>
+    <link type="designs" ref="story/FilesAndPages#ahdfj"/>
+    <link type="designs" ref="story/FilesAndPages#acv9h"/>
+    <link type="designs" ref="story/FilesAndPages#aqdjx"/>
+    <link type="designs" ref="story/FilesAndPages#aalrb"/>
+    <link type="designs" ref="story/FilesAndPages#ac9og"/>
+    <link type="designs" ref="story/FilesAndPages#a03ph"/>
+    <link type="designs" ref="story/FilesAndPages#al3cz"/>
+    <link type="implements" artifact="service:org.moqui.resource.FileServices.upload#Resource"/>
+    <link type="implements" artifact="service:org.moqui.resource.FileServices.save#Text"/>
+    <link type="implements" artifact="service:org.moqui.resource.FileServices.create#Drive"/>
+    <link type="implements" artifact="service:org.moqui.resource.FileServices.share#Resource"/>
+    <link type="implements" artifact="service:org.moqui.resource.FileServices.open#PublicShare"/>
+    <link type="implements" artifact="service:org.moqui.resource.FileServices.trash#Resource"/>
+    <link type="implements" artifact="service:org.moqui.resource.WikiServices.update#WikiPage"/>
+    <link type="implements" artifact="service:org.moqui.resource.CollabServices.save#CollabDocument"/>
+    <link type="implements" artifact="service:org.moqui.resource.TrashServices.restore#Item"/>
+    <trigger>A user saves a page or file, alone or with others who edit it.</trigger>
+    <step id="t5a5z"><text>Check that they may write there, that nobody else has it locked and that the drive has
+        room.</text></step>
+    <step id="trsly"><text>Keep the text replaced as an earlier version, with who saved it and their note; one
+        commit for all files of a drive kept in git.</text></step>
+    <step id="t1ivs"><text>Bring the page's links and its search entry up to date.</text></step>
+    <step id="ti1b0"><text>Move what is deleted to the trash, from which it can be taken back until its time is
+        over.</text></step>
+    <step id="tn1ky"><text>Give who opens a public link that file or folder only, until the link ends.</text></step>
+</process-outline>

@@ -29,6 +29,7 @@
 //!   `dbresource://` the history row's `userId` and `versionDate`.
 
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use super::{join_location, scheme_of, strip_hash, DbSnap, Error, ResourceChangeInfo, ResourceFacade, ResourceVersion};
 use crate::context::{ResourceEntry, ResourceStat};
@@ -313,16 +314,21 @@ pub fn millis_of(value: &Value) -> Option<i64> {
     }
 }
 
-/// The bytes of every file under a location, by walking it.
-pub(crate) fn tree_size_by_walk<P: ResourceProvider + ?Sized>(provider: &P, location: &str) -> Result<u64, Error> {
-    let mut total = 0;
+/// The bytes of every file under a location, by walking it as far as `walk` lets.
+pub(crate) fn tree_size_by_walk<P: ResourceProvider + ?Sized>(
+    provider: &P,
+    location: &str,
+    walk: &mut SizeWalk,
+) -> Result<u64, Error> {
+    let mut total = 0u64;
     let mut pending = vec![(location.to_string(), 0usize)];
     while let Some((location, depth)) = pending.pop() {
+        walk.count()?;
         let Some(stat) = provider.stat(&location)? else {
             continue;
         };
         if stat.is_file {
-            total += stat.size;
+            total = total.saturating_add(stat.size);
         } else if depth <= 64 {
             pending.extend(
                 provider
@@ -361,7 +367,7 @@ impl ResourceFacade {
         let _resource_rows =
             crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
         self.check_lock(location, false)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.write_bytes_noted(location, bytes, note);
         }
         if scheme_of(location) == "dbresource" {
@@ -409,7 +415,7 @@ impl ResourceFacade {
         }
         let mut outcome = if valid.is_empty() {
             ChangeSetOutcome::default()
-        } else if let Some(provider) = self.provider(root) {
+        } else if let Some(provider) = self.provider(root)? {
             provider.apply_changes(root, &valid, message)?
         } else {
             apply_each(&FacadeTarget(self), root, &valid, message)
@@ -431,7 +437,7 @@ impl ResourceFacade {
     /// changed it (a directory: anything under it), on `dbresource://` a file's current version, elsewhere the stat.
     pub fn last_change(&self, location: &str) -> Result<Option<ResourceChangeInfo>, Error> {
         let location = strip_hash(location);
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.last_change(location);
         }
         if scheme_of(location) == "dbresource" {
@@ -443,7 +449,7 @@ impl ResourceFacade {
     /// [`Self::last_change`] of each entry of a directory, by name, in name order.
     pub fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
         let location = strip_hash(location);
-        let mut found = if let Some(provider) = self.provider(location) {
+        let mut found = if let Some(provider) = self.provider(location)? {
             provider.child_changes(location)?
         } else if scheme_of(location) == "dbresource" {
             self.db_facade()?
@@ -467,7 +473,7 @@ impl ResourceFacade {
     /// directory the versions of the files under it (the first 500 files) merged by date.
     pub fn change_log(&self, location: &str, limit: usize) -> Result<Vec<ChangeLogEntry>, Error> {
         let location = strip_hash(location).trim_end_matches('/');
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.change_log(location, limit);
         }
         if scheme_of(location) != "dbresource" {
@@ -518,7 +524,7 @@ impl ResourceFacade {
         let location = strip_hash(location);
         let note = note.map(str::trim).filter(|note| !note.is_empty());
         self.check_lock(location, true)?;
-        if let Some(provider) = self.provider(location) {
+        if let Some(provider) = self.provider(location)? {
             return provider.restore_version(location, version_name, note);
         }
         let bytes = self
@@ -528,23 +534,33 @@ impl ResourceFacade {
         Ok(self.current_version(location)?.map(|version| version.version_name))
     }
 
-    /// The bytes of every file under a location (a file: its size), for a quota.
+    /// The bytes of every file under a location (a file: its size), for a quota: an error past
+    /// [`SizeWalk::MAX_ENTRIES`] files and directories.
     pub fn tree_size(&self, location: &str) -> Result<u64, Error> {
+        self.tree_size_within(location, &mut SizeWalk::default())
+    }
+
+    /// [`Self::tree_size`] as far as `walk` lets.
+    pub fn tree_size_within(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         let location = strip_hash(location);
-        if let Some(provider) = self.provider(location) {
-            return provider.tree_size(location);
+        if let Some(provider) = self.provider(location)? {
+            return provider.tree_size(location, walk);
         }
         if scheme_of(location) == "dbresource" {
-            return self.db_facade()?.db_resource_tree_size(location).map_err(Error::from);
+            return self
+                .db_facade()?
+                .db_resource_tree_size(location, walk)
+                .map_err(Error::from);
         }
-        let mut total = 0;
+        let mut total = 0u64;
         let mut pending = vec![(location.to_string(), 0usize)];
         while let Some((location, depth)) = pending.pop() {
+            walk.count()?;
             let Some(stat) = self.stat(&location)? else {
                 continue;
             };
             if stat.is_file {
-                total += stat.size;
+                total = total.saturating_add(stat.size);
             } else if depth <= 64 {
                 pending.extend(
                     self.list(&location)?

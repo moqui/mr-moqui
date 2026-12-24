@@ -857,7 +857,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     .unwrap();
     assert!(first.is_ok(), "{first:?}");
     // the check at each request reads the account and changes nothing: the failed-login count a web password guess
-    // is held to stays as it is
+    // is held to stays as it is, and a sign-out in a browser (hasLoggedOut) leaves the connection
     let failed_logins = |set: Option<i64>| {
         let mut account = entity
             .find("moqui.security.UserAccount")
@@ -869,6 +869,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
             .unwrap();
         if let Some(count) = set {
             account.set("successiveFailedLogins", Value::I64(count));
+            account.set("hasLoggedOut", Value::string("Y"));
             account.update(&entity).unwrap();
         }
         account
@@ -900,7 +901,11 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     set_disabled("Y");
     let disabled = moqui_host::edge::block_on(async move { run(&handle, "help").await }).unwrap();
     set_disabled("N");
-    assert_eq!(disabled, Err("channel request refused".to_string()));
+    // the connection of an account that may no longer sign in opens no new channel
+    assert_eq!(
+        disabled,
+        Err("Failed to open channel (AdministrativelyProhibited)".to_string())
+    );
 
     drop(authz);
     drop(_entered);
@@ -1122,11 +1127,11 @@ fn apps_runs_the_terminal_client_over_ssh() {
         send(&channel, b"apps\r").await;
         read_until(&mut channel, &mut seen, "\x1b[?1049h", true).await.unwrap();
         read_until(&mut channel, &mut seen, "shell.only", false).await.unwrap();
+        // the prompt after the client, not the one it was started at: what is typed before it goes to the client
+        let mut quit = Vec::new();
         send(&channel, b"\x11").await;
-        read_until(&mut channel, &mut seen, "\x1b[?1049l", true).await.unwrap();
-        let mark = seen.len();
-        let mut prompt = seen.split_off(mark);
-        read_until(&mut channel, &mut prompt, "moqui> ", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "\x1b[?1049l", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "moqui> ", true).await.unwrap();
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
 
@@ -1151,9 +1156,10 @@ fn apps_runs_the_terminal_client_over_ssh() {
         read_until(&mut channel, &mut seen, "Log · Alt+L closes", false)
             .await
             .unwrap();
+        let mut quit = Vec::new();
         send(&channel, b"\x11").await;
-        read_until(&mut channel, &mut seen, "\x1b[?1049l", true).await.unwrap();
-        read_until(&mut channel, &mut seen, "moqui> ", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "\x1b[?1049l", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "moqui> ", true).await.unwrap();
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
 
@@ -1777,6 +1783,13 @@ fn ssh_is_switched_off_and_on_and_moves_its_port_while_the_server_runs() {
     let gate = crate::common::start_with_properties("ssh_switched", Some(&data(&key(USER_SEED))), &ssh_on(&seed));
     let factory = gate.server.factory();
     let first = gate.server.ssh_address().expect("the SSH server listens");
+    // v5.0.0-13.4.6: what anyone who connects reads names neither the SSH library nor a version of it or of Moqui
+    let mut line = String::new();
+    let stream = std::net::TcpStream::connect(first).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line).unwrap();
+    assert_eq!(line, "SSH-2.0-Moqui\r\n");
+    drop(stream);
     let session = by_password(first, "john.doe", "moqui").expect("john.doe logs in");
     // the row counts the bind's sessions as of the last pass
     let control = moqui_core::listeners::control(factory).unwrap();

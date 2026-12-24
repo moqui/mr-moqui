@@ -74,7 +74,7 @@ pub(crate) fn sample_options(s: &mut Scope<'_>, o: Option<&ObjectRef>) -> Res<Sa
     let defaults = SampleOptions::default();
     let top_k = get_num(s, o, "top_k")?.map(|k| k.max(0.0) as usize);
     Ok(SampleOptions {
-        temperature: get_num(s, o, "temperature")?.unwrap_or(defaults.temperature),
+        temperature: get_num(s, o, "temperature")?.map_or(defaults.temperature, crate::ops::sample::temperature),
         top_k: top_k.filter(|&k| k > 0),
         top_p: get_num(s, o, "top_p")?,
         repetition_penalty: get_num(s, o, "repetition_penalty")?.unwrap_or(defaults.repetition_penalty),

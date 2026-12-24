@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Story editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Process Story › Edit (plans/Dev-HEMP.md §5, H34, H17): one story's sentences as rows,
-        each activity edited in its row, rows added, moved, cut, copied, moved to another story, made a detailed story,
-        deleted and restored, with the detailed story and the objectives of an activity in dialogs. Every write is given
-        the story's hash as read, so a change saved by someone else first is refused.</description>
+    <description>Requirements › Process Story › Edit: one story's sentences as rows, each activity edited in its
+        row, rows added, moved, cut, copied, moved to another story, made a detailed story, deleted and restored, with
+        the detailed story and the objectives of an activity in dialogs. Every write is given the story's hash as read,
+        so a change saved by someone else first is refused.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/AddActivity.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Detail.xml"/>
@@ -29,11 +29,12 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="src/hemp/links.rs"/>
     <section id="sq7dk" title="Head">
         <element id="eu2mc" kind="field" label="Component">
-            <shows>the component whose stories are edited, the site component first; the story's file with Text, and
-                read only with the reason for an upstream set</shows>
+            <shows>the component whose stories are edited, the site component first; the story's file with Text,
+                where a supporting document is named; and read only with the reason for an upstream set</shows>
             <interaction>another component picked and Show clicked</interaction>
             <response>its stories, with no story picked</response>
             <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#ajadn"/>
         </element>
         <element id="eh5vr" kind="label" label="Story">
             <shows>the story's title, whether it is a story or a time flow, and its reference; View, and in More its title
@@ -65,7 +66,8 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ey3l5" kind="table" label="Story rows">
             <shows>each row in the file's order: an activity's number (2a in an alternate flow), its actors, condition,
                 action and phase, its period in a time flow, its derived state where it has one, and its detailed story;
-                a paragraph break and a period as rows of their own; and a last, empty row</shows>
+                a paragraph break, a period and a supporting document as rows of their own; and a
+                last, empty row</shows>
             <interaction>an activity's fields changed and Save clicked, or the last row filled and Add clicked; Move up
                 and Move down; Paragraph and Paste in the last row; Trace on an activity</interaction>
             <response>the story saved with the one change; a refusal or the save's problems shown; Trace opens the
@@ -75,7 +77,11 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#atmpg"/>
             <link type="designs" ref="story/GatherRequirements#axxjj"/>
             <link type="designs" ref="story/GatherRequirements#a5fnj"/>
+            <link type="designs" ref="story/GatherRequirements#asyg9"/>
             <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/DesignUserInterface#aruri"/>
+            <link type="designs" ref="story/GatherRequirements#ajadn"/>
+            <link type="designs" ref="story/Implement#as5f0"/>
             <link type="target" ref="outline/StoryView"/>
             <link type="target" ref="outline/ArtifactBrowser"/>
             <field id="fp4ce" label="Actors"><description>the actors the activity names, from the component's Actor
@@ -94,6 +100,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#atelo"/>
             <link type="designs" ref="story/GatherRequirements#ae3dv"/>
             <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/DesignUserInterface#aruri"/>
+            <link type="designs" ref="story/Implement#as5f0"/>
         </element>
         <element id="eyyg4" kind="form" label="Detailed story">
             <shows>the activity and its detailed story</shows>
@@ -108,7 +116,6 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>objectives checked and Save clicked</interaction>
             <response>the business case links exactly the objectives checked to the activity</response>
             <link type="designs" ref="story/GatherRequirements#a713g"/>
-            <link type="designs" ref="story/GatherRequirements#asyg9"/>
             <link type="target" ref="outline/BusinessCase"/>
         </element>
         <element id="evjgx" kind="button" label="Selected rows">
@@ -128,6 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>a dialog lists those commits of every repository, newest first, whoever made them</response>
             <link type="designs" ref="story/Implement#ar4da"/>
             <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/Implement#agw9d"/>
             <field id="fk3wd" label="Commit"><description>its short id and subject</description></field>
             <field id="fr6ty" label="Author and date"><description>who made it and when, and its repository</description></field>
         </element>

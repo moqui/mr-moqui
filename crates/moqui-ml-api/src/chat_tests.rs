@@ -478,3 +478,28 @@ fn images_are_read_from_data_urls_alone() {
         chat(json!([{"role": "user", "content": [{"type": "text", "text": "x", "image": {"tokens": 4}}]}])).unwrap();
     assert_eq!(ask.messages[0]["content"], "x");
 }
+
+/// Each tool result is named by its own call, however many calls a conversation has and in whatever order they answer.
+#[test]
+fn many_tool_results_are_named_by_their_calls() {
+    let count = 200;
+    let calls: Vec<Json> = (0..count)
+        .map(|at| {
+            let function = json!({"name": format!("tool_{at}"), "arguments": "{}"});
+            json!({"id": format!("c{at}"), "type": "function", "function": function})
+        })
+        .collect();
+    let mut messages = vec![
+        json!({"role": "user", "content": "go"}),
+        json!({"role": "assistant", "content": null, "tool_calls": calls}),
+    ];
+    messages.extend(
+        (0..count)
+            .rev()
+            .map(|at| json!({"role": "tool", "tool_call_id": format!("c{at}"), "content": "ok"})),
+    );
+    let ask = read_chat(json!({"model": "m", "messages": messages}).as_object().unwrap()).unwrap();
+    for (at, message) in ask.messages.iter().skip(2).enumerate() {
+        assert_eq!(message["name"], json!(format!("tool_{}", count - 1 - at)));
+    }
+}

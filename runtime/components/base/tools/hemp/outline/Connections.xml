@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Connections" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/Connections.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Integrations/ConnectionDetail.xml"/>
+    <section id="smgze" title="Connections">
+        <element id="exuo1" kind="table" label="Connections">
+            <shows>the gateways, remote systems, mail sign-in providers and printers, with address, last test and
+                state</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+            <link type="designs" ref="framework:story/SystemMessages#a0ik2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/Connections.xml#ConnectionFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/Connections.xml#ConnectionList"/>
+        </element>
+        <element id="el5js" kind="form" label="New connection">
+            <interaction>a kind and a name chosen</interaction>
+            <response>the connection is there, out of use until it is configured and tested</response>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+            <link type="designs" ref="framework:story/SystemMessages#a0ik2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/Connections.xml#NewConnection"/>
+        </element>
+    </section>
+    <section id="s9vyr" title="Connection">
+        <element id="e743l" kind="form" label="Configuration">
+            <shows>the settings of the connection; a secret is never shown</shows>
+            <interaction>changed</interaction>
+            <response>after a change of its address its secrets are asked for again, and it is out of use until a
+                test passes</response>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+            <link type="designs" ref="framework:story/SystemMessages#a0ik2"/>
+        </element>
+        <element id="es6av" kind="button" label="Test, Enable, Disable">
+            <response>the connection is contacted and nothing is changed there; it is used once it is enabled</response>
+            <link type="designs" ref="story/ConnectSystems#a0c8g"/>
+        </element>
+        <element id="e1hez" kind="table" label="Checks">
+            <shows>what the last test found</shows>
+            <link type="designs" ref="story/ConnectSystems#a0c8g"/>
+        </element>
+        <element id="enq8j" kind="table" label="Where it is used">
+            <shows>the records of each application that use the connection</shows>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+        </element>
+        <element id="ehpfh" kind="form" label="All fields">
+            <shows>for the instance administrator the remote system's record as stored, its credentials and keys
+                too, and the values it has for ours</shows>
+            <interaction>changed directly, without the checks of its kind</interaction>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+            <link type="designs" ref="framework:story/SystemMessages#a0ik2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/ConnectionDetail.xml#SystemMessageRemoteForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/ConnectionDetail.xml#SystemMessageEnumMapList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Integrations/ConnectionDetail.xml#CreateMessageRemoteEnumMap"/>
+        </element>
+    </section>
+</screen-outline>

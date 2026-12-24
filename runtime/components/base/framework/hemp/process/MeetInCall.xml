@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Hold a call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/WebRTC.md, TURN.md.</description>
+    <link type="designs" ref="story/WorkByTheClock#aakl2"/>
+    <link type="designs" ref="story/CallRouting#a7845"/>
+    <link type="designs" ref="story/CallRouting#az3t7"/>
+    <link type="designs" ref="story/CallRouting#a50oj"/>
+    <link type="designs" ref="story/CallRouting#aie63"/>
+    <link type="designs" ref="story/CallRouting#a344o"/>
+    <link type="designs" ref="story/CallRouting#avs34"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.start#Call"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.answer#Call"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.join#Call"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.join#AsGuest"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.admit#Guest"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.get#IceServers"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.set#CallShareMode"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.end#Call"/>
+    <link type="implements" artifact="service:org.moqui.call.CallServices.expire#Calls"/>
+    <trigger>A user calls others, or starts a room's call.</trigger>
+    <step id="t9a00"><text>Join the call the room already has rather than start a second.</text></step>
+    <step id="te2w8"><text>Ring those called on each device, and end the others when one answers.</text></step>
+    <step id="tjfe2"><text>Let a guest with a link wait until someone in the call lets them in, unless the link says
+        otherwise and nobody was sent out of the call.</text></step>
+    <step id="t7gzc"><text>Carry sound and picture between those in the call, directly between two users where that
+        works, else on a server that carries media.</text></step>
+    <step id="txufv"><text>End a leg that lost its connection, and a call that nobody answers or is in.</text></step>
+</process-outline>

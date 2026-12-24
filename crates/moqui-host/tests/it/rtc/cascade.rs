@@ -201,7 +201,7 @@ fn create_user(username: &str) -> String {
     text(&created, "userId")
 }
 
-const PASSWORD: &str = "Cascade-77-pass!";
+const PASSWORD: &str = "Lagoon-quartz-77!";
 
 /// john.doe starts a call to these users, its media put on `origin`, and each answers: the call and its legs (john's
 /// first).

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Shared locations" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Maps.md, Live location. A share begins on the map, in the browser or the app; the banner
+        and the panel there are part of Browse.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/MyShares.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/LocationSharesTui.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/SharedLocation.xml"/>
+    <section id="sg3q0" title="Share">
+        <element id="eg97f" kind="form" label="Share my location">
+            <shows>before it begins, who will see it and until when</shows>
+            <interaction>people, a circle, groups or a guest link chosen; until when, exact or approximate, and
+                whether the way is kept</interaction>
+            <response>those chosen are told, and see the position; the guest link shows once</response>
+            <link type="designs" ref="story/UseMaps#ao2fg"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#an3dj"/>
+            <field id="f7olc" label="Precision">
+                <description>exact, or about 1 km</description>
+                <link type="maps" artifact="field:moqui.maps.LocationShare.precisionEnumId"/>
+            </field>
+            <field id="fle54" label="Keep a trail">
+                <link type="maps" artifact="field:moqui.maps.LocationShare.keepTrail"/>
+            </field>
+        </element>
+        <element id="e4bkg" kind="table" label="My location shares">
+            <shows>each share with who sees it, until when and how old the last position is</shows>
+            <interaction>An hour more, Stop; on the map also one person or group taken out</interaction>
+            <response>Stop ends it at once for everyone</response>
+            <link type="designs" ref="story/UseMaps#aexi0"/>
+            <link type="designs" ref="story/UseMaps#a8zvc"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#azpsa"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/MyShares.xml#MyShareList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/LocationSharesTui.xml#MyShareList"/>
+        </element>
+    </section>
+    <section id="seflk" title="Follow">
+        <element id="eay98" kind="table" label="Shared with me">
+            <shows>who shares with the user, how old the position is and until when</shows>
+            <interaction>Show on map, or Directions</interaction>
+            <link type="designs" ref="story/UseMaps#ae5cg"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#adsvo"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/LocationSharesTui.xml#SharedShareList"/>
+        </element>
+        <element id="eo3zm" kind="label" label="Shared location">
+            <shows>for whoever has the link, without an account: the name given, the position and its age on a map,
+                or that the share has ended</shows>
+            <link type="designs" ref="story/UseMaps#ar1ha"/>
+        </element>
+    </section>
+</screen-outline>

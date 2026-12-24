@@ -8,7 +8,7 @@
 // transition (JobDetail's updateJob, an entity-auto update the mount's always-allow would pass) is refused under a mount
 // that mounts the screen by location, and runs under System, as other areas' do (GroupDetail's updateUserGroup,
 // Localization's createLocalizedMessage). And the rule that keeps it so, read from the screens' sources at no render's
-// cost: every transition of an area's screens that acts either calls only org.moqui.admin services, which check the
+// cost: every transition of an area's screens that acts either calls only delegated services (DELEGATED), which check the
 // delegated permissions themselves, or carries raw() as its condition (the Data area has no raw part: its four
 // transitions are all of the first kind). No other component's app takes in an area's own file (System/<Area>.xml), which
 // holds what only System shows of the area.
@@ -38,6 +38,12 @@ const NOT_AREA_SCREENS = {
 }
 const RAW_CONDITION =
     "<condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>"
+// Services that check the delegated permission themselves, with why: a package's by its prefix, and one by its whole name.
+const DELEGATED = {
+    "org.moqui.admin.": "the delegated administration services",
+    ...Object.fromEntries(["find", "store", "end"].map(verb => ["org.moqui.impl.CustomFieldServices." + verb + "#CustomField",
+        "checks CUSTOM_FIELD_ADMIN, or that the user manages the field's screens and groups (CustomFields.js)"]))
+}
 // A transition that is deliberately neither delegated nor raw, as "<file under screen/System>#<transition>", with why.
 const UNGUARDED = {
     "Security/SignInPolicy.xml#reviewRule":
@@ -362,7 +368,7 @@ feature("no other component's app root or area takes in a System area's own file
     }
 })
 
-feature("every acting transition of an area's screens calls only org.moqui.admin services or carries raw() as its condition", {
+feature("every acting transition of an area's screens calls only delegated services or carries raw() as its condition", {
     when() {
         const base = "component://tools/screen/System/"
         const problems = []
@@ -375,7 +381,7 @@ feature("every acting transition of an area's screens calls only org.moqui.admin
                 for (const {name, body} of actingTransitions(location)) {
                     const services = Array.from(body.matchAll(/<service-call\s+name="([^"]+)"/g)).map(match => match[1])
                     if (body.includes(RAW_CONDITION)) raw++
-                    else if (services.length > 0 && services.every(service => service.startsWith("org.moqui.admin."))) delegated++
+                    else if (services.length > 0 && services.every(service => Object.keys(DELEGATED).some(name => name.endsWith(".") ? service.startsWith(name) : service === name))) delegated++
                     else if (!Object.hasOwn(UNGUARDED, file + "#" + name)) problems.push(file + "#" + name)
                 }
             }

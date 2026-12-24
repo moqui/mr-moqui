@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     System lists the framework's own and an app those of its apps too. Readiness opens Health narrowed to the entry's
     provider, where Health opens to the viewer. SettingsFind searches by text, app and group. The presentation is
     template/AdminReadiness.js. It has no transition and no part that is the instance administrator's alone. -->
+<!-- hemp: tools:outline/InstanceSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Settings index" default-menu-index="3" menu-image="sym_o_list_alt" menu-image-type="icon">
     <parameter name="text"/>
@@ -47,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Each app keeps its own settings; open the one you need." type="p" style="text-caption m-muted q-mb-none"/>
             </container>
         </container>
+        <!-- hemp: tools:outline/InstanceSettings#efdvr -->
         <form-single name="SettingsFind" transition="." map="findValues">
             <field name="text"><default-field title="Find a setting"><text-line size="24"/></default-field></field>
             <field name="ownerApp">
@@ -72,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="failure" text="${failure}"/>
         <container-box>
             <box-body-nopad>
+                <!-- hemp: tools:outline/InstanceSettings#efdvr -->
                 <form-list name="SettingsIndex" list="entries" skip-form="true" paginate="false">
                     <field name="title">
                         <default-field title="Settings">

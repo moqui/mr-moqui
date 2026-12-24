@@ -223,6 +223,10 @@ pub struct SfuConfig {
     /// packets (300 ms) had come behind it, str0m's default; a packet later than this is dropped, as one lost, and the
     /// subscribers' browsers conceal it (plans/archive/Comms-Messaging.md §8.4, `network_tests.rs`).
     pub audio_reorder_wait: Duration,
+    /// The datagrams of one leg taken in a second, and at once after a quiet one; more are dropped before they are
+    /// decrypted, so a participant that floods does not take the others' turns. 0 is no limit. A relay link, which carries a
+    /// room's legs from another node of this server, has none.
+    pub leg_packets_per_second: u32,
 }
 
 impl Default for SfuConfig {
@@ -240,6 +244,7 @@ impl Default for SfuConfig {
             max_relays: 64,
             red: true,
             audio_reorder_wait: Duration::from_millis(120),
+            leg_packets_per_second: 5_000,
         }
     }
 }
@@ -422,6 +427,8 @@ pub struct SfuStats {
     pub received: u64,
     /// Datagrams a peer accepted.
     pub accepted: u64,
+    /// Datagrams dropped because their leg had sent as many as it may ([`SfuConfig::leg_packets_per_second`]).
+    pub over_allowance: u64,
     /// Peers asked whether they accept a datagram (`Rtc::accepts`), over all datagrams.
     pub accept_checks: u64,
     /// Calls of the all-peer drive.
@@ -608,7 +615,9 @@ impl Sfu {
         if replacing.is_none() && in_room >= self.config.max_legs_per_room {
             return Err(SfuError::RoomFull);
         }
-        let offer = SdpOffer::from_sdp_string(&browser_sdp(offer)).map_err(|e| SfuError::BadSdp(e.to_string()))?;
+        let offer = browser_sdp(offer);
+        let candidates = sdp_candidates(&offer);
+        let offer = SdpOffer::from_sdp_string(&offer).map_err(|e| SfuError::BadSdp(e.to_string()))?;
 
         let mut rtc = Rtc::builder()
             .set_ice_lite(true)
@@ -643,6 +652,7 @@ impl Sfu {
         self.next_id += 1;
         let mut peer = Peer::new(id, key.clone(), generation, rtc, now);
         peer.screen_of = screen_of.map(Arc::from);
+        peer.take_candidates(candidates);
         let room = self.rooms.entry(key.room.clone()).or_default();
         peer.guest_screen_only = room.guest_screen_only;
         peer.members_screen_only = room.members_screen_only;
@@ -672,13 +682,36 @@ impl Sfu {
         offer_id: u64,
         answer: &str,
     ) -> Result<(), SfuError> {
-        let answer = SdpAnswer::from_sdp_string(&browser_sdp(answer)).map_err(|e| SfuError::BadSdp(e.to_string()))?;
         let id = self.peer_id(key, generation)?;
+        let answer = self.leg_sdp(id, answer);
+        let answer = SdpAnswer::from_sdp_string(&answer).map_err(|e| SfuError::BadSdp(e.to_string()))?;
         self.pending.insert(id);
         let peer = self.peers.get_mut(&id).ok_or(SfuError::UnknownLeg)?;
         peer.handle_answer(offer_id, answer)?;
         self.drive(now);
         Ok(())
+    }
+
+    /// A later description of the leg `id` as the SFU reads it: [`browser_sdp`], without the candidates past those
+    /// taken of a leg.
+    fn leg_sdp<'a>(&mut self, id: PeerId, sdp: &'a str) -> std::borrow::Cow<'a, str> {
+        let sdp = browser_sdp(sdp);
+        let count = sdp_candidates(&sdp);
+        let mut room = self.peers.get_mut(&id).map_or(0, |p| p.take_candidates(count));
+        if room == count {
+            return sdp;
+        }
+        sdp.split_inclusive('\n')
+            .filter(|line| {
+                if !line.starts_with(SDP_CANDIDATE) {
+                    return true;
+                }
+                let kept = room > 0;
+                room = room.saturating_sub(1);
+                kept
+            })
+            .collect::<String>()
+            .into()
     }
 
     /// An offer from the leg (an ICE restart, a track added or removed); returns the answer.
@@ -689,8 +722,9 @@ impl Sfu {
         generation: u64,
         offer: &str,
     ) -> Result<String, SfuError> {
-        let offer = SdpOffer::from_sdp_string(&browser_sdp(offer)).map_err(|e| SfuError::BadSdp(e.to_string()))?;
         let id = self.peer_id(key, generation)?;
+        let offer = self.leg_sdp(id, offer);
+        let offer = SdpOffer::from_sdp_string(&offer).map_err(|e| SfuError::BadSdp(e.to_string()))?;
         self.pending.insert(id);
         let peer = self.peers.get_mut(&id).ok_or(SfuError::UnknownLeg)?;
         let answer = peer.handle_offer(offer)?;
@@ -708,7 +742,10 @@ impl Sfu {
         let c = Candidate::from_sdp_string(text).map_err(|e| SfuError::BadSdp(e.to_string()))?;
         let id = self.peer_id(key, generation)?;
         self.pending.insert(id);
-        self.peer_mut(key, generation)?.rtc.add_remote_candidate(c);
+        let peer = self.peer_mut(key, generation)?;
+        if peer.take_candidates(1) == 1 {
+            peer.rtc.add_remote_candidate(c);
+        }
         Ok(())
     }
 
@@ -902,6 +939,7 @@ impl Sfu {
         let inj = r.injected.iter().find(|i| &*i.leg == leg).ok_or(SfuError::UnknownLeg)?;
         let track = inj.track.clone();
         r.tap(&TapFrame {
+            at: now,
             leg: &track.leg,
             kind: Kind::Audio,
             source: Source::Phone,
@@ -967,8 +1005,12 @@ impl Sfu {
         let Some(id) = self.accepting_peer(proto, source, destination, &input) else {
             return false;
         };
-        self.stats.accepted += 1;
         if let Some(peer) = self.peers.get_mut(&id) {
+            if peer.relay.is_none() && !peer.allowance.take(self.config.leg_packets_per_second, now) {
+                self.stats.over_allowance += 1;
+                return true;
+            }
+            self.stats.accepted += 1;
             peer.handle_input(input);
         }
         self.pending.insert(id);
@@ -1255,6 +1297,7 @@ impl Sfu {
                 let codec = data.params.spec().codec;
                 let rid = data.rid.as_ref().map(|r| r.to_string());
                 room.tap(&TapFrame {
+                    at: now,
                     leg: &track.leg,
                     kind: track.kind(),
                     source: track.source(),
@@ -1313,6 +1356,13 @@ fn mdns_candidate(line: &str) -> bool {
         .is_some_and(|addr| addr.trim_end_matches('.').to_ascii_lowercase().ends_with(".local"))
         && fields.nth(1) == Some("typ")
         && fields.next() == Some("host")
+}
+
+/// How an SDP line that names a candidate starts.
+const SDP_CANDIDATE: &str = "a=candidate:";
+
+fn sdp_candidates(sdp: &str) -> usize {
+    sdp.lines().filter(|line| line.starts_with(SDP_CANDIDATE)).count()
 }
 
 fn browser_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {

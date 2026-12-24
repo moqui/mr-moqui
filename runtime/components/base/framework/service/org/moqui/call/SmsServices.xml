@@ -92,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('ensurePairRoom', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/BridgeOut -->
     <service verb="check" noun="SmsSend" allow-remote="false">
         <description>Internal (the adapter before each send, and send#SmsMessage): whether a text from fromNumber to toNumber
             may go now, from userId (empty: the system). allowed, else reasonCode and message: noMessaging, badNumber,
@@ -155,6 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('releaseSend', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/BridgeIn -->
     <service verb="note" noun="SmsKeyword" allow-remote="false">
         <description>Internal: a person sent keyword STOP (opted out of our number), START (back in) or HELP (kept). A STOP
             or START whose messageMillis is older than the pair's last change is stale and changes nothing. On a number of an
@@ -222,6 +224,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/TextMessages framework:process/BridgeIn -->
     <service verb="receive" noun="Sms" allow-remote="false" transaction="ignore">
         <description>Internal (an SMS adapter's webhook, after it checked the provider's signature): a text from theirNumber to
             ourNumber on bridge chatBridgeId, the provider's webhook eventId (the ingest transaction: a repeated webhook does

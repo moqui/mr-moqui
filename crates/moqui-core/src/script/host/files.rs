@@ -25,7 +25,7 @@
 //! ec.resource.getLastChange(location)      -> {isFile, size, versionName, date, userId, note} or null
 //! ec.resource.getChildChanges(location)    -> [{name, isFile, size, versionName, date, userId, note}]
 //! ec.resource.getChangeLog(location, limit)-> [{versionName, previousVersionName, versionDate, userId, note, paths}]
-//! ec.resource.getTreeSize(location)        -> bytes
+//! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
@@ -56,11 +56,13 @@
 
 #[cfg(feature = "image")]
 use std::io::Cursor;
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
 use crate::context::{ResourceChange, VersionAuthor};
@@ -105,7 +107,10 @@ macro_rules! files_js {
     ec.resource.getLastChange = (location) => host.filesLastChange(String(location));
     ec.resource.getChildChanges = (location) => host.filesChildChanges(String(location));
     ec.resource.getChangeLog = (location, limit) => host.filesChangeLog(String(location), limit == null ? 100 : Number(limit));
-    ec.resource.getTreeSize = (location) => host.filesTreeSize(String(location));
+    ec.resource.getTreeSize = (location, maxMillis) =>
+        maxMillis == null
+            ? host.filesTreeSize(String(location))
+            : host.filesTreeSize(String(location), Number(maxMillis));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
@@ -166,7 +171,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesLastChange", [Text], files_last_change),
     method!("tools", "filesChildChanges", [Text], files_child_changes),
     method!("tools", "filesChangeLog", [Text, Number], files_change_log),
-    method!("tools", "filesTreeSize", [Text], files_tree_size),
+    method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
     method!("tools", "filesContentAddress", [Text], files_content_address),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
@@ -509,10 +514,20 @@ fn files_content_type(call: &mut Call<'_>) -> Result<Ret, HostError> {
     ))
 }
 
+/// `getTreeSize(location, maxMillis)`: the bytes of every file under a location. When there are too many files to count
+/// that is an error, so a quota is never judged by part of a drive; with `maxMillis` it is null, as it is when they were
+/// not counted in that time, for a page that shows the size.
 fn files_tree_size(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let location = call.text_or_empty(0);
-    let size = with_resources(|resources| resources.tree_size(&location))?;
-    Ok(Ret::Value(Value::I64(i64::try_from(size).unwrap_or(i64::MAX))))
+    let within = call.number(1);
+    // a minute is the longest a page waits
+    let until = within.map(|millis| Instant::now() + Duration::from_millis(millis.clamp(0.0, 60_000.0) as u64));
+    let mut walk = SizeWalk::new(SizeWalk::MAX_ENTRIES, until);
+    let size = with_resources(|resources| resources.tree_size_within(&location, &mut walk));
+    if within.is_some() && size.is_err() && walk.stopped() {
+        return Ok(Ret::Value(Value::Null));
+    }
+    Ok(Ret::Value(Value::I64(i64::try_from(size?).unwrap_or(i64::MAX))))
 }
 
 /// `getContentAddress(location)`: what the storage names the content by, for a reader to pin
@@ -534,20 +549,19 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(map)))
 }
 
-/// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the bytes
-/// are not an image this build decodes.
+/// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the file is
+/// not an image this build decodes, or is past the image services' limits.
 fn files_thumbnail(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_size = call.number(2).unwrap_or_default();
-    let bytes = with_resources(|resources| resources.get(&source)?.read_bytes())?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let max = if max_size.is_finite() && max_size >= 1.0 {
         (max_size as u32).min(4096)
     } else {
         256
     };
-    let Some(Thumbnail { width, height, png }) = thumbnail_png(&bytes, max) else {
+    let Some(Thumbnail { width, height, png }) = thumbnail_at(&source, max)? else {
         return Ok(Ret::Value(Value::Null));
     };
     with_resources(|resources| resources.write_bytes(&target, &png))?;
@@ -714,11 +728,18 @@ pub(crate) struct Thumbnail {
     pub(crate) png: Vec<u8>,
 }
 
-/// The image in `bytes` scaled to fit `max` by `max` (never up), as PNG. It is decoded within the limits of
-/// `convert#Image`, so an image claiming huge sides is refused rather than allocated (SEC-SCR-09).
+/// The image at `location` as [`thumbnail_png`]. It is read and decoded within the limits of `convert#Image`, so an
+/// image claiming huge sides is refused rather than allocated (SEC-SCR-09), and a file that is no image is not read
+/// whole.
 #[cfg(feature = "image")]
-pub(crate) fn thumbnail_png(bytes: &[u8], max: u32) -> Option<Thumbnail> {
-    let image = crate::service::decode_image(bytes)?;
+fn thumbnail_at(location: &str, max: u32) -> Result<Option<Thumbnail>, HostError> {
+    let image = with_resources(|resources| crate::service::decode_image(resources, location))?;
+    Ok(image.and_then(|image| thumbnail_png(image, max)))
+}
+
+/// `image` scaled to fit `max` by `max` (never up), as PNG.
+#[cfg(feature = "image")]
+fn thumbnail_png(image: ::image::DynamicImage, max: u32) -> Option<Thumbnail> {
     let small = if image.width() > max || image.height() > max {
         image.thumbnail(max, max)
     } else {
@@ -735,8 +756,8 @@ pub(crate) fn thumbnail_png(bytes: &[u8], max: u32) -> Option<Thumbnail> {
 
 /// No image decoder in this build (the `image` feature): no thumbnail.
 #[cfg(not(feature = "image"))]
-pub(crate) fn thumbnail_png(_bytes: &[u8], _max: u32) -> Option<Thumbnail> {
-    None
+fn thumbnail_at(_location: &str, _max: u32) -> Result<Option<Thumbnail>, HostError> {
+    Ok(None)
 }
 
 /// A whole number argument from a script, clamped to `min..=max`, else `default`.
@@ -1569,24 +1590,8 @@ mod tests {
     #[test]
     fn a_thumbnail_fits_the_box_and_keeps_the_aspect() {
         let image = ::image::RgbImage::from_pixel(400, 200, ::image::Rgb([10, 120, 200]));
-        let mut png = Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageRgb8(image)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        let Thumbnail { width, height, png } = thumbnail_png(&png.into_inner(), 100).unwrap();
-        assert_eq!((width, height), (100, 50));
-        assert!(png.starts_with(b"\x89PNG"));
-        assert!(thumbnail_png(b"not an image", 100).is_none());
-    }
-
-    #[cfg(feature = "image")]
-    #[test]
-    fn a_thumbnail_is_not_made_of_an_image_with_a_side_over_the_decode_limit() {
-        let image = ::image::GrayImage::from_pixel(30_001, 1, ::image::Luma([0]));
-        let mut png = Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageLuma8(image)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        assert!(thumbnail_png(&png.into_inner(), 100).is_none());
+        let made = thumbnail_png(::image::DynamicImage::ImageRgb8(image), 100).unwrap();
+        assert_eq!((made.width, made.height), (100, 50));
+        assert!(made.png.starts_with(b"\x89PNG"));
     }
 }

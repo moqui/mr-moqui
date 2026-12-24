@@ -283,14 +283,20 @@ along with this software (see the LICENSE.md file). If not, see
             sees records the caller made; with checkOnly it must answer without an error, which would mark that
             transaction rollback-only (docs/logic/Services.md). userId asks for another user, only with authorization disabled
             (else false, logged): the hook of that user's theme runs as that user, with authorization on, in the caller's
-            transaction. An external user (EXTERNAL_USER), current or asked for: false, no hook asked.</description>
+            transaction. An external user (EXTERNAL_USER), current or asked for: false, no hook asked.
+            A records drive asks for a file or folder of the record too (recordFile, passed to the hook) when the hook
+            answers fileRule for the record.</description>
         <in-parameters>
             <parameter name="recordEntityName" required="true"/>
             <parameter name="recordId" required="true"/>
+            <parameter name="recordFile"><description>The name of a file or folder in the record's own folder of a records drive:
+                recordVisible is whether the user may read it too</description></parameter>
             <parameter name="userId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="recordVisible" type="Boolean"/>
+            <parameter name="fileRule" type="Boolean"><description>Whether the hook has a rule of its own for the record's
+                files, and is to be asked for each (recordFile)</description></parameter>
             <parameter name="hookService"/>
         </out-parameters>
     </service>
@@ -308,12 +314,23 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="find" noun="OutsideRooms" type="rust" location="moqui_core::service::chat::find_outside_rooms"
+            transaction="ignore" allow-remote="false">
+        <description>Internal: the rooms of chatRoomIdList that people from outside the organization are in or get, the one rule
+            for all who ask (agents keep out of them): a current member is an EXTERNAL_USER or has no user (an outside actor),
+            or the room is linked now to a group or conversation of another network (ChatRoomBridge), from the link on, before
+            anyone there writes. The link of one member (memberChatActorId) and a federated room's own address count by their
+            members alone.</description>
+        <in-parameters><parameter name="chatRoomIdList" type="List"/></in-parameters>
+        <out-parameters><parameter name="outsideRoomIdList" type="List"/></out-parameters>
+    </service>
+
     <service verb="find" noun="AgentHiddenRooms" allow-remote="false">
         <description>Internal: of chatRoomIdList, the rooms an agent's read leaves out when this context works for an
             agent (ec.user.agentId: an MCP, A2A, chat or job run; docs/ai/Connect-Claude.md): an encrypted room, whose text
-            the server does not have, and a room with a current member from outside the organization (EXTERNAL_USER, or a
-            member with no user; a failed check counts as outside), whose messages are not sent to an agent's model, the
-            rule the chat agent follows (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
+            the server does not have, and a room with people from outside the organization (find#OutsideRooms; a failed check
+            counts as outside), whose messages are not sent to an agent's model, the rule the chat agent follows
+            (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
             member's user (docs/ai/Assist.md "Remote members"), also every room but those of its open turns
             (RemoteAgentServices.get#TurnRooms). A document selection or citation open sets forAgent to apply the
             same exclusions before or outside a run. Otherwise none when the context works for no agent.</description>
@@ -333,14 +350,10 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids).condition('encrypted', 'Y')
                     .selectField('chatRoomId').disableAuthz().list()) reasonByRoom[row.chatRoomId] = 'encryptedRoom'
             const open = ids.filter((id) => !reasonByRoom[id])
-            const members = open.length ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', open)
-                    .selectField('chatRoomId').selectField('userId').selectField('leftDate').disableAuthz().list()).filter((row) => !row.leftDate) : []
-            const userIds = Array.from(new Set(members.map((row) => row.userId).filter((id) => id)))
-            const out = userIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
-                    .parameter('userIdList', userIds).disableAuthz().call() : null
-            // the check failed: every member counts as outside
-            const external = out && out.externalUserIdList ? new Set(out.externalUserIdList) : new Set(userIds)
-            for (const row of members) if (!row.userId || external.has(row.userId)) reasonByRoom[row.chatRoomId] = 'externalMembers'
+            const out = open.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#OutsideRooms')
+                    .parameter('chatRoomIdList', open).disableAuthz().call() : null
+            // the check failed: every room counts as one with people from outside
+            for (const id of out && out.outsideRoomIdList ? out.outsideRoomIdList : open) reasonByRoom[id] = 'externalMembers'
             // a remote member reads only the rooms of its open turns
             if (forRead !== false) {
                 const turns = ec.service.sync().name('org.moqui.agent.RemoteAgentServices.get#TurnRooms').disableAuthz().call()
@@ -484,6 +497,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Events (internal) ========== -->
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="append" noun="Event">
         <description>Internal: add an event to a room's timeline with the room's next eventSeq, and push it to the room's
             members on chatRoom:id (unless noPush). The caller has checked access. A message of the main timeline (no
@@ -1682,7 +1696,9 @@ along with this software (see the LICENSE.md file). If not, see
             bridge it sends to carries. By
             chatRoomId, or by recordEntityName and recordId for the room bound to that record (room null, and no error,
             when there is none or the user may not read it: a record's Chatter asks so). A member whose preference
-            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others. For an agent's read of a room
+            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others. For a moderator or owner of a room open to other
+            XMPP servers, removedList has the people there a member took out, each {chatActorId, remoteJid, name}, whom
+            XmppServices.invite#RemoteMember lets join again; it is empty for anyone else. For an agent's read of a room
             find#AgentHiddenRooms hides, room has no lastMessageSnippet (agentHidden true).</description>
         <in-parameters>
             <parameter name="chatRoomId"/>
@@ -1694,6 +1710,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="member" type="Map"/>
             <parameter name="access" type="Map"/>
             <parameter name="memberList" type="List"><parameter name="member" type="Map"/></parameter>
+            <parameter name="removedList" type="List"><parameter name="removed" type="Map"/></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const toMillis = (value) => {
@@ -1701,7 +1718,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const number = Number(value)
                 return Number.isNaN(number) ? new Date(String(value)).getTime() : number
             }
-            room = null; member = null; access = null; memberList = []
+            room = null; member = null; access = null; memberList = []; removedList = []
             const byRecord = !chatRoomId
             if (!chatRoomId) {
                 if (!recordEntityName || !recordId) { ec.message.addError(ec.l10n.localize('A chat room is named by chatRoomId, or by recordEntityName and recordId')); return }
@@ -1760,6 +1777,8 @@ along with this software (see the LICENSE.md file). If not, see
                     networkName: actor ? actor.networkName ?? null : null, textMember: actor ? actor.textMember === true : false,
                     phoneNumber: actor && actor.textMember ? actor.phoneNumber ?? null : null}
             })
+            if (out.canModerate && room.federationEnabled && !ec.user.agentId)
+                removedList = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('removedMembers', {chatRoomId: chatRoomId}).removedList
             // its connectors
             const bridgesOut = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomBridges').parameter('chatRoomIdList', [chatRoomId]).call()
             room.bridges = (bridgesOut?.bridgeMap || {})[chatRoomId] || []
@@ -1769,6 +1788,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="create" noun="Room">
         <description>A room with the current user in it. roomTypeEnumId (or its code): CrtDirect (direct) with the other
             users of memberUserIdList, one room per set of users: the existing one is answered (created false) and the
@@ -2066,8 +2086,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (Number(room.messageTimerSeconds) > 0) { ec.message.addError(ec.l10n.localize('A room with disappearing messages is not opened to other servers')); return }
                 }
                 room.set('federationEnabled', federationEnabled ? 'Y' : 'N')
-                // closed: its remote occupants are out
-                if (!federationEnabled) ec.entity.find('moqui.xmpp.XmppRemoteOccupant').condition('chatRoomId', chatRoomId).disableAuthz().deleteAll()
+                // closed: its people on other servers are out, members no more, and are told
+                if (!federationEnabled) ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('closeRoom', {chatRoomId: chatRoomId})
             }
             if (given(visibilityEnumId) || given(retentionDays) || given(archived)) {
                 if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may change who may join, the retention or the archive')); return }
@@ -2273,6 +2293,9 @@ along with this software (see the LICENSE.md file). If not, see
             // until the owner takes them out
             if (!self && userId) ec.service.special().name('org.moqui.chat.ChatLocationServices.revoke#LiveAudience')
                     .parameters({chatRoomId: chatRoomId, userId: userId}).registerOnCommit()
+            // out of the room's calls that go on, also when they left by themselves
+            if (!isDirect && userId) ec.service.special().name('org.moqui.call.CallServices.leave#RoomCalls')
+                    .parameters({chatRoomId: chatRoomId, userId: userId, removed: !self}).registerOnCommit()
             // the room's calls' boards are no longer theirs (MeetingBoardAccess.js); their sockets are told after the commit
             if (userId && ec.factory.hasFeature('collab')) ec.service.sync().name('org.moqui.resource.CollabServices.recheck#MeetingBoards').parameter('chatRoomId', chatRoomId)
                 .disableAuthz().call()
@@ -2765,6 +2788,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Messages ========== -->
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="send" noun="Message" transaction="cache">
         <description>A message from the current user (a member of the room, which is not archived). body is safe HTML (the
             m-rich-text light value: mentions are span data-mention-id), and an image only of this server (/richTextImage/id, StringUtilities.cleanChatHtml: another image loses its src); a message needs a body or attachments
@@ -3809,6 +3833,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="mark" noun="Read" transaction="cache">
         <description>Move the current user's read marker in a room: to eventSeq (the room's last event by default; a marker
             only moves forward), or with markUnread to just before eventSeq ("mark unread from here"). The user's other
@@ -4426,6 +4451,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="clean" noun="ChatRetention" authenticate="anonymous-all" transaction="ignore">
         <description>The daily job of retention: in each room with retentionDays, the events older than that many days
             are deleted (clean#RoomRetention). Each room is on its own, in its own transaction: one that fails is logged

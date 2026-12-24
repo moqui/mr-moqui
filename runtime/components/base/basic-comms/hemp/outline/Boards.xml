@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Boards" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The user's own boards. Boards of a room are reached from the room, those of a call from the call.
+        The terminal shows a board's name and who is on it, and its address for a browser.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Boards.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Boards/Board.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Boards/BoardTui.xml"/>
+    <section id="savhv" title="My boards">
+        <element id="eo8z7" kind="table" label="My boards">
+            <interaction>a board opened</interaction>
+            <link type="designs" ref="story/DrawOnBoards#ae808"/>
+        </element>
+        <element id="ep60f" kind="form" label="Create board">
+            <interaction>a name given</interaction>
+            <response>the empty board opens</response>
+            <link type="designs" ref="story/DrawOnBoards#a6jmy"/>
+        </element>
+    </section>
+    <section id="s9abb" title="Board">
+        <element id="een4d" kind="form" label="Board">
+            <shows>the drawing, and where the others point</shows>
+            <interaction>shapes, text and pictures drawn; a flowchart made from its text</interaction>
+            <response>everyone who has it open sees each change at once</response>
+            <link type="designs" ref="story/DrawOnBoards#ae808"/>
+        </element>
+        <element id="evfli" kind="button" label="Ask Assist">
+            <interaction>what is to be drawn or changed said in words</interaction>
+            <response>Assist draws on the open board; Take back undoes a step</response>
+            <link type="designs" ref="story/DrawOnBoards#ae330"/>
+        </element>
+        <element id="e1o0w" kind="form" label="Save version">
+            <interaction>a note written</interaction>
+            <link type="designs" ref="story/DrawOnBoards#ajx16"/>
+        </element>
+        <element id="e5noe" kind="table" label="History">
+            <shows>the versions with their notes</shows>
+            <interaction>one opened to look at, and Return to current board</interaction>
+            <link type="designs" ref="story/DrawOnBoards#ajx16"/>
+        </element>
+        <element id="e5c56" kind="button" label="Download">
+            <link type="designs" ref="story/DrawOnBoards#ap1h9"/>
+        </element>
+    </section>
+</screen-outline>

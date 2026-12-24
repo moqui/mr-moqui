@@ -13,6 +13,7 @@
  */
 
 use super::*;
+use crate::net::{url_parts, UrlParts};
 
 #[test]
 fn sim_true_and_allow_false_denies_and_does_not_produce_a_send() {
@@ -100,6 +101,38 @@ fn internal_addresses_are_recognized() {
             .expect_err("an internal literal is denied before a socket");
         assert!(err.message().contains("internal address"), "{url}: {err}");
     }
+}
+
+thread_local! {
+    /// The deployer's list as this thread's test has it.
+    static LISTED: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// What a row or a setting that allows the private network allows is an internal address: a link-local or metadata one
+/// stays refused, and so does a host off the deployer's list, on a client and for a connection of its own.
+#[test]
+fn the_private_network_is_allowed_only_to_a_listed_host() {
+    crate::net::install_outbound_hosts(|| LISTED.with(std::cell::Cell::get).to_string());
+    let failure = |client: RestClient, url: &str| {
+        let request = client.get(url).prepare(false).unwrap();
+        client.execute(request).unwrap_err().message().to_string()
+    };
+    let url = "http://127.0.0.1:1/x";
+    let metadata = "http://169.254.169.254/latest";
+    let unlisted = "is not one of the hosts";
+    assert!(failure(RestClient::new().private_network(false), url).contains("internal address"));
+    assert!(failure(RestClient::new().private_network(true), metadata).contains("link-local address"));
+    assert!(crate::net::listed_addresses("127.0.0.1", 1).is_ok());
+    for (list, refused) in [("", false), ("127.0.0.1", false), ("api.example.com", true)] {
+        LISTED.with(|listed| listed.set(list));
+        let asked = failure(RestClient::new().private_network(true), url);
+        assert_eq!(asked.contains(unlisted), refused, "{list}: {asked}");
+        assert_eq!(crate::net::listed_addresses("127.0.0.1", 1).is_err(), refused, "{list}");
+        // the conf's own addresses are not asked about
+        let own = failure(RestClient::new().deny_link_local_addresses(true), url);
+        assert!(!own.contains(unlisted), "{list}: {own}");
+    }
+    LISTED.with(|listed| listed.set(""));
 }
 
 #[test]
@@ -208,6 +241,52 @@ fn a_redirect_to_another_host_is_followed_only_when_asked() {
         .expect("followed");
     assert_eq!(any_host.status(), 200);
     assert_eq!(any_host.body(), "here");
+}
+
+/// ASVS v5.0.0-1.5.3: the host a check reads in a URL is the host the call goes to, for the ways of writing one that
+/// parsers read differently: a backslash for a slash, a host before an `@`, an address as one number or in hexadecimal,
+/// a full-width letter. Each call here reaches this test's own server, where [`url_parts`] says it goes.
+#[test]
+fn the_host_read_from_a_url_is_the_host_the_call_goes_to() {
+    let ok = "HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\nhere";
+    let urls = [
+        "http://127.0.0.1:{port}\\@other.example/x",
+        "http://other.example@127.0.0.1:{port}/x",
+        "http:\\\\127.0.0.1:{port}/x",
+        "HTTP://2130706433:{port}/x",
+        "http://0x7f.1:{port}/x?@other.example",
+        "http://\u{ff11}27.0.0.1:{port}/x#@other.example",
+    ];
+    let port = serve(urls.map(|_| ok.to_string()).to_vec());
+    for url in urls {
+        let url = url.replace("{port}", &port.to_string());
+        let parts = url_parts(&url).unwrap();
+        assert_eq!(
+            (parts.scheme.as_str(), parts.host.as_deref(), parts.port),
+            ("http", Some("127.0.0.1"), Some(port)),
+            "{url}"
+        );
+        assert_eq!(host_and_port(&url), Some(("127.0.0.1".to_string(), port)), "{url}");
+        let answer = RestClient::new().get(&url).send(false).expect(&url);
+        assert_eq!(answer.body(), "here", "{url}");
+    }
+
+    let parts = url_parts("HTTPS://ann:p%40ss@[2001:DB8::1]/a/./b/../c?q=1&r#top").unwrap();
+    assert_eq!(
+        parts,
+        UrlParts {
+            scheme: "https".to_string(),
+            host: Some("2001:db8::1".to_string()),
+            port: Some(443),
+            path: "/a/c".to_string(),
+            query: Some("q=1&r".to_string()),
+            user_info: Some("ann:p%40ss".to_string()),
+        }
+    );
+    assert_eq!(url_parts("mailto:ann@example.com").unwrap().host, None);
+    for text in ["", "/a/b", "example.com/x", "//example.com/x", "http://", "http://a b/"] {
+        assert_eq!(url_parts(text), None, "{text}");
+    }
 }
 
 /// The whole chain of `err`, for an error that comes from inside reqwest.
@@ -517,4 +596,284 @@ fn an_abortable_open_closes_its_connection_once_aborted() {
     assert!(RestClient::new()
         .open_abortable(open_request("http://127.0.0.1:9/"), &abort)
         .is_err_and(|err| err.message().contains("was aborted")));
+}
+
+/// A server on loopback that answers one request with `hello` and gives what it was sent, head and body.
+fn recording() -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let (send, sent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let mut got = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        while let Ok(read) = std::io::Read::read(&mut stream, &mut buffer) {
+            if read == 0 {
+                break;
+            }
+            got.extend_from_slice(&buffer[..read]);
+        }
+        let _ = std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello",
+        );
+        let _ = send.send(String::from_utf8_lossy(&got).into_owned());
+    });
+    (url, sent)
+}
+
+/// OWASP ASVS 4.2.2: the length a request says is its body's, whatever length or framing a caller's headers give; its other
+/// headers are sent.
+#[test]
+fn a_callers_framing_headers_are_not_sent() {
+    let framing = |url: &str| OpenRequest {
+        headers: vec![
+            ("Content-Length".to_string(), "1".to_string()),
+            ("transfer-encoding".to_string(), "chunked".to_string()),
+            ("X-Kept".to_string(), "yes".to_string()),
+        ],
+        body: Some(bytes::Bytes::from_static(b"12345")),
+        ..open_request(url)
+    };
+    type Send = fn(&RestClient, OpenRequest);
+    let ways: [(&str, Send); 3] = [
+        ("open", |client, request| drop(client.open(request).unwrap())),
+        ("open_abortable", |client, request| {
+            let abort = Abort::new(|| false);
+            drop(client.open_abortable(request, &abort).unwrap());
+        }),
+        ("call", |client, request| {
+            let mut call = client.post(request.url).text("text/plain", "12345");
+            for (name, value) in request.headers {
+                call = call.header(name, value);
+            }
+            assert_eq!(call.send(false).unwrap().status(), 200);
+        }),
+    ];
+    for (way, send) in ways {
+        let (url, sent) = recording();
+        send(&RestClient::new(), framing(&url));
+        let sent = sent.recv_timeout(Duration::from_secs(5)).unwrap().to_ascii_lowercase();
+        assert_eq!(sent.matches("content-length:").count(), 1, "{way}: {sent}");
+        assert!(sent.contains("content-length: 5\r\n"), "{way}: {sent}");
+        assert!(!sent.contains("transfer-encoding"), "{way}: {sent}");
+        assert!(
+            sent.contains("x-kept: yes\r\n") && sent.ends_with("12345"),
+            "{way}: {sent}"
+        );
+    }
+}
+
+/// OWASP ASVS 4.2.5: a URL or headers over the limits fail with no connection made, and at the limit they are sent.
+#[test]
+fn a_url_or_headers_over_the_limits_are_not_sent() {
+    let mut client = RestClient::new();
+    client.limits = || Limits {
+        max_uri_length: 60,
+        max_header_bytes: 40,
+        max_connections: 0,
+    };
+    let request = |url: String, value: usize| OpenRequest {
+        headers: vec![("x".to_string(), "v".repeat(value))],
+        ..open_request(&url)
+    };
+    let padded = |url: &str, length: usize| format!("{url}{}", "a".repeat(length - url.len()));
+    // nothing listens there: a request that were sent would say it was refused
+    let refused = |url: String, value: usize| {
+        let err = client.open(request(url, value)).expect_err("too long");
+        err.message().to_string()
+    };
+    let text = refused(padded("http://127.0.0.1:9/?key=", 61), 39);
+    assert!(
+        text.contains("61 characters") && text.contains("outbound-max-uri-length"),
+        "{text}"
+    );
+    assert!(!text.contains("key="), "no query in the message: {text}");
+    let text = refused("http://127.0.0.1:9/".to_string(), 40);
+    assert!(
+        text.contains("41 bytes") && text.contains("outbound-max-header-bytes"),
+        "{text}"
+    );
+    let (url, sent) = recording();
+    assert_eq!(client.open(request(padded(&url, 60), 39)).unwrap().status, 200);
+    assert!(sent.recv_timeout(Duration::from_secs(5)).is_ok());
+    // with no limits, as in a program that installs none
+    let (url, _sent) = recording();
+    assert_eq!(
+        RestClient::new().open(request(padded(&url, 9000), 200)).unwrap().status,
+        200
+    );
+}
+
+/// OWASP ASVS 4.2.5, 13.2.6: a client that is not a `RestClient` (single sign-on's, a printer's, the spam filter's) sends
+/// under the same limits: nothing over them, one more than may be open waits and fails, and no framing header of its own.
+#[test]
+fn a_client_of_its_own_sends_under_the_same_limits() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let slots: &'static Slots = Box::leak(Box::new(Slots::new()));
+    let limits = Limits {
+        max_uri_length: 60,
+        max_header_bytes: 60,
+        max_connections: 1,
+    };
+    let send = |request| runtime.block_on(super::send_under(request, limits, slots, Duration::from_millis(1)));
+    // nothing listens there: a request that were sent would say it was refused
+    let nowhere = "http://127.0.0.1:9/";
+    // a limit of ours says it is one, for a caller that tries again then
+    let limit = |sent: Result<super::LimitedResponse, super::SendFailure>| match sent {
+        Err(super::SendFailure::Limit(why)) => why,
+        other => panic!("not a limit's refusal: {other:?}"),
+    };
+    let long = limit(send(client.get(format!("{nowhere}?code={}", "a".repeat(60)))));
+    assert!(
+        long.contains("outbound-max-uri-length") && !long.contains("code="),
+        "{long}"
+    );
+    let token = limit(send(client.get(nowhere).header("Authorization", "t".repeat(60))));
+    assert!(token.contains("outbound-max-header-bytes"), "{token}");
+    assert!(matches!(
+        send(client.get(nowhere)),
+        Err(super::SendFailure::Failed(why)) if !why.contains("outbound-max")
+    ));
+    let (url, sent) = recording();
+    let request = client.post(&url).header("Content-Length", "1").body("whole");
+    let first = send(request).expect("within the limits");
+    let text = sent.recv_timeout(Duration::from_secs(5)).unwrap().to_ascii_lowercase();
+    assert!(
+        text.contains("content-length: 5") && !text.contains("content-length: 1\r"),
+        "{text}"
+    );
+    let second = limit(send(client.get(&url)));
+    assert!(second.contains("outbound-max-connections"), "{second}");
+    drop(first);
+    assert!(slots.try_take(1).is_some(), "the place is given back");
+}
+
+/// OWASP ASVS 4.2.5, 13.2.6: no HTTP client of the server is outside the limits. A file that builds a `reqwest` client is
+/// named here with why; a new one uses `RestClient`, or `send_limited` for a library that needs the async client.
+#[test]
+fn every_http_client_is_the_rest_client_or_one_named_here() {
+    const NAMED: &[(&str, &str)] = &[
+        ("moqui-lib/src/http.rs", "the RestClient itself"),
+        (
+            "moqui-lib/src/dev_ca.rs",
+            "the commands that call a server (moqui term, tui, vault)",
+        ),
+        ("moqui-host/src/sso.rs", "send_limited"),
+        ("moqui-host/src/ipp.rs", "send_limited"),
+        ("moqui-host/src/smtp.rs", "send_limited"),
+        ("moqui-host/src/vault_cmd/remote.rs", "a command"),
+        ("moqui-client/", "the apps"),
+        ("moqui-desktop/", "the apps"),
+        ("moqui-mobile/", "the apps"),
+        ("moqui-ml-helper/", "a program of its own, which fetches its models"),
+    ];
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut folders: Vec<_> = std::fs::read_dir(crates)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("src"))
+        .collect();
+    let builds = |text: &str| {
+        let text = text.replace("reqwest::blocking::", "reqwest::");
+        [
+            "Client::new(",
+            "Client::builder(",
+            "Client::default(",
+            "ClientBuilder::",
+            // a client of its own for one request
+            "get(",
+        ]
+        .iter()
+        .any(|made| text.contains(&format!("reqwest::{made}")))
+            || text.split("use reqwest::").skip(1).any(|used| {
+                let names = used.split(';').next().unwrap_or_default();
+                names.contains("Client")
+                    || names
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|name| name == "get")
+            })
+    };
+    for client in [
+        "reqwest::Client::new()",
+        "reqwest::blocking::Client::builder()",
+        "reqwest::get(url).await",
+        "reqwest::blocking::get(url)",
+        "use reqwest::{header, Client};",
+        "use reqwest::blocking::get;",
+    ] {
+        assert!(builds(client), "{client}");
+    }
+    assert!(!builds(
+        "use reqwest::header; reqwest::Url::parse(url); client.get(url)"
+    ));
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = path.strip_prefix(crates).unwrap().to_string_lossy().replace('\\', "/");
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.contains("/tests/")
+                && builds(&std::fs::read_to_string(&path).unwrap())
+            {
+                found.push(name);
+            }
+        }
+    }
+    for (name, _) in NAMED
+        .iter()
+        .filter(|(name, _)| name.starts_with("moqui-lib/") || name.starts_with("moqui-host/"))
+    {
+        assert!(
+            found.iter().any(|file| file == name),
+            "{name} builds no client: take it off the list"
+        );
+    }
+    found.retain(|file| !NAMED.iter().any(|(name, _)| file.starts_with(name)));
+    assert!(
+        found.is_empty(),
+        "a client with no limits (use RestClient, or send_limited): {found:?}"
+    );
+    for file in ["sso.rs", "ipp.rs", "smtp.rs"] {
+        let text = std::fs::read_to_string(crates.join("moqui-host/src").join(file)).unwrap();
+        assert!(
+            text.contains("http::send_limited(") && !text.contains(".send()"),
+            "{file}"
+        );
+    }
+}
+
+/// OWASP ASVS 13.2.6: with as many requests open as may be, one more waits and then fails; a request counts until its body
+/// is dropped, and one that failed counts no more.
+#[test]
+fn a_request_past_the_most_open_at_once_waits_for_one_to_end() {
+    let mut client = RestClient::new().connect_timeout(Duration::from_millis(300));
+    client.limits = || Limits {
+        max_connections: 1,
+        ..Limits::default()
+    };
+    client.slots = Box::leak(Box::new(Slots::new()));
+    let answer = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello";
+    let port = serve(vec![answer.to_string(), answer.to_string(), answer.to_string()]);
+    let url = format!("http://127.0.0.1:{port}/");
+    assert!(client.get("http://127.0.0.1:9/").send(false).is_err());
+    let first = client.open(open_request(&url)).unwrap();
+    let err = client.get(&url).send(false).expect_err("one is open");
+    assert!(chain(&err).contains("outbound-max-connections"), "{}", chain(&err));
+    // it ends while the next waits
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        drop(first);
+    });
+    assert_eq!(client.get(&url).send(false).unwrap().status(), 200);
+    ends.join().unwrap();
+    assert_eq!(client.get(&url).send(false).unwrap().status(), 200);
 }

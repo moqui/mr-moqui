@@ -56,6 +56,15 @@ fn startup_load_reads_the_configured_types() {
 }
 
 #[test]
+fn load_takes_the_confirmation_of_demo_data() {
+    use moqui_core::entity::load_feed::DemoData;
+    let confirmed = parse_load_args(&["types=all", "confirmDemoData=true"]).unwrap();
+    assert_eq!(load_options(&confirmed).demo_data, DemoData::Confirmed);
+    let not_said = parse_load_args(&["types=all"]).unwrap();
+    assert_eq!(load_options(&not_said).demo_data, DemoData::Ask);
+}
+
+#[test]
 fn startup_load_respects_disabled_and_absent_settings() {
     for conf in [
         r#"<moqui-conf><tools empty-db-load="none"/></moqui-conf>"#,
@@ -344,6 +353,40 @@ fn lint_of_a_clean_file_succeeds() {
     dispatch(["lint", &path.display().to_string()]).unwrap();
 }
 
+/// The services of a crate that is not linked are read, and lint has one line for them and no failure.
+#[test]
+fn lint_notes_the_services_of_a_crate_that_is_not_linked() {
+    let dir = std::env::temp_dir().join(format!("moqui-lint-crate-{}", std::process::id()));
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("elsewhere.xml");
+    std::fs::write(
+        &path,
+        r#"<services>
+                <service verb="get" noun="One" type="rust" location="not_linked_here::service::get_one"/>
+                <service verb="get" noun="Two" type="rust" location="not_linked_here::service::get_two"/>
+            </services>"#,
+    )
+    .unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
+    let framework = runtime.join("components/base/framework");
+    let options = moqui_core::context::BootOptions {
+        artifacts_only: true,
+        ..moqui_core::context::BootOptions::default()
+    };
+    let factory =
+        moqui_core::context::ExecutionContextFactory::boot_with_options(&runtime, &framework, options).unwrap();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let (failures, notes) = moqui_core::service::check_with_notes(&[path]).unwrap();
+    assert_eq!(failures, Vec::<String>::new());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("not_linked_here") && notes[0].contains("2 service(s)"),
+        "{notes:?}"
+    );
+}
+
 #[test]
 fn lint_with_no_path_loads_configured_files() {
     // Framework services are not all JavaScript yet, so this may fail. It must not panic.
@@ -503,6 +546,84 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
     assert_eq!(found, listed, "unsafe code in the server's crates");
 }
 
+/// ASVS v5.0.0-11.5.2 (docs/security/proofs/V11-Cryptography.md): when the operating system has no random bytes to give, a
+/// key, a nonce or a token is not made. In the server's sources no call drops the random source's error and goes on with
+/// the zeros it was to fill: the media key of a call was made so. A heuristic on the text of the call.
+#[test]
+fn a_failure_of_the_random_source_is_never_ignored() {
+    let (root, sources) = server_sources();
+    let (mut calls, mut ignored) = (0, Vec::new());
+    for path in sources {
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (at, line) in text.lines().enumerate() {
+            let line = line.trim_start();
+            if line.starts_with("//") || !line.contains("getrandom::fill(") {
+                continue;
+            }
+            calls += 1;
+            if line.starts_with("let _ =") || line.contains(").ok();") {
+                let path = path.strip_prefix(&root).unwrap_or(&path);
+                ignored.push(format!("{}:{}", path.display(), at + 1));
+            }
+        }
+    }
+    assert!(calls > 30, "the calls were found: {calls}");
+    assert_eq!(ignored, Vec::<String>::new());
+}
+
+/// ASVS v5.0.0-11.2.4 for the framework's scripts: the hash of a code or a token somebody sent is compared with
+/// `System.secretEquals`, in constant time, never with `===` or `==`. In the scripts of the framework's services, a line
+/// that compares an operand named for one (`codeHash`, `tokenHash`, `verifierHash`, `singleUseCodeHash(...)`,
+/// `passSsoHandoffId`) with anything but null, true or false is named. A heuristic on names, as the one for Rust
+/// below; the components' scripts are theirs to check.
+#[test]
+fn a_script_compares_the_hash_of_a_secret_with_secret_equals() {
+    const NAMES: [&str; 5] = [
+        "codehash",
+        "tokenhash",
+        "verifierhash",
+        "singleusecodehash(",
+        "passssohandoffid",
+    ];
+    let services = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/service/org/moqui");
+    // whether a line compares something with anything but null, true or false
+    let compares = |line: &str| {
+        ["==", "!="].iter().any(|operator| {
+            line.match_indices(operator).any(|(at, _)| {
+                let right = line[at + 2..].trim_start_matches('=').trim_start();
+                !["null", "undefined", "true", "false"]
+                    .iter()
+                    .any(|word| right.starts_with(word))
+            })
+        })
+    };
+    let mut walk = vec![services.clone()];
+    let (mut files, mut found) = (0, Vec::new());
+    while let Some(dir) = walk.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk.push(path);
+                continue;
+            }
+            if !path.extension().is_some_and(|e| e == "js" || e == "xml") {
+                continue;
+            }
+            files += 1;
+            let name = path.strip_prefix(&services).unwrap().display().to_string();
+            for (at, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+                let lower = line.to_lowercase();
+                if compares(&lower) && NAMES.iter().any(|n| lower.contains(n)) {
+                    found.push(format!("{name}:{}: {}", at + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(files > 100, "the scripts were found: {files}");
+    assert_eq!(found, Vec::<String>::new());
+}
+
 /// Sealed-Secrets §3.6 "constant time": a secret, MAC, digest, signature or token is compared with `subtle`,
 /// `Mac::verify_slice` or `moqui_lib::codec::constant_time_eq`, never with `==` or `!=`, which stop at the first byte
 /// that differs. In the server's sources (as [`server_sources`]), an `==` or `!=` with an operand named for one (a word
@@ -530,6 +651,10 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-ml/src/ops/qwen4/vision/mod.rs", 2),
         // A downloaded file's checksum against the published SHA-256 in the model catalog.
         ("crates/moqui-ml-meta/src/store/shared.rs", 1),
+        // the images the container runtime has, by the public digest of each
+        ("crates/moqui-instance/src/lifecycle.rs", 1),
+        // the channel secrets a radio holds against the ones it is to have, to choose its slots: both are the server's own
+        ("crates/moqui-channels/src/mesh/drivers/meshcore.rs", 1),
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),

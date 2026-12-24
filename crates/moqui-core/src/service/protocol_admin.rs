@@ -71,7 +71,7 @@ const ENTRIES: [(Section, &str); 17] = [
 
 /// The conf attributes answered, element and attribute: what decides whether a protocol runs and whom it trusts. No
 /// key, host key or key file is among them.
-const ATTRIBUTES: [(&str, &str); 22] = [
+const ATTRIBUTES: [(&str, &str); 23] = [
     ("smtp-server", "enabled"),
     ("smtp-server", "listen-port"),
     ("smtp-server", "listen-host"),
@@ -79,6 +79,7 @@ const ATTRIBUTES: [(&str, &str); 22] = [
     ("smtp-server", "authserv-id"),
     ("smtp-server", "internet"),
     ("smtp-server", "proxy-protocol"),
+    ("smtp-server", "proxy-addresses"),
     ("smtp-server", "protocol"),
     ("smtp-server", "starttls"),
     ("smtp-server", "require-tls"),

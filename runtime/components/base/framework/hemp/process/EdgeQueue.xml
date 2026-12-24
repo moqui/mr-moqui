@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Queue between an edge node and its local nodes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/Run-Deploy.md, the edge node.</description>
+    <link type="designs" ref="story/ClientsAndEdge#a9jqc"/>
+    <link type="designs" ref="story/ClientsAndEdge#a9n8k"/>
+    <link type="designs" ref="story/ClientsAndEdge#ac36x"/>
+    <link type="designs" ref="story/ClientsAndEdge#ador3"/>
+    <link type="designs" ref="story/Operate#aow1i"/>
+    <link type="implements" artifact="service:org.moqui.edge.EdgeServices.pair#EdgeNode"/>
+    <link type="implements" artifact="service:org.moqui.edge.EdgeServices.apply#EdgeSetup"/>
+    <link type="implements" artifact="service:org.moqui.edge.EdgeServices.enqueue#Item"/>
+    <link type="implements" artifact="service:org.moqui.edge.EdgeServices.resync#Replication"/>
+    <link type="implements" artifact="service:org.moqui.edge.EdgeServices.drain#EdgeMember"/>
+    <link type="implements" artifact="service:org.moqui.edge.EdgeServices.get#QueueStatus"/>
+    <trigger>Mail, a call's message or a network's event comes to the edge node, or something is to go out through
+        it.</trigger>
+    <step id="thb8e"><text>Pair both ends once by a code, each keeping the other's key.</text></step>
+    <step id="ti7ip"><text>Copy to the edge node only what it needs to answer alone.</text></step>
+    <step id="t47wy"><text>Keep the item until the other end has it, in the order of its conversation.</text></step>
+    <step id="tlfmq"><text>Apply it there once, in the transaction of its receipt.</text></step>
+    <step id="tumci"><text>Let it wait when the cause is not its own; set it apart after too many tries.</text></step>
+    <step id="tp9qs"><text>Give a server that is being drained no new work, let it finish what it has, and tell the
+        other end at once.</text></step>
+</process-outline>

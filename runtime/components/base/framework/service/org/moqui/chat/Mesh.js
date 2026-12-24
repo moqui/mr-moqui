@@ -265,6 +265,10 @@ function getMine() {
 function createCode() {
     const userId = ec.user.userId
     if (!userId) return refuse("notSignedIn", "Sign in first")
+    // a sign-in in the last five minutes: refused, the service adds its error and the X-Moqui-Reauth header, so a form asks
+    // and sends again. It is asked of a signed-in user also here, where authorization is off: a call does not pass that on
+    if (ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent !== true)
+        return {reasonCode: "reauthRequired"}
     const now = ec.user.nowTimestamp
     // a new code replaces the earlier ones not yet used
     find(CODE).condition({userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
@@ -298,7 +302,12 @@ function unlinkMine(p) {
     const address = one(ADDRESS, {chatAddressId: p.chatAddressId})
     if (!address || address.thruDate || (address.userId !== ec.user.userId && !ec.user.hasPermission("ChatBridgeAdmin")))
         return refuse("notFound", "No such address")
-    address.set("thruDate", ec.user.nowTimestamp)
+    return {endedCount: endAddress(address)}
+}
+
+/** End an address, at once: its radio is a stranger's again, its follows and its command key end. The follows ended. */
+function endAddress(address) {
+    address.setFields({thruDate: ec.user.nowTimestamp, commandKey: null, commandLoginKey: null}, true, null, null)
     address.update()
     let ended = 0
     for (const row of Array.from(
@@ -307,7 +316,22 @@ function unlinkMine(p) {
         endFollowRow(row)
         ended++
     }
-    return {endedCount: ended}
+    return ended
+}
+
+/** Internal (admin/Identity.js, where an account's access ends): unlink the radios of userId, or the one chatAddressId, and
+ *  with them all the link code not used yet. The addresses ended. Who may do it is the caller's to check. */
+function revokeUserAddresses(p) {
+    if (!p.userId) throw new Error("userId is required")
+    let addresses = find(ADDRESS).condition("userId", p.userId).condition("thruDate", null)
+    if (p.chatAddressId) addresses = addresses.condition("chatAddressId", p.chatAddressId)
+    else {
+        const now = ec.user.nowTimestamp
+        find(CODE).condition({userId: p.userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
+    }
+    const rows = Array.from(addresses.list())
+    for (const address of rows) endAddress(address)
+    return {revokedCount: rows.length}
 }
 
 function endMyFollow(p) {
@@ -570,6 +594,19 @@ function postLine(p) {
     const externalEventId = String(p.externalEventId || "")
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(externalEventId)) return {outcome: "rejected", reasonCode: "malformed"}
     const out = {chatRoomId: follow.chatRoomId, roomName, tagNum: Number(follow.tagNum)}
+    // a message of the key's posted before, in whichever of its rooms (the one used last, or a tag, may be another now)
+    const knownOf = () =>
+        Array.from(
+            find(EXTERNAL)
+                .condition({chatBridgeId: p.chatBridgeId, externalEventId})
+                .condition("externalRoomId", "like", `follow:${key}#%`)
+                .useCache(false)
+                .list()
+        )[0]
+    const duplicateOf = known =>
+        known.chatRoomId === follow.chatRoomId
+            ? Object.assign(out, {outcome: "duplicate", eventSeq: known.eventSeq ?? null})
+            : {outcome: "duplicate", eventSeq: known.eventSeq ?? null, chatRoomId: known.chatRoomId}
     // an app's line (plans/archive/Chat-Mesh.md §4.7) carries mesh.<ref>, so its later send over IP is a duplicate
     const clientRef = blank(p.clientRef) ? null : String(p.clientRef)
     if (clientRef && !/^[A-Za-z0-9_.:-]{1,64}$/.test(clientRef)) return {outcome: "rejected", reasonCode: "malformed"}
@@ -580,19 +617,12 @@ function postLine(p) {
         const account = one(ACCOUNT, {userId: sender.userId})
         if (!account || !ec.user.accountOpen(account.username))
             return Object.assign(out, {outcome: "rejected", reasonCode: "accountClosed"})
-        const knownOf = () =>
-            Array.from(
-                find(EXTERNAL)
-                    .condition({chatBridgeId: p.chatBridgeId, externalRoomId: mapping.externalRoomId, externalEventId})
-                    .useCache(false)
-                    .list()
-            )[0]
         const began = ec.transaction.begin(null)
         try {
             const known = knownOf()
             if (known) {
                 ec.transaction.commit(began)
-                return Object.assign(out, {outcome: "duplicate", eventSeq: known.eventSeq ?? null})
+                return duplicateOf(known)
             }
             const now = ec.user.nowTimestamp
             const external = ec.entity.makeValue(EXTERNAL)
@@ -650,12 +680,14 @@ function postLine(p) {
             const raced = knownOf()
             if (raced) {
                 ec.message.clearErrors()
-                return Object.assign(out, {outcome: "duplicate", eventSeq: raced.eventSeq ?? null})
+                return duplicateOf(raced)
             }
             throw err
         }
         return out
     } else {
+        const known = knownOf()
+        if (known) return duplicateOf(known)
         // a key linked to no one is an external actor of the bridge, in the rooms it was added to: the bridge layer's input
         const ingested =
             ec.service
@@ -1030,6 +1062,14 @@ function storeRadio(p) {
     if (!row && !name) return refuse("noName", "A radio needs a name")
     const budgetRefused = budgetRefusal(p, row)
     if (budgetRefused) return budgetRefused
+    // whose word makes a line a user's server command, as the trusted mark does
+    const trustRefused =
+        p.trustNetwork === "Y"
+            ? ec.resource
+                  .script("component://framework/service/org/moqui/chat/MeshRadio.js")
+                  .sealedCaller("MESH_ADMIN_TRUST", "Trusting a radio's network needs the Mesh admin trust permission")
+            : null
+    if (trustRefused) return trustRefused
     const stored =
         ec.service
             .sync()
@@ -1172,71 +1212,18 @@ function addExternalMember(p) {
         return refuse("keyLinked", "That radio is a user's address: they follow rooms themselves")
     if (room.roomTypeEnumId === "CrtDirect" || room.encrypted === "Y")
         return refuse("notBridged", "A direct or encrypted room is not carried on the mesh")
-    const now = ec.user.nowTimestamp
-    let external = Array.from(find(EXTERNAL_USER).condition({chatBridgeId: bridge.chatBridgeId, externalUserId: key}).list())[0]
-    if (!external) {
-        external = ec.entity.makeValue(EXTERNAL_USER)
-        external.setSequencedIdPrimary()
-        external.setFields(
-            {
-                chatBridgeId: bridge.chatBridgeId,
-                externalUserId: key,
-                displayName: blank(p.displayName) ? fingerprintOf(key) : String(p.displayName).slice(0, 60),
-                createdDate: now
-            },
-            true,
-            null,
-            null
-        )
-        external.create()
-    }
-    let actor = Array.from(find(ACTOR).condition("chatExternalUserId", external.chatExternalUserId).list())[0]
-    if (!actor) {
-        actor = ec.entity.makeValue(ACTOR)
-        actor.setSequencedIdPrimary()
-        actor.setFields(
-            {kindEnumId: "CakExternal", chatExternalUserId: external.chatExternalUserId, createdDate: now},
-            true,
-            null,
-            null
-        )
-        actor.create()
-    }
-    let member = one(MEMBER, {chatRoomId: room.chatRoomId, chatActorId: actor.chatActorId})
-    if (member && member.leftDate) return refuse("notMember", "That radio was taken out of the room")
-    if (!member) {
-        member = ec.entity.makeValue(MEMBER)
-        member.setFields(
-            {
-                chatRoomId: room.chatRoomId,
-                chatActorId: actor.chatActorId,
-                userId: null,
-                roleEnumId: "CmrMember",
-                joinedDate: now,
-                lastReadEventSeq: Number(room.lastEventSeq || 0),
-                notificationLevelEnumId: "CnlNone",
-                isPinned: "N",
-                isMuted: "N"
-            },
-            true,
-            null,
-            null
-        )
-        member.create()
-        ec.service
-            .sync()
-            .name("org.moqui.chat.ChatServices.append#Event")
-            .parameters({
-                chatRoomId: room.chatRoomId,
-                eventTypeEnumId: "CetMembership",
-                senderActorId: actor.chatActorId,
-                content: {action: "join", chatActorId: actor.chatActorId, external: true},
-                sourceChatBridgeId: bridge.chatBridgeId
-            })
-            .disableAuthz()
-            .call()
-        if (ec.message.hasError()) return {}
-    }
+    const people = ec.resource.script("component://framework/service/org/moqui/chat/ChatExternal.js")
+    const {chatActorId} = people.execute("externalActor", {
+        chatBridgeId: bridge.chatBridgeId,
+        externalUserId: key,
+        newName: blank(p.displayName) ? fingerprintOf(key) : String(p.displayName).slice(0, 60)
+    })
+    const placed = people.execute("ensureMember", {
+        chatRoomId: room.chatRoomId,
+        chatActorId,
+        chatBridgeId: bridge.chatBridgeId
+    })
+    if (placed.removed) return refuse("notMember", "That radio was taken out of the room")
     return storeFollow({chatBridgeId: bridge.chatBridgeId, externalKey: key, chatRoomId: room.chatRoomId})
 }
 
@@ -1630,6 +1617,7 @@ const operations = {
     getMine,
     createCode,
     unlinkMine,
+    revokeUserAddresses,
     endMyFollow,
     findSender,
     linkAddress,

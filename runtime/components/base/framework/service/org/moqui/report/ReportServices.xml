@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:interface/DatasetRest -->
     <service verb="query" noun="Documents" type="rust" location="moqui_core::report::query_documents">
         <in-parameters>
             <parameter name="datasetId" required="true"/><parameter name="queryString"/><parameter name="query" type="Map"/>
@@ -9,13 +10,16 @@
         </in-parameters>
         <out-parameters><parameter name="hits" type="List"/><parameter name="total" type="Long"/><parameter name="totalRelation"/><parameter name="dataset" type="Map"/><parameter name="notices" type="List"/><parameter name="nextCursor" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="run" noun="Query" type="rust" location="moqui_core::report::run_query">
         <in-parameters><parameter name="query" type="Map" required="true"/></in-parameters>
         <out-parameters><parameter name="frames" type="List"/><parameter name="notices" type="List"/><parameter name="range" type="Map"/><parameter name="previousRange" type="Map"/><parameter name="inspection" type="List"/><parameter name="request" type="Map"/><parameter name="requests" type="List"/><parameter name="sourceCount" type="Long"/><parameter name="nextCursor" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RaiseAlert -->
     <service verb="evaluate" noun="Alerts" type="rust" transaction="ignore" location="moqui_core::report::evaluate_rules">
         <in-parameters><parameter name="definitionId"/></in-parameters><out-parameters><parameter name="evaluated" type="Integer"/><parameter name="failed" type="Integer"/><parameter name="notices" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="create" noun="Annotation" type="rust" location="moqui_core::report::create_annotation">
         <description>A change marker on the time series (source deploy, config, release or user: MONITOR_INGEST or the
             monitor_annotations dataset's create), or a business event (source business; docs/tools/Monitoring.md "Business
@@ -61,6 +65,7 @@
     <!-- The datasets the viewer reads; one that declares parameters (a panel query's, for its service) has them, each its
         name, label, kind and optional, and with parameterChoices each one's choices too, read as the viewer: what the
         panel editors show (docs/tools/Monitoring.md, A dataset's parameters). get#Dataset always answers the choices. -->
+    <!-- hemp: framework:interface/DatasetRest -->
     <service verb="list" noun="Datasets" authz-action="view" type="rust" location="moqui_core::report::list_datasets">
         <in-parameters><parameter name="parameterChoices" type="Boolean" default-value="false"/></in-parameters>
         <out-parameters><parameter name="datasets" type="List"/></out-parameters>
@@ -93,6 +98,7 @@
     <service verb="list" noun="Definitions" type="rust" location="moqui_core::report::list_definitions">
         <in-parameters><parameter name="definitionType"/></in-parameters><out-parameters><parameter name="definitions" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="save" noun="Definition" type="rust" location="moqui_core::report::save_definition">
         <description>Save a definition as its owner, a new version each time (crates/moqui-report/src/definitions.rs). The
             group it is shared with (definition.userGroupId; a group reads the definition, never a dataset) is one the
@@ -202,6 +208,7 @@
         <in-parameters><parameter name="dataDocumentId" required="true"/></in-parameters>
         <out-parameters><parameter name="governed" type="Boolean"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="validate" noun="BusinessDataset" type="rust" location="moqui_core::report::validate_business_dataset">
         <description>The admission checks of one business dataset for its steward: its document in a registered DataFeed, its
             index built (and not older than its last field change), its rowFilterService a registered scope policy.</description>
@@ -221,6 +228,7 @@
         </in-parameters>
         <out-parameters><parameter name="dataset" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="store" noun="BusinessDataset" type="rust" location="moqui_core::report::store_business_dataset">
         <description>A steward's changes to a business dataset: title, time field, scope policy and parameters (a saved dataset;
             a shipped one's definition is its component's), its steward, and admit or retire. A time field or scope change returns
@@ -354,6 +362,7 @@
             <parameter name="overCap" type="Boolean"/><parameter name="deliveryMode"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="store" noun="Schedule" type="rust" location="moqui_core::report_delivery::store_schedule">
         <description>Create or change a business report schedule the viewer owns, delivered by email only. The server sets
             the delivery mode: personal when the owner is the only recipient, group otherwise. A group schedule is saved only
@@ -417,6 +426,7 @@
             <parameter name="generatedDate" type="Long"/><parameter name="definitionId"/><parameter name="title"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="retry" noun="ReportRecipients" type="rust" transaction="ignore" location="moqui_core::report_delivery::retry_recipients">
         <description>Send again to the failed recipients of an occurrence, for its schedule's owner: only deliveries in the
             failed state (a sent one is never replayed, an uncertain one is refused until reconcile#ReportRecipient settles
@@ -552,6 +562,7 @@
             <parameter name="pageIndex" type="Integer"/><parameter name="pageSize" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RaiseAlert -->
     <service verb="get" noun="AlertState" type="rust" location="moqui_core::report_alert::get_alert_state">
         <description>An alert rule the viewer reads with the state of each of its series (labels, state, since, last
             evaluated, the last value). A business rule's state is its owner's reading: instances are answered to its owner,
@@ -597,17 +608,21 @@
     </service>
     <service verb="preview" noun="Report" type="rust" transaction="ignore" location="moqui_core::report_schedule::preview_report"><in-parameters><parameter name="definitionId" required="true"/><parameter name="renderMode"/><parameter name="panelId"/><parameter name="from"/><parameter name="thru"/><parameter name="variables" type="Map"/><parameter name="filters" type="List"/></in-parameters><out-parameters><parameter name="contentBase64"/><parameter name="contentType"/><parameter name="filename"/><parameter name="files" type="List"/><parameter name="empty" type="Boolean"/></out-parameters></service>
     <service verb="send" noun="Report" type="rust" transaction="ignore" location="moqui_core::report_schedule::send_report"><in-parameters><parameter name="screenScheduledId" required="true"/></in-parameters><out-parameters><parameter name="sent" type="Boolean"/><parameter name="skipped" type="Boolean"/><parameter name="reason"/></out-parameters></service>
+    <!-- hemp: framework:process/RunReport -->
     <service verb="run" noun="ScheduledReport" type="rust" authenticate="anonymous-all" allow-remote="false" transaction="ignore" location="moqui_core::report_schedule::run_scheduled"><in-parameters><parameter name="screenScheduledId" required="true"/></in-parameters><out-parameters><parameter name="sent" type="Boolean"/><parameter name="skipped" type="Boolean"/><parameter name="reason"/></out-parameters></service>
     <!-- Git sync of definition folders (report/git_sync.rs). Push and pull run as the sync's user in contexts of their own. -->
+    <!-- hemp: framework:process/SyncDefinitions -->
     <service verb="store" noun="DefinitionGitSync" type="rust" location="moqui_core::report::store_git_sync">
         <in-parameters><parameter name="syncId"/><parameter name="folder"/><parameter name="repositoryId"/><parameter name="path"/><parameter name="userId"/><parameter name="enabled"/></in-parameters>
         <out-parameters><parameter name="sync" type="Map"/></out-parameters>
     </service>
     <service verb="list" noun="DefinitionGitSyncs" type="rust" location="moqui_core::report::list_git_syncs"><out-parameters><parameter name="syncs" type="List"/></out-parameters></service>
+    <!-- hemp: framework:process/SyncDefinitions -->
     <service verb="push" noun="DefinitionGitSync" type="rust" transaction="ignore" location="moqui_core::report::push_git_sync" outside-effect="remote-call">
         <in-parameters><parameter name="syncId" required="true"/></in-parameters>
         <out-parameters><parameter name="written" type="Integer"/><parameter name="unchanged" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/SyncDefinitions -->
     <service verb="pull" noun="DefinitionGitSync" type="rust" transaction="ignore" location="moqui_core::report::pull_git_sync" outside-effect="remote-call">
         <in-parameters><parameter name="syncId" required="true"/></in-parameters>
         <out-parameters><parameter name="saved" type="List"/><parameter name="unchanged" type="Integer"/><parameter name="failed" type="List"/><parameter name="missing" type="List"/></out-parameters>

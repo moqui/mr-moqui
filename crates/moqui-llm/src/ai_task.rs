@@ -1220,7 +1220,9 @@ fn field_record(facade: &EntityFacade, parameters: &Parameters) -> Result<FieldR
             Ok((
                 pk,
                 found.is_some(),
-                found.is_some_and(|found| found.encrypt || crate::tools::data::secret_name(&found.name)),
+                found.is_some_and(|found| {
+                    found.encrypt || found.is_json() || crate::tools::data::secret_name(&found.name)
+                }),
                 found.is_some_and(|found| found.ai_opt_out),
             ))
         })
@@ -1234,7 +1236,7 @@ fn field_record(facade: &EntityFacade, parameters: &Parameters) -> Result<FieldR
     }
     if pk.contains(&field) || hidden {
         return Err(format!(
-            "{field} of {entity} is not a field AI may propose (a key or a secret)"
+            "{field} of {entity} is not a field AI may propose (a key, a secret or a map of custom fields)"
         ));
     }
     let mut key: BTreeMap<String, Value> = BTreeMap::new();
@@ -1613,7 +1615,7 @@ impl SetField {
             moqui_core::service::call::sync_checked(
                 &format!("update#{entity}"),
                 &parameters,
-                &moqui_core::service::call::CallOptions::default(),
+                &crate::tools::lazy::of_the_agent(),
             )
         };
         let ok = ran.is_ok();
@@ -1666,7 +1668,13 @@ impl AgentTool for SetField {
             Ok(None) => return ToolOutcome::Failed(format!("there is no such {entity} record")),
             Err(error) => return ToolOutcome::Failed(format!("the record cannot be read: {error}")),
         };
-        if record.hidden.contains(&field) || record.key.get(&field).is_some() {
+        // nor a map, nor a key of one: the custom field services check what is put there
+        let one_value = facade
+            .with_entity(&entity, |definition, _, _| {
+                Ok(definition.field(&field).is_some_and(|field| !field.is_json()))
+            })
+            .unwrap_or(false);
+        if !one_value || record.hidden.contains(&field) || record.key.get(&field).is_some() {
             return ToolOutcome::Failed(format!("{field} is not a field to set"));
         }
         let current = record

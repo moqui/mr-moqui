@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take a push to a repository" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Git-Hosting.md.</description>
+    <link type="designs" ref="story/GitHosting#al5wk"/>
+    <link type="designs" ref="story/GitHosting#a3gqi"/>
+    <link type="designs" ref="story/GitHosting#axwo1"/>
+    <link type="designs" ref="story/GitHosting#apxkp"/>
+    <link type="designs" ref="story/GitHosting#a0tn4"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.process#GitUpdate"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.process#PendingGitUpdates"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.init#GitRepository"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.store#GitBranchRule"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.send#GitWebhookDelivery"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.push#GitRepositoryMirror"/>
+    <trigger>Commits are pushed, over HTTPS or SSH, or made by a page.</trigger>
+    <step id="tb516"><text>Check the user's rights on the repository and the branch's rules before anything is
+        taken.</text></step>
+    <step id="tktmc"><text>Move the branches and tags together, and record the push with its user.</text></step>
+    <step id="tr1e5"><text>After it, once, run the git rules: bring merge requests up to date, queue pipelines,
+        webhooks and mirrors; a job takes up what a restart cut short.</text></step>
+    <step id="t2hbx"><text>Sign each webhook call, and try a failed one again.</text></step>
+</process-outline>

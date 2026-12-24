@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- These run on ec.search (SearchFacade), not an Elastic client. The backend is the search-facade conf element:
         Postgres by default, or OpenSearch. clusterName is accepted and ignored; there is one search backend. -->
 
+    <!-- hemp: framework:process/DeliverDataFeed -->
     <service verb="index" noun="DataDocuments" authenticate="false" no-remember-parameters="true" transaction-timeout="3600">
         <implements service="org.moqui.EntityServices.receive#DataFeed"/>
         <in-parameters>
@@ -40,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             ec.search.ensureIndex({indexName: indexName});
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/DeliverDataFeed -->
     <service verb="index" noun="DataFeedDocuments" authenticate="false" transaction-timeout="3600">
         <description>Index all documents associated with the feed within the date range. Recommend calling through the IndexDataFeedDocuments service job.</description>
         <in-parameters>
@@ -82,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/DeliverDataFeed -->
     <service verb="search" noun="DataDocuments">
         <description>
             The queryString format is the Lucene-style subset SearchFacade parses: terms with a trailing * for prefix or *term*
@@ -258,6 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/DeliverDataFeed -->
     <service verb="embed" noun="PendingDocuments" authenticate="anonymous-all" transaction-timeout="1800">
         <description>Embed documents that have no current embedding, for semantic and hybrid search: those indexed or
             changed since their vector was made, and all of them after the embedding model, its document prefix or the

@@ -183,11 +183,7 @@ impl ConvertReport {
 ///
 /// Returns an error when a directory or file cannot be read or written.
 pub fn convert_tree(roots: &[PathBuf], write: bool) -> Result<ConvertReport, Error> {
-    let mut xml = Vec::new();
-    let mut groovy = Vec::new();
-    for root in roots {
-        crate::screen_lint::collect_all(root, &mut xml, &mut groovy)?;
-    }
+    let (mut xml, mut groovy) = crate::screen_lint::collect_all(roots)?;
     xml.sort();
     groovy.sort();
     let mut report = ConvertReport::default();

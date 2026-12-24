@@ -39,7 +39,14 @@ use moqui_ml_proto::types as w;
 use serde_json::{Map, Value as Json};
 
 /// The modes a model offered may be of, and the routes each answers.
-pub(crate) const SERVED: [Mode; 5] = [Mode::Chat, Mode::Embed, Mode::Stt, Mode::Tts, Mode::Classify];
+pub(crate) const SERVED: [Mode; 6] = [
+    Mode::Chat,
+    Mode::Embed,
+    Mode::Stt,
+    Mode::Tts,
+    Mode::Classify,
+    Mode::Image,
+];
 
 /// What a serve-mode helper runs with.
 #[derive(Clone, Debug)]

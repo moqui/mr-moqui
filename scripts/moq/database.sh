@@ -135,8 +135,9 @@ clean_all_extra_paths() {
 
 task_tidy_cargo() {
     [ $# -eq 0 ] || die "tidy-cargo takes no arguments"
+    # first, since it stops when a build is running
+    tidy_cargo || return 1
     tidy_build_slots
-    tidy_cargo
 }
 
 # Empty the build slots of agents: the named volumes the Dev AIDE gives their builds as target/ (docs/tools/Dev-AIDE.md), of
@@ -156,7 +157,9 @@ tidy_build_slots() {
         count=0
         while IFS= read -r volume; do
             [ -n "$volume" ] || continue
-            if "$engine" volume rm "$volume" >/dev/null 2>&1 </dev/null; then
+            if dry_run; then
+                show_cmd "$engine" volume rm "$volume"
+            elif "$engine" volume rm "$volume" >/dev/null 2>&1 </dev/null; then
                 count=$((count + 1))
             else
                 warn "tidy-cargo: kept $volume on $engine, which a build has now"
@@ -174,10 +177,14 @@ tidy_build_slots() {
 # compiler, profile, features, and dependency graph, not with a source edit. Cargo never deletes
 # the previous hash, so repeated builds leave a full copy of each unit. rustc already keeps only the newest
 # incremental session inside one incremental/<crate>-<id>/ directory; the waste is the other
-# directories. The fingerprint json identifies a unit. The newest hash of each unit is the one cargo
-# will look up next. An older hash of that same unit is unreachable. A run-build-script fingerprint
-# leaves profile, features, and path at 0, so two live runs of one package compare equal; the library
-# json names the run it compiled against, and that run's build/ directory stays. Cargo 1.100 and
+# directories. The fingerprint json identifies a unit, but not the features its dependencies were built
+# with: one build can have two live hashes of a unit that compare equal (tokio for a build script and
+# for the program), as can two builds of different packages. So the newest hash of each unit stays, and
+# with it every unit a kept one was compiled against, which its json names by their fingerprints: a kept
+# unit without one of those is compiled again, and all that depend on it. The rest is unreachable.
+# A run-build-script fingerprint leaves profile, features, and path at 0, so a run stays only when a
+# kept unit names it. An incremental/ directory carries no hash of cargo's: it belongs to the unit of
+# its name that was compiling when it was last written. Cargo 1.100 and
 # later never read the earlier layout (.fingerprint/, deps/, build/<package>-<hash>/), so once a
 # profile has units in the new one, every unit of the earlier layout there goes.
 tidy_cargo() {
@@ -328,23 +335,12 @@ function dep_names(deps,    s, name, list, n, i, j, tmp, out) {
     return out
 }
 
-function near(list, t,    n, i, a, d) {
-    n = split(list, a, " ")
-    for (i = 1; i <= n; i++) {
-        if (a[i] == "") continue
-        d = t - a[i]
-        if (d < 0) d = -d
-        if (d <= 10) return 1
-    }
-    return 0
-}
-
-# dep[3] of build_script_build / build_script_main, as digit strings. Those integers do not fit
-# in an awk number, so they stay text.
-function script_dep_ids(deps,    s, num, out) {
+# dep[3] of each dependency, the fingerprint it had when this unit was compiled, as digit strings. Those
+# integers do not fit in an awk number, so they stay text.
+function dep_ids(deps,    s, num, out) {
     s = deps
     out = ""
-    while (match(s, /,"build_script_(build|main)",(true|false),[0-9]+/)) {
+    while (match(s, /,"[A-Za-z0-9_+-]+",(true|false),[0-9]+/)) {
         num = substr(s, RSTART, RLENGTH)
         sub(/.*,/, "", num)
         if (out != "") out = out SUBSEP
@@ -392,7 +388,7 @@ function hex_le_dec(h,    i, rev) {
     return hex_dec(rev)
 }
 
-# Map the fingerprint-file value to every metadata hash that carries it. Two live runs of one
+# Map the fingerprint-file value to every metadata hash that carries it. Two live units of one
 # package can store the same 16 hex digits, so keeping only the last hash drops a real output.
 function note_fp_file(path, hash,    hf, hline, dec) {
     hf = path
@@ -403,37 +399,48 @@ function note_fp_file(path, hash,    hf, hline, dec) {
             close(hf)
             return
         }
-        if (dec in run_meta) run_meta[dec] = run_meta[dec] SUBSEP hash
-        else run_meta[dec] = hash
+        if (dec in fp_meta) fp_meta[dec] = fp_meta[dec] SUBSEP hash
+        else fp_meta[dec] = hash
     }
     close(hf)
 }
 
-# A kept unit's build_script dep names the run (and that run names the build-script binary).
-function keep_build_scripts(    changed, i, n, h, m, j, rn, k) {
-    do {
-        changed = 0
-        n = 0
-        for (h in keep) {
-            n++
-            klist[n] = h
-        }
-        for (i = 1; i <= n; i++) {
-            h = klist[i]
-            if (!(h in script_deps)) continue
-            m = split(script_deps[h], sdep, SUBSEP)
-            for (j = 1; j <= m; j++) {
-                if (!(sdep[j] in run_meta)) continue
-                rn = split(run_meta[sdep[j]], rhash, SUBSEP)
-                for (k = 1; k <= rn; k++) {
-                    if (rhash[k] != "" && !(rhash[k] in keep)) {
-                        keep[rhash[k]] = 1
-                        changed = 1
-                    }
-                }
+# Keep what the kept units were compiled against, and what those were.
+function keep_deps(    n, i, h, m, j, rn, k) {
+    n = 0
+    for (h in keep) queue[++n] = h
+    for (i = 1; i <= n; i++) {
+        if (!(queue[i] in unit_deps)) continue
+        m = split(unit_deps[queue[i]], dep, SUBSEP)
+        for (j = 1; j <= m; j++) {
+            if (!(dep[j] in fp_meta)) continue
+            rn = split(fp_meta[dep[j]], rhash, SUBSEP)
+            for (k = 1; k <= rn; k++) {
+                if (rhash[k] == "" || (rhash[k] in keep)) continue
+                keep[rhash[k]] = 1
+                queue[++n] = rhash[k]
             }
         }
-    } while (changed)
+    }
+}
+
+# The unit of $1 compiled from start to end; no end after the start is a compile that failed or was
+# stopped, whose directory may be written later than either.
+function note_span(hash, start, end) {
+    if (end < start) end = start + 1e9
+    span[hash] = span[hash] " " start ":" end
+}
+
+function compiling(hashes, t,    n, i, m, j, list, spans, at) {
+    n = split(hashes, list, " ")
+    for (i = 1; i <= n; i++) {
+        m = split(span[list[i]], spans, " ")
+        for (j = 1; j <= m; j++) {
+            split(spans[j], at, ":")
+            if (t >= at[1] - 2 && t <= at[2] + 2) return 1
+        }
+    }
+    return 0
 }
 
 # Sixteen hex digits, spelled out: mawk (the default awk on Debian and Ubuntu) panics on {16} before an
@@ -460,7 +467,6 @@ $1 == "S" {
     ns++
     s_hash[ns] = $2
     s_stem[ns] = $3
-    s_mtime[ns] = $4 + 0
     next
 }
 
@@ -470,6 +476,7 @@ $1 == "F" {
     pkg = $4
     kind = $5
     path = $6
+    note_span(hash, mtime, $7 + 0)
     line = ""
     if ((getline line < path) <= 0) {
         force[hash] = 1
@@ -483,10 +490,10 @@ $1 == "F" {
         unparsed++
         next
     }
-    sd = script_dep_ids(json_value(line, "deps"))
-    if (sd != "") {
-        if (hash in script_deps) script_deps[hash] = script_deps[hash] SUBSEP sd
-        else script_deps[hash] = sd
+    ids = dep_ids(json_value(line, "deps"))
+    if (ids != "") {
+        if (hash in unit_deps) unit_deps[hash] = unit_deps[hash] SUBSEP ids
+        else unit_deps[hash] = ids
     }
     note_fp_file(path, hash)
     # profile, features, and path are 0 on a build-script run, so newest-wins would drop a run
@@ -510,7 +517,6 @@ $1 == "D" {
     d_path[nd] = $2
     d_hash[nd] = $3
     d_stem[nd] = $4
-    d_mtime[nd] = $5 + 0
     next
 }
 $1 == "B" {
@@ -539,31 +545,28 @@ END {
         for (i = 1; i <= n; i++) keep[hs[i]] = 1
     }
     for (h in force) keep[h] = 1
-    keep_build_scripts()
+    keep_deps()
 
     for (i = 1; i <= nd; i++) {
         if (keep[d_hash[i]]) {
-            stem_n[d_stem[i]]++
-            stem_mt[d_stem[i]] = stem_mt[d_stem[i]] " " d_mtime[i]
+            stem_hash[d_stem[i]] = stem_hash[d_stem[i]] " " d_hash[i]
         } else {
             print d_path[i]
         }
     }
     for (i = 1; i <= ns; i++) {
-        if (!keep[s_hash[i]]) continue
-        stem_n[s_stem[i]]++
-        stem_mt[s_stem[i]] = stem_mt[s_stem[i]] " " s_mtime[i]
+        if (keep[s_hash[i]]) stem_hash[s_stem[i]] = stem_hash[s_stem[i]] " " s_hash[i]
     }
     for (i = 1; i <= nb; i++) if (!keep[b_hash[i]]) print b_path[i]
     for (i = 1; i <= np; i++) if (!keep[p_hash[i]]) print p_path[i]
 
     for (i = 1; i <= ni; i++) {
-        if (stem_n[i_stem[i]] > 0) continue
+        if (i_stem[i] in stem_hash) continue
         if (!(i_stem[i] in inc_best) || i_mtime[i] > inc_best[i_stem[i]]) inc_best[i_stem[i]] = i_mtime[i]
     }
     for (i = 1; i <= ni; i++) {
-        if (stem_n[i_stem[i]] > 0) {
-            if (!near(stem_mt[i_stem[i]], i_mtime[i])) print i_path[i]
+        if (i_stem[i] in stem_hash) {
+            if (!compiling(stem_hash[i_stem[i]], i_mtime[i])) print i_path[i]
         } else if (i_mtime[i] + 0 < inc_best[i_stem[i]] + 0) {
             print i_path[i]
         }
@@ -608,11 +611,13 @@ EOF
     info "tidy-cargo: removed $(tidy_human_kb "$kb") of old artifacts under target/; the current build of each package stays"
 }
 
-# Hold every profile lock for the rest of this process. A build waiting on the lock starts after
-# tidy finishes. bash 3.2 has no dynamic file descriptors, so the numbers are fixed.
+# Hold every profile lock for the rest of this process, or stop: cargo holds them while it builds, tests
+# or lints, and would lose the files it is writing. A build that starts now waits until tidy finishes.
+# perl takes the lock, on a descriptor of this shell, which then keeps it: macOS has no flock command.
+# bash 3.2 has no dynamic file descriptors, so the numbers are fixed.
 tidy_lock_profiles() {
-    command -v flock >/dev/null 2>&1 || return 0
-    local list=$1 profile lock n=0 fd
+    local list=$1 profile lock n=0 fd status
+    need_tool perl
     while IFS= read -r profile; do
         [ -n "$profile" ] || continue
         # .cargo-lock is the artifact directory's, .cargo-build-lock the build directory's (Cargo 1.100).
@@ -621,7 +626,19 @@ tidy_lock_profiles() {
             n=$((n + 1))
             fd=$((19 + n))
             tidy_open_lock "$fd" "$lock"
-            flock -n "$fd" || die "tidy-cargo: a cargo build is using $(rel "$profile"); stop it first"
+            status=0
+            perl -MFcntl=:flock -MErrno=EWOULDBLOCK -e '
+                open(my $fh, "<&=", $ARGV[0]) or die "$!\n";
+                exit 0 if flock($fh, LOCK_EX | LOCK_NB);
+                exit 9 if $! == EWOULDBLOCK;
+                die "$!\n";
+            ' "$fd" || status=$?
+            case $status in
+                0) ;;
+                9) die "tidy-cargo: a cargo build is using $(rel "$profile") (a build, test, clippy or an editor's check);" \
+                    "nothing was removed. Run it again when that has finished" ;;
+                *) die "tidy-cargo: could not lock $(rel "$lock"); nothing was removed" ;;
+            esac
         done
     done <"$list"
 }
@@ -754,7 +771,6 @@ BEGIN {
         art_n++
         art_name[art_n] = name
         art_hash[art_n] = base(grand)
-        art_m[art_n] = mtime
     } else if (parent_name == ".fingerprint") {
         unit[path] = name
     } else if (base(grand) == ".fingerprint" && name == "invoked.timestamp") {
@@ -769,7 +785,6 @@ BEGIN {
     } else if (parent_name == "deps") {
         dep_n++
         dep_path[dep_n] = path
-        dep_m[dep_n] = mtime
     } else if (parent_name == "build") {
         build_n++
         build_path[build_n] = path
@@ -813,18 +828,19 @@ END {
         kind = json_name[i]
         sub(/\.json$/, "", kind)
         m = (dir in stamp) ? stamp[dir] : json_m[i]
-        printf "F\t%s\t%.0f\t%s\t%s\t%s\n", hash, m, pkg, kind, json_path[i]
+        # when it began to compile (the stamp) and when it was done (the json)
+        printf "F\t%s\t%.0f\t%s\t%s\t%s\t%.0f\n", hash, m, pkg, kind, json_path[i], json_m[i]
     }
     for (i = 1; i <= art_n; i++) {
         stem = file_stem(art_name[i])
         if (stem == "") continue
-        printf "S\t%s\t%s\t%.0f\n", art_hash[i], stem, art_m[i]
+        printf "S\t%s\t%s\n", art_hash[i], stem
     }
     for (i = 1; i <= dep_n; i++) {
         name = base(dep_path[i])
         hash = file_hash(name)
         if (hash == "") continue
-        old_unit(sprintf("D\t%s\t%s\t%s\t%.0f", dep_path[i], hash, file_stem(name), dep_m[i]), dep_path[i])
+        old_unit(sprintf("D\t%s\t%s\t%s", dep_path[i], hash, file_stem(name)), dep_path[i])
     }
     for (i = 1; i <= build_n; i++) {
         hash = dir_hash(build_name[i])
@@ -1172,14 +1188,16 @@ files in place. Repeated builds fill target/debug/build/<package> (target/debug/
 1.100) and target/debug/incremental with those old copies. rustc already drops old incremental
 sessions inside one of those directories; this removes the directories for hashes the current
 build does not use. Cargo 1.100 and later do not read the earlier layout (.fingerprint, deps), so
-it goes once a profile has been built in the new one. A build script's run fingerprint does not
-record the profile or the features, so each run that a kept library names stays, along with its
-output under build/.
+it goes once a profile has been built in the new one. An older copy that a kept unit was compiled
+against stays too, since without it cargo would compile that unit again.
 
 It also empties the build slots of Dev Assist (the volumes its builds have as target/, on Podman
 and on Docker) of this checkout's runtime; one in use stays.
 
-It does not remove a package's binary (target/<profile>/moqui) or target/moqui-app. A cargo build
-that is running is left alone. load-save does not run this.
+It stops with a message, and removes nothing, while cargo is building, testing or linting in this
+target/; a build that starts while it runs waits for it.
+
+It does not remove a package's binary (target/<profile>/moqui) or target/moqui-app. load-save does
+not run this.
 EOF
 }

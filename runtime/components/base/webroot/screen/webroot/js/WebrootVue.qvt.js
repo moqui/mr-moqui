@@ -162,6 +162,20 @@
         const message = control.getAttribute("data-confirm");
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
+    // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
+    // the browser follows it. The server checks too, and answers a click in the middle or without this script with its refusal.
+    let linkAsking = false;
+    qvt.onRecentAuthClick = (event) => {
+        const link = event.target.closest && event.target.closest("a[data-recent-auth]");
+        if (!link || event.defaultPrevented || !moqui.reauth || link.getAttribute("aria-disabled") === "true" || !link.href) return;
+        event.preventDefault();
+        if (linkAsking) return;
+        linkAsking = true;
+        const href = link.href;
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => root.location.assign(href), (err) => {
+            if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+        });
+    };
     // The shell address of a plain anchor in server-rendered content (a wiki page's markdown, an HTML text) that goes to a
     // screen under the screens' base path ("/apps/..."), or null. An m-link maps its path so (getLinkPath); a plain anchor
     // followed as it is left the shell for the classic render (issue #200). Not an anchor with a target or download, one to
@@ -1219,6 +1233,7 @@
         set();
         vm.$nextTick(() => { load.mounting--; });
     };
+    moqui.mobileUi = () => root.innerWidth <= 600 || !!(root.Quasar && root.Quasar.Platform.is.mobile);
     // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go.
     moqui.loadComponent = (urlInfo, callback, divId, load) => {
         const jsExt = moqui.urlExtensions.js;
@@ -1245,8 +1260,7 @@
             pagePath = urlInfo.pagePath;
         }
         // if Quasar says it is mobile then tell the server through the _uiType parameter
-        const mobile = root.innerWidth <= 600 || (root.Quasar && root.Quasar.Platform.is.mobile);
-        if (mobile && (!search || search.indexOf("_uiType") === -1)) search = (search ? search + "&" : "") + "_uiType=mobile";
+        if (moqui.mobileUi() && (!search || search.indexOf("_uiType") === -1)) search = (search ? search + "&" : "") + "_uiType=mobile";
 
         const use = { path, extraPath, search, divId, load };
         // A server-static template is cached as the means to make a component, since each use fetches its own data.
@@ -1282,6 +1296,7 @@
         else if (modes.indexOf(jsExt) >= 0) { url += "." + jsExt; kind = jsExt; }
         else { url += "." + qvtExt; negotiate = !renderModes; }
         if (extraPath && extraPath.length > 0) url += "/" + extraPath;
+        const bareUrl = url;
         if (search && search.length > 0) url += "?" + search;
         // A client on the runtime build (no template compiler, no eval: a desktop client's shell, a page whose policy has no
         // unsafe-eval) cannot make a component of a .qvue or .qjs it has not bundled. One that handles bundled-qvue (a PASS
@@ -1309,6 +1324,12 @@
         // a parent level names the page it is loaded for, so a level the user may not open alone answers as that page's frame
         if (pagePath) options.headers = Object.assign(options.headers || {}, { "X-Moqui-Page-Path": encodeURI(pagePath) });
         if (hasBody) { options.method = "POST"; options.params = bodyParameters; }
+        // a query longer than the server takes in an address goes as the body: a screen reads its parameters from either
+        if (search && moqui.uriTooLong(url)) {
+            url = bareUrl;
+            options.method = "POST";
+            options.params = hasBody ? search + "&" + moqui.objToSearch(bodyParameters) : search;
+        }
         console.info("loadComponent " + url + (divId ? " id " + divId : ""));
 
         const done = (comp, cacheable) => {
@@ -2583,10 +2604,14 @@
 
     component("m-dynamic-container", {
         name: "mDynamicContainer",
-        props: { id: { type: String, required: true }, url: String },
+        inject: { mAnswer: { default: null } },
+        // answer: asked with the screen that a form or an in-place edit in the container, or in a dialog of it, was answered with
+        // ("" for an in-place edit saved without one) and the element id of the edit; true when it shows that itself, so that the
+        // page does not go there (the peek pane of m-list-views)
+        props: { id: { type: String, required: true }, url: String, answer: Function },
         // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
-        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id) }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
             // The shell's refresh of a container it keeps (a tray tab, on a shellCounts push and the poll while the socket is down):
@@ -2646,13 +2671,14 @@
         inject: { mScreen: { default: null } },
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
-            shortcut: String, keepOpen: Boolean, keepValues: String },
+            tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
-                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn>' +
+                    ' :aria-label="!buttonText ? (tooltip || title) : undefined"' +
+                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span><q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip></q-btn>' +
                 '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {
@@ -2782,13 +2808,19 @@
         return { options: [], selected: undefined };
     };
 
-    // Click to edit with the popup editor of Quasar. The text shows as the element named by label-type, and an empty one as the
-    // placeholder (display-if-empty), so there is something to click. The widget type is textarea or text-line; select (the
-    // options given, or loaded from load-url when the editor opens; value is the current key, else the option whose label is
-    // the text); date or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url and no select the
-    // current value is fetched when the editor opens.
+    // Click to edit, or Enter or Space on it. The text is a button in the element named by label-type, so a heading stays one, and an
+    // empty one shows as the placeholder (display-if-empty), so there is something to click. Beside the label of a field
+    // (m-field-text) the button's name is the label and the text. The widget type is textarea or text-line; select (the options given,
+    // or loaded from load-url when the editor opens; value is the current key, else the option whose label is the text); date
+    // or date-time (QDate, with QTime, in yyyy-MM-dd and yyyy-MM-dd HH:mm). With load-url the current value is fetched when the
+    // editor opens; its answer {value, allowEmpty: true} adds Clear. A save posts what the editor started from as currentValue,
+    // shows the answer's valueText, else the option's label or the text, and is told to the page (m-editable-saved); the page of
+    // the answer's screenUrl is shown, for a save that changes more of the page than the text. The editor
+    // is open until the answer is there, and stays open, or opens again, with what was typed when the save is refused: it then
+    // starts from what is saved now, so that a second save writes over a change that the first was refused for.
     component("m-editable", {
         name: "mEditable",
+        inject: { mAnswer: { default: null }, mListViews: { default: null } },
         props: { id: { type: String, required: true }, labelType: { type: String, default: "span" }, labelValue: { type: String, default: "" },
             url: { type: String, required: true }, urlParameters: { type: Object, default: () => ({}) },
             parameterName: { type: String, default: "value" }, widgetType: { type: String, default: "textarea" },
@@ -2802,64 +2834,102 @@
                 const match = (this.options || []).find((option) => String(option.label) === text);
                 current = match ? String(match.value) : text;
             }
-            return { shown: this.labelValue || "", current, editValue: "", saving: false, loadedOptions: null, loadingOptions: false };
+            return { shown: this.labelValue || "", current, editValue: "", startValue: "", mayClear: false, saving: false, open: false, refused: false, loadedOptions: null, loading: false };
         },
         computed: {
             isEmpty() { return !String(this.shown || "").replace(/<[^>]*>/g, "").trim(); },
             isDate() { return this.widgetType === "date" || this.widgetType === "date-time"; },
             dateMask() { return this.widgetType === "date-time" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD"; },
+            clearLabel() { return moqui.l10n ? moqui.l10n.localize("Clear") : "Clear"; },
             selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); }
         },
         template:
-            '<component :is="labelType" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}" :title="tooltip">' +
+            '<component :is="labelType"><span ref="button" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
+                ' :title="saving ? indicator : tooltip" :aria-busy="saving" tabindex="0" role="button"' +
+                ' @keydown.space.self.prevent @keyup.space.self.prevent="$refs.editor.show()">' +
                 '<span v-if="isEmpty" class="m-muted m-editable-placeholder" v-text="placeholder || tooltip"></span><span v-else v-html="shown"></span>' +
-                '<q-popup-edit v-model="editValue" buttons :label-set="submit" :label-cancel="cancel" @before-show="beforeShow" @save="save" v-slot="scope">' +
-                    '<q-select v-if="widgetType === \'select\'" v-model="scope.value" :options="selectOptions" emit-value map-options dense outlined options-dense autofocus' +
-                        ' :loading="saving || loadingOptions" class="m-editable-select"></q-select>' +
+                '<q-menu ref="editor" cover class="q-popup-edit" @before-show="beforeShow" @before-hide="open = refused = false">' +
+                    '<q-select v-if="widgetType === \'select\'" v-model="editValue" :options="selectOptions" emit-value map-options dense outlined options-dense autofocus' +
+                        ' :loading="loading" class="m-editable-select"></q-select>' +
                     '<div v-else-if="isDate" class="row no-wrap q-gutter-sm m-editable-date">' +
-                        '<q-date v-model="scope.value" :mask="dateMask" minimal flat></q-date>' +
-                        '<q-time v-if="widgetType === \'date-time\'" v-model="scope.value" :mask="dateMask" format24h flat></q-time>' +
+                        '<q-date v-model="editValue" :mask="dateMask" minimal flat></q-date>' +
+                        '<q-time v-if="widgetType === \'date-time\'" v-model="editValue" :mask="dateMask" format24h flat></q-time>' +
                     '</div>' +
-                    '<q-input v-else v-model="scope.value" dense autofocus :type="widgetType === \'textarea\' ? \'textarea\' : \'text\'" :loading="saving" @keyup.enter="widgetType === \'textarea\' ? null : scope.set()"></q-input>' +
-                '</q-popup-edit>' +
-            '</component>',
+                    '<q-input v-else v-model="editValue" dense autofocus :type="widgetType === \'textarea\' ? \'textarea\' : \'text\'" :loading="loading"' +
+                        ' @keyup.enter="widgetType === \'textarea\' ? null : save(editValue)"></q-input>' +
+                    '<div class="q-popup-edit__buttons row justify-center no-wrap">' +
+                        '<q-btn v-if="mayClear && startValue" flat color="primary" :label="clearLabel" :disable="saving" @click="save(\'\')"></q-btn>' +
+                        '<q-btn flat color="primary" :label="cancel" v-close-popup></q-btn>' +
+                        '<q-btn flat color="primary" :label="submit" :disable="loading" :loading="saving" @click="save(editValue)"></q-btn>' +
+                    '</div>' +
+                '</q-menu>' +
+            '</span></component>',
+        mounted() {
+            const field = this.$refs.button.closest(".m-field-text");
+            const label = field && field.querySelector(".m-field-text-label");
+            if (!label) return;
+            if (!label.id) label.id = this.id + "_label";
+            this.$refs.button.setAttribute("aria-labelledby", label.id + " " + this.id);
+        },
         methods: {
+            // the value the editor starts from, and whether it may be cleared; what a refused save had stays in it
+            start(value, mayClear) {
+                this.startValue = value === null || value === undefined ? "" : String(value);
+                if (!this.refused) this.editValue = this.startValue;
+                this.mayClear = mayClear === true;
+            },
             beforeShow() {
-                if (this.widgetType === "select") {
-                    this.editValue = this.current;
-                    if (!this.loadUrl || !this.loadUrl.length) return;
-                    this.loadingOptions = true;
-                    const params = Object.assign({ currentValue: this.current }, this.loadParameters);
-                    moqui.request(this.loadUrl, { method: "POST", params, accept: "application/json" }).then((result) => {
-                        this.loadingOptions = false;
-                        const loaded = moqui.editableOptions(result.json);
-                        this.loadedOptions = loaded.options;
-                        if (loaded.selected !== undefined) this.editValue = loaded.selected;
-                    }, (err) => { this.loadingOptions = false; moqui.handleAjaxError(err); });
-                    return;
-                }
-                // the label may hold markup, the editor starts from the text
-                this.editValue = this.isEmpty ? "" : moqui.htmlDecode(String(this.shown).replace(/<br\s*\/?>/gi, "\n"));
+                this.open = true;
+                this.start(this.current);
                 if (!this.loadUrl || !this.loadUrl.length) return;
-                const params = Object.assign({ currentValue: this.editValue }, this.loadParameters);
+                this.loading = true;
+                const params = Object.assign({ currentValue: this.current }, this.loadParameters);
                 moqui.request(this.loadUrl, { method: "POST", params, accept: "application/json,text/plain" }).then((result) => {
+                    this.loading = false;
                     const json = result.json;
+                    if (this.widgetType === "select") {
+                        const loaded = moqui.editableOptions(json);
+                        this.loadedOptions = loaded.options;
+                        if (loaded.selected !== undefined) this.start(loaded.selected);
+                        return;
+                    }
                     const value = json !== undefined ? (Array.isArray(json) ? json[0] : json) : result.text;
-                    if (value !== undefined && value !== null) this.editValue = moqui.isPlainObject(value) ? (value.value !== undefined ? value.value : value.label) : String(value);
-                }, moqui.handleAjaxError);
+                    if (moqui.isPlainObject(value)) this.start(value.value !== undefined ? value.value : value.label, value.allowEmpty);
+                    else if (value !== undefined && value !== null) this.start(value);
+                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
             },
             save(value) {
+                if (this.saving) return;
+                const editor = this.$refs.editor;
                 const text = value === null || value === undefined ? "" : String(value);
-                const params = Object.assign({ parameterName: this.parameterName }, this.urlParameters, { [this.parameterName]: text });
+                if (text === this.startValue) { editor.hide(); return; }
+                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
-                moqui.request(this.url, { method: "POST", params }).then((result) => {
+                const saved = moqui.request(this.url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     this.current = text;
+                    if (editor) editor.hide();
+                    const answer = result.json || {};
                     // a select shows the label of the option chosen
                     const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
-                    this.shown = moqui.htmlEncode(option ? option.label : text).replace(/\n/g, "<br>");
-                    if (result.json) moqui.notifyMessages(result.json.messageInfos, result.json.errors);
-                }, (err) => { this.saving = false; moqui.handleAjaxError(err); });
+                    const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
+                    this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
+                    if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
+                    if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
+                    // without a screen in the answer the peek pane it is in still reads its list's rows again
+                    const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
+                    if (answer.screenUrl && !shown) this.$root.setUrl(answer.screenUrl);
+                    return true;
+                }, (err) => {
+                    this.saving = false;
+                    this.refused = true;
+                    this.editValue = text;
+                    moqui.handleAjaxError(err);
+                    if (this.open) this.beforeShow();
+                    else if (editor) editor.show();
+                    return false;
+                });
+                if (this.mListViews) this.mListViews.saving(saved);
             }
         }
     });
@@ -2974,6 +3044,7 @@
 
     // Selected rows of a list: a state for each row, the shift click range, and the parameters for the selected values.
     const checkboxSetMixin = {
+        inject: { mListViews: { default: null } },
         props: { checkboxCount: { type: Number, default: 100 }, checkboxParameter: String, checkboxListMode: Boolean, checkboxValues: Array },
         data() {
             return { checkboxAllState: false, checkboxLastIndex: null, checkboxLastChange: null, checkboxStates: new Array(this.checkboxCount).fill(false) };
@@ -3013,10 +3084,41 @@
             }
         },
         watch: {
-            checkboxStates: { deep: true, handler(states) { this.checkboxAllState = states.length > 0 && states.every((state) => state); } }
-        }
+            checkboxStates: { deep: true, handler(states) {
+                this.checkboxAllState = states.length > 0 && states.every((state) => state);
+                if (this.mListViews) this.mListViews.rowsSelected(this);
+            } }
+        },
+        beforeUnmount() { if (this.mListViews) this.mListViews.selectionGone(this); }
     };
     moqui.checkboxSetMixin = checkboxSetMixin;
+
+    // m-show-all: in a box of class m-show-all-box, the button that shows what in the box has no value (class m-empty), or hides it
+    // again; the choice is kept as the user preference of preference-key (all, or some). What gets a value in its place (m-editable)
+    // stays when the rest is hidden.
+    component("m-show-all", {
+        name: "mShowAll",
+        props: { all: Boolean, preferenceKey: String, more: { type: String, default: "Show all fields" }, fewer: { type: String, default: "Show fewer" } },
+        data() { return { shown: this.all }; },
+        template:
+            '<q-btn class="m-show-all m-btn-flat" :class="{\'m-show-all--on\': shown}" flat dense no-caps color="primary" :icon="shown ? \'sym_o_unfold_less\' : \'sym_o_unfold_more\'"' +
+                ' :label="label" :aria-expanded="String(shown)" @click="toggle"></q-btn>',
+        computed: { label() { return moqui.t(this.shown ? this.fewer : this.more); } },
+        mounted() { root.document.addEventListener("m-editable-saved", this.filled); },
+        beforeUnmount() { root.document.removeEventListener("m-editable-saved", this.filled); },
+        methods: {
+            toggle() {
+                this.shown = !this.shown;
+                if (this.preferenceKey && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.preferenceKey, this.shown ? "all" : "some");
+            },
+            filled({ detail }) {
+                const box = this.$el.closest(".m-show-all-box");
+                const editable = detail.value && root.document.getElementById(detail.id);
+                if (!box || !editable || !box.contains(editable)) return;
+                for (let place = editable.closest(".m-empty"); place; place = place.closest(".m-empty")) place.classList.remove("m-empty");
+            }
+        }
+    });
 
     component("m-checkbox-set", {
         name: "mCheckboxSet",
@@ -3199,9 +3301,10 @@
         // a dialog that closes when a form in it submits without errors and has no submit-hide-id (the shell's quick create), and
         // the wizard whose step this form may be (m-subscreens-wizard: its answer moves the wizard on)
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
-        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null } },
+        inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
+            mAnswer: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
-            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean,
+            submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
             parentCheckboxSet: Object, checkboxOptional: Boolean, bodyParameterNames: Array, validationErrorsInitial: Array,
             // a list's add row (a first-, second- or last-row form): the field the cursor goes back to after its own save answered
             // with this screen, or its first field when it has none of that name ("*": the first); not focused as the page is drawn
@@ -3270,8 +3373,19 @@
                 this.fieldErrorValues = values;
             },
             // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
-            submitGo(reauthed) {
+            submitGo(reauthed, asked) {
                 if (this.disable) return;
+                // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
+                // sent; the server checks too, and its refusal asks as any form's does
+                if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
+                    if (this.asking) return;
+                    this.asking = true;
+                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => this.submitGo(false, true), (err) => {
+                        if (this.mWizard) this.mWizard.stepRefused(this);
+                        if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+                    });
+                    return;
+                }
                 this.fieldErrors = {};
                 this.answerTold = false;
                 const formEl = this.$refs.qForm.$el;
@@ -3308,6 +3422,8 @@
                 let target = this.$root.appRootPath + this.action;
                 const init = { method, credentials: "same-origin", headers: { Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken } };
                 if (method === "GET") {
+                    // the session's token goes in the header alone: an address is kept in logs and the history
+                    formData.delete("moquiSessionToken");
                     const search = new root.URLSearchParams(formData).toString();
                     target += (target.indexOf("?") > 0 ? "&" : "?") + search;
                 } else init.body = formData;
@@ -3370,7 +3486,7 @@
                     rest = moqui.placeFieldErrors(this, resp);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, resp.screenAgain === true);
-                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) this.$root.setUrl(resp.screenUrl);
+                    if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) { if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl); }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
                 } else if (resp) console.warn("m-form non-JSON response");
@@ -4487,15 +4603,39 @@
         }
     });
 
+    // The default-transition of a field: asked as the field is drawn (defaultLoadInit) and as a field it depends on changes. The
+    // component's takeDefault(text) says what the answer does; of two answers the one asked for last counts.
+    const defaultValueMixin = {
+        props: { fields: Object, defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
+        data() { return { loading: false, defaultAsks: 0 }; },
+        methods: {
+            populateFromUrl() {
+                if (!this.defaultUrl || !this.defaultUrl.length) return;
+                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
+                if (!hasAllParms && !this.dependsOptional) return;
+                const ask = ++this.defaultAsks;
+                this.loading = true;
+                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
+                    if (ask !== this.defaultAsks) return;
+                    this.loading = false;
+                    this.takeDefault(result.text || "");
+                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
+            }
+        },
+        mounted() {
+            if (!this.defaultUrl || !this.defaultUrl.length) return;
+            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
+            if (this.defaultLoadInit) this.populateFromUrl();
+        }
+    };
+
     component("m-text-line", {
         name: "mTextLine",
-        mixins: [fieldMixin, localValueMixin],
-        props: { modelValue: [String, Number], type: { type: String, default: "text" }, id: String, name: String, size: String, fields: Object, label: String,
+        mixins: [fieldMixin, localValueMixin, defaultValueMixin],
+        props: { modelValue: [String, Number], type: { type: String, default: "text" }, id: String, name: String, size: String, label: String,
             tooltip: String, prefix: String, disable: Boolean, mask: String, fillMask: String, reverseFillMask: Boolean, rules: Array, required: Boolean,
-            requiredMessage: { type: String, default: "Required" }, maxlength: String, form: String, autocomplete: { type: String, default: "off" },
-            defaultUrl: String, defaultParameters: Object, dependsOn: Object, dependsOptional: Boolean, defaultLoadInit: Boolean },
+            requiredMessage: { type: String, default: "Required" }, maxlength: String, form: String, autocomplete: { type: String, default: "off" } },
         emits: ["update:modelValue"],
-        data() { return { loading: false }; },
         template:
             '<q-input dense outlined stack-label hide-bottom-space no-error-icon :label="label || undefined" :prefix="prefix" :model-value="local" @update:model-value="onInput" :type="type"' +
                     ' :for="id" :name="name" :size="size" :maxlength="maxlength" :form="form" :loading="loading" :rules="allRules" :disable="disable" :bg-color="bg"' +
@@ -4511,21 +4651,7 @@
             }
         },
         methods: {
-            populateFromUrl() {
-                if (!this.defaultUrl || !this.defaultUrl.length) return;
-                const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.defaultParameters);
-                if (!hasAllParms && !this.dependsOptional) return;
-                this.loading = true;
-                moqui.request(this.defaultUrl, { method: "POST", params: reqData, accept: "text/plain,application/json", load: moqui.loadFor(this) }).then((result) => {
-                    this.loading = false;
-                    if (result.text && result.text.length) this.onInput(result.text);
-                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
-            }
-        },
-        mounted() {
-            if (!this.defaultUrl || !this.defaultUrl.length) return;
-            if (this.fields) Object.keys(this.dependsOn || {}).forEach((doParm) => { this.$watch(() => this.fields[this.dependsOn[doParm]], () => this.populateFromUrl()); });
-            if (this.defaultLoadInit) this.populateFromUrl();
+            takeDefault(text) { if (text) this.onInput(text); }
         }
     });
 
@@ -4780,15 +4906,16 @@
     // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
     // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
     // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it; until it loads, and when it cannot, a text area.
+    // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
-        mixins: [fieldMixin, localValueMixin],
+        mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String },
         emits: ["update:modelValue"],
         data() {
-            return { preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
+            return { givenText: null, preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
                 ["quote", "link"], ["left", "center", "right", "justify"], ["undo", "redo"], ["viewsource"]] };
         },
         template:
@@ -4822,15 +4949,18 @@
                 .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
         },
         methods: {
+            takeDefault(text) {
+                if (this.local && this.local !== this.givenText) return;
+                this.givenText = text;
+                if ((this.local || "") !== text) this.onInput(text);
+            },
             togglePreview() {
                 this.preview = !this.preview;
                 if (!this.preview) return;
-                Promise.all([
-                    moqui.loadScript("/libs/marked/marked.umd.min.js", null, () => !!root.marked),
-                    moqui.loadScript("/libs/dompurify/purify.min.js", null, () => !!root.DOMPurify)
-                ]).then(() => {
-                    const html = root.marked.parse(this.local || "");
-                    this.previewHtml = root.DOMPurify.sanitize(html);
+                // as m-markdown shows the saved text
+                loadMarkdown().then(() => {
+                    const md = moqui.markdown;
+                    this.previewHtml = md.sanitize(root.DOMPurify, md.render(root.marked, this.local, { mermaid: false }).html);
                 }, (err) => console.error(err));
             }
         }
@@ -7257,9 +7387,11 @@
         const titles = opts.labels ? moqui.listViews.labels(opts.labels) : null;
         const titled = (statusId, label) => (titles && Object.prototype.hasOwnProperty.call(titles, String(statusId)) ? titles[String(statusId)] : label);
         const color = (value) => (value === null || value === undefined || value === "" ? "grey-7" : String(value));
+        // white cannot be read on the light ones (1.7 to 1 on warning, 2.6 on positive)
+        const textOn = (value) => (["warning", "positive"].includes(value) ? "dark" : "white");
         const stages = (Array.isArray(data.stages) ? data.stages : []).filter((stage) => stage && stage.statusId).map((stage) => {
             const state = stage.state === "current" || stage.state === "done" ? stage.state : "todo";
-            const chip = state === "current" ? { color: color(stage.color), "text-color": "white", class: "q-ma-none text-weight-medium m-status-current" } :
+            const chip = state === "current" ? { color: color(stage.color), "text-color": textOn(stage.color), class: "q-ma-none text-weight-medium m-status-current" } :
                 state === "done" ? { icon: "sym_o_check", class: "q-ma-none m-tonal text-grey-8 m-status-done" } :
                     { outline: true, class: "q-ma-none text-grey-7 m-status-todo" };
             return { statusId: String(stage.statusId), label: String(titled(stage.statusId, stage.label) || stage.statusId), state, chip };
@@ -7356,6 +7488,8 @@
     // never counts: a row's time stamp (epoch millis) is read in the zone, and a moved one is posted back as epoch millis.
     const lvText = (value) => (value === null || value === undefined ? "" : String(value));
     const lvLocalize = (text) => moqui.t(text);
+    // the levels a tree is expanded to
+    const lvTreeLevels = () => ["1", "2", "3"].map((value) => ({ value, label: lvLocalize("Level") + " " + value })).concat([{ value: "all", label: lvLocalize("All") }]);
     const LV_DAY_MS = 86400000;
     const LV_PALETTE = ["primary", "secondary", "accent", "info", "positive", "warning", "negative"];
     const lvFormatters = {};
@@ -7395,7 +7529,7 @@
         // all-rows, a tree's level); without the names in drop (a tree's parent field and its operators)
         findParams(shown, drop) {
             const out = {};
-            const paging = ["pageIndex", "pageSize", "pageNoLimit", "moquiFormName", "moquiSessionToken", "lastStandalone", "renderMode", "view", "peekId", "treeLevel"];
+            const paging = ["pageIndex", "pageSize", "pageNoLimit", "moquiFormName", "moquiListRows", "moquiSessionToken", "lastStandalone", "renderMode", "view", "peekId", "treeLevel"];
             const dropped = moqui.listViews.list(drop);
             Object.keys(shown || {}).forEach((name) => {
                 if (paging.includes(name) || shown[name] === null || shown[name] === undefined) return;
@@ -7741,30 +7875,78 @@
     // form request for every row of the find while it shows. The tree is m-list-tree over the same rows (a tree_{index} slot per row of
     // the page, else the tree slot). With a peek-url and from 1280 px, the Peek toggle puts a pane at the right of the views: a click on
     // a row, a card or a tree row (not on a control) loads its detail there with peek=true, Up and Down move to the next row, Escape
-    // closes it; the key is in the URL as peekId, and the pane's width is kept for the tab.
+    // closes it; the key is in the URL as peekId, and the pane's width is kept for the tab. A server-merged page has the rows of the
+    // view it opens with; another view's are read when it is picked (askView).
+    // What the peek pane shows while the page is loaded again in place: {pref, key, url, at}; the pane made anew opens there.
+    let keptPane = null;
+    // The element of an id in a peek pane has the focus again once it is drawn anew, unless the user has gone elsewhere by then.
+    const focusDrawnAgain = (id) => {
+        const doc = root.document;
+        const old = id && doc ? doc.getElementById(id) : null;
+        if (!old) return;
+        const until = Date.now() + formFocus.MS;
+        const look = () => {
+            const el = doc.getElementById(id);
+            if (el && el !== old) { if (!doc.activeElement || doc.activeElement === doc.body) el.focus(); return; }
+            if (Date.now() < until) setTimeout(look, 100);
+        };
+        setTimeout(look, 100);
+    };
     let listViewsCount = 0;
+    let listViewReads = 0;
+    // The lists with views on the page itself, none of them in a container or a dialog: they share its address
+    const pageListViews = new Set();
+    // The answer to a request for the rows of a view: their values and settings, and a card_{index} or tree_{index} slot for each, as
+    // m-list-views has them in the page. It hands them to the m-list-views that asked and draws nothing.
+    component("m-list-view-rows", {
+        name: "mListViewRows",
+        inject: { mListViews: { default: null } },
+        props: { view: String, rows: { type: Array, default: () => [] }, board: Object, calendar: Object, tree: Object },
+        created() { if (this.mListViews) this.mListViews.takeRows(this); },
+        render() { return null; }
+    });
+    // A slot of such an answer drawn where the row is, else what is in it.
+    component("m-list-view-slot", {
+        name: "mListViewSlot",
+        props: { from: Object, name: String, with: Object },
+        render() {
+            const slot = (this.from && this.from[this.name]) || this.$slots.default;
+            return slot ? slot(this.with || {}) : null;
+        }
+    });
     component("m-list-views", {
         name: "mListViews",
         inject: { mScreen: { default: null } },
+        provide() { return { mListViews: this }; },
+        // shown, chosen, rows-url and rows-form: the server's, which writes the rows of one view (see askView); none for a server-static
+        // list, whose slots draw every view
         props: { id: String, formName: String, formLocation: String, views: [Array, String], view: String, rows: { type: Array, default: () => [] },
-            board: Object, calendar: Object, tree: Object, peek: Object, infoUrl: { type: String, default: "/listViewColumns" }, reload: Function },
+            board: Object, calendar: Object, tree: Object, peek: Object, infoUrl: { type: String, default: "/listViewColumns" }, reload: Function,
+            shown: String, chosen: String, rowsUrl: String, rowsForm: String },
         data() {
             return { current: "list", uid: "mlv" + (++listViewsCount), moved: {}, dirty: false, info: null, infoKey: "", dragging: null, dragEnded: 0,
                 calMode: "", anchor: 0, drag: null, preview: null, selection: null, pop: { open: false, index: null, when: "" }, anchorRect: { left: 0, top: 0, width: 0, height: 0 },
                 create: { open: false, initial: {}, url: "", dateType: "date-time" }, hourPx: 44, nowAbs: 0, range: { key: "", seq: 0, rows: null },
-                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekWidth: 0, treeKeys: [] };
+                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekKept: null, peekWidth: 0, treeKeys: [], treeLevel: "",
+                reads: {}, coming: null, asking: "", changes: 0, selected: 0, said: "" };
         },
         template:
             '<div class="m-list-views" :id="id" :class="[\'m-list-views--\' + current, {\'m-list-views--peek\': peekShown}]" :data-view="current">' +
-                '<div v-if="viewOptions.length > 1 || peekAvailable" class="m-list-views-bar row items-center no-wrap">' +
+                '<div v-if="viewOptions.length > 1 || peekAvailable || expandOptions.length" class="m-list-views-bar row items-center no-wrap">' +
                     '<q-btn-dropdown v-if="current === \'board\' && groupOptions.length > 1" flat dense no-caps class="m-board-group" :label="labels.groupBy + \': \' + groupLabel">' +
                         '<q-list dense><q-item v-for="option in groupOptions" :key="option.field" clickable v-close-popup :active="option.field === boardView.groupField"' +
                                 ' :data-group="option.field" @click="setGroup(option.field)"><q-item-section>{{option.label}}</q-item-section></q-item></q-list>' +
                     '</q-btn-dropdown>' +
+                    '<q-btn-dropdown v-if="expandOptions.length" flat dense no-caps icon="sym_o_unfold_more" class="m-tree-expand" :label="labels.expand">' +
+                        '<q-list dense><q-item v-for="option in expandOptions" :key="option.value" clickable v-close-popup :active="treeLevel === option.value"' +
+                                ' :data-level="option.value" @click="$refs.tree.expandTo(option.value)"><q-item-section>{{option.label}}</q-item-section></q-item></q-list>' +
+                    '</q-btn-dropdown>' +
                     '<q-space></q-space>' +
+                    '<q-chip v-if="current !== \'list\' && selected" dense clickable removable icon="sym_o_check_box" class="m-list-views-selected m-tonal q-mr-sm text-primary"' +
+                            ' :remove-aria-label="labels.clear" @click="toSelection" @remove="clearSelection">{{selectedText}}</q-chip>' +
                     '<q-btn v-if="peekAvailable" flat dense no-caps icon="sym_o_right_panel_open" class="m-peek-toggle q-mr-sm" :class="{\'text-primary\': peekOn}"' +
                             ' :label="labels.peek" :aria-pressed="peekOn ? \'true\' : \'false\'" @click="setPeek(!peekOn)"><q-tooltip>{{labels.peekTip}}</q-tooltip></q-btn>' +
-                    '<q-btn-toggle v-if="viewOptions.length > 1" :model-value="current" @update:model-value="setView" dense unelevated no-caps toggle-color="primary" class="m-list-views-toggle" :options="viewOptions">' +
+                    '<q-btn-toggle v-if="viewOptions.length > 1" :model-value="current" @update:model-value="setView" @click="pressView" dense unelevated no-caps toggle-color="primary" class="m-list-views-toggle" :options="viewOptions">' +
                         '<template v-slot:list><q-tooltip>{{labels.list}}</q-tooltip></template>' +
                         '<template v-slot:board><q-tooltip>{{labels.board}}</q-tooltip></template>' +
                         '<template v-slot:calendar><q-tooltip>{{labels.calendar}}</q-tooltip></template>' +
@@ -7772,13 +7954,14 @@
                     '</q-btn-toggle>' +
                 '</div>' +
                 '<div ref="body" class="m-list-views-body" :class="{\'row no-wrap\': peekShown}">' +
-                '<div class="m-list-views-content" :class="{\'col\': peekShown}" @click="onPeekClick">' +
+                '<div class="m-list-views-content" :class="{\'col\': peekShown}" :aria-busy="asking ? \'true\' : null" @click="onPeekClick">' +
                 '<div class="m-list-views-list"><slot></slot></div>' +
                 // ---- the tree ----
-                '<m-list-tree v-if="current === \'tree\' && tree" ref="tree" :tree="tree" :items="items" :pref-key="prefKey" :find="findOf" :post="post"' +
+                '<m-list-tree v-if="current === \'tree\' && conf.tree" ref="tree" :tree="conf.tree" :items="items" :pref-key="prefKey" :find="findOf" :post="post"' +
                         ' :peekable="peekShown" :selected="peekShown ? peekKey : \'\'" :peek-field="peek ? peek.keyField : \'\'" @select="(row) => peekSelect(peekKeyOf(row))"' +
-                        ' @moved="reloadRows" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
-                    '<template v-for="name in treeSlotNames()" :key="name" v-slot:[name]="props"><slot :name="name" v-bind="props"></slot></template>' +
+                        ' @moved="reloadRows" @level="(level) => { treeLevel = level; }" @focusrow="(row) => treeFocus(peekKeyOf(row))" @keys="(rows) => { treeKeys = rows.map(peekKeyOf); }">' +
+                    '<template v-for="name in treeSlotNames()" :key="name" v-slot:[name]="props">' +
+                        '<m-list-view-slot v-if="reads.tree" :from="reads.tree.slots" :name="name" :with="props"></m-list-view-slot><slot v-else :name="name" v-bind="props"></slot></template>' +
                 '</m-list-tree>' +
                 // ---- the board ----
                 '<div v-if="current === \'board\'" ref="board" class="m-board row no-wrap" :class="{\'m-board--dragging\': !!dragging}">' +
@@ -7789,12 +7972,13 @@
                             '<span class="m-board-col-label ellipsis">{{column.label}}</span>' +
                             '<q-badge class="m-board-col-count m-tonal q-ml-xs" :class="column.color ? \'text-\' + column.color : \'text-grey-8\'">{{column.count}}</q-badge>' +
                             '<q-space></q-space>' +
-                            '<span v-if="board.sumField" class="m-board-col-sum m-muted">{{sumText(column.sum)}}</span>' +
+                            '<span v-if="conf.board.sumField" class="m-board-col-sum m-muted">{{sumText(column.sum)}}</span>' +
                         '</div>' +
                         '<div class="m-board-cards col" :data-value="column.value">' +
                             '<div v-for="item in column.items" :key="item.index" class="m-board-card" :data-index="item.index" @click="openCard($event, item)"' +
                                     ' :class="{\'m-board-card--selected\': peekShown && !!peekKey && peekKey === peekKeyOf(item.row)}">' +
-                                '<slot :name="\'card_\' + item.index" :index="item.index" :row="item.row"><slot name="card" :index="item.index" :row="item.row">' +
+                                '<m-list-view-slot v-if="reads.card" :from="reads.card.slots" :name="\'card_\' + item.index" :with="item"><div class="m-card-title">{{cardTitle(item.row)}}</div></m-list-view-slot>' +
+                                '<slot v-else :name="\'card_\' + item.index" :index="item.index" :row="item.row"><slot name="card" :index="item.index" :row="item.row">' +
                                     '<div class="m-card-title">{{cardTitle(item.row)}}</div></slot></slot>' +
                             '</div>' +
                         '</div>' +
@@ -7883,7 +8067,8 @@
                     '<q-menu v-model="pop.open" :target="\'#\' + uid + \'_anchor\'" no-parent-event anchor="bottom left" self="top left" class="m-cal-pop">' +
                         '<div v-if="pop.index !== null" class="m-cal-pop-body q-pa-sm">' +
                             '<div class="text-caption m-muted q-mb-xs">{{pop.when}}</div>' +
-                            '<slot :name="\'card_\' + pop.index" :index="pop.index" :row="popRow"><slot name="card" :index="pop.index" :row="popRow">' +
+                            '<m-list-view-slot v-if="reads.card" :from="reads.card.slots" :name="\'card_\' + pop.index" :with="{index: pop.index, row: popRow}"><div class="m-card-title">{{cardTitle(popRow)}}</div></m-list-view-slot>' +
+                            '<slot v-else :name="\'card_\' + pop.index" :index="pop.index" :row="popRow"><slot name="card" :index="pop.index" :row="popRow">' +
                                 '<div class="m-card-title">{{cardTitle(popRow)}}</div></slot></slot>' +
                         '</div>' +
                     '</q-menu>' +
@@ -7891,11 +8076,11 @@
                     '<m-dialog v-model="create.open" :title="labels.newEvent" width="520">' +
                         '<template v-if="create.open">' +
                             '<m-dynamic-container v-if="create.url" :id="uid + \'_create\'" :url="create.url"></m-dynamic-container>' +
-                            '<m-form v-else :action="calendar.createTransition" :fields-initial="create.initial" @submitted="afterCreate" v-slot="formProps">' +
-                                '<m-text-line v-if="calendar.titleField" v-model="formProps.fields[calendar.titleField]" :name="calendar.titleField" :id="uid + \'_ctitle\'" :label="labels.title" required></m-text-line>' +
+                            '<m-form v-else :action="conf.calendar.createTransition" :fields-initial="create.initial" @submitted="afterCreate" v-slot="formProps">' +
+                                '<m-text-line v-if="conf.calendar.titleField" v-model="formProps.fields[conf.calendar.titleField]" :name="conf.calendar.titleField" :id="uid + \'_ctitle\'" :label="labels.title" required></m-text-line>' +
                                 '<div class="row q-col-gutter-sm q-mt-xs">' +
                                     '<div class="col-12 col-sm-6"><m-date-time v-model="formProps.fields[startName]" :name="startName" :id="uid + \'_cstart\'" :type="create.dateType" :label="labels.starts"></m-date-time></div>' +
-                                    '<div v-if="calendar.endField" class="col-12 col-sm-6"><m-date-time v-model="formProps.fields[endName]" :name="endName" :id="uid + \'_cend\'" :type="create.dateType" :label="labels.ends"></m-date-time></div>' +
+                                    '<div v-if="conf.calendar.endField" class="col-12 col-sm-6"><m-date-time v-model="formProps.fields[endName]" :name="endName" :id="uid + \'_cend\'" :type="create.dateType" :label="labels.ends"></m-date-time></div>' +
                                 '</div>' +
                                 '<div class="row justify-end q-mt-md"><q-btn unelevated dense no-caps color="primary" type="submit" class="q-px-md m-cal-create-submit" :label="labels.create"></q-btn></div>' +
                             '</m-form>' +
@@ -7911,10 +8096,13 @@
                         '<q-btn v-if="peekKey" flat dense no-caps icon="sym_o_open_in_full" class="m-peek-full" :label="labels.openFull" @click="openFull"></q-btn>' +
                         '<q-btn flat dense round icon="sym_o_close" class="m-peek-close" :aria-label="labels.close" @click="peekSelect(\'\')"><q-tooltip>{{labels.close}}</q-tooltip></q-btn>' +
                     '</div>' +
-                    '<m-dynamic-container v-if="peekSrc" :key="peekSrc" :id="uid + \'_peek\'" :url="peekSrc"></m-dynamic-container>' +
+                    '<m-dynamic-container v-if="peekSrc" ref="pane" :key="peekSrc" :id="uid + \'_peek\'" :url="peekSrc" :answer="peekAnswer"></m-dynamic-container>' +
                     '<div v-else class="m-peek-empty m-muted q-pa-md">{{labels.peekEmpty}}</div>' +
                 '</div>' +
                 '</div>' +
+                // the rows read for a view: nothing to see but the forms of their links
+                '<component v-for="read in readList" :key="read.key" :is="read.comp"></component>' +
+                '<div v-if="viewOptions.length > 1" class="m-visually-hidden m-list-views-said" role="status">{{said}}</div>' +
             '</div>',
         computed: {
             lv() { return moqui.listViews; },
@@ -7922,49 +8110,61 @@
                 const l = lvLocalize;
                 return { list: l("List"), board: l("Board"), calendar: l("Calendar"), today: l("Today"), previous: l("Previous"), next: l("Next"), allDay: l("All day"),
                     more: l("more"), noCards: l("No cards"), noEvents: l("Nothing to show"), newEvent: l("New"), title: l("Title"), starts: l("Starts"), ends: l("Ends"),
-                    create: l("Create"), month: l("Month"), week: l("Week"), day: l("Day"), agenda: l("List"), tree: l("Tree"), groupBy: l("Group by"), peek: l("Peek"),
-                    peekTip: l("Open a row beside the list"), openFull: l("Open full"), close: l("Close"), peekEmpty: l("Select a row to see it here") };
+                    create: l("Create"), month: l("Month"), week: l("Week"), day: l("Day"), agenda: l("List"), tree: l("Tree"), groupBy: l("Group by"), peek: l("Peek"), expand: l("Expand"),
+                    peekTip: l("Open a row beside the list"), openFull: l("Open full"), close: l("Close"), peekEmpty: l("Select a row to see it here"),
+                    view: l("{view} view"), selected: l("{count} selected in the list"), clear: l("Clear the selection"), cleared: l("The list was read again, and its selection is cleared"),
+                    noRows: l("The rows of this view did not load") };
             },
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
-            viewList() { return moqui.listViews.views(this.views, this.board, this.calendar, this.tree); },
+            // ---- the rows of the view shown: those the page came with, or those read for the view ----
+            conf() {
+                const { card, tree } = this.reads;
+                return { board: card ? card.board : this.board, calendar: card ? card.calendar : this.calendar, tree: tree ? tree.tree : this.tree };
+            },
+            viewRows() { const read = this.reads[this.kindOf(this.current)]; return (read ? read.rows : this.rows) || []; },
+            readList() { return Object.values(this.reads).concat(this.coming ? [this.coming] : []); },
+            selectedText() { return this.labels.selected.replace("{count}", this.selected); },
+            viewList() { return moqui.listViews.views(this.views, this.conf.board, this.conf.calendar, this.conf.tree); },
             // ---- group by (view-board group-fields) and all-rows ----
-            boardView() { return moqui.listViews.boardFor(this.board, this.groupBy); },
-            groupOptions() { return (this.board && this.board.groups) || []; },
+            boardView() { return moqui.listViews.boardFor(this.conf.board, this.groupBy); },
+            groupOptions() { return (this.conf.board && this.conf.board.groups) || []; },
+            expandOptions() { return this.current === "tree" && this.conf.tree ? lvTreeLevels() : []; },
             groupLabel() { const found = this.groupOptions.find((option) => option.field === this.boardView.groupField); return found ? found.label : ""; },
-            allOn() { return !!(this.board && this.board.allRows && this.board.rowsUrl); },
+            allOn() { return !!(this.conf.board && this.conf.board.allRows && this.conf.board.rowsUrl); },
             boardItems() { return this.allOn && this.all.rows ? this.all.rows : this.items; },
             // ---- peek (form-list peek-url): from 1280 px ----
             peekAvailable() { return !!(this.peek && this.peek.url) && !!(this.$q && this.$q.screen && this.$q.screen.width >= 1280); },
             peekShown() { return this.peekAvailable && this.peekOn; },
             peekSrc() {
                 if (!this.peekShown || !this.peekKey) return "";
+                if (this.peekKept && this.peekKept.key === this.peekKey) return this.peekKept.url;
                 // the screen's own path, as the calendar's create-screen (the shell's link path is for the address bar)
                 const params = Object.assign({}, this.peek.parameters || {}, { [this.peek.keyField]: this.peekKey, peek: "true" });
                 return this.peek.url + "?" + moqui.objToSearch(params);
             },
-            viewOptions() { return this.viewList.map((name) => ({ value: name, icon: moqui.listViews.icons[name], slot: name, attrs: { "aria-label": this.labels[name], "data-view": name } })); },
+            viewOptions() { return this.viewList.map((name) => ({ value: name, icon: moqui.listViews.icons[name], slot: name, attrs: { id: this.buttonId(name), "aria-label": this.labels[name], "data-view": name } })); },
             timeZone() { const config = qvt.config || moqui.config || {}; return config.timeZone || (this.$root && this.$root.timeZone) || ""; },
             locale() { const config = qvt.config || moqui.config || {}; return lvText(config.locale || (this.$root && this.$root.locale) || "").replace("_", "-") || undefined; },
             prefKey() { return "LIST_VIEW_" + (this.formLocation || this.formName || ""); },
             peekPref() { return "LIST_PEEK_" + (this.formLocation || this.formName || ""); },
             // the rows the views show: the list's page without its total row, each with its index (the card_{index} slot)
-            items() { return (this.rows || []).map((row, index) => ({ index, row: row || {} })).filter((item) => !item.row._moquiRowType); },
+            items() { return this.viewRows.map((row, index) => ({ index, row: row || {} })).filter((item) => !item.row._moquiRowType); },
             // ---- board ----
             columns() {
-                if (!this.board) return [];
+                if (!this.conf.board) return [];
                 const known = this.boardView.columns || (this.info && this.info.columns) || [];
                 return moqui.listViews.boardColumns(this.boardItems, this.boardView, known, this.moved);
             },
             flow() { return (this.boardView && this.boardView.flow) || (this.info && this.info.transitions) || null; },
-            canMove() { return !!(this.calendar && this.calendar.transition); },
+            canMove() { return !!(this.conf.calendar && this.conf.calendar.transition); },
             // the calendar's rows: those of the dates shown when it asks for them (range-find), else the list's page
-            rangeOn() { return !!(this.calendar && this.calendar.rangeFind && this.calendar.rangeUrl); },
+            rangeOn() { return !!(this.conf.calendar && this.conf.calendar.rangeFind && this.conf.calendar.rangeUrl); },
             calItems() { return this.rangeOn && this.range.rows ? this.range.rows : this.items; },
             // ---- calendar ----
-            calendarColors() { return Object.assign({}, this.info && this.info.colors, this.calendar && this.calendar.colors); },
+            calendarColors() { return Object.assign({}, this.info && this.info.colors, this.conf.calendar && this.conf.calendar.colors); },
             events() {
-                if (!this.calendar) return [];
-                const cfg = Object.assign({}, this.calendar, { colors: this.calendarColors });
+                if (!this.conf.calendar) return [];
+                const cfg = Object.assign({}, this.conf.calendar, { colors: this.calendarColors });
                 const lv = moqui.listViews;
                 const resources = this.resourceLabels;
                 return lv.events(this.calItems, cfg, this.timeZone, this.moved, this.preview).map((ev) => Object.assign(ev, {
@@ -7974,15 +8174,15 @@
             },
             resourceLabels() {
                 const out = {};
-                const field = this.calendar && this.calendar.resourceField;
+                const field = this.conf.calendar && this.conf.calendar.resourceField;
                 if (!field) return out;
-                (this.calendar.resources || []).forEach((res) => { out[lvText(res.value)] = res.label || lvText(res.value); });
+                (this.conf.calendar.resources || []).forEach((res) => { out[lvText(res.value)] = res.label || lvText(res.value); });
                 this.calItems.forEach((item) => { const value = lvText(item.row[field]); if (value && !out[value]) out[value] = moqui.listViews.text(item.row, field); });
                 return out;
             },
             modeOptions() {
                 const lv = moqui.listViews;
-                let modes = lv.list(this.calendar && this.calendar.modes);
+                let modes = lv.list(this.conf.calendar && this.conf.calendar.modes);
                 if (!modes.length) modes = ["month", "week", "day", "list"];
                 modes = modes.filter((mode) => lv.modeIcons[mode]);
                 if (this.phone) { const small = modes.filter((mode) => mode === "day" || mode === "list"); if (small.length) modes = small; }
@@ -8023,7 +8223,7 @@
             // the columns of the time grid: the days of the week, or the day; a day with a resource field has a column per resource
             gridCols() {
                 const lv = moqui.listViews;
-                const resourceField = this.calendar && this.calendar.resourceField;
+                const resourceField = this.conf.calendar && this.conf.calendar.resourceField;
                 const cols = [];
                 if (this.calMode === "day" && resourceField) {
                     const values = Object.keys(this.resourceLabels);
@@ -8073,8 +8273,8 @@
                 return item ? item.row : {};
             },
             selectionText() { return this.selection ? this.clock(this.selection.start) + " – " + this.clock(this.selection.end) : ""; },
-            startName() { return this.calendar ? this.calendar.startParameter || this.calendar.startField : ""; },
-            endName() { return this.calendar ? this.calendar.endParameter || this.calendar.endField : ""; }
+            startName() { return this.conf.calendar ? this.conf.calendar.startParameter || this.conf.calendar.startField : ""; },
+            endName() { return this.conf.calendar ? this.conf.calendar.endParameter || this.conf.calendar.endField : ""; }
         },
         watch: {
             current() { this.afterViewChange(); },
@@ -8082,8 +8282,8 @@
             anchor() { this.saveCalendar(); this.loadRange(false); },
             // other rows (another page, a reload): the moves are in them now. The server-merged rows are a literal of the screen's template,
             // a new array whenever the screen draws again, so their text tells a change
-            rowsKey() { this.moved = {}; this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
-            peekKey() { this.markPeekRow(); this.peekUrlParam(); },
+            rowsKey() { this.moved = {}; this.reads = {}; this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
+            peekKey() { this.peekKept = null; this.markPeekRow(); this.peekUrlParam(); },
             peekShown() { this.$nextTick(this.markPeekRow); }
         },
         created() {
@@ -8093,7 +8293,12 @@
             const pref = ((qvt.config || moqui.config || {}).preferences || {})[this.prefKey];
             let stored = null;
             try { stored = root.sessionStorage.getItem("moqui." + this.prefKey); } catch (err) { stored = null; }
-            this.current = [params.view, this.view, stored, pref].find((name) => name && views.includes(name)) || views[0];
+            // the server has read the view parameter and the preference (chosen, shown); a view kept for this tab that it wrote no rows
+            // of shows once they are read
+            const picked = (this.rowsUrl ? [this.chosen, this.view, stored, this.shown] : [params.view, this.view, stored, pref])
+                .find((name) => name && views.includes(name)) || views[0];
+            this.current = this.hasRows(picked) ? picked : this.shown;
+            this.picked = picked;
             // the calendar's mode and day, kept for the tab while it is open; else the first mode, and today unless the rows are elsewhere
             let saved = null;
             try { saved = JSON.parse(root.sessionStorage.getItem("moqui." + this.prefKey + "_cal") || "null"); } catch (err) { saved = null; }
@@ -8118,12 +8323,16 @@
                 this.peekOn = peekOn === "true";
                 if (Number(width) > 0) this.peekWidth = Number(width);
                 if (params.peekId) { this.peekKey = String(params.peekId); this.peekOn = true; }
+                if (keptPane && keptPane.pref === this.peekPref && Date.now() - keptPane.at <= formFocus.MS) this.peekKept = keptPane;
+                keptPane = null;
             }
             this.loadInfo();
         },
         mounted() {
+            if (!(this.mScreen && this.mScreen.containerId)) pageListViews.add(this);
             this.nowTimer = setInterval(() => { this.nowAbs = Date.now(); }, 60000);
             this.afterViewChange();
+            if (this.picked !== this.current) this.askView(this.picked, false);
             this.onPeekKeyBound = (event) => this.onPeekKey(event);
             if (this.peek && root.document) root.document.addEventListener("keydown", this.onPeekKeyBound);
             // the list's current row moved by its row keys (moqui.listKeys): the peek pane follows it
@@ -8133,24 +8342,166 @@
         },
         updated() { if (this.current === "board") this.bindSortables(); },
         beforeUnmount() {
+            this.gone = true;
+            pageListViews.delete(this);
             clearInterval(this.nowTimer);
+            this.stopAsking();
             this.unbindSortables();
             this.endPointer();
             if (this.onPeekKeyBound && root.document) root.document.removeEventListener("keydown", this.onPeekKeyBound);
             if (this.onRowCurrentBound && this.$el && this.$el.removeEventListener) this.$el.removeEventListener("m-row-current", this.onRowCurrentBound);
         },
         methods: {
+            // a view the user picks: at once when its rows are here, else once they are read; until then the view before it stays
             setView(name) {
-                if (!name || name === this.current) return;
-                // back to the list after a card or event moved: the list again from the server, so it has what changed
+                if (!name || name === this.asking || !this.viewList.includes(name)) return;
+                if (this.asking === this.current) this.old = true;
+                this.stopAsking();
+                if (name === this.current) this.freshen();
+                else if (this.hasRows(name)) this.openView(name, true);
+                else this.askView(name, true);
+            },
+            // the shown view pressed while another is read: the user stays (the switch tells no change of value)
+            pressView(event) {
+                const button = this.asking && event.target.closest("[data-view]");
+                if (button && button.dataset.view === this.current) this.setView(this.current);
+            },
+            // picked: the user's choice, kept for the tab and as the preference, and told to a screen reader
+            openView(name, picked) {
+                // back to the list after a card or event moved or was edited in place: the list again from the server, so it has what changed
                 const reloadList = name === "list" && this.dirty;
+                if (this.current === name) this.afterViewChange();
                 this.current = name;
+                this.old = false;
+                if (!picked) return;
+                this.keepView(name);
+                this.said = this.labels.view.replace("{view}", this.labels[name]);
+                if (reloadList) this.listAgain();
+            },
+            listAgain() {
+                if (this.selected) moqui.notifyMessages([{ message: this.labels.cleared, type: "info" }]);
+                focusDrawnAgain(this.buttonId("list"));
+                this.reloadRows();
+            },
+            keepView(name) {
                 try { root.sessionStorage.setItem("moqui." + this.prefKey, name); } catch (err) { /* no storage */ }
                 const config = qvt.config || moqui.config;
                 if (config) config.preferences = Object.assign({}, config.preferences, { [this.prefKey]: name });
                 if (this.$root && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.prefKey, name);
-                if (reloadList) this.reloadRows();
+                this.viewUrlParam(name);
             },
+            // a page opened at a view (its URL's view parameter, or the screen's) is at the one picked now: the page loaded again, a
+            // copied address and the way back to it show that. A screen's own parameter named view, whose value is no view, is left. With
+            // another list on the page, which view names too, the view goes in a parameter of this list alone
+            viewUrlParam(name) {
+                const rootVm = this.$root;
+                const params = rootVm && rootVm.currentParameters;
+                if (!params || (this.mScreen && this.mScreen.containerId) || !(this.chosen || this.viewList.includes(params.view))) return;
+                const own = this.rowsForm + "_view";
+                if ((params[own] || params.view) === name) return;
+                this.replaceParams(Object.assign({}, params, { [this.rowsForm && (params[own] || pageListViews.size > 1) ? own : "view"]: name }));
+            },
+            replaceParams(params) {
+                const rootVm = this.$root;
+                if (!root.history || !root.history.replaceState) return;
+                rootVm.currentParameters = params;
+                root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
+                if (rootVm.rememberHistory) rootVm.rememberHistory();
+            },
+            buttonId(name) { return (this.id || this.uid) + "_" + name; },
+            // ---- the rows of a view ----
+            // The server writes the list and the rows of the view it shows: the cards of the board and the calendar, or the tree's.
+            // Another view asks the screen's own address for its rows (moquiListRows) when it is first picked, and they are kept until
+            // something is moved or edited in a view: then each other view reads them again, so none shows what was before, and one that
+            // shows by the time the change is saved reads them then. A view draws from the rows of its own answer, their values and their
+            // cells, since the list may have changed since the page.
+            kindOf(name) { return name === "tree" ? "tree" : name === "list" ? "" : "card"; },
+            hasRows(name) {
+                const kind = this.kindOf(name);
+                if (!this.rowsUrl || !kind) return true;
+                const read = this.reads[kind];
+                return (read ? read.changes : this.kindOf(this.shown) === kind ? 0 : -1) === this.changes;
+            },
+            askView(name, picked) {
+                const rootVm = this.$root;
+                const ask = { name, picked, controller: new root.AbortController(), counted: !!rootVm && typeof rootVm.loading === "number" };
+                this.ask = ask;
+                this.asking = name;
+                if (ask.counted) rootVm.loading++;
+                const load = moqui.loadFor(this);
+                // a move or an edit still being saved is in the rows
+                Promise.resolve(this.posting).then(() => {
+                    if (this.ask !== ask) return null;
+                    ask.changes = this.changes;
+                    const url = this.viewRowsUrl();
+                    return moqui.request(url, Object.assign(this.viewRowsOptions(url, name), { signal: ask.controller.signal, load }));
+                }).then((result) => {
+                    if (this.ask !== ask) return null;
+                    if (result.status === 205) { this.stopAsking(); rootVm.setUrl(result.headers.get("X-Redirect-To")); return null; }
+                    if (result.headers.get("X-Moqui-Qvt") !== "merged-fragment" || result.text.indexOf("<m-list-view-rows") < 0) throw new Error(this.labels.noRows);
+                    const comp = moqui.qvtHandlers["merged-fragment"](result.text, {});
+                    moqui.drawFor(load, this, () => { this.coming = { key: ++listViewReads, name, comp }; });
+                    return this.$nextTick().then(() => { if (this.ask === ask) throw new Error(this.labels.noRows); });
+                }).catch((err) => {
+                    if (this.ask !== ask) return;
+                    this.stopAsking();
+                    if (err instanceof Error) { console.error(err); moqui.notifyMessages(null, err.message); } else moqui.handleLoadError(err);
+                    if (name !== this.current) this.freshen();
+                });
+            },
+            stopAsking() {
+                const ask = this.ask;
+                if (!ask) return;
+                this.ask = null;
+                this.asking = "";
+                this.coming = null;
+                ask.controller.abort();
+                if (ask.counted) this.$root.loading--;
+            },
+            // the list's screen with the parameters it has now, as moqui.loadComponent asks for it
+            viewRowsUrl() {
+                const rootVm = this.$root || {};
+                const extra = !(this.mScreen && this.mScreen.containerId) && rootVm.extraPathList && rootVm.extraPathList.length ? "/" + rootVm.extraPathList.join("/") : "";
+                return (rootVm.appRootPath || "") + this.rowsUrl + "." + moqui.urlExtensions.qvt + extra;
+            },
+            viewRowsOptions(url, name) {
+                const rootVm = this.$root || {};
+                const inPage = !(this.mScreen && this.mScreen.containerId);
+                const params = Object.assign({}, (this.mScreen && this.mScreen.parameters) || rootVm.currentParameters, inPage ? rootVm.bodyParameters : null,
+                    moqui.mobileUi() ? { _uiType: "mobile" } : null, { moquiListRows: this.rowsForm + "." + name });
+                const post = (inPage && !moqui.isEmptyObject(rootVm.bodyParameters || {})) || moqui.uriTooLong(url + "?" + moqui.objToSearch(params));
+                return { method: post ? "POST" : "GET", params, accept: "text/html" };
+            },
+            // the rows of an answer, from its m-list-view-rows as it is made: the view asked for shows them
+            takeRows(rows) {
+                const { ask, coming } = this;
+                if (!ask || !coming || rows.view !== coming.name) return;
+                const kind = this.kindOf(coming.name);
+                this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
+                    board: rows.board, calendar: rows.calendar, tree: rows.tree }) });
+                this.stopAsking();
+                // what was moved is in them, and what a board or a calendar asked for is matched to them
+                if (kind === "card") {
+                    this.moved = {};
+                    this.range = { key: "", seq: this.range.seq + 1, rows: null };
+                    this.all = { key: "", seq: this.all.seq + 1, rows: null };
+                }
+                this.openView(coming.name, ask.picked);
+                // something was saved after they were asked for
+                if (ask.changes !== this.changes) { this.old = true; this.freshen(); }
+            },
+            // ---- the list's selected rows, told while another view hides them ----
+            rowsSelected(set) {
+                const list = set.$el && set.$el.closest ? set.$el.closest(".m-list-views-list") : null;
+                if (!list || list.closest(".m-list-views") !== this.$el) return;
+                this.selection_ = set;
+                this.selected = set.checkboxStates.filter((state) => state).length;
+            },
+            selectionGone(set) { if (this.selection_ === set) { this.selection_ = null; this.selected = 0; } },
+            toSelection() { this.focusView("list"); this.setView("list"); },
+            clearSelection() { this.focusView(this.current); this.selection_.setCheckboxAllState(false); },
+            // the chip that had the focus goes: the switch has it
+            focusView(name) { const button = root.document.getElementById(this.buttonId(name)); if (button) button.focus(); },
             afterViewChange() {
                 this.pop.open = false;
                 if (this.current === "board") this.$nextTick(this.bindSortables);
@@ -8175,7 +8526,7 @@
             loadRange(force) {
                 if (!this.rangeOn || this.current !== "calendar") return;
                 const lv = moqui.listViews;
-                const cal = this.calendar;
+                const cal = this.conf.calendar;
                 const base = this.findOf();
                 const finds = lv.rangeFinds(cal, lv.visibleDays(this.calMode, this.anchor, this.firstDay), this.timeZone).map((find) => Object.assign({}, base, find));
                 const key = JSON.stringify([cal.rangeUrl, finds]);
@@ -8194,7 +8545,7 @@
             // for wins, and until one comes the list's page shows
             loadAll(force) {
                 if (!this.allOn || this.current !== "board") return;
-                const board = this.board;
+                const board = this.conf.board;
                 const params = Object.assign(this.findOf(), { pageNoLimit: "true" });
                 const key = JSON.stringify([board.rowsUrl, params]);
                 if (!force && key === this.all.key) return;
@@ -8209,9 +8560,32 @@
                     moqui.handleAjaxError(err);
                 });
             },
+            // a change made in the view shown, until its answer (true once it is saved)
+            saving(answered) {
+                const from = this.current;
+                const saved = answered.then((ok) => { if (ok && !this.gone) this.rowsChanged(from); return ok; });
+                this.posting = Promise.all([this.posting, saved]);
+                return saved;
+            },
+            // a row changed in a view: the others read it again when they are picked, and one that shows by now at once
+            rowsChanged(from) {
+                this.changes++;
+                if (from !== "list") this.dirty = true;
+                if (from !== this.current) this.old = true;
+                this.freshen();
+            },
+            // the shown view's rows are from before a change: they are read again, unless the user waits for another view
+            freshen() {
+                if (!this.old || this.asking) return;
+                this.old = false;
+                if (this.current === "list") { if (this.dirty) this.listAgain(); }
+                else if (!this.hasRows(this.current)) this.askView(this.current, false);
+            },
             reloadRows() {
                 this.dirty = false;
                 if (this.reload) { this.reload(); return; }
+                // the screen in place again: its forms do not take the cursor
+                formFocus.reload();
                 const screen = this.mScreen;
                 if (screen && screen.containerId && this.$root.reloadContainer) this.$root.reloadContainer(screen.containerId);
                 else if (this.$root && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
@@ -8219,8 +8593,8 @@
             // the columns of a status board and the colors of a status calendar (or the labels of column-order values), asked once for the
             // values the rows have when the server did not write them in (a server-static screen, a status field chosen to group by)
             loadInfo() {
-                const board = this.board ? this.boardView : null;
-                const cal = this.calendar;
+                const board = this.conf.board ? this.boardView : null;
+                const cal = this.conf.calendar;
                 const lv = moqui.listViews;
                 const wantBoard = board && !board.columns && (board.statusTypeId || lv.isStatusField(board.groupField) || lv.list(board.columnOrder).length);
                 const wantColors = cal && cal.colorField && !cal.colors && lv.isStatusField(cal.colorField);
@@ -8246,17 +8620,17 @@
                 const token = this.$root ? this.$root.moquiSessionToken : "";
                 const body = Object.assign({}, params, { moquiSessionToken: token });
                 const base = this.$root && this.$root.appRootPath ? this.$root.appRootPath : "";
-                return moqui.request(base + action, { method: "POST", params: body, headers: token ? { "X-CSRF-Token": token } : {} }).then((result) => {
+                const answered = moqui.request(base + action, { method: "POST", params: body, headers: token ? { "X-CSRF-Token": token } : {} }).then((result) => {
                     const json = result.json;
                     if (json && moqui.responseHasErrors(json)) { moqui.notifyMessages(json.messageInfos, json.errors, json.validationErrors); return false; }
                     if (json) moqui.notifyMessages(json.messageInfos);
-                    this.dirty = true;
                     return true;
                 }, (err) => { moqui.handleAjaxError(err); return false; });
+                return this.saving(answered);
             },
-            cardTitle(row) { const field = (this.board && this.board.titleField) || (this.calendar && this.calendar.titleField); return moqui.listViews.text(row, field); },
+            cardTitle(row) { const field = (this.conf.board && this.conf.board.titleField) || (this.conf.calendar && this.conf.calendar.titleField); return moqui.listViews.text(row, field); },
             sumText(sum) {
-                try { return moqui.l10n && moqui.l10n.format ? moqui.l10n.format(sum, (this.board && this.board.sumFormat) || "#,##0.##") : String(sum); } catch (err) { return String(sum); }
+                try { return moqui.l10n && moqui.l10n.format ? moqui.l10n.format(sum, (this.conf.board && this.conf.board.sumFormat) || "#,##0.##") : String(sum); } catch (err) { return String(sum); }
             },
             // ---- board ----
             dragAllowed(value) {
@@ -8268,7 +8642,7 @@
             // the board grouped by another of its group-fields: its columns asked for when it is a status field the server gave none of
             setGroup(field) {
                 if (!field || field === this.boardView.groupField) return;
-                this.groupBy = field === this.board.groupField ? "" : field;
+                this.groupBy = field === this.conf.board.groupField ? "" : field;
                 this.moved = {};
                 this.info = null;
                 this.infoKey = "";
@@ -8288,7 +8662,7 @@
             },
             bindSortables() {
                 const board = this.$refs.board;
-                if (!board || !this.board || !this.board.transition) return;
+                if (!board || !this.conf.board || !this.conf.board.transition) return;
                 const lists = Array.from(board.querySelectorAll(".m-board-cards"));
                 this.sortables = (this.sortables || []).filter((sortable) => lists.includes(sortable.el) || (sortable.destroy(), false));
                 const bind = () => {
@@ -8323,15 +8697,15 @@
             },
             moveCard(index, to) {
                 const item = this.boardItems.find((entry) => entry.index === index);
-                if (!item || !this.board.transition) return;
+                if (!item || !this.conf.board.transition) return;
                 const before = this.moved[index];
                 this.moved = Object.assign({}, this.moved, { [index]: Object.assign({}, before, { group: to }) });
-                const params = Object.assign({}, this.board.parameters || {}, moqui.listViews.keyParams(item.row, this.board.keyFields));
+                const params = Object.assign({}, this.conf.board.parameters || {}, moqui.listViews.keyParams(item.row, this.conf.board.keyFields));
                 // the new value under the field's name (parameter-name for group-field) and, with group-fields, the field as groupField
                 const view = this.boardView;
                 params[view.parameterName || view.groupField] = to;
                 if (this.groupOptions.length) params.groupField = view.groupField;
-                this.post(this.board.transition, params).then((ok) => {
+                this.post(this.conf.board.transition, params).then((ok) => {
                     if (ok) return;
                     const moved = Object.assign({}, this.moved);
                     if (before) moved[index] = before; else delete moved[index];
@@ -8339,7 +8713,7 @@
                 });
             },
             // ---- tree: the slots m-list-tree draws a row with, passed on ----
-            treeSlotNames() { return Object.keys(this.$slots || {}).filter((name) => name === "tree" || name.indexOf("tree_") === 0); },
+            treeSlotNames() { return Object.keys((this.reads.tree ? this.reads.tree.slots : this.$slots) || {}).filter((name) => name === "tree" || name.indexOf("tree_") === 0); },
             // ---- peek ----
             peekKeyOf(row) { return row && this.peek ? lvText(row[this.peek.keyField]) : ""; },
             setPeek(on) {
@@ -8352,16 +8726,49 @@
                 if (this.$root && this.$root.setPreference && this.$root.userId) this.$root.setPreference(this.peekPref, value);
             },
             peekSelect(key) { this.peekKey = key ? String(key) : ""; },
+            // a change made in the pane whose answer is the peeked record again stays beside the list: the list and the pane load
+            // again, the pane with the parameters it has now, or the pane alone with the dialog that the answer opens again; one
+            // whose answer names no screen has the rows read again. id is the element's that made it, else the one with the focus;
+            // it has the focus again. Any other answer is the page's
+            peekAnswer(url, id) {
+                if (!this.peekShown) return false;
+                const pane = this.$refs.pane;
+                const active = root.document && root.document.activeElement;
+                const held = active && active.closest && active.closest(".m-peek-pane") ? active.closest("[id]") : null;
+                const focusId = id || (held && held.closest(".m-peek-pane") ? held.id : "");
+                if (!url) {
+                    if (!this.reload) { this.keepPane(this.paneUrl({})); focusDrawnAgain(focusId); }
+                    this.reloadRows();
+                    return true;
+                }
+                const to = moqui.parseHref(this.$root.getLinkPath(url));
+                const params = moqui.searchToObj(to.search);
+                if (to.path !== moqui.parseHref(this.$root.getLinkPath(this.peek.url)).path || String(params[this.peek.keyField]) !== this.peekKey) return false;
+                const next = this.paneUrl(params);
+                focusDrawnAgain(focusId);
+                if (params._openDialog) { pane.load(next); return true; }
+                if (this.reload) pane.load(next); else this.keepPane(next);
+                this.reloadRows();
+                return true;
+            },
+            // the peeked record's screen with the parameters the pane has now, less a dialog opened by them, and these
+            paneUrl(params) {
+                const at = (text) => moqui.parseHref(this.$root.getLinkPath(text));
+                const now = this.$refs.pane && this.$refs.pane.curUrl ? at(this.$refs.pane.curUrl) : null;
+                const present = now && now.path === at(this.peek.url).path ? moqui.searchToObj(now.search)
+                    : Object.assign({}, this.peek.parameters, { [this.peek.keyField]: this.peekKey });
+                delete present._openDialog;
+                return this.peek.url + "?" + moqui.objToSearch(Object.assign(present, params, { peek: "true" }));
+            },
+            keepPane(url) { keptPane = url ? { pref: this.peekPref, key: this.peekKey, url, at: Date.now() } : null; },
             // the selected key in the URL as peekId, so a peeked row is a link; not for a list in a container, whose URL is its own
             peekUrlParam() {
                 const rootVm = this.$root;
-                if ((this.mScreen && this.mScreen.containerId) || !rootVm || !rootVm.currentParameters || !root.history || !root.history.replaceState) return;
+                if ((this.mScreen && this.mScreen.containerId) || !rootVm || !rootVm.currentParameters) return;
                 const params = Object.assign({}, rootVm.currentParameters);
                 if (this.peekKey) params.peekId = this.peekKey; else delete params.peekId;
                 if (String(params.peekId || "") === String(rootVm.currentParameters.peekId || "")) return;
-                rootVm.currentParameters = params;
-                root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
-                if (rootVm.rememberHistory) rootVm.rememberHistory();
+                this.replaceParams(params);
             },
             // a click on a list row, not on a control of it, opens the row in the peek pane
             onPeekClick(event) {
@@ -8434,10 +8841,10 @@
                 };
                 const url = linkOf(this.peekKey);
                 // the walk of the list's page (moqui.recordWalk), as a click on a row's link keeps it: [ and ] step from the record
-                const keys = this.rows.filter((row) => row && !row._moquiRowType).map((row) => this.peekKeyOf(row)).filter((key) => key !== null && key !== undefined && key !== "");
+                const keys = this.viewRows.filter((row) => row && !row._moquiRowType).map((row) => this.peekKeyOf(row)).filter((key) => key !== null && key !== undefined && key !== "");
                 const at = keys.indexOf(this.peekKey);
                 const root_ = this.$root;
-                const rowCount = this.rows.filter((row) => row && !row._moquiRowType).length;
+                const rowCount = this.viewRows.filter((row) => row && !row._moquiRowType).length;
                 // as fromLink: every row of the page has a key, else no walk of the whole list
                 if (at >= 0 && keys.length > 1 && keys.length === rowCount && root_ && "recordWalk" in root_) {
                     const table = this.$el && this.$el.querySelector ? this.$el.querySelector(".m-list-views-list .table") : null;
@@ -8528,7 +8935,7 @@
             },
             onCellDown(event, day, zone, resource) {
                 if (event.button !== undefined && event.button !== 0) return;
-                if (!this.calendar || !(this.calendar.createTransition || this.calendar.createScreen)) return;
+                if (!this.conf.calendar || !(this.conf.calendar.createTransition || this.conf.calendar.createScreen)) return;
                 const at = this.zoneAt(event);
                 const start = zone === "time" && at ? day * 1440 + Math.floor((at.minutes || 0) / 30) * 30 : day * 1440;
                 this.drag = { kind: "create", zone, day, resource, x: event.clientX, y: event.clientY, moved: false, start, target: event.currentTarget };
@@ -8608,8 +9015,8 @@
                 const move = { start: change.start, end: change.end };
                 if (change.resource !== undefined && change.resource !== null) move.resource = change.resource;
                 this.moved = Object.assign({}, this.moved, { [ev.index]: move });
-                const params = moqui.listViews.moveParams(ev, this.calendar, this.timeZone, change);
-                this.post(this.calendar.transition, params).then((ok) => {
+                const params = moqui.listViews.moveParams(ev, this.conf.calendar, this.timeZone, change);
+                this.post(this.conf.calendar.transition, params).then((ok) => {
                     if (ok) return;
                     const moved = Object.assign({}, this.moved);
                     if (before) moved[ev.index] = before; else delete moved[ev.index];
@@ -8626,7 +9033,7 @@
             // the quick create: the create-screen in the dialog with the start and end (and resource) as parameters, else the form that posts the
             // create-transition with the title, start and end
             openCreate(selection, resource) {
-                const cal = this.calendar;
+                const cal = this.conf.calendar;
                 const lv = moqui.listViews;
                 // a day without a time: all day with an all-day field (its first and last day), else nine to ten
                 const allDay = selection.zone !== "time";
@@ -8790,26 +9197,23 @@
     // level n opens the rows above
     // it (the level in the URL as treeLevel). The page's rows whose parents are not known are placed under their ancestors, asked of
     // ancestor-transition and shown muted. With a transition a row is dragged (from anywhere but a control of it) before, after or into
-    // another, or moved by Tab, Shift+Tab, Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
+    // another, or moved by Tab, Shift+Tab (once a row is clicked or reached with the arrows), Alt+Up and Alt+Down; each posts the key fields, the parent field and previousSiblingId and asks
     // the list to load again. The keys are the treegrid's.
+    // The row a key moved, until its tree has loaded again: {tree, key, at, by, items}, the tree's pref-key, the row's key, when, the
+    // instance it was moved in and the rows that had then
+    let movedRow = null;
     component("m-list-tree", {
         name: "mListTree",
         inject: { mScreen: { default: null } },
         props: { tree: { type: Object, required: true }, items: { type: Array, default: () => [] }, prefKey: String, find: Function, post: Function,
             peekable: Boolean, selected: String, peekField: String },
-        emits: ["select", "moved", "focusrow", "keys"],
+        emits: ["select", "moved", "focusrow", "keys", "level"],
         data() {
             return { known: {}, loaded: {}, loading: {}, failed: {}, more: {}, order: 0, openState: null, level: "", focusKey: "", armed: "", dragKey: "",
-                dropAt: null, hover: { key: "", since: 0 }, capped: false };
+                dropAt: null, hover: { key: "", since: 0 }, capped: false, inTree: false };
         },
         template:
             '<div class="m-list-tree" :class="{\'m-list-tree--dragging\': !!dragKey}">' +
-                '<div class="m-tree-bar row items-center no-wrap">' +
-                    '<q-btn-dropdown flat dense no-caps icon="sym_o_unfold_more" class="m-tree-expand" :label="labels.expand">' +
-                        '<q-list dense><q-item v-for="option in levelOptions" :key="option.value" clickable v-close-popup :active="level === option.value"' +
-                                ' :data-level="option.value" @click="expandTo(option.value)"><q-item-section>{{option.label}}</q-item-section></q-item></q-list>' +
-                    '</q-btn-dropdown>' +
-                '</div>' +
                 '<div class="q-my-sm q-table__container q-table__card q-table--horizontal-separator q-table--dense q-table--flat"' +
                         ' :class="{\'q-table--dark\': $q.dark.isActive, \'q-table__card--dark\': $q.dark.isActive, \'q-dark\': $q.dark.isActive}">' +
                     '<div class="table q-table m-tree-table" role="treegrid" :aria-label="labels.tree">' +
@@ -8855,8 +9259,8 @@
         computed: {
             labels() {
                 const l = lvLocalize;
-                return { expand: l("Expand"), tree: l("Tree"), failed: l("Could not load these rows"), retry: l("Retry"), more: l("Show 200 more"),
-                    empty: l("Nothing to show"), open: l("Open"), close: l("Close"), all: l("All"), level: l("Level"), total: l("Total") };
+                return { tree: l("Tree"), failed: l("Could not load these rows"), retry: l("Retry"), more: l("Show 200 more"),
+                    empty: l("Nothing to show"), open: l("Open"), close: l("Close"), total: l("Total") };
             },
             lt() { return moqui.listTree; },
             phone() { return !!(this.$q && this.$q.screen && this.$q.screen.lt.sm); },
@@ -8864,9 +9268,6 @@
             canMove() { return !!this.tree.transition; },
             rollups() { return this.tree.rollups || []; },
             fillers() { return Math.max(0, (this.tree.columns || []).length + this.rollups.length - 1); },
-            levelOptions() {
-                return ["1", "2", "3"].map((value) => ({ value, label: this.labels.level + " " + value })).concat([{ value: "all", label: this.labels.all }]);
-            },
             children() { return moqui.listTree.childrenOf(this.known); },
             // the rows of the page by key, for a fetched row that is on the page (its slot)
             pageIndex() {
@@ -8905,14 +9306,16 @@
         },
         watch: {
             itemsKey() { this.rebuild(); },
-            rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); }, immediate: true }
+            level: { handler(level) { this.$emit("level", level); }, immediate: true },
+            rows: { handler(rows) { this.$emit("keys", rows.filter((entry) => entry.kind === "row").map((entry) => entry.row)); this.focusMoved(); }, immediate: true }
         },
+        mounted() { this.$el.addEventListener("focusin", this.onFocusIn); this.focusMoved(); },
         created() {
             const params = (this.mScreen && this.mScreen.parameters) || (this.$root && this.$root.currentParameters) || {};
             let stored = null;
             try { stored = JSON.parse(root.sessionStorage.getItem("moqui." + this.prefKey + "_tree") || "null"); } catch (err) { stored = null; }
             if (Array.isArray(stored)) { this.openState = {}; stored.forEach((key) => { this.openState[String(key)] = true; }); }
-            if (params.treeLevel && this.levelOptions.some((option) => option.value === String(params.treeLevel))) this.level = String(params.treeLevel);
+            if (params.treeLevel && lvTreeLevels().some((option) => option.value === String(params.treeLevel))) this.level = String(params.treeLevel);
             this.rebuild();
         },
         methods: {
@@ -9067,6 +9470,7 @@
             onRowClick(event, entry) {
                 if (moqui.listViews.onControl(event.target, event.currentTarget)) return;
                 this.focusKey = entry.key;
+                this.inTree = true;
                 if (this.peekable) this.$emit("select", entry.row);
             },
             rowEl(key) {
@@ -9079,9 +9483,26 @@
                 this.focusKey = key;
                 const entry = this.rows.find((other) => other.kind === "row" && other.key === key);
                 if (entry) this.$emit("focusrow", entry.row);
-                this.$nextTick(() => { const el = this.rowEl(key); if (el) el.focus(); });
+                this.$nextTick(() => { const el = this.rowEl(key); if (el) { el.focus(); this.inTree = true; } });
             },
-            // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves
+            // the row that a key moved has the focus again once the rows loaded since then show it (a level may load after the page's
+            // rows), so that the next key is its too; not when the user has gone elsewhere meanwhile
+            focusMoved() {
+                const moved = movedRow;
+                if (!moved || !this.$el || moved.tree !== this.prefKey || (moved.by === this && moved.items === this.itemsKey)) return;
+                const at = root.document.activeElement;
+                if (Date.now() - moved.at > formFocus.MS || (at && at !== root.document.body && !this.$el.contains(at))) { movedRow = null; return; }
+                if (!this.rows.some((entry) => entry.kind === "row" && entry.key === moved.key)) return;
+                movedRow = null;
+                this.focusRow(moved.key);
+            },
+            // the treegrid's keys on the focused row (not in a control of it): Up, Down, Home, End, Right, Left, Enter, and the moves.
+            // Tab moves a row only for one who works in the tree (inTree: a row clicked, or reached with these keys, until Escape or
+            // the focus is elsewhere); for one who came to the row with Tab it goes on through the page
+            onFocusIn(event) {
+                const at = event.target;
+                if (!at.hasAttribute("data-tree-key") || !event.relatedTarget || !event.currentTarget.contains(event.relatedTarget)) this.inTree = false;
+            },
             onKey(event) {
                 const rowEl = event.target && event.target.closest ? event.target.closest("[data-tree-key]") : null;
                 if (!rowEl || rowEl !== event.target) return;
@@ -9110,7 +9531,9 @@
                     event.preventDefault();
                     if (link) link.click();
                     else if (this.peekable) this.$emit("select", entry.row);
-                } else if (event.key === "Tab" && this.canMove && !entry.muted) {
+                } else if (event.key === "Escape") {
+                    this.inTree = false;
+                } else if (event.key === "Tab" && this.inTree && this.canMove && !entry.muted) {
                     event.preventDefault();
                     this.moveBy(entry, event.shiftKey ? "outdent" : "indent");
                 }
@@ -9123,9 +9546,10 @@
                 const lt = moqui.listTree;
                 const siblings = this.children[lt.placed(this.known, entry.key)] || [];
                 const under = how === "indent" ? siblings[siblings.indexOf(entry.key) - 1] : null;
-                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how)));
+                (under ? this.levelKnown(under) : Promise.resolve()).then(() => this.postMove(entry.key, lt.move(this.known, this.children, entry.key, how), true));
             },
-            postMove(key, target) {
+            // byKey: moved with the keyboard, so the row keeps the focus
+            postMove(key, target, byKey) {
                 if (!target) return;
                 const lt = moqui.listTree;
                 const now = lt.place(this.known, this.children, key);
@@ -9136,7 +9560,11 @@
                         { [tree.parentField]: target.parent || "", previousSiblingId: target.previous || "" });
                     // the new parent open when the list loads again
                     if (target.parent) this.setOpen(target.parent, true);
-                    return this.post(tree.transition, params).then((ok) => { if (ok) this.$emit("moved"); });
+                    return this.post(tree.transition, params).then((ok) => {
+                        if (!ok) return;
+                        movedRow = byKey ? { tree: this.prefKey, key, at: Date.now(), by: this, items: this.itemsKey } : null;
+                        this.$emit("moved");
+                    });
                 };
                 if (!tree.confirmMove) return move();
                 const column = (tree.columns || [])[0];
@@ -9322,13 +9750,15 @@
             out.external = out.kind === "external";
             return out;
         },
-        // {html, outline}: the markdown with heading ids and resolved links, tables in their containers; not cleaned yet (sanitize)
+        // {html, outline, linkClasses}: the markdown with heading ids and resolved links, tables in their containers; not cleaned
+        // yet (sanitize, which keeps linkClasses, what the resolver gave its links)
         render(marked, text, options) {
             const md = moqui.markdown;
             const opts = options || {};
             const prefix = opts.headingPrefix === undefined || opts.headingPrefix === null ? "md-" : String(opts.headingPrefix);
             const used = new Set();
             const outline = [];
+            const linkClasses = [];
             const instance = new marked.Marked({ gfm: true });
             instance.use({
                 renderer: {
@@ -9346,7 +9776,10 @@
                         const link = md.resolve(token.href, opts, { text: mdDecode(inner) });
                         let attrs = ' href="' + mdAttr(link.href) + '"';
                         if (token.title || link.title) attrs += ' title="' + mdAttr(link.title || token.title) + '"';
-                        if (link.className) attrs += ' class="' + mdAttr(link.className) + '"';
+                        if (link.className) {
+                            attrs += ' class="' + mdAttr(link.className) + '"';
+                            linkClasses.push(...String(link.className).split(/\s+/));
+                        }
                         if (link.kind === "external") attrs += ' target="_blank" rel="noopener noreferrer"';
                         else if (link.kind === "anchor") attrs += ' data-md-anchor="' + mdAttr(prefix + md.slug(decodeURIComponent(link.href.slice(1)))) + '"';
                         else if (link.kind === "path") attrs += " data-md-link";
@@ -9377,12 +9810,32 @@
                 html = instance.parser(tokens).replace(/<table>/g, '<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">')
                     .replace(/<\/table>/g, "</table></div>");
             } catch (err) { console.warn("m-markdown: the text did not render", err); html = "<pre>" + mdAttr(text) + "</pre>"; }
-            return { html, outline };
+            return { html, outline, linkClasses };
         },
-        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel, heading ids and the data
-        // attributes of the links stay
-        sanitize(purify, html) {
-            return purify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"], FORBID_ATTR: ["style"] });
+        // the classes the renderer writes; a code block's language and highlighting names stay too
+        ownClasses: ["m-md-mermaid", "m-md-table", "q-table__container", "q-table--flat", "q-table--bordered", "q-table--dense", "q-table"],
+        // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
+        // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
+        // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
+        // a #part link finds it and it is never an id of the page. A name, as of <a name="part">, becomes such an id: a name too
+        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3).
+        sanitize(purify, html, options) {
+            const opts = options || {};
+            const prefix = opts.headingPrefix || "md-";
+            const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
+            const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
+                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+            Array.from(fragment.querySelectorAll("[class], [id], [name]")).forEach((el) => {
+                const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
+                if (classes.length) el.setAttribute("class", classes.join(" "));
+                else el.removeAttribute("class");
+                const id = el.getAttribute("id") || el.getAttribute("name");
+                el.removeAttribute("name");
+                if (id && !id.startsWith(prefix)) el.setAttribute("id", prefix + moqui.markdown.slug(id));
+            });
+            const box = root.document.createElement("div");
+            box.appendChild(fragment);
+            return box.innerHTML;
         }
     };
 
@@ -9433,7 +9886,7 @@
                     const md = moqui.markdown;
                     const out = md.render(root.marked, text, { basePath: this.basePath, resolveLink: this.resolveLink, headingPrefix: this.headingPrefix, stripTitle: this.stripTitle, wikiLinks: this.wikiLinks, mermaid: this.mermaid });
                     this.failed = false;
-                    this.html = md.sanitize(root.DOMPurify, out.html);
+                    this.html = md.sanitize(root.DOMPurify, out.html, { headingPrefix: this.headingPrefix, linkClasses: out.linkClasses });
                     this.$emit("outline", out.outline);
                     this.$nextTick(() => {
                         this.drawDiagrams(text);
@@ -9810,19 +10263,21 @@
     // request, so the app's authorization applies to it. Nothing (logged once) when the theme names no screen, the page is in no
     // app, or the app does not mount the screen. The panel gets the record and hints from its query, and a .qvue panel, which
     // does not see the query of its own request, from inject: ['mRecordPanel'] ({kind, recordEntity, recordId, appRoot,
-    // defaultTab, hide, containerId}).
+    // defaultTab, hide, containerId}), with mRecordPanelFloat for the window it can open in.
     const recordPanelLogged = {};
     let recordPanelCount = 0;
     const recordPanel = (kind, name) => ({
         name,
         props: { id: String, recordEntity: [String, Number], recordId: [String, Number], defaultTab: String, hide: String },
         data() { recordPanelCount += 1; return { containerId: this.id || "m-" + kind + "-" + recordPanelCount }; },
-        provide() { return { mRecordPanel: root.Vue ? root.Vue.computed(() => this.panel) : null }; },
         // Open in a window (Terminal-Fancy2 §4.8): the panel's screen in a window of its own, with the record's provide; the
-        // panel in the page stays
+        // panel in the page stays. The panel draws the button in its title bar (mRecordPanelFloat, what opens the window; null
+        // where nothing floats)
+        provide() {
+            const given = (get) => (root.Vue ? root.Vue.computed(get) : null);
+            return { mRecordPanel: given(() => this.panel), mRecordPanelFloat: given(() => (this.canFloat ? this.float : null)) };
+        },
         template: '<div v-if="loadUrl" :class="\'m-record-panel m-record-panel-\' + kind">' +
-            '<div v-if="canFloat" class="row justify-end"><q-btn flat dense round size="sm" icon="sym_o_open_in_new" class="m-record-panel-float"' +
-            ' :aria-label="$root.labels.openInWindow" @click="float"><q-tooltip>{{$root.labels.openInWindow}}</q-tooltip></q-btn></div>' +
             '<m-dynamic-container ref="container" :id="containerId" :url="loadUrl"></m-dynamic-container></div>',
         methods: {
             float() {
@@ -12124,6 +12579,8 @@
                 desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
+                // the sign-out under way (signOutNow)
+                signingOut: null,
                 notificationClient: null, sessionTokenBc: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
                 // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
                 leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
@@ -12813,22 +13270,53 @@
                 try { await root.moquiDesktop.printing.configure(); }
                 catch (err) { this.$q.notify({ type: "negative", message: err?.message || String(err) }); }
             },
-            // Logout ends this browser's Web Push subscription first, so the next user of the device gets none of this
-            // user's pushes; bounded by moqui.push.beforeLogout. It closes the page's crypto store too (WebrootCrypto.js), and
-            // runs each of moqui.beforeLogoutHooks (what a screen forgets of the user in this browser: Maps › Browse's live
-            // location shares this tab sends), a failing one passed over.
+            // Logout asks the server to sign out, and only once it answered ends what this browser has of the user: its Web Push
+            // subscription (moqui.push.endHere), what a screen forgets of the user (moqui.beforeLogoutHooks: Maps › Browse's live
+            // location shares this tab sends), the page's crypto store (WebrootCrypto.js) and the drafts and unsent messages
+            // (moqui.forgetUnsent; asked before when there are some). Then it goes where the answer says. With no answer the user
+            // is told, and all of it goes on as it was. The chat keys stay, encrypted, for the user's next sign-in; a browser made
+            // a shared device drops them there (/Device).
             logoutClick(event) {
-                const hooks = Array.from(moqui.beforeLogoutHooks || []);
-                if ((!moqui.push && !moqui.crypto && !hooks.length) || event.defaultPrevented) return;
+                if (event.defaultPrevented) return;
                 event.preventDefault();
-                const href = this.shell.logoutUrl;
-                const crypto = moqui.crypto ? moqui.crypto.close().catch(() => null) : Promise.resolve();
-                const push = moqui.push ? moqui.push.beforeLogout() : Promise.resolve();
-                // each bounded at 2 seconds, as moqui.push.beforeLogout is: a hook that hangs never keeps the user signed in
-                const forgotten = hooks.map((hook) => Promise.race([Promise.resolve().then(hook).catch((err) => { console.warn("A before-logout hook failed", err); }),
-                    new Promise((resolve) => setTimeout(resolve, 2000))]));
-                Promise.all([crypto, push].concat(forgotten)).then(() => { root.location.href = href; });
+                const unsent = this.signingOut ? 0 : moqui.unsentCount();
+                if (!unsent) return this.signOutNow();
+                return moqui.confirmAction(locText("This browser keeps drafts or messages you have not sent, and signing out removes them: {count}. Sign out?")
+                    .replace("{count}", String(unsent)), event.currentTarget).then((confirmed) => (confirmed ? this.signOutNow() : undefined));
             },
+            // One sign-out at a time: a second click waits for the first one's answer. Asked again, the server would say that nobody
+            // is signed in, and the page would go to / in place of the identity provider's address.
+            async signOutNow() {
+                if (!this.signingOut) this.signingOut = this.signOut();
+                const next = await this.signingOut;
+                if (next) this.leaveTo(next);
+                else this.signingOut = null;
+            },
+            // resolves to the address to go to, or null when the server did not confirm the sign-out
+            async signOut() {
+                const href = this.shell.logoutUrl;
+                // each bounded at 2 seconds: one that hangs never keeps the page here
+                const bounded = (work) => Promise.race([Promise.resolve().then(work).catch((err) => { console.warn("A step of the sign-out failed", err); }),
+                    new Promise((resolve) => setTimeout(resolve, 2000))]);
+                const end = (...more) => Promise.all([() => moqui.push && moqui.push.endHere(), () => moqui.crypto && moqui.crypto.close()]
+                    .concat(Array.from(moqui.beforeLogoutHooks || []), more).map(bounded));
+                // the desktop client's host acts on the address itself, and keeps its own drafts and outbox
+                if (moqui.drafts.host() || moqui.hostOutbox()) { await end(); return href; }
+                const stop = new root.AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+                let answer = null;
+                try { answer = (await moqui.request(href, { signal: stop.signal })).json; }
+                catch (err) {
+                    // 401: the session had ended by itself
+                    if (!err || err.status !== 401) {
+                        this.$q.notify({ timeout: 12000, type: "negative",
+                            message: locText("The server did not confirm the sign-out, so you may still be signed in. Your drafts and unsent messages are kept. Try again when you are connected.") });
+                        return null;
+                    }
+                } finally { clearTimeout(timer); }
+                await end(() => moqui.forgetUnsent());
+                return (answer && (answer.redirectUrl || answer.screenUrl)) || "/";
+            },
+            leaveTo(url) { root.location.href = url; },
             appearanceAllowed(key) { return moqui.appearanceAllowed(key); },
             themeMenuAllowed() { return !!this.userId && moqui.themeChoiceAllowed(); },
             appearanceThemes() { return moqui.appearanceThemes(); },
@@ -12978,7 +13466,14 @@
             },
             reLoginSubmit() {
                 moqui.request(this.appRootPath + "/rest/login", { method: "POST", params: { username: this.username, password: this.reLoginPassword } })
-                    .then(this.reLoginHandleResponse, moqui.handleAjaxError);
+                    .then(this.reLoginHandleResponse, this.reLoginRefused);
+            },
+            // a refused password, or a sign-in that ended while its code was typed: the reason, and the password is asked again
+            reLoginRefused(err) {
+                const errors = err && err.status === 401 && err.json && err.json.errors;
+                if (!errors) return moqui.handleAjaxError(err);
+                moqui.notifyMessages(null, errors);
+                this.reLoginCheckShow();
             },
             reLoginHandleResponse(result) {
                 this.getCsrfToken(result.response);
@@ -12996,7 +13491,7 @@
             },
             reLoginVerifyOtp() {
                 moqui.request(this.appRootPath + "/rest/verifyOtp", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken, code: this.reLoginOtp } })
-                    .then((result) => { this.getCsrfToken(result.response); if (result.json && result.json.loggedIn) this.reLoginPostLogin(); }, moqui.handleAjaxError);
+                    .then((result) => { this.getCsrfToken(result.response); if (result.json && result.json.loggedIn) this.reLoginPostLogin(); }, this.reLoginRefused);
             },
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
@@ -13342,6 +13837,8 @@
         created() {
             moqui.webrootVue = this;
             if (moqui.floats?.bindAccount) moqui.floats.bindAccount(this.userId);
+            // before any screen reads its drafts: another user's, whose session ended without a sign-out, go
+            moqui.claimUnsent(this.userId);
             moqui.sessionToken = this.moquiSessionToken;
             moqui.pageTraceId = config.pageTraceId || "";
             moqui.appRootPath = this.appRootPath;
@@ -13561,6 +14058,7 @@
         }
         // Both qvt renderers put confirmations on the control; approval resumes its existing click/submit behavior.
         doc.addEventListener("click", qvt.onConfirmClick, true);
+        doc.addEventListener("click", qvt.onRecentAuthClick, true);
         // bubbling, after the components: a plain anchor to a screen in rendered content stays in the shell
         doc.addEventListener("click", qvt.onScreenAnchorClick);
         // a button-menu's arrow keys (ACC-UI-041)

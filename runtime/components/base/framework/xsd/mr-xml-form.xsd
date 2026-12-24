@@ -59,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
                 <xs:element minOccurs="0" ref="auto-fields-entity"/>
+                <xs:element minOccurs="0" ref="auto-fields-custom"/>
                 <xs:element minOccurs="0" name="field" type="form-field-single"/>
             </xs:choice>
             <xs:element minOccurs="0" ref="field-layout"/>
@@ -87,7 +88,8 @@ along with this software (see the LICENSE.md file). If not, see
                 context in place at the time each field is rendered. Defaults to "fieldValues".</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="focus-field" type="xs:string">
-            <xs:annotation><xs:documentation>The name of the field to focus on when the form is rendered.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>The name of the field to focus on when the form is rendered; can use the ${}
+                syntax to insert values from the context.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false">
             <xs:annotation><xs:documentation>Skip the starting rendered elements of the form. When used after a form
@@ -128,6 +130,13 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="background-message" type="xs:string">
             <xs:annotation><xs:documentation>After the form is submitted in the background show this message in a dialog.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
+            <xs:annotation><xs:documentation>The transition needs a sign-in of the last five minutes (it calls require#RecentAuth,
+                which is the check): a browser asks the user to confirm it is them before it sends the form, so a file is sent
+                once and stays chosen when they cancel. It may be a ${} expression, for a transition that needs one for some
+                records only; a server-static form takes only true, and with an expression asks once the server refused. A
+                terminal does not ask. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="server-static" type="xs:string">
             <xs:annotation><xs:documentation>See details for the screen.@server-static attribute. Defaults to the screen's value.</xs:documentation></xs:annotation>
@@ -220,6 +229,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
                 <xs:element minOccurs="0" ref="auto-fields-entity"/>
+                <xs:element minOccurs="0" ref="auto-fields-custom"/>
                 <xs:element minOccurs="0" name="field" type="form-field-list"/>
             </xs:choice>
             <xs:element name="form-list-column" minOccurs="0" maxOccurs="unbounded"><xs:annotation>
@@ -303,7 +313,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="status-type-id" type="xs:string"><xs:annotation><xs:documentation>The status type whose
                     statuses are the columns, when the rows may not show every status.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="status-flow-id" type="xs:string"><xs:annotation><xs:documentation>The status flow whose
-                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given.
+                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given,
+                    _NA_ when the rows are of several flows, so every column is outlined.
                     Only the hints: the transition still decides, by the record's own flow.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="all-rows" type="xs:boolean" default="false"><xs:annotation><xs:documentation>The board
                     shows every row of the find, not the list's page: while it shows, it asks the screen's form request (the
@@ -485,6 +496,10 @@ along with this software (see the LICENSE.md file). If not, see
                 fails) the row opens as without the attribute. The browser's row keys open the same link with Enter on a
                 focused row. See docs/ui/TUI.md, Keys, and docs/ui/Qvt-Client.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
+            <xs:annotation><xs:documentation>As a form-single's, for the form of each row: the browser asks the user to confirm
+                it is them before it sends a row. Not for a multi form. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>
         <xs:attribute name="skip-form" type="boolean">
@@ -549,8 +564,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="views" type="xs:string">
             <xs:annotation><xs:documentation>The views of the list the user may switch between (IronStone style-guide §8.2), a comma
                 list of list, board, calendar and tree, the first shown first: board needs a view-board element, calendar a
-                view-calendar and tree a view-tree. A view is a client switch over the same rows, so the filters, sort, saved finds
-                and page apply to each.
+                view-calendar and tree a view-tree. Each view shows the same rows, so the filters, sort, saved finds
+                and page apply to each. The page has the rows of the view it opens with; another view's are read when it is
+                first picked, by a request that runs the screen's actions again and refuses a write in them.
                 The switch is above the list; the choice is kept as the user's LIST_VIEW_ preference for the form, and a view
                 parameter in the URL picks one. Without it, list and the view elements there are.</xs:documentation></xs:annotation>
         </xs:attribute>
@@ -623,6 +639,40 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="field-type" default="find-display" type="auto-field-type"/>
         <xs:attribute name="auto-columns" default="true" type="boolean"/>
+    </xs:complexType></xs:element>
+    <xs:element name="auto-fields-custom"><xs:annotation><xs:documentation>
+            The custom fields defined for an entity (docs/data/Custom-Fields.md, On screens) that the user sees and that
+            are on this screen: in a form-single an input or a display each, in a form-list a column each, with a
+            condition in the find options and in the column picker as defined. They are named customFields.[key]. In a
+            form-single the values are those of the customFields of the form's map, and a map without the entity's
+            primary key is a new record, which gets the defaults and is asked for what is required. A field the form has
+            itself is left as it is. Each render merges them for its user; a form that gets none is rendered as without
+            this element.
+        </xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="entity-name" type="name-full" use="required"/>
+        <xs:attribute name="field-type" default="edit">
+            <xs:annotation><xs:documentation>edit: an input for each field the user may change, in a form-single.
+                display: text only, and no condition in a list. find-display: a list's, with its conditions.
+                A form-list always displays; edit is the same as find-display there.</xs:documentation></xs:annotation>
+            <xs:simpleType>
+                <xs:restriction base="xs:token">
+                    <xs:enumeration value="edit"/>
+                    <xs:enumeration value="display"/>
+                    <xs:enumeration value="find-display"/>
+                </xs:restriction>
+            </xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="screen-path" type="xs:string"><xs:annotation><xs:documentation>The screen the fields are chosen for,
+            as a path below the apps root (Projects/WorkItems/WorkItemDetail), expanded; the screen being rendered when left
+            out. For a form on a dialog or a tab of its own.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="options-transition" type="xs:string"><xs:annotation><xs:documentation>A transition of the screen that
+            answers the options of a user or party field as dynamic-options takes them, given term, customFieldId and type
+            (CftUser or CftParty). Without it such a field is a text-line for the ID.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="after" type="name-field"><xs:annotation><xs:documentation>The form's field that the custom fields
+            follow; the field before this element when left out. In a field-layout they go below the line of that field,
+            or where fields-not-referenced is.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="per-row" type="xs:positiveInteger" default="1"><xs:annotation><xs:documentation>How many of them
+            share a line of the form's field-layout, up to 4, as in a field-row.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="field-layout"><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -747,6 +797,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="target-window" type="xs:string"/>
         <xs:attribute name="confirmation" type="xs:string"><xs:annotation><xs:documentation>
             If there is a message here it will show in a confirmation box when the link is clicked on.
+        </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+            For a link to a transition that needs a sign-in of the last five minutes, such as a download (the transition calls
+            require#RecentAuth, which is the check): a browser asks the user to confirm it is them before it follows or posts the
+            link, as for a form-single with this attribute, a ${} expression too. A terminal does not ask. See docs/security/Recent-Auth.md.
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>
             A Map to get parameter names and values from in addition to the parameter sub-elements.
@@ -992,7 +1047,10 @@ along with this software (see the LICENSE.md file). If not, see
                 will guess based on definition of field.
 
                 Note that for form-list fields this governs the entire column for the field, and not just a single
-                row.</xs:documentation></xs:annotation>
+                row. A field hidden is not offered in the find dialog, its Order By nor Select Columns either. The
+                request may still name it: where a field is hidden for what the user may see, leave it out of the
+                list's find too (search-form-inputs skip-fields), which takes no condition and no order on
+                it.</xs:documentation></xs:annotation>
         </xs:attribute>
     </xs:complexType>
     <xs:complexType name="form-field-single"><xs:complexContent><xs:extension base="form-field-base">
@@ -1599,10 +1657,25 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="maxlength" type="xs:positiveInteger" default="512"/>
     </xs:complexType></xs:element>
     <xs:element name="text-area" substitutionGroup="SubFields"><xs:complexType>
+        <xs:sequence>
+            <xs:element minOccurs="0" maxOccurs="unbounded" ref="depends-on">
+                <xs:annotation><xs:documentation>For default-transition: a field whose value the request has, and whose change
+                    asks again.</xs:documentation></xs:annotation>
+            </xs:element>
+        </xs:sequence>
         <xs:attribute name="cols" type="xs:positiveInteger" default="60"/>
         <xs:attribute name="rows" type="xs:positiveInteger" default="3"/>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
+        <xs:attribute name="default-transition" type="xs:string">
+            <xs:annotation><xs:documentation>The transition that answers a text for the area, by the depends-on fields and the
+                parameter-map, such as a template by the type chosen. It is put in when the area is empty or still has the
+                text given before, never over what the user typed. The tui mode asks when a depends-on field changes, the
+                others also as the area is drawn.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="parameter-map" type="xs:string">
+            <xs:annotation><xs:documentation>A Map of parameters for the default-transition.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="read-only" default="false" type="boolean"/>
         <xs:attribute name="editor-type" type="xs:string">
             <xs:annotation><xs:documentation>Use a WYSIWYG editor, can be an expanded string expression (with ${}),

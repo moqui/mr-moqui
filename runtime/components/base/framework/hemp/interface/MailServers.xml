@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Mail servers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Mail-Inbound.md.</description>
+    <link type="designs" ref="story/Mail#aldfr"/>
+    <link type="designs" ref="story/Mail#abdb5"/>
+    <link type="designs" ref="story/Mail#a9yll"/>
+    <link type="designs" ref="story/Mail#at4iy"/>
+    <link type="designs" ref="story/Mail#a4mhw"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.poll#EmailServer"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.send#Email"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.test#EmailServer"/>
+    <link type="code" file="crate://moqui-host/src/smtp.rs"/>
+    <link type="code" file="crate://moqui-mail/src/sync.rs"/>
+    <format>Internet messages (MIME); delivery reports as RFC 3464 and RFC 5965.</format>
+    <transport>IMAP or POP3 to read, SMTP to send, over TLS; SMTP to receive, on the instance or its edge
+        node.</transport>
+    <field id="fpjp1" label="Outgoing host">
+        <link type="maps" artifact="field:moqui.basic.email.EmailServer.smtpHost"/>
+    </field>
+    <field id="fjv3b" label="Incoming host">
+        <link type="maps" artifact="field:moqui.basic.email.EmailServer.storeHost"/>
+    </field>
+    <field id="fs3wa" label="User name">
+        <link type="maps" artifact="field:moqui.basic.email.EmailServer.mailUsername"/>
+    </field>
+</system-interface>

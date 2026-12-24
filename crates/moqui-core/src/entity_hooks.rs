@@ -31,6 +31,8 @@ moqui_entity::hooks::submit! {
         visit_id: || crate::user::visit_id().ok().flatten(),
         agent_id: || ExecutionContext::with_current(|ec| ec.agent_origin()).flatten().map(|origin| origin.agent_id),
         in_group: crate::user::is_in_group,
+        has_permission: crate::user::has_permission,
+        narrow_credential: crate::user::withhold::acts_by_narrow_credential,
         locale: crate::l10n::locale,
         time_zone: crate::l10n::time_zone,
         entity_eca_disabled: || ExecutionContext::with_current(|ec| ec.entity_eca_disabled()) == Some(true),
@@ -70,12 +72,15 @@ moqui_entity::hooks::submit! {
                     )));
                 }
                 ec.push_checked("AT_ENTITY", name, action, Authz::required_if(requires_authz), Tarpit::Skip, None)?;
+                if action == "view" {
+                    crate::user::note_entity_read(name);
+                }
                 ec.set_hit_detail(Some(sub_type), None);
                 Ok(())
             })
         },
         entity_permitted: |name, action, requires_authz| {
-            ExecutionContext::with_current(|_| crate::user::entity_permitted(name, action, requires_authz))
+            ExecutionContext::with_current(|_| crate::user::permitted_unfiltered(name, action, requires_authz))
         },
         pop_artifact: || {
             ExecutionContext::with_current(|ec| {
@@ -89,6 +94,8 @@ moqui_entity::hooks::submit! {
         entity_filters: crate::user::apply_entity_filters,
         entity_filters_apply: crate::user::entity_filters_apply,
         view_filters: crate::user::apply_view_filters,
+        write_filter: crate::user::write_filter,
+        outside_write: crate::user::outside_write,
         note_write: crate::user::note_entity_write,
         push_frame: crate::script::push_context_frame,
         pop_frame: || drop(crate::script::ContextFrame),

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take an instance under management" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/Run-Deploy.md.</description>
+    <link type="designs" ref="story/Operate#akobn"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.create#InstancePairingCode"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.pair#Manager"/>
+    <trigger>An operator takes over an instance that was made elsewhere.</trigger>
+    <step id="t1zda"><text>Make a code that can be used once within 15 minutes, shown once with the manager's
+        address and the fingerprint of its key.</text></step>
+    <step id="th28g"><text>On the instance, take the code, the address and the fingerprint, and connect to the
+        manager; each keeps the other's key.</text></step>
+    <step id="ttj72"><text>Keep the connection open from the instance's side, so that it needs no address of its own
+        that the manager can reach.</text></step>
+</process-outline>

@@ -261,11 +261,18 @@ fn failures_double_the_wait_to_an_hour() {
 
 #[test]
 fn a_line_is_seen_once_by_address_timestamp_and_text() {
-    let one = line_hash("A1", 1_700_000_000, "!status");
-    assert_eq!(one, line_hash("A1", 1_700_000_000, "!status"));
-    assert_ne!(one, line_hash("A2", 1_700_000_000, "!status"));
-    assert_ne!(one, line_hash("A1", 1_700_000_001, "!status"));
-    assert_ne!(one, line_hash("A1", 1_700_000_000, "!jobs"));
+    let one = line_hash("A1", Sent::At(1_700_000_000), "!status");
+    assert_eq!(one, line_hash("A1", Sent::At(1_700_000_000), "!status"));
+    assert_ne!(one, line_hash("A2", Sent::At(1_700_000_000), "!status"));
+    assert_ne!(one, line_hash("A1", Sent::At(1_700_000_001), "!status"));
+    assert_ne!(one, line_hash("A1", Sent::At(1_700_000_000), "!jobs"));
+    // where the network's messages carry a packet id in place of a time, by that: equal words of another packet are
+    // another line, and so are other words under an id used before
+    let packet = line_hash("A1", Sent::Packet(77), "!status");
+    assert_eq!(packet, line_hash("A1", Sent::Packet(77), "!status"));
+    assert_ne!(packet, line_hash("A1", Sent::Packet(78), "!status"));
+    assert_ne!(packet, line_hash("A1", Sent::Packet(77), "!jobs"));
+    assert_ne!(packet, line_hash("A1", Sent::At(77), "!status"));
 }
 
 #[test]
@@ -673,6 +680,7 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.call.CallLink",
         "moqui.basic.DataSource",
         "moqui.security.UserPasswordHistory",
+        "moqui.security.UserResetPassword",
     ] {
         assert!(guarded_write(entity), "{entity}");
     }
@@ -744,4 +752,52 @@ fn an_apps_link_mark_is_kept_when_its_command_key_is_refused() {
         "what it learned over IP when it linked"
     );
     assert!(text_of(&row, "commandKey").is_none());
+}
+
+/// The command key an app made for its radio goes with the app's device key: to its renewal, and away when the device is
+/// revoked, with admin off until turned on again. The radio stays linked, and another device's is left.
+#[test]
+fn a_command_key_ends_with_the_device_that_made_it() {
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    made(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", Value::string("ann")), ("username", Value::string("ann"))],
+    )
+    .unwrap();
+    for (id, device) in [("CA1", "PHONE"), ("CA2", "LAPTOP")] {
+        made(
+            &facade,
+            ADDRESS,
+            &[
+                ("chatAddressId", Value::string(id)),
+                ("userId", Value::string("ann")),
+                ("networkEnumId", Value::string("MnMeshCore")),
+                ("externalKey", Value::string(id.repeat(16))),
+                ("adminEnabled", Value::string("Y")),
+                ("commandKey", Value::string(new_command_key().unwrap())),
+                ("commandLoginKey", Value::string(device)),
+            ],
+        )
+        .unwrap();
+    }
+    move_device_key(&facade, "PHONE", "PHONE_RENEWED");
+    let kept = load_address(&facade, "CA1").unwrap().unwrap();
+    assert!(
+        matches!(kept.key, Key::Good(_)) && kept.admin_enabled,
+        "a renewal keeps it"
+    );
+    forget_device_key(&facade, "PHONE_RENEWED");
+    let ended = load_address(&facade, "CA1").unwrap().unwrap();
+    assert_eq!(ended.key, Key::None);
+    assert!(ended.active && !ended.admin_enabled);
+    let other = load_address(&facade, "CA2").unwrap().unwrap();
+    assert!(matches!(other.key, Key::Good(_)) && other.admin_enabled);
 }

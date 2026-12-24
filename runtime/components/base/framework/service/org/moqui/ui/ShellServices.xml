@@ -307,7 +307,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const docLocation = String(row.docLocation || '')
                 let text = docLocation.startsWith('component://') && /\.md$/i.test(docLocation)
                     ? String(ec.resource.getLocationText(docLocation) || '')
-                    : String(out.text).replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ')
+                    : StringUtilities.stripTags(StringUtilities.stripStyleScript(String(out.text)), ' ').replace(/[ \t]+/g, ' ')
                 if (!text.trim()) continue
                 if (size + text.length > MAX) { text = text.slice(0, Math.max(0, MAX - size)); truncated = true }
                 const file = String(row.docLocation || '').split('/').pop()

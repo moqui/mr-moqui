@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A theme imported, seeded: PLACES and BUILDINGS (O1), ADDRESSES (O2). licenses is the source licenses an administrator's
         acknowledgement covers (comma separated SPDX IDs); a run that finds another is held for review (OviReview) until
         it is acknowledged too. -->
+    <!-- hemp: framework:data-statement/Map#d4yvh -->
     <entity entity-name="OvertureTheme" package="moqui.maps" use="configuration" cache="true">
         <field name="overtureThemeId" type="id" is-pk="true"/>
         <field name="themeName" type="text-medium"/>

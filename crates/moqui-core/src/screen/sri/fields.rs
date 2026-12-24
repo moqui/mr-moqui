@@ -19,8 +19,8 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::NodeLit;
 use crate::context::{Error, ExecutionContext};
-use crate::screen::form;
 use crate::screen::render::RenderState;
+use crate::screen::{custom_fields, form};
 use crate::script::ContextFrame;
 use crate::{l10n, script, web};
 
@@ -55,6 +55,9 @@ pub fn get_field_value(field: &NodeLit, default_value: &str) -> Result<Value, Er
                 form.attr("map")
             };
             let map = script::eval_value(map_name).unwrap_or(Value::Null);
+            if let Some(found) = custom_fields::value_of(field, &map) {
+                return Ok(found);
+            }
             if let Some(found) = script::value_field(&map, field_name) {
                 value = found;
             }

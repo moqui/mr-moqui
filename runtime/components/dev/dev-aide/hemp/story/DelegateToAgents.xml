@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer and Agent carry out development work together"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Dev Assist and its workers (docs/tools/Dev-AIDE.md, Dev Assist). The developer's tier bounds what
+        the agent may do, and what an agent writes waits for a person, unless the developer chose a mode in which safe changes go through: judged by a model in the main tree, unjudged in a worktree. What lands from a worktree always asks.</description>
+    <activity id="accr3" actors="SoftwareDeveloper">
+        <action>describes the change wanted, on the page it concerns</action>
+    </activity>
+    <activity id="adhr4" actors="Agent">
+        <condition>If the developer asks for a plan first</condition>
+        <action>writes a plan for the developer to change and approve</action>
+    </activity>
+    <activity id="a8lor" actors="Agent">
+        <action>finds the artifacts, designs and activities the change concerns</action>
+    </activity>
+    <activity id="ajb8g" actors="Agent">
+        <action>proposes the edits of one change together, each checked</action>
+    </activity>
+    <activity id="aezx1" actors="SoftwareDeveloper">
+        <action>reviews what the change would look like and what it would alter</action>
+    </activity>
+    <activity id="abwem" actors="SoftwareDeveloper">
+        <action>accepts the change, a part of it, or rejects it</action>
+    </activity>
+    <activity id="al27i" actors="Agent">
+        <action>tries services and runs specs on the changed files</action>
+    </activity>
+    <break/>
+    <activity id="a7lfj" actors="SoftwareDeveloper Agent">
+        <condition>When the work is large or goes on beside other work</condition>
+        <action>keep it on a branch and in files of its own</action>
+    </activity>
+    <activity id="a75fw" actors="Agent">
+        <condition>If the work has parts that do not touch each other</condition>
+        <action>gives each part to a worker and takes the results</action>
+    </activity>
+    <activity id="aysxe" actors="Agent">
+        <condition>Once the work is finished</condition>
+        <action>has a reviewer read it that did not write it</action>
+    </activity>
+    <activity id="aujib" actors="Agent">
+        <condition>If the change has Rust code</condition>
+        <action>builds and tests it in a container, apart from the running instance</action>
+    </activity>
+    <activity id="a34if" actors="SoftwareDeveloper">
+        <condition>Once the work is complete</condition>
+        <action>reviews what would land, with the specs that ran on exactly those files, and approves it</action>
+    </activity>
+    <activity id="af1q3" actors="SoftwareDeveloper">
+        <condition>If the change has Rust code</condition>
+        <action>has the landing built and tested afresh before approving it</action>
+    </activity>
+    <activity id="aau9x" actors="SoftwareDeveloper">
+        <condition>When the conversation is done</condition>
+        <action>archives it; work that is in no commit is kept</action>
+    </activity>
+</process-story>

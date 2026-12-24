@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Deliver messages to another network" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Chat#ax73n"/>
+    <link type="designs" ref="story/Chat#a4w0d"/>
+    <link type="designs" ref="story/Chat#akcij"/>
+    <link type="designs" ref="story/Chat#al4um"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.run#BridgeDeliveries"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.retry#Delivery"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt"/>
+    <link type="implements" artifact="service:org.moqui.call.SmsServices.check#SmsSend"/>
+    <trigger>A message is added to a room that is bridged.</trigger>
+    <step id="tvjld"><text>Record a delivery for each network it goes to, in the message's transaction.</text></step>
+    <step id="t0ugi"><text>For a text, check that the person has not stopped texts, that the number is the sender's
+        to use, and the day's limits.</text></step>
+    <step id="tdbua"><text>Send in order, as the sender where the network has them, else with their name before the
+        text.</text></step>
+    <step id="thq9u"><text>Try again later when the network is away; show the sender one that failed for
+        good.</text></step>
+    <step id="txuf6"><text>Note that it was delivered or read when the network says so.</text></step>
+</process-outline>

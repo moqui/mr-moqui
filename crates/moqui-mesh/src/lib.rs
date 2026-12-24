@@ -26,6 +26,7 @@
 //!   `helper::network` (feature `helper`): the [`MeshNetwork`] over them, the helper started and watched as a process.
 //! - `fake::helper` (feature `fake`): a fake helper of this crate's own, over in-memory pipes.
 
+// hemp: framework:interface/MeshHelper
 pub mod airtime;
 #[cfg(feature = "fake")]
 pub mod fake;
@@ -38,6 +39,6 @@ mod network;
 pub use meshcore::ConnectOptions;
 pub use network::{
     hex, unhex, AckModel, AirtimeSource, AuthorPrefix, ChannelRef, DirectSend, Identity, LinkStatus, MeshContact,
-    MeshError, MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeAddress, NodeKey, NodeKind, PrivateKey,
-    RadioSettings, RadioState, SenderMatch,
+    MeshError, MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeAddress, NodeKey, NodeKind, PacketMark,
+    PrivateKey, RadioSettings, RadioState, SenderMatch,
 };

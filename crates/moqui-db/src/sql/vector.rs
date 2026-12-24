@@ -324,7 +324,7 @@ pub fn select_nearest(
 
     let mut out = Writer::new(dialect);
     // the head names every field: `*` would read the vector too
-    let head = select_head(entity, dialect, fields);
+    let head = select_head(entity, dialect, fields)?;
     let (list, from) = head
         .split_once(" FROM ")
         .ok_or_else(|| Error::new("select head has no FROM"))?;
@@ -336,7 +336,7 @@ pub fn select_nearest(
     out.push(from);
 
     let before = out.sql.len();
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     out.push(if out.sql.len() == before { " WHERE " } else { " AND " });
     out.push(&format!("{vector} IS NOT NULL"));
     if let Some(stamp) = nearest.stamp {
@@ -524,10 +524,8 @@ pub fn update_vector(
         out.bind(value.clone());
     }
     if let Some(scope) = write.scope {
-        let mut filter = Writer::new(dialect);
-        filter.condition(scope, &|field| {
-            Ok(super::statement::entity_column(entity, dialect, field))
-        })?;
+        let mut filter = Writer::reading(dialect, Some(&entity.table_name), &[]);
+        filter.condition(scope, &|field| super::statement::entity_column(entity, dialect, field))?;
         let clause = filter.finish();
         if !clause.sql.is_empty() {
             out.push(" AND (");

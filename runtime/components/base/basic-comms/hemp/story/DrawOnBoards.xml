@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Guest draw on a board together"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity board of Communicate. docs/tools/Comms.md.</description>
+    <activity id="a6jmy" actors="framework:User">
+        <action>creates a board of their own, for a room or for a call</action>
+    </activity>
+    <activity id="ae808" actors="framework:User">
+        <action>draws on it, at the same time as others</action>
+    </activity>
+    <activity id="a1w09" actors="framework:User framework:Guest">
+        <condition>In a call</condition>
+        <action>draw on the same board</action>
+    </activity>
+    <activity id="a66km" actors="framework:User">
+        <condition>In a call</condition>
+        <action>follows what the presenter is looking at, or looks around alone</action>
+    </activity>
+    <activity id="ae330" actors="framework:User">
+        <action>has an agent draw on the board, or explain it</action>
+    </activity>
+    <activity id="ajx16" actors="framework:User">
+        <action>keeps a version, and looks at an earlier one</action>
+    </activity>
+    <activity id="ap1h9" actors="framework:User">
+        <action>takes a copy of the board along</action>
+    </activity>
+</process-story>

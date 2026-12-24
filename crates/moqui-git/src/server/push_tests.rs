@@ -115,7 +115,8 @@ fn an_advertisement_skips_shallow_lines_and_the_agent_follows_the_servers() {
     let remote = read_advertisement(&mut wire.as_slice()).unwrap();
     assert!(remote.refs.is_empty());
     let asked = requested(&remote).unwrap();
-    assert!(asked.starts_with("report-status agent="), "{asked}");
+    // v5.0.0-13.4.6: the name alone, no version of this server
+    assert_eq!(asked, "report-status agent=moqui");
 
     let mut wire = Vec::new();
     super::pktline::data(&mut wire, format!("{id} refs/heads/main\0ofs-delta\n").as_bytes()).unwrap();

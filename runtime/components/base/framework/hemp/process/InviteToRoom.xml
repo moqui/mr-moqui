@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Invite into a chat room" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Chat#aq6g2"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.create#InviteLink"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.join#ByInvite"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.request#Join"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.decide#JoinRequest"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatInviteServices.invite#Person"/>
+    <trigger>A member invites someone by name or by a link, or someone asks to join a listed room.</trigger>
+    <step id="tnq9t"><text>Make the link with its end and the number of times it may be used.</text></step>
+    <step id="tdehb"><text>Let who opens it join, or ask, as the link says.</text></step>
+    <step id="th5vg"><text>Tell those who may decide of each request, and the one who asked of the answer.</text></step>
+</process-outline>

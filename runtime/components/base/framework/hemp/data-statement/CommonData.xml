@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Common data" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Kinds, statuses, units and places that every application's data uses.</description>
+    <statement id="d3l52">
+        <text>Enumeration is a value of one type, and can have a parent.</text>
+        <link type="designs" ref="story/SystemMessages#a6oyy"/>
+        <link type="implements" artifact="entity:moqui.basic.Enumeration"/>
+        <link type="implements" artifact="entity:moqui.basic.EnumerationType"/>
+    </statement>
+    <statement id="d6y7q">
+        <text>Status is of one type; a Status Flow says which can follow which.</text>
+        <link type="designs" ref="story/SystemMessages#a5p9h"/>
+        <link type="implements" artifact="entity:moqui.basic.StatusItem"/>
+        <link type="implements" artifact="entity:moqui.basic.StatusFlow"/>
+        <link type="implements" artifact="entity:moqui.basic.StatusFlowTransition"/>
+    </statement>
+    <statement id="d1ecd">
+        <text>Unit is of a dimension and is converted to others, currencies by date.</text>
+        <link type="implements" artifact="entity:moqui.basic.Uom"/>
+        <link type="implements" artifact="entity:moqui.basic.UomConversion"/>
+    </statement>
+    <statement id="dgh1a">
+        <text>Label, message or field can have its text in each language.</text>
+        <link type="designs" ref="story/Operate#ajfop"/>
+        <link type="implements" artifact="entity:moqui.basic.LocalizedMessage"/>
+        <link type="implements" artifact="entity:moqui.basic.LocalizedEntityField"/>
+    </statement>
+</data-concept>

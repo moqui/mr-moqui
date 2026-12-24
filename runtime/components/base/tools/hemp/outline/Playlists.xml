@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Playlists and wall display" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Playlists.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Playlist.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/WallDisplay.xml"/>
+    <section id="suwg4" title="Playlists">
+        <element id="e7u05" kind="table" label="Playlists">
+            <interaction>one made of several dashboards with the time each shows, edited, or shared with a
+                group</interaction>
+            <link type="designs" ref="story/DeliverReports#anlw9"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlists.xml#Playlists"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlists.xml#NewPlaylistForm"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlists.xml#SharePlaylistForm"/>
+        </element>
+    </section>
+    <section id="sg6jg" title="Play">
+        <element id="e47gd" kind="label" label="Play full screen">
+            <shows>the dashboards one after the other</shows>
+            <link type="designs" ref="story/DeliverReports#anlw9"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Playlist.xml#PlaylistDashboards"/>
+        </element>
+        <element id="ekdwk" kind="label" label="Wall display">
+            <shows>a playlist on a screen no one attends, with what the account of that screen may read</shows>
+            <link type="designs" ref="story/DeliverReports#anlw9"/>
+        </element>
+    </section>
+</screen-outline>

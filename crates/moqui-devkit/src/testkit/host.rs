@@ -21,6 +21,8 @@
 //! __moquiTestHost.uploadedFile(fileName, text, contentType?, binary?) -> an uploaded file (binary: each character
 //!                                                                     a byte, 0 to 255)
 //! __moquiTestHost.setProperty(name, value | null) -> the property as it was, or null
+//! __moquiTestHost.setWithheld(json | null) -> what the session's user had turned off for agents, or null
+//! __moquiTestHost.closedFilters(begin) -> null; at the end '[{"entityName", "message"}, ...]'
 //! __moquiTestHost.agentTools(path) -> '{"location", "title", "skill", "tools": [...]}'
 //! __moquiTestHost.agentTool(path, name, argsJson, preview) -> the tool's answer as JSON
 //! __moquiTestHost.call(name, argsJson) -> the client host's answer (moqui test-client)
@@ -69,6 +71,22 @@ pub(super) static TEST_HOST: HostClass = HostClass {
             None,
             leaf,
             set_conf
+        ),
+        host_method!(
+            "__moquiTestHost",
+            "setWithheld",
+            [OptNullableText],
+            None,
+            leaf,
+            set_withheld
+        ),
+        host_method!("__moquiTestHost", "closedFilters", [Bool], None, leaf, closed_filters),
+        host_method!(
+            "__moquiTestHost",
+            "operatorCall",
+            [Text, Text, OptNumber],
+            None,
+            operator_call
         ),
         host_method!(
             "__moquiTestHost",
@@ -175,6 +193,58 @@ fn set_property(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(before.into())
 }
 
+/// `setWithheld(json)`: narrow the session's user as a drawer or terminal run of an agent is, by `{permissions,
+/// artifactGroups, tools}` they turned off for agents (`null` lifts it); what narrowed them before in the same form, or
+/// `null`. Under `withWithheld` (server.js), which puts it back.
+fn set_withheld(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    use moqui_core::user::withhold::{self, Withheld};
+    let ids = |json: &serde_json::Value, name: &str| match json.get(name) {
+        None => Ok(std::collections::BTreeSet::new()),
+        Some(list) => serde_json::from_value(list.clone())
+            .map_err(|err| HostError::message(format!("withWithheld {name}: {err}"))),
+    };
+    let withheld = match call.text(0) {
+        None => None,
+        Some(text) => {
+            let json: serde_json::Value =
+                serde_json::from_str(text).map_err(|err| HostError::message(format!("withWithheld: {err}")))?;
+            Some(Arc::new(Withheld {
+                permissions: ids(&json, "permissions")?,
+                artifact_groups: ids(&json, "artifactGroups")?,
+                tools: ids(&json, "tools")?,
+            }))
+        }
+    };
+    let before = withhold::withheld().map(|held| {
+        serde_json::json!({
+            "permissions": held.permissions,
+            "artifactGroups": held.artifact_groups,
+            "tools": held.tools,
+        })
+        .to_string()
+    });
+    if withheld.is_none() {
+        // a spec whose fn ended as another user has nobody narrowed after it either
+        moqui_core::user::session::forget_narrowed_callers();
+    }
+    withhold::set_withheld(withheld);
+    Ok(before.into())
+}
+
+/// `closedFilters(begin)`: with `true` the entity filters that fail closed are kept from now on; with `false` the answer is
+/// those kept, as JSON. Under `closedFilters` (server.js).
+fn closed_filters(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if call.bool(0).unwrap_or(false) {
+        moqui_core::user::begin_closed_filters();
+        return Ok(None::<String>.into());
+    }
+    let closed: Vec<serde_json::Value> = moqui_core::user::end_closed_filters()
+        .into_iter()
+        .map(|closed| serde_json::json!({"entityName": closed.entity_name, "message": closed.message}))
+        .collect();
+    Ok(serde_json::Value::from(closed).to_string().into())
+}
+
 /// `setConf(selector, value)`: the running conf's attribute at the selector, over the conf files, as its environment
 /// name would set it (`null` puts back what the files and the environment give); what that name held before as a
 /// process property, or `null`. Under `setConf` and `withConf` (server.js), which keep what to put back when the spec
@@ -188,6 +258,26 @@ fn set_conf(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .set_conf_value(&selector, value.as_deref(), false)
         .map(Ret::from)
         .map_err(|err| HostError::message(err.message()))
+}
+
+/// `operatorCall(name, parameters, uid)` of the prelude: a service as a `moqui operator` command runs it
+/// ([`moqui_core::service::call_as_operator`]), its parameters and results as JSON. A script outside the test runner has
+/// no such call.
+fn operator_call(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let failed = |err: &dyn std::fmt::Display| HostError::message(err.to_string());
+    let factory = entered_factory("operatorCall")?;
+    let given: serde_json::Value = serde_json::from_str(call.text(1).unwrap_or("{}")).map_err(|err| failed(&err))?;
+    let parameters = given
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), moqui_lib::json::from_json(value)))
+        .collect();
+    let uid = u32::try_from(call.int(2).unwrap_or(0)).unwrap_or(0);
+    let out = moqui_core::service::call_as_operator(&factory, uid, call.text(0).unwrap_or_default(), &parameters)
+        .map_err(|err| failed(&err.message()))?;
+    let out = moqui_lib::object::Value::Map(out.into_iter().collect());
+    Ok(moqui_lib::json::to_json(&out).to_string().into())
 }
 
 /// `agentTools(path)`: what the screen at `path` (from the webroot, its query the page's parameters) offers agents, for the

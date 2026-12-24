@@ -96,7 +96,13 @@ pub(crate) fn connect(
             request = request.with_header("Cookie", cookie);
         }
     }
-    let (stream, tcp) = super::raw::connect(server, insecure, timeout)?;
+    // a full URL's own server, which may be another one than the run's (the plain-HTTP address of an HTTPS server)
+    let named = if http_url == path {
+        Some(Server::parse(path, true).map_err(|err| err.to_string())?)
+    } else {
+        None
+    };
+    let (stream, tcp) = super::raw::connect(named.as_ref().unwrap_or(server), insecure, timeout)?;
     match tungstenite::client(request, stream) {
         Ok((socket, response)) => Ok(Connected {
             status: response.status().as_u16(),
@@ -267,5 +273,42 @@ impl Socket {
             let _ = self.socket.close(None);
             let _ = self.socket.flush();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    /// A server that answers one connection with `status` and says that it was asked.
+    fn answering(status: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = [0; 2048];
+            let _ = stream.read(&mut asked).unwrap();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        (url, thread)
+    }
+
+    #[test]
+    fn a_full_url_connects_to_its_own_server_and_a_path_to_the_runs() {
+        let session = Session::default();
+        let status = |server: &Server, path: &str| {
+            connect(server, &session, path, &[], None, false, Duration::from_secs(5))
+                .unwrap()
+                .status
+        };
+        let (own, own_thread) = answering("401 Unauthorized");
+        let (other, other_thread) = answering("404 Not Found");
+        let server = Server::parse(&own, true).unwrap();
+        assert_eq!(status(&server, &format!("{other}/notws")), 404);
+        assert_eq!(status(&server, "/notws"), 401);
+        own_thread.join().unwrap();
+        other_thread.join().unwrap();
     }
 }

@@ -55,6 +55,15 @@ service sees its own parameters and nothing of its caller (`IsolatedContext`, as
 - **Undeclared in-parameters are dropped.** The call keeps only the declared in-parameters (and, for an entity-auto
   service, a declared field's `<field>_changeReason`). A service with `validate="false"` keeps every name it was
   given, and still converts the declared ones.
+- **A parameter for a record takes a record.** One declared `type="EntityValue"` (or `EntityList`, or a list of them)
+  saves a service the find its caller has made. In a call that comes from no service (a transition, REST, an agent's
+  tool) it takes only an entity value that was found, or a list of them; anything else there (a map, an ID, a list of
+  either) is dropped with a warning in the log, and the service finds the record itself.
+- **An entity-auto call writes related records too.** A map, or a list of maps, under the name of a relationship
+  the entity declares is stored with it, when that is `mutable` (a type many one is unless it says not, a type one only
+  when it says so). An entity that only its own services write (a user's groups and login keys, for one) is refused
+  there: call its service instead. A screen's call with the whole context (`in-map="context"`, or a transition's
+  `service-call` with no `in-map`) leaves the maps out; a screen that stores related records names them in its `in-map`.
 - **An unset name is null.** Reading a name nothing set gives `null`, not a `ReferenceError`. `typeof unset` is
   `"object"`. Test presence with `== null`.
 - **A bare assignment sets the context.** `total = 5` writes the top frame of the stack. A `const`, `let`, `var` or
@@ -151,7 +160,7 @@ member tables are in [JS-Core-API](JS-Core-API.md).
 |---|---|
 | `ec.service.sync().name(n).parameters(map).call()` | Run now, on this thread. Returns the results map |
 | `ec.service.async().name(n).parameters(map).call()` | Run on a service worker. `callFuture()` returns a future with `isDone()` and `get()` |
-| `ec.service.special().name(n).parameters(map).registerOnCommit()` | Run when the current transaction commits, or `registerOnRollback()` when it rolls back |
+| `ec.service.special().name(n).parameters(map).registerOnCommit()` | Run when the current transaction commits, or `registerOnRollback()` when it rolls back. `runOnCommit()` runs it on this thread right after the commit, with its messages for the caller |
 | `ec.service.job(jobName).parameters(map).run()` | Run a `ServiceJob` now |
 
 ```js
@@ -252,6 +261,7 @@ for rollback" beside the refusal ([JS-XML-Actions](JS-XML-Actions.md#rule-action
 | `.disableAuthz()` on a call, `disable-authz="true"` on an action | Authorization is off for that call or that entity operation |
 | `ec.artifactExecution.disableAuthz()` / `enableAuthz()` | Off until turned on again. `disableAuthz()` returns whether it was already off, so restore only when it was not |
 | `ec.artifactExecution.runAsSystem(() => ...)` | The function runs with no user and authorization off, in the same transaction |
+| `ec.artifactExecution.runAsLogin(username, () => ...)` | The function runs logged in as the user, with authorization on and nothing inherited from the caller, in the same transaction |
 
 A running service is on the artifact stack. An inheritable grant can authorize a nested operation when its action
 matches. Check the grant that wins for the caller, including any row filters. An inherited always-allow can precede
@@ -268,7 +278,7 @@ stored retries use the same checks. A per-call authorization bypass does not tra
 The framework signs stored calls with their row ID and service. Requeue through the original service if a call
 must change. Editing a queued payload in the database invalidates its signature.
 
-`runAsSystem` works only in a service's own code: the top artifact frame must be the service's. A screen's actions,
+`runAsSystem` and `runAsLogin` work only in a service's own code: the top artifact frame must be the service's. A screen's actions,
 widget expressions and transitions, a REST resource and a web script are refused ([The system
 scope](../security/Attack-Surface-Web.md#the-system-scope)).
 

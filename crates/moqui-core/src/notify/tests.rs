@@ -439,7 +439,7 @@ fn a_callers_link_is_not_expanded() {
     let mut given = NotificationMessage::new();
     given
         .topic("LinkTopic")
-        .title("Hello ${label}")
+        .title_template("Hello ${label}")
         .link("/apps/x?q=${label}")
         .message_map(message())
         .persist(false)
@@ -478,7 +478,7 @@ fn subscriber_receives_one_message() {
     message.insert("label".to_string(), Value::string(&label));
     let mut note = NotificationMessage::new();
     note.topic("HelloTopic")
-        .title("Hello ${label}")
+        .title_template("Hello ${label}")
         .message_map(message)
         .persist(false)
         .send()

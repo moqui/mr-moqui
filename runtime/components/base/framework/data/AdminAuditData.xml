@@ -24,9 +24,21 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- find#SecretAccess checks ADMIN_ACCESS_VIEW itself and reads the decrypt log with authorization off -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.AuditServices.find#SecretAccess"/>
+    <!-- find#MalwareFindings too: the files the malware scan refused, by the names their people gave them -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+            artifactName="org.moqui.admin.AuditServices.find#MalwareFindings"/>
     <!-- the decrypt log is kept seal@secret-access-retention-days: older rows are deleted each night -->
     <moqui.service.job.ServiceJob jobName="purge_SecretAccessLog_daily" description="Purge the decrypt log past its retention"
             serviceName="org.moqui.admin.AuditServices.purge#SecretAccessLog" cronExpression="0 30 2 * * ?" paused="N"/>
+    <!-- who signed in, what was refused, who was given access and what was done in the vaults: kept without an end until a
+        deployer who has a period to keep to unpauses this and sets the days of each table (0 keeps it all) -->
+    <moqui.service.job.ServiceJob jobName="purge_AccessRecords_daily" description="Purge the sign-ins, refused uses, authorization changes and vault events past their days"
+            serviceName="org.moqui.admin.AuditServices.purge#AccessRecords" cronExpression="0 50 2 * * ?" paused="Y">
+        <parameters parameterName="signInDays" parameterValue="365"/>
+        <parameters parameterName="refusalDays" parameterValue="365"/>
+        <parameters parameterName="authorizationDays" parameterValue="1095"/>
+        <parameters parameterName="vaultDays" parameterValue="1095"/>
+    </moqui.service.job.ServiceJob>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAuditServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminAuditServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"
             authzServiceName="org.moqui.admin.AuthorizationServices.check#AdminService"/>
@@ -128,6 +140,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.AuditProjection auditProjectionId="NetworkPrinterOther" changedEntityName="moqui.basic.print.NetworkPrinter"
             changedFieldName="*" category="connection" description="Network printer"
             primaryKeyTitle="Printer" sequenceNum="320"/>
+    <moqui.server.AuditProjection auditProjectionId="XmppRemoteDomainBlocked" changedEntityName="moqui.xmpp.XmppRemoteDomain"
+            changedFieldName="blockedDate" category="connection" description="XMPP server blocked" valueMode="show"
+            primaryKeyTitle="Server" sequenceNum="330"/>
 
     <!-- operations (OperationServices; impl-admin P12 to P14): a message's state and its settlement are states, shown,
         with the reason; a job's and a topic's changes are named, and a job's parameter values are never shown -->
@@ -143,6 +158,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.AuditProjection auditProjectionId="JobOther" changedEntityName="moqui.service.job.ServiceJob"
             changedFieldName="*" category="operation" description="Job"
             primaryKeyTitle="Job" linkKey="adminJob" sequenceNum="403"/>
+    <moqui.server.AuditProjection auditProjectionId="JobParameterOther" changedEntityName="moqui.service.job.ServiceJobParameter"
+            changedFieldName="*" category="operation" description="Job parameter"
+            primaryKeyTitle="Job" secondaryKeyTitle="Parameter" linkKey="adminJob" sequenceNum="404"/>
     <moqui.server.AuditProjection auditProjectionId="TopicOther" changedEntityName="moqui.security.user.NotificationTopic"
             changedFieldName="*" category="operation" description="Notification topic"
             primaryKeyTitle="Topic" linkKey="adminTopic" sequenceNum="410"/>

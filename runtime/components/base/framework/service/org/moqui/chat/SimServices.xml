@@ -50,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Sim.js').execute('storeBridge', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:interface/TextMessages framework:process/BridgeIn -->
     <service verb="receive" noun="SimItems" allow-remote="false" transaction="ignore">
         <description>Texts from the phone, live or its import's. itemList: at most 50 items of these fields only (any other
             refuses the whole post, unknownField): type (message), externalRoomId (+E.164 for a thread of one, x:(sender) for a

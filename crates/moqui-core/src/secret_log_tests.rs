@@ -16,7 +16,7 @@ use super::*;
 use moqui_lib::object::to_plain_string;
 
 use crate::entity::crypto::CryptConfig;
-use crate::entity::field_rw::DECRYPT_FAILED;
+use crate::entity::field_rw::decrypt_failed;
 
 const AUDITED: &str = "moqui.test.TestAuditedSecret";
 
@@ -151,7 +151,7 @@ fn a_hot_path_field_and_a_handle_are_counted() {
 fn with_the_store_down_a_required_read_fails_and_others_leave_a_gap() {
     let (facade, log) = logged();
     log.fail_writes(true);
-    assert_eq!(read(&facade, "requiredText"), DECRYPT_FAILED);
+    assert_eq!(read(&facade, "requiredText"), decrypt_failed());
     assert_eq!(read(&facade, "loggedText"), "logged");
     assert_eq!(read(&facade, "loggedText"), "logged");
     for _ in 0..MAX_ATTEMPTS {

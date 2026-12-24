@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Email message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dao5o">
+        <text>Email Message has a sender, recipients, a subject, a body, a status and the messages it answers.</text>
+        <link type="designs" ref="story/Mail#abdb5"/>
+        <link type="designs" ref="story/Mail#a6tor"/>
+        <link type="designs" ref="story/Mail#a9yll"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailMessage"/>
+    </statement>
+    <statement id="dg92j">
+        <text>Email Message can have files, some shown within it.</text>
+        <link type="designs" ref="story/Mail#a6tor"/>
+        <link type="designs" ref="story/Mail#abdb5"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailMessageAttachment"/>
+    </statement>
+    <statement id="dz2bm">
+        <text>Email Message can have labels.</text>
+        <link type="designs" ref="story/Mail#aspfw"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailMessageLabel"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailLabel"/>
+    </statement>
+    <statement id="d90kn">
+        <text>User whose mail client follows an account has the place up to which it has the changes.</text>
+        <link type="designs" ref="story/Mail#aldfr"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailUserState"/>
+    </statement>
+    <statement id="df24n">
+        <text>Email Template has a screen for its body, a subject and a sender.</text>
+        <link type="designs" ref="story/Mail#afq4g"/>
+        <link type="implements" artifact="entity:moqui.basic.email.EmailTemplate"/>
+    </statement>
+</data-concept>

@@ -75,6 +75,7 @@ mod leg;
 mod owners;
 mod phones;
 mod prompt;
+mod routing;
 mod trunk_lock;
 mod voicemail;
 
@@ -135,6 +136,8 @@ pub(crate) struct SipSettings {
     /// `sip-server/limits@max-connections-per-source`, `sip-server/limits@max-connections-per-unknown-source`,
     /// `sip-server/limits@unauthenticated-seconds`, `sip-server/limits@max-unknown-connections`.
     pub limits: RequestLimits,
+    /// `sip-server@md5-digest`: whether phones and trunks that know no other digest are taken (true unless set).
+    pub md5_digest: bool,
     /// The realm of the digest challenges and the domain phones register to: `sip-server@domain`, else the public address,
     /// else `moqui`.
     pub domain: String,
@@ -267,6 +270,7 @@ pub(crate) fn settings_from(property: &dyn Fn(&str) -> String) -> Result<Option<
         public,
         ca_file,
         limits: limits_from(property),
+        md5_digest: moqui_core::context::conf_env::switch_on(&or("sip-server@md5-digest", "true")),
         domain,
         registrar: phones::registrar_from(property),
     }))
@@ -448,31 +452,90 @@ enum Command {
     Jingle {
         from: moqui_core::comms::JingleFrom,
         stanza: Box<moqui_xmpp::minidom::Element>,
+        place: moqui_xmpp::Place,
     },
+    /// An inbound Jingle call's route is decided (`routing.rs`).
+    JingleRouted(Box<jingle::RoutedSession>),
+    /// An outbound Jingle call has the address of its media.
+    JingleDialed(Box<jingle::DialedSession>),
+    /// A trunk's call's route is decided.
+    IncomingRouted(Box<RoutedCall>),
+    /// The caller of a trunk's call was gone before its route was asked.
+    IncomingGone,
+    /// Domains an administrator blocked: their Jingle calls end.
+    JingleBlocked(Arc<moqui_xmpp::s2s::limits::Blocks>),
     /// An outbound Jingle proposal rang its time.
     JingleRingTimeout {
         leg: String,
     },
 }
 
-/// Hand a Jingle iq or a JMI message from `domain` to a number's JID to this process's SIP engine (J5): false when
-/// none runs or the stanza is not one, which the router then refuses.
-pub(crate) fn jingle_stanza(domain: &str, stanza: &moqui_xmpp::minidom::Element) -> bool {
+/// A trunk's call with its route, as the voice services decided it ([`Engine::incoming`]).
+struct RoutedCall {
+    call: IncomingCall,
+    owner: Owner,
+    /// The numbers called and calling, normalized.
+    to: String,
+    from: String,
+    srtp_required: bool,
+    /// `receive#PhoneCall`'s answer, or why the call is not taken.
+    answer: Result<Json, String>,
+}
+
+/// Hand a Jingle iq or a JMI message from `domain` to a number's JID to this process's SIP engine (J5), with its
+/// `place`: false when none runs or the stanza is not one, which the router then refuses.
+pub(crate) fn jingle_stanza(
+    domain: &str,
+    stanza: &moqui_xmpp::minidom::Element,
+    place: &mut moqui_xmpp::Place,
+) -> bool {
     let from = moqui_core::comms::JingleFrom::Federation {
         domain: domain.to_string(),
     };
-    to_engine(&from, stanza)
+    to_engine(&from, stanza, place)
+}
+
+/// The stanzas of one bridge's session that may wait for the engine: a call's candidates come several at once.
+const BRIDGE_STANZAS: usize = 64;
+
+/// The place of a stanza of bridge `bridge_id`'s session among those that wait for the engine; none when it has no more.
+fn bridge_place(bridge_id: &str) -> Option<moqui_xmpp::Place> {
+    static PLACES: Mutex<BTreeMap<String, Arc<tokio::sync::Semaphore>>> = Mutex::new(BTreeMap::new());
+    let mut places = lock(&PLACES);
+    // a bridge with nothing waiting has all of its places
+    places.retain(|id, places| id == bridge_id || places.available_permits() < BRIDGE_STANZAS);
+    let places = places
+        .entry(bridge_id.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(BRIDGE_STANZAS)));
+    moqui_xmpp::Place::try_of(places)
 }
 
 /// A Jingle stanza from a bridge's client session (JMP-Chat2 JC2), as `moqui_core::comms::jingle_to_engine` hands it
-/// over: false when no engine runs here or it is not one.
+/// over: false when no engine runs here, it is not one, or as many of the bridge's as may wait for the engine.
 fn bridge_jingle(from: &moqui_core::comms::JingleFrom, stanza_xml: &str) -> bool {
-    stanza_xml
-        .parse::<moqui_xmpp::minidom::Element>()
-        .is_ok_and(|stanza| to_engine(from, &stanza))
+    let mut place = moqui_xmpp::Place::default();
+    if let moqui_core::comms::JingleFrom::Bridge { bridge_id, .. } = from {
+        let Some(of_bridge) = bridge_place(bridge_id) else {
+            tracing::debug!("Jingle: too much of bridge {bridge_id}'s session waits for the engine");
+            return false;
+        };
+        place = of_bridge;
+    }
+    moqui_xmpp::framing::parse_element(stanza_xml).is_ok_and(|stanza| to_engine(from, &stanza, &mut place))
 }
 
-fn to_engine(from: &moqui_core::comms::JingleFrom, stanza: &moqui_xmpp::minidom::Element) -> bool {
+/// End the calls this process's engine has with a domain of `blocks`, when one runs.
+pub(crate) fn end_blocked_calls(blocks: &Arc<moqui_xmpp::s2s::limits::Blocks>) {
+    if let Some((_, engine)) = lock(engine()).as_ref() {
+        let _ = engine.send(Command::JingleBlocked(Arc::clone(blocks)));
+    }
+}
+
+fn to_engine(
+    from: &moqui_core::comms::JingleFrom,
+    stanza: &moqui_xmpp::minidom::Element,
+    place: &mut moqui_xmpp::Place,
+) -> bool {
     if !moqui_xmpp::jingle::is_jingle(stanza) {
         return false;
     }
@@ -481,6 +544,7 @@ fn to_engine(from: &moqui_core::comms::JingleFrom, stanza: &moqui_xmpp::minidom:
             .send(Command::Jingle {
                 from: from.clone(),
                 stanza: Box::new(stanza.clone()),
+                place: std::mem::take(place),
             })
             .is_ok()
     })
@@ -971,6 +1035,7 @@ impl SipNode {
             realm: settings.domain.clone(),
             guard: GuardPolicy::default(),
             limits: settings.limits,
+            refuse_md5: !settings.md5_digest,
             user_agent: "Moqui".to_string(),
             registrar: settings.registrar.map(|limits| {
                 phones::registrar_config(factory, limits, &settings.domain, dedicated, Arc::clone(&paired))
@@ -1057,6 +1122,7 @@ impl SipNode {
             abandoned: HashMap::new(),
             forward_counts: HashMap::new(),
             jingle: HashMap::new(),
+            routing: routing::Routing::default(),
             trunk_lock: Arc::new(AtomicBool::new(false)),
         };
         runtime.spawn(engine.run(events, commands));
@@ -1161,8 +1227,8 @@ fn register(
 }
 
 /// Runs a voice service on a request worker, as internal work, for `owner`'s item; its answer as JSON, or its errors.
-/// A paired node's (E12, `owners.rs`) runs as that node's, so a delegated service goes down its link, with the ids
-/// bare, and its answer's ids keyed again.
+/// A paired node's (E12, `owners.rs`) runs as that node's: the service goes down its link, with the ids bare, and its
+/// answer's ids are keyed again; one that the conf does not delegate is refused.
 async fn call_service(
     factory: &Arc<ExecutionContextFactory>,
     owner: Owner,
@@ -1181,7 +1247,8 @@ async fn call_service(
         };
         let job = move || {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-            let called = moqui_core::edge::owner::with(owner, || moqui_core::service::sync(name, &parameters));
+            let called =
+                moqui_core::edge::owner::with(owner, || moqui_core::edge::delegate::sync_for_owner(name, &parameters));
             let errors = ExecutionContext::with_current(|ec| {
                 let errors = ec.message().errors().join("; ");
                 ec.message().clear_errors();
@@ -1274,6 +1341,8 @@ async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::No
 struct TrunkInfo {
     emergency: bool,
     srtp: bool,
+    /// A number's own trunk ([`TrunkConfig::own_number`]): its media is at public addresses only.
+    public_only: bool,
 }
 
 /// A leg here: its room, its media and its SDP; an inbound one's caller, and whether its user answered.
@@ -1344,6 +1413,8 @@ struct Engine {
     forward_counts: HashMap<String, fallback::ForwardCount>,
     /// J5: the Jingle legs' signalling, by leg (the rest are SIP's).
     jingle: HashMap<String, jingle::JingleSignal>,
+    /// The calls on their way in, and what waits for them.
+    routing: routing::Routing,
 }
 
 /// The ring timers of the inbound legs (V3): a leg has at most one that counts, the one armed last, so a timer a later step
@@ -1723,11 +1794,13 @@ impl Engine {
                         error: String::new(),
                     });
                 }
+                let own_number = Some(text(trunk, "ownPhoneNumber")).filter(|n| !n.is_empty());
                 self.trunks.insert(
                     id.clone(),
                     TrunkInfo {
                         emergency: flag(trunk, "emergencyCapable"),
                         srtp,
+                        public_only: own_number.is_some(),
                     },
                 );
                 trunks.push(TrunkConfig {
@@ -1754,6 +1827,7 @@ impl Engine {
                     inbound: texts(trunk, "inboundAddresses"),
                     inbound_digest: flag(trunk, "inboundDigest"),
                     srtp,
+                    own_number,
                 });
             }
         }
@@ -1772,7 +1846,7 @@ impl Engine {
                 let _ = call.reply.send(Decision::Reject(503));
             }
             UaEvent::Incoming(call) if call.device.is_some() => self.incoming_device(call).await,
-            UaEvent::Incoming(call) => self.incoming(call).await,
+            UaEvent::Incoming(call) => self.incoming(call),
             UaEvent::Binding { change, binding } => self.binding_changed(change, &binding),
             UaEvent::DeviceAnswered { leg, answer, source } => self.device_answered(&leg, &answer, source),
             UaEvent::Ringing { .. } => {}
@@ -1862,17 +1936,6 @@ impl Engine {
         }
     }
 
-    /// The owner of an inbound call to `to` that came on the trunk `trunk` (the engine's key of it), on a node that
-    /// takes links: the server's when it has the number, else the pairing whose copies have it, else the trunk's owner
-    /// (E12, E16, `owners::number_route`); elsewhere the trunk's.
-    async fn number_owner(&self, to: &str, trunk: &str) -> Owner {
-        let by_trunk = owners::owner_of(trunk);
-        if !self.links {
-            return by_trunk;
-        }
-        owners::number_route(&self.factory, to, by_trunk, self.dedicated).await
-    }
-
     /// The pairings and their SIP device domains, read again (E12, E16): the registrar takes each domain's phones
     /// (their answers checked by that pairing's node), and each pairing's Hello names its own.
     fn paired_changed(&mut self, paired: Vec<(String, String)>) {
@@ -1908,25 +1971,76 @@ impl Engine {
         Ok((socket, local))
     }
 
-    async fn incoming(&mut self, call: IncomingCall) {
+    /// A trunk's call: whose it is and where it goes is asked off the engine's loop, and it goes on in
+    /// [`Engine::incoming_routed`].
+    fn incoming(&mut self, call: IncomingCall) {
         let srtp_required = self.trunks.get(&call.trunk_id).is_none_or(|t| t.srtp);
         let to = dial::normalize(&call.to, &self.policy).unwrap_or_else(|| call.to.clone());
         let from = dial::normalize(&call.from, &self.policy).unwrap_or_else(|| call.from.clone());
-        // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
-        let owner = self.number_owner(&to, &call.trunk_id).await;
         let mut parameters = serde_json::json!({"toNumber": to, "fromNumber": from, "fromName": call.from_name,
             "instanceId": self.own, "sipCallId": call.call_id});
-        // the number's trunk check applies only when the trunk is its owner's: a call routed by number on the other
-        // side's trunk carries none, as that side's trunk id means nothing in the owner's database
-        if let Some(trunk) = owners::trunk_of(&owner, &call.trunk_id) {
-            parameters["voiceTrunkId"] = Json::String(trunk.to_string());
+        let factory = Arc::clone(&self.factory);
+        let by_trunk = owners::owner_of(&call.trunk_id);
+        let (links, dedicated) = (self.links, self.dedicated);
+        let commands = self.commands.clone();
+        let places = Arc::clone(&self.routing.places);
+        self.routing.begin_call();
+        tokio::spawn(async move {
+            let _place = places.acquire_owned().await;
+            // a caller who hung up, or was refused, while the call waited: nobody is asked or rung
+            if call.reply.is_closed() {
+                let _ = commands.send(Command::IncomingGone);
+                return;
+            }
+            // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
+            let owner = if links {
+                owners::number_route(&factory, &to, by_trunk, dedicated).await
+            } else {
+                by_trunk
+            };
+            // the number's trunk check applies only when the trunk is its owner's: a call routed by number on the other
+            // side's trunk carries none, as that side's trunk id means nothing in the owner's database
+            if let Some(trunk) = owners::trunk_of(&owner, &call.trunk_id) {
+                parameters["voiceTrunkId"] = Json::String(trunk.to_string());
+            }
+            let answer = call_service(&factory, owner.clone(), RECEIVE_SERVICE, parameters).await;
+            let _ = commands.send(Command::IncomingRouted(Box::new(RoutedCall {
+                call,
+                owner,
+                to,
+                from,
+                srtp_required,
+                answer,
+            })));
+        });
+    }
+
+    /// A trunk's call with its route: rung, sent to voicemail, a menu or its number's fallback, or refused.
+    async fn incoming_routed(&mut self, routed: RoutedCall) {
+        let RoutedCall {
+            call,
+            owner,
+            to,
+            from,
+            srtp_required,
+            answer: routed,
+        } = routed;
+        // decided just as the engine stopped: its call ends with the engine's others
+        if self.stopping.load(Ordering::Acquire) {
+            let _ = call.reply.send(Decision::Reject(503));
+            if let Ok(out) = &routed {
+                let (room, leg) = (text(out, "callSessionId"), text(out, "callLegId"));
+                if !room.is_empty() && !leg.is_empty() {
+                    self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine stopped");
+                }
+            }
+            return;
         }
         // V2: voicemail busy or access sends it to voicemail at once; voicemailSeconds is how long it rings before it does
         let mut voicemail_now = None;
         let mut ring_seconds = None;
         let mut step = None;
         let mut ivr_answer = None;
-        let routed = call_service(&self.factory, owner.clone(), RECEIVE_SERVICE, parameters).await;
         // E8: a paired node's number whose node is away (no link, or no answer in time) is answered from its fallback
         if let Err(err) = &routed {
             if owner != Owner::Own && edge::is_offline(err) {
@@ -2009,7 +2123,9 @@ impl Engine {
             );
             return false;
         }
-        let started = self.local_media(offer.secure).and_then(|(socket, local)| {
+        let public_only = self.trunks.get(&call.trunk_id).is_some_and(|t| t.public_only);
+        let started = self.local_media(offer.secure).and_then(|(socket, mut local)| {
+            local.public_only = public_only;
             let (answer, settled) = sdp::answer(&offer, &local).map_err(|e| e.to_string())?;
             let notes = self.notes_sender();
             let media = LegMedia::start(room, leg, socket, Some(settled), notes)?;
@@ -2144,7 +2260,25 @@ impl Engine {
                 });
             }
             Command::ReadPairings => {}
-            Command::Jingle { from, stanza } => self.jingle(&from, *stanza).await,
+            Command::Jingle { from, stanza, place } => self.jingle(&from, &stanza, place),
+            Command::JingleRouted(call) => {
+                self.jingle_routed(*call);
+                self.kept_controls().await;
+            }
+            Command::JingleDialed(dialed) => {
+                self.jingle_dialed(*dialed);
+                self.kept_controls().await;
+            }
+            Command::IncomingRouted(call) => {
+                self.routing.end_call();
+                self.incoming_routed(*call).await;
+                self.kept_controls().await;
+            }
+            Command::IncomingGone => {
+                self.routing.end_call();
+                self.kept_controls().await;
+            }
+            Command::JingleBlocked(blocks) => self.jingle_blocked(&blocks),
             Command::JingleRingTimeout { leg } => self.jingle_ring_timeout(&leg),
             Command::EndCalls { done } => {
                 self.end_calls().await;
@@ -2161,11 +2295,21 @@ impl Engine {
         }
     }
 
+    /// Work the controls that waited for a call on its way in: one whose call is not here yet waits again.
+    async fn kept_controls(&mut self) {
+        for control in self.routing.take_controls() {
+            self.control(&control).await;
+        }
+    }
+
     async fn control(&mut self, body: &Json) {
         let leg = text(body, "callLegId");
+        if !self.legs.contains_key(&leg) && self.routing.keep_control(body) {
+            return;
+        }
         match body.get("action").and_then(Json::as_str).unwrap_or_default() {
             // J5: a number whose calls are by its JMP bridge: Jingle through the gateway
-            "dial" if flag(body, "jingle") => self.dial_jingle(body).await,
+            "dial" if flag(body, "jingle") => self.dial_jingle(body),
             "dial" => self.dial(body),
             "answer" => {
                 let Some(entry) = self.legs.get_mut(&leg) else {
@@ -2290,19 +2434,27 @@ impl Engine {
         }
     }
 
+    /// Whether the dial of `leg` into `room` is over before it starts, as the engine stops or the call was given up: the
+    /// services hear why.
+    fn dial_is_over(&self, room: &str, leg: &str) -> bool {
+        let (status, why) = if self.stopping.load(Ordering::Acquire) {
+            (503, "the SIP engine is stopping")
+        } else if self.abandoned.get(room).is_some_and(|at| at.elapsed() < ABANDONED_FOR) {
+            (480, "the call was given up")
+        } else {
+            return false;
+        };
+        tracing::warn!("SIP call {leg} refused: {why}");
+        self.note_leg(room, leg, "failed", Some(status), why);
+        true
+    }
+
     /// An outbound call the services placed, checked again here before it goes to a trunk (a Jingle dial is
-    /// [`Self::dial_jingle`]'s).
+    /// [`Self::dial_jingle`]'s, with the same checks of the call and the number).
     fn dial(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");
-        if self.stopping.load(Ordering::Acquire) {
-            tracing::warn!("SIP call {leg} refused: the SIP engine is stopping");
-            self.note_leg(&room, &leg, "failed", Some(503), "the SIP engine is stopping");
-            return;
-        }
-        if self.abandoned.get(&room).is_some_and(|at| at.elapsed() < ABANDONED_FOR) {
-            tracing::warn!("SIP call {leg} refused: its call was given up");
-            self.note_leg(&room, &leg, "failed", Some(480), "the call was given up");
+        if self.dial_is_over(&room, &leg) {
             return;
         }
         let trunk_id = text(body, "voiceTrunkId");
@@ -2314,23 +2466,19 @@ impl Engine {
         let Some(trunk) = self.trunks.get(&trunk_id).cloned() else {
             return refuse(self, "the trunk is not known to this SIP engine");
         };
-        let Some((to, class)) = dial::classify(&text(body, "toNumber"), &self.policy) else {
-            return refuse(self, "not a phone number");
+        let to = match dial_target(body, emergency, &self.policy) {
+            Ok(to) => to,
+            Err(why) => return refuse(self, why),
         };
-        if emergency != (class == DestinationClass::Emergency) {
-            return refuse(self, "an emergency number goes only through the emergency path");
-        }
         if emergency && !trunk.emergency {
             return refuse(self, "the trunk does not take emergency calls");
-        }
-        if let Err(code) = dial::deployment_allows(class, &self.policy) {
-            return refuse(self, code);
         }
         if !emergency && self.max_concurrent > 0 && self.legs.len() >= self.max_concurrent {
             return refuse(self, "tooManyCalls");
         }
         let from = text(body, "fromNumber");
-        let started = self.local_media(trunk.srtp).and_then(|(socket, local)| {
+        let started = self.local_media(trunk.srtp).and_then(|(socket, mut local)| {
+            local.public_only = trunk.public_only;
             let media = LegMedia::start(&room, &leg, socket, None, self.notes_sender())?;
             Ok((media, local))
         });
@@ -2383,6 +2531,18 @@ impl Engine {
             self.note_leg(&room, &leg, "failed", Some(503), &err);
         }
     }
+}
+
+/// The number a dial (`toNumber`) is placed to, as the engine dials it, or why it is refused whatever the services
+/// checked: no phone number, an emergency number outside the emergency path (or another number on it), or a kind of
+/// number the deployment does not call.
+fn dial_target(body: &Json, emergency: bool, policy: &DialPolicy) -> Result<String, &'static str> {
+    let (to, class) = dial::classify(&text(body, "toNumber"), policy).ok_or("not a phone number")?;
+    if emergency != (class == DestinationClass::Emergency) {
+        return Err("an emergency number goes only through the emergency path");
+    }
+    dial::deployment_allows(class, policy)?;
+    Ok(to)
 }
 
 #[cfg(test)]

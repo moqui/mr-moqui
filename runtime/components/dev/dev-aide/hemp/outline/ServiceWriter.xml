@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Service &amp; API" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Services.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Services/List.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Services/Edit.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Services/EditTui.xml"/>
+    <link type="code" file="src/services.rs"/>
+    <section id="sllm6" title="Services">
+        <element id="ee4pw" kind="table" label="Services">
+            <link type="designs" ref="story/WriteLogic#aturr"/>
+            <link type="designs" ref="story/FindArtifacts#ayxtk"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Services/List.xml#ServiceList"/>
+        </element>
+    </section>
+    <section id="s8w0a" title="Service">
+        <element id="epdvd" kind="form" label="Settings and parameters">
+            <shows>the service's settings and its in and out parameters, nested ones under their parent, and those
+                an entity or interface adds</shows>
+            <interaction>a parameter added, changed or removed</interaction>
+            <link type="designs" ref="story/WriteLogic#aturr"/>
+        </element>
+        <element id="edkpf" kind="table" label="Actions">
+            <shows>each action as a sentence whose parts can be changed, and the script made of them</shows>
+            <interaction>an action added from the list, changed, moved or removed</interaction>
+            <link type="designs" ref="story/WriteLogic#a3ysa"/>
+        </element>
+        <element id="ey7sm" kind="table" label="Libraries">
+            <shows>the component's libraries; for one found, its releases, license, notices and sizes</shows>
+            <interaction>a release chosen and applied, or a library used in this service</interaction>
+            <link type="designs" ref="story/EditFiles#afn7e"/>
+        </element>
+        <element id="eujoq" kind="table" label="Rules">
+            <shows>the service's rules</shows>
+            <interaction>Add a rule in the site component</interaction>
+            <link type="designs" ref="story/WriteLogic#am5ho"/>
+        </element>
+    </section>
+    <section id="sv352" title="Try">
+        <element id="ekus7" kind="form" label="Try in sim, Run for real">
+            <shows>a field for each in parameter</shows>
+            <interaction>values given; tried, or run for real after confirming</interaction>
+            <response>the result, the messages, each row before and after, the log, and which actions ran or
+                failed</response>
+            <link type="designs" ref="story/WriteLogic#ag4go"/>
+            <link type="designs" ref="story/WriteLogic#apmk4"/>
+            <link type="designs" ref="story/ReviewImplementation#aiq8e"/>
+        </element>
+        <element id="ehe80" kind="form" label="Snippet">
+            <link type="designs" ref="story/WriteLogic#a26kq"/>
+        </element>
+        <element id="e1wwx" kind="button" label="Save as spec, Run spec">
+            <response>the call with its result and rows is added to the component's spec file, or that file
+                runs</response>
+            <link type="designs" ref="story/WriteLogic#a7uoy"/>
+            <link type="designs" ref="story/ReviewImplementation#aiq8e"/>
+        </element>
+    </section>
+</screen-outline>

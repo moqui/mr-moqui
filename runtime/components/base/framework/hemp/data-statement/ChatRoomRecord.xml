@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Chat room" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dnc5e">
+        <text>Chat Room is direct, private, public or of a record; a private one can be listed.</text>
+        <link type="designs" ref="story/Chat#agztq"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatRoom"/>
+    </statement>
+    <statement id="d0sbe">
+        <text>Member is a user, an agent or an outside person, has a role, and has read up to a place.</text>
+        <link type="designs" ref="story/Chat#azs1q"/>
+        <link type="designs" ref="story/Chat#aq6g2"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatRoomMember"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatActor"/>
+    </statement>
+    <statement id="dd2y6">
+        <text>Room has its events in one order: messages, corrections, reactions and changes of the room.</text>
+        <link type="designs" ref="story/Chat#a5yvq"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatEvent"/>
+    </statement>
+    <statement id="dcf4n">
+        <text>Message can have files, a poll, an event or records it is about.</text>
+        <link type="designs" ref="story/Chat#a5yvq"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatAttachment"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatPoll"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatCalEvent"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatEventRecord"/>
+    </statement>
+    <statement id="dfr4c">
+        <text>Room can have invite links and requests to join.</text>
+        <link type="designs" ref="story/Chat#aq6g2"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatInviteLink"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatJoinRequest"/>
+    </statement>
+    <statement id="d5gsa">
+        <text>Message can be held until a time, and a reminder set on one.</text>
+        <link type="designs" ref="story/Chat#aqzq1"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatScheduledMessage"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatMessageReminder"/>
+    </statement>
+    <statement id="d7ye4">
+        <text>Room can have a time after which its messages are deleted.</text>
+        <link type="designs" ref="story/Chat#a1863"/>
+        <link type="implements" artifact="field:moqui.chat.ChatRoom.messageTimerSeconds"/>
+    </statement>
+</data-concept>

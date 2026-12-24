@@ -549,7 +549,7 @@
                 let ic = ctx(name + "_ic");
                 if (blank(ic) && (!at(widget, "ignore-case") || at(widget, "ignore-case") === "true")) ic = "Y";
                 out[name + "_ic"] = ic || "N";
-            } else if (kind !== "submit" && kind !== "reset" && kind !== "label" && kind !== "image") {
+            } else if (kind !== "submit" && kind !== "reset" && kind !== "label" && kind !== "image" && kind !== "visible-when" && kind !== "require-when") {
                 out[name] = plain;
             }
         };
@@ -659,14 +659,18 @@
                 ...requiredAttrs(n, check), mask: mask ? quasarMask(mask) : null, "fill-mask": mask ? "_" : null,
                 "reverse-fill-mask": mask && check.number ? true : null, ":rules": rulesOf(n, check), form: owner(), tooltip: tip(n)
             };
-            if (at(n, "default-transition")) {
-                const remoteInfo = remote(n, at(n, "default-transition"));
-                Object.assign(attrs, {
-                    "default-url": remoteInfo.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
-                    ":depends-on": js_(remoteInfo.dependsOn), ":default-parameters": js_(remoteInfo.params)
-                });
-            }
+            Object.assign(attrs, defaultAttrs(n));
             w("<m-text-line" + A(Object.assign(attrs, bind(name, value))) + "></m-text-line>");
+        };
+
+        // The default-transition of a text line or a text area.
+        const defaultAttrs = (n) => {
+            if (!at(n, "default-transition")) return {};
+            const remoteInfo = remote(n, at(n, "default-transition"));
+            return {
+                "default-url": remoteInfo.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
+                ":depends-on": js_(remoteInfo.dependsOn), ":default-parameters": js_(remoteInfo.params)
+            };
         };
 
         // A scan field (scan-input): m-scan-input posts the text to the scanResolve transition of this screen, which runs the
@@ -702,7 +706,7 @@
                 autogrow: at(n, "autogrow") === "true", maxlength: at(n, "maxlength") || null, disable: st.disabled || null, form: owner(), tooltip: tip(n),
                 "mention-url": mention ? mention.url : null, ":mention-parameters": mention && Object.keys(mention.params).length ? js_(mention.params) : null,
                 "record-url": record ? record.url : null, ":record-parameters": record && Object.keys(record.params).length ? js_(record.params) : null
-            }, bindOnly(name, sri.getFieldValueString(n)))) + "></m-text-area>");
+            }, defaultAttrs(n), (at(n, "default-transition") ? bind : bindOnly)(name, sri.getFieldValueString(n)))) + "></m-text-area>");
         };
 
         const password = (n) => {
@@ -1086,6 +1090,7 @@
                     passThrough: at(n, "pass-through-parameters") === "true", badge: at(n, "badge"), tooltip: at(n, "tooltip"),
                     confirmation: at(n, "confirmation"), style: at(n, "style"), linkType: at(n, "link-type"), btnType: at(n, "btn-type"),
                     noParam: at(n, "url-noparam") === "true", target: at(n, "target-window"), load: at(n, "dynamic-load-id"),
+                    recentAuth: xn(at(n, "recent-auth")) === "true",
                     disableCondition: at(n, "disable-condition"), disableMessage: at(n, "disable-message")
                 };
                 links.set(n, l);
@@ -1183,7 +1188,8 @@
                 return "<" + tag + A(Object.assign({
                     href, id: formId || null, target: xn(l.target) || null, "load-id": xn(l.load) || null,
                     "data-confirm": confirmation || null, "aria-label": accessibleLabel, class: textLink ? cls("m-link-text", style) : null,
-                    "data-browser-navigation": !screen && parts.url.isTransition()
+                    "data-browser-navigation": !screen && parts.url.isTransition(),
+                    "data-recent-auth": !screen && l.recentAuth ? true : null
                 }, keyAttrs(key))) + ">" + (textLink ? inner : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
                     "aria-label": accessibleLabel }, btnKind(btnType, "m-link", style))) + ">" + inner + "</q-btn>") + "</" + tag + ">";
             }
@@ -1221,7 +1227,8 @@
                 // m-link-form: a link's own hidden form, never the step a wizard submits
                 action: parts.url.path, name: formId || null, id: formId || null, class: isForm ? "m-link-form" : null,
                 method: isForm && parts.url.getTransitionMethod() === "get" ? "GET" : null,
-                "read-only": isForm && parts.url.isReadOnly() ? true : null, target: xn(at(n, "target-window")) || null
+                "read-only": isForm && parts.url.isReadOnly() ? true : null, target: xn(at(n, "target-window")) || null,
+                "recent-auth": isForm && xn(at(n, "recent-auth")) === "true" ? true : null
             }, linkBackground(n, isForm))) + ">";
             Object.keys(params).forEach((key) => { out += hiddenInput(key, params[key] === null || params[key] === undefined ? "" : params[key]); });
             if (!formId) {
@@ -1336,8 +1343,8 @@
             }
             w("<m-dynamic-dialog" + A({
                 id, url: url.getUrlWithParams(), color, width: at(n, "width") || null, "button-text": buttonText, "button-icon": buttonIcon,
-                "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText, "open-dialog": ctx("_openDialog") === id ? true : null,
-                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
+                "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText,
+                tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
                 "keep-values": at(n, "keep-open") === "true" ? xn(at(n, "keep-values")) || null : null
             }) + "></m-dynamic-dialog>");
         };
@@ -1460,11 +1467,12 @@
             const attrs = {
                 name: formId, id: formId, action: url.path,
                 method: isForm && url.getTransitionMethod() === "get" ? "GET" : null, "read-only": isForm && url.isReadOnly() ? true : null,
-                "focus-field": at(n, "focus-field") || null, ":body-parameter-names": bodyParameters ? arr(bodyParameters) : null,
+                "focus-field": xn(at(n, "focus-field")) || null, ":body-parameter-names": bodyParameters ? arr(bodyParameters) : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? xn(at(n, "background-reload-id")) || null : null,
                 "submit-hide-id": isForm ? xn(at(n, "background-hide-id")) || null : null,
                 "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                "recent-auth": isForm && xn(at(n, "recent-auth")) === "true" ? true : null,
                 ":parent-checkbox-set": st.selectedForm ? "formProps" : null,
                 "v-slot:default": "formProps", ":fields-initial": initial(singleValues(n, formAttrs)),
                 ":validation-errors-initial": isForm ? savedErrors(at(n, "name")) : null
@@ -1720,7 +1728,9 @@
             const headerId = cfg.headerFormId;
             if (!cfg.headerDialog) return;
             const headerFields = cfg.headerFields || [];
-            const orderable = headerFields.filter((f) => f.orderBy);
+            // a field its hide condition hides is not offered to order by either, nor to find by
+            const shownFields = headerFields.filter((f) => !(f.hide && f.hide()));
+            const orderable = shownFields.filter((f) => f.orderBy);
             const orderOptions = [];
             orderable.forEach((f) => {
                 const ci = f.orderBy === "case-insensitive" ? "^" : "";
@@ -1736,13 +1746,13 @@
             }) + '><div class="m-find-fields">');
             sri.pushSingleFormMapContext("");
             try {
-                headerFields.forEach((f) => { if (f.dialogField && !f.dialogAction) f.dialogField(); });
+                shownFields.forEach((f) => { if (f.dialogField && !f.dialogAction) f.dialogField(); });
                 w('</div><div class="m-find-sort"><m-drop-down' + A({
                     name: "orderByField", id: headerId + "_orderByField", label: L("Order By"), multiple: true,
                     "allow-empty": true, ":options": js_(orderOptions), "v-model": "formProps.fields.orderByField"
                 }) + '></m-drop-down></div><div class="m-dialog-actions">');
                 w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm" label="' + e(L("Clear Parameters")) + '"></q-btn>');
-                headerFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
+                shownFields.forEach((f) => { if (f.dialogField && f.dialogAction) f.dialogField(); });
                 // find fields and no header-field submit: a Find submit of its own, styled as a declared one, or the dialog
                 // could not be applied (Java writes none; plans/Parity-Diffs.md)
                 if (!headerFields.some((f) => f.dialogAction) && headerFields.some((f) => f.findField)) {
@@ -1818,7 +1828,7 @@
 
         const selectedRowCard = (cfg) => {
             if (!cfg.rowSelection) return;
-            w('<q-card flat><q-card-section horizontal class="q-pa-sm">');
+            w('<q-card flat><q-card-section class="row q-pa-sm">');
             cfg.rowSelection.actions.forEach((action) => {
                 if (action.dialog) {
                     const d = action.dialog;
@@ -1892,7 +1902,14 @@
             } : {};
             // the board, calendar and tree views and the peek pane around the list (a list split in parts with skip-start or skip-end has none)
             const views = cfg.views && !skipStart && !skipEnd ? Object.assign({ valueDescs: cfg.valueDescs.r }, cfg.views) : null;
-            if (views) viewsOpen(info, n, views, formId, { visible, listUrl, multi, skipForm });
+            // a request for the rows of one of the views: they are the answer, and there is no list to write (viewsOpen)
+            const rowsAsked = sri.getListRows();
+            if (views && (!rowsAsked || rowsAsked.formId === formId)) viewsOpen(info, n, views, formId, { visible, listUrl, multi, skipForm });
+            if (rowsAsked) {
+                sri.safeCloseList(info);
+                pop();
+                return;
+            }
 
             if (!skipStart) {
                 if (multi) {
@@ -2039,7 +2056,7 @@
                         st.rowTexts = new Map();
                         // as A writes name, id, action, v-slot:default and :fields-initial
                         w("<m-form" + a1("name", formId + "_" + i) + a1("id", formId + "_" + i) + a1("action", listUrl.path) +
-                            (i === 0 && focusRow === "r" ? a1("focus-field", focusName) : "") +
+                            (i === 0 && focusRow === "r" ? a1("focus-field", focusName) : "") + (xn(at(n, "recent-auth")) === "true" ? " recent-auth" : "") +
                             ' v-slot:default="formProps" :fields-initial="' + jsAttr(rowValues(n, cfg.valueDescs.r, listUrl, listParams())) + '">');
                     } else if (multi) {
                         st.owner = formId;
@@ -2184,6 +2201,8 @@
         // opens the record. A column of a status board is each status of its type in sequence order (get#ListViewColumns), and the flow's
         // transitions tell the board where a card may go. A view-tree (style-guide §3.15) has a tree_{index} slot per row: the row's cells in
         // a form of the row, as the list writes them, the first with the tree's indent; a peek-url is the detail the peek pane loads.
+        // The list is always written; the cards (of the board and the calendar) and the tree rows only for the view shown. For another
+        // view the client asks for its rows when it is chosen (sri.getListRows): the same rows as an m-list-view-rows, and nothing else.
         // the key of the user's choice of view (the LIST_VIEW_ preference): the screen's path and the form's name
         const viewsKey = (n) => String(sri.getScreenUrlInstance().path || "").replace(/^\/(apps|qapps)(?=\/|$)/, "") + "#" + at(n, "name");
         const listOf = (text) => idList(text) || [];
@@ -2211,7 +2230,21 @@
             Array.from(out.flow || []).forEach((step) => { const from = String(step.statusId); (flow[from] = flow[from] || []).push(String(step.toStatusId)); });
             return { columns, flow };
         };
+        // the views offered, as moqui.listViews.views gives them, and the one of them the page opens with: the list's own parameter
+        // {form id}_view (the client's, on a page with more lists), else the view parameter (a view of the list; a screen may have a
+        // parameter of that name for a choice of its own), else the user's last choice, else the first
+        const viewNames = (n, v) => {
+            const has = { list: true, board: !!v.board, calendar: !!v.calendar, tree: !!v.tree };
+            const named = listOf(at(n, "views")).filter((name, index, all) => has[name] === true && all.indexOf(name) === index);
+            return named.length ? named : Object.keys(has).filter((name) => has[name]);
+        };
         const viewsOpen = (info, n, v, formId, list) => {
+            const names = viewNames(n, v);
+            const rowsAsked = sri.getListRows();
+            if (rowsAsked && !names.includes(rowsAsked.view)) return;
+            const chosen = [formId + "_view", "view"].map((name) => String(ctx(name) || "")).find((name) => names.includes(name)) || null;
+            const kept = rowsAsked || chosen ? null : ec.user.getPreference("LIST_VIEW_" + viewsKey(n));
+            const shown = rowsAsked ? rowsAsked.view : chosen || (names.includes(kept) ? kept : names[0]);
             const board = v.board;
             const calendar = v.calendar;
             const tree = v.tree;
@@ -2342,18 +2375,27 @@
             let peekCfg = null;
             const peek = viewTransition(at(n, "peek-url"));
             if (peek && v.keys.peek.length) peekCfg = { url: peek.path, parameters: peek.getParameterMap(), keyField: v.keys.peek[0] };
-            w("<m-list-views" + A({
-                id: formId + "_views", "form-name": at(n, "name"), "form-location": viewsKey(n), ":views": js_(listOf(at(n, "views"))), ":rows": js_(rows),
-                ":board": boardCfg ? js_(boardCfg) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null, ":tree": treeCfg ? js_(treeCfg) : null,
-                ":peek": peekCfg ? js_(peekCfg) : null
-            }) + ">\n");
+            const settings = {
+                ":rows": js_(rows), ":board": boardCfg ? js_(boardCfg) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null,
+                ":tree": treeCfg ? js_(treeCfg) : null
+            };
+            if (rowsAsked) {
+                sri.startListRows();
+                w("<m-list-view-rows" + A(Object.assign({ view: shown }, settings)) + ">\n");
+            } else {
+                w("<m-list-views" + A(Object.assign({
+                    id: formId + "_views", "form-name": at(n, "name"), "form-location": viewsKey(n), ":views": js_(listOf(at(n, "views")))
+                }, settings, {
+                    ":peek": peekCfg ? js_(peekCfg) : null, shown, chosen, "rows-url": names.length > 1 ? sri.getCurrentScreenUrl().path : null, "rows-form": formId
+                })) + ">\n");
+            }
             // a card per row, outside the row's form: its cells show their text, links and dialogs as in the list
             push();
             Object.assign(st, { inForm: false, skipForm: true, multi: false, owner: "" });
             const cell = (part) => {
                 if (part && part.cell) part.cell();
             };
-            for (let i = 0; i < info.count && (board || calendar); i++) {
+            for (let i = 0; i < info.count && (shown === "board" || shown === "calendar"); i++) {
                 if (rows[i] && rows[i]._moquiRowType) continue;
                 sri.startFormListRow(info, i);
                 try {
@@ -2378,7 +2420,7 @@
             // a tree row per row of the page: its cells as the list writes them, in a form of the row as the list's (none in a multi or
             // skip-form list), the first with the tree's indent and chevron (m-tree-lead, from the slot's props)
             const rowForm = !(list.multi || list.skipForm);
-            for (let i = 0; i < info.count && tree; i++) {
+            for (let i = 0; i < info.count && shown === "tree"; i++) {
                 if (rows[i] && rows[i]._moquiRowType) continue;
                 sri.startFormListRow(info, i);
                 try {
@@ -2406,6 +2448,10 @@
                 }
             }
             pop();
+            if (rowsAsked) {
+                w("</m-list-view-rows>\n");
+                sri.endListRows();
+            }
         };
 
         // markdown-view: an m-markdown with the markdown as an attribute value (never template text, so nothing in it is compiled), the
@@ -3009,7 +3055,8 @@
                     ${fields.filter((field) => child(field, "header-field")).map((field) => {
                         const header = child(field, "header-field");
                         const orderBy = attr(header, "show-order-by");
-                        return `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(header)},
+                        const hide = attr(field, "hide");
+                        return `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(header)},${hide ? ` "hide": () => (${raw(hide)}),` : ""}
                             "orderBy": ${lit(orderBy === "false" ? "" : orderBy)}, "dialogAction": ${!!child(header, "submit")}, "findField": ${S.headerFindField(field)}, "dialogField": ${dialogFieldCode(field) || "null"}}`;
                     }).join(",\n")}
                 ],
@@ -3326,7 +3373,7 @@
         "range-find": widget("rangeFind", false),
         "reset": resetMacro,
         "submit": submitMacro,
-        "text-area": widget("textArea", false),
+        "text-area": widget("textArea", true),
         "text-find": widget("textFind", false),
         "text-line": widget("textLine", true),
         "scan-input": widget("scanInput", true)

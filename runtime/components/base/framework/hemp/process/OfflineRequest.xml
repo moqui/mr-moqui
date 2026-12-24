@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take a client's requests once" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ui/Mobile-Client.md.</description>
+    <link type="designs" ref="story/ClientsAndEdge#ag3qy"/>
+    <link type="designs" ref="story/ClientsAndEdge#ay3th"/>
+    <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.claim#ClientRequest"/>
+    <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.store#ClientRequest"/>
+    <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.upload#Chunk"/>
+    <link type="implements" artifact="service:org.moqui.edge.ClientSyncServices.take#Upload"/>
+    <trigger>A client app sends what its user did without a connection.</trigger>
+    <step id="t1wv5"><text>Claim the request by the client's own name for it, in its transaction.</text></step>
+    <step id="t9jdb"><text>Answer a repeat with the first result and do nothing else.</text></step>
+    <step id="t8do0"><text>Take a file's parts in order, and say how much is held.</text></step>
+</process-outline>

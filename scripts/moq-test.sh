@@ -864,6 +864,20 @@ check "reload-save missing" 1 'no save named nope' -- "$M" reload-save nope
 # unreadable fingerprint, an incremental crate with no deps file, and build-script runs whose
 # fingerprints carry no profile. Stamps are the mtimes tidy compares.
 
+# Hold a lock file of cargo's as a running build does, in the background: LOCK_PID.
+hold_lock() {
+    touch "$1"
+    perl -MFcntl=:flock -e 'open(my $f, "<", $ARGV[0]) or die; flock($f, LOCK_EX) or die; sleep 60' "$1" &
+    LOCK_PID=$!
+    sleep 1
+}
+
+release_lock() {
+    kill "$LOCK_PID" 2>/dev/null
+    wait "$LOCK_PID" 2>/dev/null
+    rm -f "$1"
+}
+
 tidy_json() {
     # $1 file, $2 profile number. features and path match; only the profile distinguishes the unit.
     printf '%s\n' '{"rustc":1,"features":"[\"http\"]","declared_features":"[\"http\"]","target":2,"profile":'"$2"',"path":3,"deps":[[1,"libc",false,4]],"local":[],"rustflags":[],"config":5,"compile_kind":0}' >"$1"
@@ -958,6 +972,8 @@ SH
 printf '#!/bin/sh\n' >"$FIX/engines/bin/docker"
 chmod +x "$FIX/engines/bin/podman" "$FIX/engines/bin/docker"
 mv "$R/target" "$R/target-kept"
+ENGINE_LOG=$FIX/engines/dry PATH="$FIX/engines/bin:$PATH" dry "$M" tidy-cargo >/dev/null 2>&1
+check "tidy-cargo dry run empties no build slot" 1 '' -- grep 'volume rm' "$FIX/engines/dry"
 ENGINE_LOG=$FIX/engines/log PATH="$FIX/engines/bin:$PATH" "$M" tidy-cargo >"$FIX/engines/out" 2>&1
 mv "$R/target-kept" "$R/target"
 slots_key=$(cd "$R/runtime" && printf '%s' "$(pwd -P)" | sha256sum | cut -c1-16)
@@ -966,17 +982,13 @@ check "tidy-cargo lists the build slots of its own runtime" 0 "--filter label=mo
 check "tidy-cargo empties the build slots" 0 "emptied the agents' build slots on podman .1." -- cat "$FIX/engines/out"
 check "tidy-cargo keeps a build slot in use" 0 'kept moqui-agent-build-2 on podman' -- cat "$FIX/engines/out"
 
-if have flock; then
-    touch "$R/target/debug/.cargo-lock"
-    flock "$R/target/debug/.cargo-lock" sleep 60 &
-    lockpid=$!
-    sleep 1
-    check "tidy-cargo refuses a running build" 1 'a cargo build is using' -- "$M" tidy-cargo
-    kill "$lockpid" 2>/dev/null
-    wait "$lockpid" 2>/dev/null
-    rm -f "$R/target/debug/.cargo-lock"
-    check "tidy-cargo deleted nothing while locked" 0 '' -- test -f "$R/target/debug/deps/libdemo-$OLD.rlib"
-fi
+hold_lock "$R/target/debug/.cargo-lock"
+: >"$FIX/engines/locked"
+ENGINE_LOG=$FIX/engines/locked PATH="$FIX/engines/bin:$PATH" \
+    check "tidy-cargo refuses a running build" 1 'a cargo build is using target/debug .*nothing was removed' -- "$M" tidy-cargo
+release_lock "$R/target/debug/.cargo-lock"
+check "tidy-cargo deleted nothing while locked" 0 '' -- test -f "$R/target/debug/deps/libdemo-$OLD.rlib"
+check "tidy-cargo emptied no build slot while locked" 1 '' -- grep 'volume rm' "$FIX/engines/locked"
 
 check "tidy-cargo dry run" 0 'would remove .* of old artifacts under target/' -- dry "$M" tidy-cargo
 check "tidy-cargo dry run kept the old rlib" 0 '' -- test -f "$R/target/debug/deps/libdemo-$OLD.rlib"
@@ -1054,16 +1066,34 @@ tidy_new_bs_lib "$NBS" '2021-06-01 00:00:00' 5
 tidy_new_bs_run "$NRUN" '2021-01-01 00:00:00' 0500000000000000
 tidy_new_bs_run "$NRUNX" '2021-09-01 00:00:00' 0600000000000000
 
-if have flock; then
-    touch "$R/target/debug/.cargo-build-lock"
-    flock "$R/target/debug/.cargo-build-lock" sleep 60 &
-    lockpid=$!
-    sleep 1
-    check "tidy-cargo refuses a build holding the build directory" 1 'a cargo build is using' -- "$M" tidy-cargo
-    kill "$lockpid" 2>/dev/null
-    wait "$lockpid" 2>/dev/null
-    rm -f "$R/target/debug/.cargo-build-lock"
-fi
+# Two hashes of one library that compare equal, as when its own dependencies were built with other features: the older
+# one stays while a kept unit was compiled against it (through another), and goes when none was.
+# $1 crate, $2 hash, $3 stamp, $4 its own fingerprint (16 hex digits), $5 a dependency, $6 that one's fingerprint (decimal)
+tidy_new_dep() {
+    local unit=$R/target/debug/build/$1/$2
+    mkdir -p "$unit/fingerprint" "$unit/out"
+    printf '%s\n' '{"rustc":1,"features":"[]","declared_features":"[]","target":2,"profile":9,"path":3,"deps":[[1,"'"$5"'",false,'"$6"']],"local":[],"rustflags":[],"config":5,"compile_kind":0}' >"$unit/fingerprint/lib-$1.json"
+    printf '%s' "$4" >"$unit/fingerprint/lib-$1"
+    echo stamp >"$unit/fingerprint/invoked.timestamp"
+    echo rlib >"$unit/out/lib$1-$2.rlib"
+    touch -d "$3" "$unit/fingerprint/invoked.timestamp" "$unit/fingerprint/lib-$1.json" "$unit/out/lib$1-$2.rlib"
+}
+tidy_new_dep ndtop aaaaaaaaaaaaaa01 '2021-06-01 00:00:00' 0a00000000000000 ndmid 11
+tidy_new_dep ndmid aaaaaaaaaaaaaa02 '2021-01-01 00:00:00' 0b00000000000000 ndlow 12
+tidy_new_dep ndmid aaaaaaaaaaaaaa03 '2021-05-01 00:00:00' 0d00000000000000 ndlow 14
+tidy_new_dep ndlow aaaaaaaaaaaaaa04 '2021-01-01 00:00:00' 0c00000000000000 libc 4
+tidy_new_dep ndlow aaaaaaaaaaaaaa05 '2021-05-01 00:00:00' 0e00000000000000 libc 4
+tidy_new_dep ndlow aaaaaaaaaaaaaa06 '2021-02-01 00:00:00' 0f00000000000000 libc 4
+# An incremental directory is written last when its unit's compile ends, long after a large crate's first artifact.
+tidy_new_unit aaaaaaaaaaaaaa07 9 '2021-06-01 00:00:00' slowdemo
+touch -d '2021-06-01 00:01:00' "$R/target/debug/build/slowdemo/aaaaaaaaaaaaaa07/fingerprint/lib-slowdemo.json"
+touch -d '2021-06-01 00:00:40' "$R/target/debug/incremental/slowdemo-idnaaaaaaaaaaaaaa07"
+mkdir -p "$R/target/debug/incremental/slowdemo-stale"
+touch -d '2021-06-01 00:02:00' "$R/target/debug/incremental/slowdemo-stale"
+
+hold_lock "$R/target/debug/.cargo-build-lock"
+check "tidy-cargo refuses a build holding the build directory" 1 'a cargo build is using' -- "$M" tidy-cargo
+release_lock "$R/target/debug/.cargo-build-lock"
 
 check "tidy-cargo with the build directory layout" 0 'removed .* of old artifacts under target/' -- "$M" tidy-cargo
 check "tidy-cargo removed the older unit directory" 1 '' -- test -e "$R/target/debug/build/newdemo/$NOLD"
@@ -1072,6 +1102,11 @@ check "tidy-cargo removed the older unit's incremental dir" 1 '' -- test -e "$R/
 check "tidy-cargo kept the newer unit's incremental dir" 0 '' -- test -d "$R/target/debug/incremental/newdemo-idn$NNEW"
 check "tidy-cargo kept the build-script run a unit names" 0 '' -- test -f "$R/target/debug/build/nbs/$NRUN/run/output"
 check "tidy-cargo removed the unreferenced unit run" 1 '' -- test -e "$R/target/debug/build/nbs/$NRUNX"
+check "tidy-cargo kept the older library a kept unit was compiled against" 0 '' -- test -d "$R/target/debug/build/ndmid/aaaaaaaaaaaaaa02"
+check "tidy-cargo kept what that library was compiled against" 0 '' -- test -d "$R/target/debug/build/ndlow/aaaaaaaaaaaaaa04"
+check "tidy-cargo removed the older library no unit names" 1 '' -- test -e "$R/target/debug/build/ndlow/aaaaaaaaaaaaaa06"
+check "tidy-cargo kept the incremental dir of a slow compile" 0 '' -- test -d "$R/target/debug/incremental/slowdemo-idnaaaaaaaaaaaaaa07"
+check "tidy-cargo removed an incremental dir written outside it" 1 '' -- test -e "$R/target/debug/incremental/slowdemo-stale"
 check "tidy-cargo removed the earlier layout's rlib" 1 '' -- test -e "$R/target/debug/deps/libdemo-$NEW.rlib"
 check "tidy-cargo removed the earlier layout's fingerprint" 1 '' -- test -e "$R/target/debug/.fingerprint/demo-$NEW"
 check "tidy-cargo removed the earlier layout's build-script run" 1 '' -- test -e "$R/target/debug/build/bs-$RUN2"
@@ -1310,6 +1345,48 @@ check "help test-clients" 0 'crates/moqui-client-tauri' -- "$M" help test-client
 check "help test-baseline" 0 'baseline-reference.json' -- "$M" help test-baseline
 check "test-baseline runs the baseline test alone" 0 \
     'cargo test --workspace --no-fail-fast --test it baseline:: -- --ignored --test-threads=1 --nocapture$' -- dry "$M" test-baseline
+# test-limits: the server's address, by the machine. Stubs answer for the network tools; none runs.
+mkdir -p "$FIX/net-mac" "$FIX/net-linux" "$FIX/net-none"
+printf '#!/bin/sh\necho Darwin\n' >"$FIX/net-mac/uname"
+printf '#!/bin/sh\necho "  interface: en7"\n' >"$FIX/net-mac/route"
+printf '#!/bin/sh\n[ "$*" = "getifaddr en7" ] && echo 192.0.2.77\n' >"$FIX/net-mac/ipconfig"
+printf '#!/bin/sh\necho Linux\n' >"$FIX/net-linux/uname"
+printf '#!/bin/sh\n[ -z "${NO_NAMESPACE:-}" ]\n' >"$FIX/net-linux/unshare"
+printf '#!/bin/sh\necho "192.0.2.1 via 192.0.2.254 dev eth0 src 192.0.2.88 uid 1000"\n' >"$FIX/net-linux/ip"
+printf '#!/bin/sh\necho Darwin\n' >"$FIX/net-none/uname"
+printf '#!/bin/sh\nexit 1\n' >"$FIX/net-none/route"
+cp "$FIX/net-none/route" "$FIX/net-none/ipconfig"
+printf '#!/bin/sh\necho "	inet 127.0.0.1 netmask 0xff000000"\n' >"$FIX/net-none/ifconfig"
+chmod +x "$FIX"/net-*/*
+check "help test-limits says who can reach the server" 0 'closes every connection that does not come from that address' -- "$M" help test-limits
+check "test-limits serves on this machine's address on macOS" 0 'bash scripts/test-limits.sh .*/moqui 192.0.2.77$' -- \
+    env PATH="$FIX/net-mac:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits says where the server listens and who it answers" 0 'listens at 192.0.2.77, .* closes every connection that does not come from that address' -- \
+    env PATH="$FIX/net-mac:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits uses a network namespace on Linux" 0 \
+    'unshare --user --map-current-user --keep-caps --net sh -c .* bash scripts/test-limits.sh .*/moqui 10.99.0.1 --junit .*/results$' -- \
+    env PATH="$FIX/net-linux:$PATH" MOQ_DRY_RUN=1 "$M" test-limits --junit results
+lacks "test-limits in a namespace exposes nothing" 'other machines may reach' -- \
+    env PATH="$FIX/net-linux:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits without a namespace serves on this machine's address" 0 'bash scripts/test-limits.sh .*/moqui 192.0.2.88$' -- \
+    env PATH="$FIX/net-linux:$PATH" NO_NAMESPACE=1 MOQ_DRY_RUN=1 "$M" test-limits
+check "test-limits needs an IPv4 address that is not loopback" 1 'an IPv4 address .* not loopback, and there is none .IPv6 is not used' -- \
+    env PATH="$FIX/net-none:$PATH" MOQ_DRY_RUN=1 "$M" test-limits
+# the script itself takes one plain IPv4 address: it stops before it starts anything (its binary here is false)
+for address in 0.0.0.0 :: '*' 0 0x0 000.0.0.0 0.1.2.3 ::ffff:0.0.0.0 255.255.255.255 224.0.0.1 1.2.3 1.2.3.256 localhost; do
+    check "test-limits.sh refuses to serve on $address" 1 'is not (an IPv4 address|the address of one machine)$' -- \
+        bash "$SRC/scripts/test-limits.sh" "$(command -v false)" "$address" --out "$FIX/limits-out"
+done
+# the ranges it closes the server to, from its own function: with the address itself they are every address
+limits_others() {
+    bash -c "$(sed -n '/^others() {/,/^}/p' "$SRC/scripts/test-limits.sh")"$'\n''address=$1; others' sh "$1"
+}
+check "test-limits.sh closes the server to every address but its own" 0 '^0\.0\.0\.0/1,128\.0\.0\.0/2,.*,192\.0\.2\.76/32,::/0$' -- limits_others 192.0.2.77
+check "test-limits.sh leaves one address of 2^32 out" 0 '^32 ranges, 4294967295 addresses$' -- \
+    sh -c 'printf %s "$1" | tr , "\n" | awk -F/ "/\\./ { n++; s += 2 ^ (32 - \$2) } END { printf \"%d ranges, %.0f addresses\n\", n, s }"' sh "$(limits_others 192.0.2.77)"
+lacks "test-limits.sh does not close the server to its own address" '(^|,)192\.0\.2\.77/' -- limits_others 192.0.2.77
+check "test-limits refuses a component" 1 'unknown argument framework' -- "$M" test-limits framework
+lacks "test-framework leaves test-limits out" 'test-limits' -- dry "$M" test-framework
 check "test-baseline refuses another option" 1 'test-baseline takes --record' -- "$M" test-baseline --nope
 check "test-framework builds before measuring the baseline" 0 '^== workspace build' -- \
     sh -c "MOQ_DRY_RUN=1 '$M' test-framework 2>&1 | grep '^== ' | head -n 1"
@@ -1365,6 +1442,9 @@ check "deny-apps checks each app for its targets" 0 \
     'cargo deny --manifest-path .*/crates/moqui-mobile/Cargo.toml --target aarch64-linux-android check advisories sources$' -- \
     dry "$M" deny-apps
 rm -rf "$R/crates/moqui-mobile" "$R/Cargo.lock"
+# the crates of every archive a release makes are checked against the advisories, not those of one target
+check "deny.toml has the released targets" 0 "^$(sed -n 's/^SBOM_TARGETS=//p' "$SRC/scripts/moq/release.sh")\$" -- \
+    sh -c 'sed -n "s/^targets = //p" "$1" | tr -d "[]\" "' sh "$SRC/deny.toml"
 check "test-client port selects HTTPS" 0 'moqui test-client --server https://localhost:9443$' -- dry "$M" test-client -p 9443
 check "test-load port selects HTTPS" 0 'moqui test-load --server https://localhost:9443$' -- dry "$M" test-load -p 9443
 check "test-client rejects an off destination" 1 'numeric HTTPS port' -- dry "$M" test-client -p off
@@ -1482,34 +1562,44 @@ check "accept-all takes no component" 1 'unknown argument' -- "$M" accept-all ap
 check "help release-audit names its report" 0 'release-audit-<version>.md' -- "$M" help release-audit
 check "release-audit needs a version without a workspace" 1 'give --version' -- dry "$M" release-audit
 check "release-audit runs the audit with the apps, writing here" 0 \
-    'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
+    'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=aarch64-apple-darwin$' -- \
     dry "$M" release-audit --version 9.9.9
+check "sbom lists the release's binaries for its targets" 0 \
+    'moqui-release -- sbom --root .* --version 9.9.9 --build moqui=maximal.+devtools --build moqui-ml-helper=vulkan --target x86_64-unknown-linux-gnu.+aarch64-apple-darwin --lock crates/moqui-client-tauri/Cargo.lock --lock crates/moqui-mobile/Cargo.lock .*--out .*/out.cdx.json$' -- \
+    dry "$M" sbom --version 9.9.9 out.cdx.json
+check "advisories checks the workspace, the apps and the GPL helper" 0 \
+    'moqui-release -- advisories --root .* --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu .*--app target/mr-gpl-helper=x86_64-unknown-linux-gnu --app target/mr-gpl-helper=aarch64-apple-darwin$' -- \
+    dry "$M" advisories
+check "advisories --release fails on any" 0 'moqui-release -- advisories --root .* --release --app' -- dry "$M" advisories --release
 check "release-test refuses an unknown step" 1 'no step docs to skip' -- dry "$M" release-test --version 9.9.9 --skip docs
 check "release-test writes its report from the results directory" 0 \
     'moqui-release -- test-report --root .* --dir .*/target/release-test/9.9.9-[0-9]{8}-[0-9]{6} --version 9.9.9 --out .*/release-test-9.9.9.md$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 check "release-test archives into its results directory" 0 'moq archive .*/target/release-test/9.9.9-[0-9-]+/mr-moqui-9.9.9.zip$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 check "release-test writes the ML helpers' downloads with the archive" 0 'moq archive --ml-helper-downloads .*/mr-moqui-9.9.9.zip$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 if [ "$(uname -s)" != Darwin ]; then
     # a release's helper has candle's Vulkan (plans/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
     check "release-test refuses to start without glslc" 1 \
         "must have candle.s Vulkan: GLSLC is set to $FIX/no-glslc, which does not run \(--skip build runs the rest\)" -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
     check "its refusal says how to install glslc" 1 'sudo apt install glslc' -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
     lacks "release-test runs no step before refusing" 'cargo|results in' -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,acceptance,clients,android,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,limits,acceptance,clients,android,source
     check "release-test takes a glslc without GL_EXT_bfloat16 (Debian 13's)" 0 'moq archive --ml-helper-downloads' -- \
-        env GLSLC="$FIX/glslc-old/glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+        env GLSLC="$FIX/glslc-old/glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
     check "release-test --skip build needs no glslc" 0 'skipped release build \(--skip build\)' -- \
-        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 fi
 check "release-test lists a skipped step" 0 'skipped acceptance suite \(--skip acceptance\)' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 check "release-test keeps each suite's JUnit" 0 'demo --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moqui-test-demo$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,limits,acceptance,clients,android,build,source
+check "release-test runs test-limits with its JUnit and output" 0 \
+    'moq test-limits --nobuild --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moq-test-limits --out .*/out/moq-test-limits$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
 check "release-version needs a version" 1 'needs the version' -- dry "$M" release-version
 check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
     dry "$M" release-version 1.0.0 mr-x --check
@@ -1524,18 +1614,18 @@ rm -f "$R/Cargo.toml"
 check "compat-check refuses an unknown set" 1 'no set mobile' -- dry "$M" compat-check --set mobile
 check "release-audit reports entity compatibility" 0 'no snapshot yet' -- dry "$M" release-audit --version 9.9.9
 check "release-test checks entity compatibility" 0 'moq compat-check --nobuild$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 check "release-test leaves out the old writers without a prior binary" 0 'skipped old writers \(no --prior-binary' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 check "release-test runs the old writers with the prior binary" 0 'moq old-writers --prior /bin/sh --prior-ref v1.2.3 --nobuild$' -- \
     dry "$M" release-test --version 9.9.9 --prior-binary /bin/sh --prior-ref v1.2.3 \
-    --skip lints,regression,acceptance,clients,android,build,source
+    --skip lints,regression,limits,acceptance,clients,android,build,source
 check "old-writers runs the exercise with the prior release" 0 'compatibility.py --old /bin/sh --new .*/moqui --old-ref v1.2.3$' -- \
     dry "$M" old-writers --prior /bin/sh --prior-ref v1.2.3
 check "old-writers without a prior binary does nothing" 0 'no --prior binary' -- dry "$M" old-writers
 mkdir -p "$R/compatibility/0.0.9" && printf '{"format":2}\n' >"$R/compatibility/0.0.9/framework.json"
 check "release-test fails the old writers without a prior binary once a release is frozen" 0 'old_writers_missing 0.0.9$' -- \
-    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,build,source
 rm -rf "$R/compatibility"
 check "accept-all gives the import evidence the binary it tests" 0 'env MOQUI_TEST_BINARY=.*/target/release/moqui cargo test --no-fail-fast -p moqui-host --test it' -- \
     dry "$M" accept-all
@@ -1620,6 +1710,20 @@ EOF
     check "component-get nested set" 0 'Getting comp-c' -- "$M" component-get outer
     rm -rf "$R/runtime/components/addon/comp-b"
     check "component-depends" 0 'comp-a depends on comp-b' -- "$M" component-depends
+    # a release's components: each clone, and what it depends on, at the tag and not its branch's head (SEC-SUP-202)
+    for name in comp-a comp-b; do
+        git -C "$FIX/src/$name" tag v7 && git -C "$FIX/src/$name" push -q "$FIX/repos/$name.git" v7
+        (cd "$FIX/src/$name" && git commit -q --allow-empty -m "after the release" && git push -q "$FIX/repos/$name.git" master)
+    done
+    mv "$R/runtime/components/addon" "$FIX/addon-kept" && mkdir "$R/runtime/components/addon"
+    check "component-get --tag" 0 'Getting comp-b .* at v7 ' -- "$M" component-get --tag refs/tags/v7 comp-a
+    for name in comp-a comp-b; do
+        check "$name is at the tag" 0 '^v7$' -- git -C "$R/runtime/components/addon/$name" describe --tags --exact-match HEAD
+    done
+    check "component-get --tag with no such tag" 1 'git clone of comp-c failed' -- "$M" component-get --tag v7 comp-c
+    check "component-get --tag needs one" 1 'needs a tag' -- "$M" component-get --tag "" comp-a
+    check "component-get --tag is git's" 1 'takes no -t current' -- "$M" component-get --tag v7 -t current comp-e
+    rm -rf "$R/runtime/components/addon" && mv "$FIX/addon-kept" "$R/runtime/components/addon"
     check "component-get bad type" 1 'not git, current' -- "$M" component-get -t svn comp-a
     check "a depends-on names a fork by its component name" 0 'Getting mr-comp-d' -- "$M" component-get comp-e
     check "the fork goes in its own directory" 0 '' -- test -f "$R/runtime/components/addon/mr-comp-d/component.xml"
@@ -1748,7 +1852,7 @@ EOF
     # The GPL helper's clone, helpers/mr-gpl-helper: a repository of its own that the git tasks include, and that a
     # build builds (the cargo stub) with its tracked lock put back.
     mkdir -p "$FIX/src/mr-gpl-helper"
-    printf '[package]\nname = "mr-gpl-helper"\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
+    printf '[package]\nname = "mr-gpl-helper"\n\n[features]\nmedia = []\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
     {
         printf '# tracked lock\n'
         printf '[[package]]\nname = "%s"\nversion = "0.1.0"\nsource = "git+https://github.com/moqui/mr-moqui?rev=1#1"\n\n' \
@@ -1759,6 +1863,16 @@ EOF
     git clone -q --bare "$FIX/src/mr-gpl-helper" "$FIX/repos/mr-gpl-helper.git"
     git clone -q "$FIX/repos/mr-gpl-helper.git" "$R/helpers/mr-gpl-helper"
     check "git includes the helper repos" 0 '== helpers/mr-gpl-helper \(master\)' -- "$M" git rev-parse HEAD
+    # the crates that cargo deny reads for it: with media on, and the mr-moqui crates this checkout's
+    printf '[workspace.package]\nversion = "0.1.1"\n' >"$R/Cargo.toml"
+    check "the GPL helper's crates are written for cargo deny" 0 '' -- \
+        bash -c 'ROOT=$1; cd "$ROOT" || exit 1; toml_path() { printf "%s\n" "$1"; }; for part in scripts/moq/*.sh; do . "$part"; done; deny_app_ready target/mr-gpl-helper' _ "$R"
+    check "their manifest patches the mesh crate" 0 \
+        "^patch.\"https://github.com/moqui/mr-moqui\".moqui-mesh.path=\"$R/crates/moqui-mesh\"\$" -- cat "$R/target/mr-gpl-helper/Cargo.toml"
+    check "their manifest turns media on" 0 '^default = \["media"\]$' -- cat "$R/target/mr-gpl-helper/Cargo.toml"
+    check "their lock has this checkout's version" 0 '^2$' -- grep -c '^version = "0.1.1"$' "$R/target/mr-gpl-helper/Cargo.lock"
+    check "the GPL helper's clone stays as it is" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    rm -rf "$R/Cargo.toml" "$R/target/mr-gpl-helper"
     check "git-status includes the helper repos" 0 '== helpers/mr-gpl-helper  master' -- "$M" git-status
     check "build builds the GPL helper beside moqui" 0 'The GPL helper is at target/debug/moqui-gpl-helper' -- \
         env MOQ_GPL_HELPER= "$M" build --debug
@@ -2017,9 +2131,11 @@ if have zip && have unzip && have tar && have gzip; then
     : >"$R/runtime/components/base/fw-z/test/acceptance/Walk.spec.js"
     : >"$R/runtime/components/base/fw-z/service/z/test/Keep.xml"
     mkdir -p "$R/runtime/components/base/fw-z/plan" "$R/runtime/components/base/fw-z/plans" \
+        "$R/runtime/components/base/fw-z/hemp" \
         "$R/runtime/components/base/fw-z/screen/plan"
     : >"$R/runtime/components/base/fw-z/plan/design.md"
     : >"$R/runtime/components/base/fw-z/plans/Next.md"
+    : >"$R/runtime/components/base/fw-z/hemp/actors.xml"
     : >"$R/runtime/components/base/fw-z/screen/plan/Keep.xml"
     : >"$R/runtime/components/test/tc/component.xml"
     : >"$R/runtime/components/dev/dv/component.xml"
@@ -2067,7 +2183,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind keeps a deeper plan directory" 0 '' -- grep -qF " $top/components/base/fw-z/screen/plan/Keep.xml" <<<"$list"
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
-            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
+            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ fw-z/hemp/ components/test/ components/dev/ \
             fw-z/target/ __pycache__ 'Edit\.xml~' fw-z/moqui-gpl-helper db/seal.json; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
@@ -2095,7 +2211,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
         check "$kind readme has the steps of a first start, with no database in it" 0 'initial_admin_enabled=true' -- \
             cat "$O/x/$top/README.txt"
-        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
+        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/, plans/' -- \
             cat "$O/x/$top/README.txt"
         check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
             cat "$O/x/$top/README.txt"
@@ -2128,6 +2244,19 @@ if have zip && have unzip && have tar && have gzip; then
     for part in models worktrees sftp cert '\.env' db opensearch/data/nodes; do
         lacks "archive --no-data leaves out $part" " nodata/$part" -- unzip -l "$O/nodata.zip"
     done
+    # a directory of the site's own is named and left out, and goes in when it is asked for
+    mkdir -p "$R/runtime/site-files"
+    : >"$R/runtime/site-files/x"
+    check "archive --no-data names what it leaves out" 0 'Left out as data of this instance .*db, .*site-files' -- \
+        "$M" archive --no-data "$O/named.zip"
+    check "archive --no-data keeps the components and the confs" 0 ' named/conf/MoquiDevConf.xml' -- unzip -l "$O/named.zip"
+    lacks "archive --no-data has no directory nobody asked for" ' named/site-files' -- unzip -l "$O/named.zip"
+    check "archive --no-data --with-dir puts one in" 0 ' site/site-files/x' -- \
+        sh -c "'$M' archive --no-data --with-dir site-files '$O/site.zip' && unzip -l '$O/site.zip'"
+    check "archive --with-dir wants an entry that is there" 1 '--with-dir none: no ' -- "$M" archive --no-data --with-dir none "$O/none.zip"
+    check "archive without --no-data has it anyway" 0 ' whole/site-files/x' -- \
+        sh -c "'$M' archive '$O/whole.zip' && unzip -l '$O/whole.zip'"
+    rm -rf "$R/runtime/site-files"
     check "archive --no-downloads" 0 'Created' -- "$M" archive --no-downloads "$O/nodl.zip"
     for part in models opensearch chromium; do
         lacks "archive --no-downloads leaves out $part" " nodl/$part" -- unzip -l "$O/nodl.zip"
@@ -2225,6 +2354,7 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive --with-tests keeps the test set" 0 ' tested/components/test/tc/component.xml' -- unzip -l "$O/tested.zip"
     check "archive --with-tests keeps plan/" 0 ' tested/components/base/fw-z/plan/design.md' -- unzip -l "$O/tested.zip"
     check "archive --with-tests keeps plans/" 0 ' tested/components/base/fw-z/plans/Next.md' -- unzip -l "$O/tested.zip"
+    check "archive --with-tests keeps hemp/" 0 ' tested/components/base/fw-z/hemp/actors.xml' -- unzip -l "$O/tested.zip"
     lacks "archive --with-tests still leaves out the dev set" 'components/dev/' -- unzip -l "$O/tested.zip"
     check "archive --with-dev keeps the dev set" 0 ' withdev/components/dev/dv/component.xml' -- \
         sh -c "'$M' archive --with-dev '$O/withdev.zip' && unzip -l '$O/withdev.zip'"
@@ -2390,13 +2520,108 @@ check "nasm.sh dry run prints the pinned download" 0 '^\+ curl -fsSL -o nasm-[0-
     win_tool MOQ_DRY_RUN=1 "$BASH" "$R/scripts/nasm.sh" ensure
 lacks "a dry run prints no directory" '^/' -- win_tool MOQ_DRY_RUN=1 "$BASH" "$R/scripts/cmake.sh" ensure
 
+# ========== release-archives: the check and the signature ==========
+
+A=$FIX/archives
+mkdir -p "$A" "$R/docs"
+for name in mr-moqui-9.9.9-source.tar.gz mr-moqui-9.9.9.cdx.json mr-moqui-9.9.9-linux-x86_64.tar.gz moqui-ml-helper-9.9.9-linux-x86_64-vulkan.tar.gz \
+    mr-moqui-desktop_9.9.9_amd64.deb mr-moqui-mobile-9.9.9-android.apk mr-moqui-9.9.9-macos-aarch64.tar.gz \
+    mr-moqui-desktop-9.9.9-macos-aarch64.dmg; do
+    echo "$name" >"$A/$name"
+    (cd "$A" && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } >"$name.sha256")
+done
+echo notes >"$A/DOWNLOADS.md"
+rel999() { "$M" release-archives --version 9.9.9 "$@"; }
+check "release-archives --check says a release is unsigned" 0 'unsigned  SHA256SUMS' -- rel999 --check "$A"
+if have ssh-keygen; then
+    ssh-keygen -q -t ed25519 -N '' -C release -f "$FIX/release-key"
+    ssh-keygen -q -t ed25519 -N '' -C other -f "$FIX/other-key"
+    check "release-archives --sign needs the public key in docs" 1 'docs/release-signers has no public key' -- \
+        rel999 --sign "$FIX/release-key" --dir "$A"
+    check "and leaves no signature" 1 '' -- test -e "$A/SHA256SUMS.sig"
+    printf '# the release key\nmr-moqui namespaces="mr-moqui-release" %s\n' "$(cat "$FIX/release-key.pub")" >"$R/docs/release-signers"
+    check "release-archives --sign refuses another key" 1 'the signature does not verify' -- rel999 --sign "$FIX/other-key" --dir "$A"
+    check "release-archives --sign" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$A"
+    check "the sums name every file" 0 '^8$' -- sh -c "wc -l <'$A/SHA256SUMS' | tr -d ' '"
+    check "release-archives --check takes the signature" 0 'signed    SHA256SUMS' -- rel999 --check "$A"
+    # a file replaced with its own .sha256 beside it: only the signed list tells
+    echo tampered >"$A/mr-moqui-mobile-9.9.9-android.apk"
+    (cd "$A" && { sha256sum mr-moqui-mobile-9.9.9-android.apk 2>/dev/null || shasum -a 256 mr-moqui-mobile-9.9.9-android.apk; } \
+        >mr-moqui-mobile-9.9.9-android.apk.sha256)
+    check "a replaced file is not in the signed sums" 1 'signed without mr-moqui-mobile-9.9.9-android.apk' -- rel999 --check "$A"
+    cat "$A"/*.sha256 >"$A/SHA256SUMS"
+    check "nor may the sums change after they are signed" 1 'mismatch  SHA256SUMS.sig' -- rel999 --check "$A"
+    rm -f "$A/mr-moqui-mobile-9.9.9-android.apk"
+    check "release-archives --sign wants every file" 1 'not signed' -- rel999 --sign "$FIX/release-key" --dir "$A"
+    rm -f "$R/docs/release-signers"
+else
+    skipped="$skipped release-sign"
+fi
+# SEC-SUP-201: an add-on unpacked from a zip, or a GPL helper that is not there, has no tag to be at
+case $(uname -s)-$(uname -m) in
+    Linux-x86_64 | Darwin-arm64)
+        if have git; then
+            mkdir -p "$R/runtime/components/addon/zipped"
+            echo '<component name="zipped"/>' >"$R/runtime/components/addon/zipped/component.xml"
+            echo '<addons><component name="zipped" group="g" version="9.9.9"/></addons>' >"$R/addons.xml"
+            # the fixture's own files are no change of the release's
+            echo '*' >>"$R/.git/info/exclude"
+            git -C "$R" commit -q --allow-empty -am release && git -C "$R" tag v9.9.9
+            check "release-archives takes no add-on without git" 1 'addon/zipped is no git clone' -- rel999 --dir "$FIX/made"
+            (cd "$R/runtime/components/addon/zipped" && git init -q && git add . && git commit -qm init && git tag v9.9.9)
+            rm -rf "$R/helpers"
+            check "nor a GPL helper that is not cloned" 1 'helpers/mr-gpl-helper is no git clone' -- rel999 --dir "$FIX/made"
+            rm -rf "$R/addons.xml" "$R/runtime/components/addon/zipped"
+            # a release from clean clones, the build's output beside them, and a rehearsal with a component of one's own
+            L=$FIX/release
+            mkdir -p "$L/scripts" "$L/docs" "$L/crates/moqui-embedded" "$L/runtime/conf" "$L/runtime/components/base/fw" "$L/helpers"
+            cp "$R/moq" "$L/" && cp -R "$R/scripts/moq" "$L/scripts/"
+            cp "$SRC/crates/moqui-embedded/archive-excludes.txt" "$L/crates/moqui-embedded/"
+            cp "$SRC/.gitignore" "$L/" && cp "$SRC/docs/Downloads.md" "$L/docs/"
+            echo '<addons><component name="ours" group="g" version="9.9.9"/></addons>' >"$L/addons.xml"
+            echo '<component name="fw"/>' >"$L/runtime/components/base/fw/component.xml"
+            echo '<moqui-conf/>' >"$L/runtime/conf/MoquiProductionConf.xml"
+            for repo in "$L" "$L/runtime/components/addon/ours" "$L/helpers/mr-gpl-helper"; do
+                mkdir -p "$repo"
+                [ "$repo" = "$L" ] || echo '<component name="ours"/>' >"$repo/component.xml"
+                (cd "$repo" && git init -q && git add . && git commit -qm init && git tag v9.9.9)
+            done
+            mkdir -p "$L/runtime/components/base/webroot/screen/webroot/libs/vue" "$L/runtime/components/addon/ours/target"
+            : >"$L/runtime/components/base/webroot/screen/webroot/libs/vue/vue.js"
+            rehearse() { "$L/moq" release-archives --version 9.9.9 --skip source,server,desktop,android --dir "$FIX/made" "$@"; }
+            check "release-archives takes clean clones at the tag, built" 0 'release-archives 9.9.9, made here' -- rehearse
+            mkdir -p "$L/runtime/components/addon/mine"
+            echo '<component name="mine"/>' >"$L/runtime/components/addon/mine/component.xml"
+            check "a rehearsal names a component that is not of the release, and goes on" 0 '^  runtime/components/addon/mine$' -- \
+                rehearse --untagged
+        fi
+        ;;
+esac
+
 # The deploy files (SEC-OUT-13): the unit leaves only the runtime and its components writable and keeps the binary and
 # the conf read-only in it; the image gives the moqui user neither the binary, the conf nor the runtime directory.
 unit=$SRC/systemd/moqui.service
 check "unit ProtectSystem strict" 0 '' -- grep -qx 'ProtectSystem=strict' "$unit"
 check "unit writes the runtime and its components" 0 '' -- grep -qx 'ReadWritePaths=/opt/moqui /opt/moqui/components' "$unit"
-check "unit keeps the binary and the conf read-only" 0 '' -- \
-    grep -qx 'ReadOnlyPaths=/opt/moqui/moqui -/opt/moqui/MoquiConf.xml -/opt/moqui/conf' "$unit"
+check "unit keeps the binary, its helpers and the conf read-only" 0 '' -- \
+    grep -qx 'ReadOnlyPaths=/opt/moqui/moqui -/opt/moqui/moqui-ml-helper -/opt/moqui/moqui-gpl-helper -/opt/moqui/MoquiConf.xml -/opt/moqui/conf' "$unit"
+# SEC-OUT-203: the browser worker's socket is plain ws, so its unit does not publish it on every address
+check "the browser worker is published on this machine alone" 0 '^PublishPort=127\.0\.0\.1:9480:9480$' -- \
+    grep '^PublishPort=' "$SRC/podman/quadlet/moqui-browser-worker.container"
+# ASVS 13.2.2: the postgres image makes POSTGRES_USER its superuser, so no stack gives it the server's role, and each
+# makes that role with the init script
+for stack in "$SRC"/podman/*postgres*-compose.yml; do
+    lacks "the server is no superuser in $(basename "$stack")" 'POSTGRES_USER:' -- cat "$stack"
+    check "$(basename "$stack") makes the server's role" 0 '^1$' -- \
+        grep -c 'postgres-init\.sh:/docker-entrypoint-initdb\.d/' "$stack"
+done
+check "the init script's role is no superuser" 0 '^1$' -- \
+    grep -c '^CREATE ROLE :"owner" .*NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;$' "$SRC/podman/postgres-init.sh"
+# SEC-SUP-202: a pipeline names the components it gets (with no names a clean checkout has no list to take), and the
+# release's are at its tag
+lacks "ci.xml names the components it gets" 'component-get"' -- cat "$SRC/ci.xml"
+check "the release pipeline's components are at its tag" 0 '^1$' -- \
+    sh -c "sed -n '/pipeline name=\"release\"/,/<\/pipeline>/p' '$SRC/ci.xml' | grep -c 'component-get --tag .*MOQUI_CI_REF.* apps mr-l10n'"
 check "image runtime directory root's and sticky" 0 '' -- \
     sh -c "grep -q 'chown root:moqui /opt/moqui ' '$SRC/podman/Containerfile' && grep -q 'chmod 1775 /opt/moqui\$' '$SRC/podman/Containerfile'"
 lacks "image gives moqui no binary or runtime directory" 'chown (-R )?moqui:moqui /opt/moqui( |$)|chown .*moqui:moqui .*/opt/moqui/moqui' -- \

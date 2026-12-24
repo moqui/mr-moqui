@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     and the services its transitions call, so it confers nothing here, and an app that shows Configuration under its own
     root has its administrators hold MAPS_ADMIN themselves (Maps.xml hides the tab from everyone else). Its route key is
     mapsConfiguration (template/AdminMount.js), and the settings index names it (SettingsEntry maps.configuration). -->
+<!-- hemp: tools:outline/MapSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Configuration" default-menu-index="9" menu-image="sym_o_settings" menu-image-type="icon">
     <always-actions>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Exchange keys of an encrypted room" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Chat-Keys.md. The server stores public keys and encrypted messages; it cannot read
+        them.</description>
+    <link type="designs" ref="story/Chat#a37tp"/>
+    <link type="designs" ref="story/Chat#a1vvc"/>
+    <link type="designs" ref="story/Chat#afj4z"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.create#ChatDevice"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.upload#Keys"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.query#Keys"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.claim#Keys"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.send#ToDevice"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.sync#ToDevice"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.create#KeyBackupVersion"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatKeyServices.store#BackupKeys"/>
+    <trigger>A member writes in an encrypted room.</trigger>
+    <step id="tslco"><text>Keep each device's public keys, which cannot change once set.</text></step>
+    <step id="tahu2"><text>Give each key for a first message to one sender only.</text></step>
+    <step id="t4opo"><text>Hand on the room's key, sealed to each device, until that device has taken it.</text></step>
+    <step id="tp14p"><text>Keep the signatures by which people confirm their own and each other's devices.</text></step>
+    <step id="tmve3"><text>Keep the backup of keys that only the user's recovery key opens.</text></step>
+</process-outline>

@@ -29,6 +29,7 @@
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml): its components are in moqui.qvtComponents, which
  * WebrootVue.qvt.js registers and precompiles into WebrootVue.qvt.render.js. Its tests are test/client/WebrootFloats.spec.js.
  */
+// hemp: webroot:outline/AppearanceDialog
 (function (root) {
     "use strict";
 

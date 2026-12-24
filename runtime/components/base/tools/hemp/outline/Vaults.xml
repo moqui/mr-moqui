@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Operational vaults" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The secrets of managed instances. No value is ever shown here.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Vaults.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Vaults/VaultList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Vaults/VaultDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Vaults/Lease.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Vaults/TakeIn.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/Rotation.xml"/>
+    <section id="sf4p1" title="Vaults">
+        <element id="enlvj" kind="table" label="Operational vaults">
+            <shows>the vaults the user is a member of, with their role</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/ManageInstances#af8ru"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultList.xml#VaultList"/>
+        </element>
+        <element id="eny1i" kind="table" label="Leases">
+            <shows>the approvals that wait for the user and those they asked for, and the fingerprint of the key the
+                server signs them with</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/ManageInstances#aral8"/>
+            <link type="designs" ref="framework:story/Secrets#avl8o"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultList.xml#LeaseList"/>
+        </element>
+        <element id="eitss" kind="form" label="Lease">
+            <shows>the operation, the items it needs, where it runs and until when</shows>
+            <interaction>the server's key compared once by another way, then approved with the passphrase of the
+                user's own key</interaction>
+            <response>the operation goes on with those items only; in the terminal it says how to approve in the
+                user's own client</response>
+            <link type="designs" ref="story/ManageInstances#aral8"/>
+            <link type="designs" ref="framework:story/Secrets#avl8o"/>
+        </element>
+    </section>
+    <section id="sliif" title="Vault">
+        <element id="ei1ch" kind="table" label="Members, Items, Events">
+            <shows>who is a member and in which role, the names and age of the items, and what was done with
+                them</shows>
+            <link type="designs" ref="story/ManageInstances#af8ru"/>
+            <link type="designs" ref="framework:story/Secrets#ahi2b"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultDetail.xml#MemberList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultDetail.xml#ItemList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultDetail.xml#EventList"/>
+        </element>
+        <element id="e3d7r" kind="form" label="Take in">
+            <shows>how many items the server left for the vault that wait to be taken in</shows>
+            <interaction>the passphrase of the user's own key typed</interaction>
+            <response>they are items of the vault, which a lease can name</response>
+            <link type="designs" ref="story/ManageInstances#a9jfc"/>
+        </element>
+        <element id="elsqf" kind="table" label="Leases, Machine access">
+            <shows>what was approved and until when, and the items an environment can open with nobody there</shows>
+            <interaction>Revoke chosen</interaction>
+            <response>it can no longer be used</response>
+            <link type="designs" ref="story/ManageInstances#ar0gb"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultDetail.xml#LeaseList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Vaults/VaultDetail.xml#AccessList"/>
+        </element>
+    </section>
+    <section id="suo57" title="Rotation">
+        <element id="edakz" kind="table" label="Rotation">
+            <shows>each item of an environment with its age, whether it is due and how it is replaced</shows>
+            <interaction>Rotate, Rotate due or Rotate all chosen</interaction>
+            <response>it is changed at its source and on the instances that use it; what can not be changed from
+                here says what to do by hand</response>
+            <link type="designs" ref="story/ManageInstances#afx3v"/>
+            <link type="designs" ref="framework:story/Secrets#aitd1"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Rotation.xml#ChooseEnvironment"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Rotation.xml#RotationList"/>
+        </element>
+    </section>
+</screen-outline>

@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- An artifact's references as lists (plans/archive/design-dev-aide.md 7.3, the browser's List view): the artifact, then what
     uses it and what it uses, each by kind, static and observed (with the calls counted on this dev instance). A row's
     name makes it the center; its file opens in the Workspace at the line. -->
+<!-- hemp: dev-aide:outline/ArtifactSearch -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="References" default-menu-index="2">
     <parameter name="artifactId"/>
@@ -91,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container style="q-pa-md"><label type="p" text="No incoming references are recorded for this artifact."/></container>
                 </widgets></section>
                 <section name="IncomingReferences" condition="usedBy.length"><widgets>
+                    <!-- hemp: dev-aide:outline/ArtifactSearch#esiiy -->
                     <form-list name="UsedByList" list="usedBy" skip-form="true">
                         <field name="kind"><default-field title="Kind"><display/></default-field></field>
                         <field name="name"><conditional-field condition="id" title="Name">
@@ -111,6 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container style="q-pa-md"><label type="p" text="No outgoing references are recorded for this artifact."/></container>
                 </widgets></section>
                 <section name="OutgoingReferences" condition="uses.length"><widgets>
+                    <!-- hemp: dev-aide:outline/ArtifactSearch#eepok -->
                     <form-list name="UsesList" list="uses" skip-form="true">
                         <field name="kind"><default-field title="Kind"><display/></default-field></field>
                         <field name="name"><conditional-field condition="id" title="Name">

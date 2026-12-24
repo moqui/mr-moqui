@@ -40,6 +40,10 @@ fn the_listeners_are_off_until_a_port_is_set_and_take_their_hosts() {
         "{none}"
     );
     let s = on(&[("sip-server@port", "5060")]).unwrap().unwrap();
+    // MD5 for the phones and trunks that know nothing else, unless it is turned off
+    assert!(s.md5_digest);
+    let off = on(&[("sip-server@port", "5060"), ("sip-server@md5-digest", "false")]);
+    assert!(!off.unwrap().unwrap().md5_digest);
     assert_eq!(s.listen, Some("127.0.0.1:5060".parse().unwrap()));
     assert_eq!(s.tls, None);
     assert_eq!(s.rtp_ports, "20000-20999");
@@ -410,4 +414,120 @@ fn a_jingle_legs_way_is_the_federation_or_its_bridges_session() {
     );
     moqui_core::comms::remove_bridge_link("SIP_VIA_TEST", &link);
     assert_eq!(bridge.ours("ann@example.org"), None);
+}
+
+/// A blocked domain's calls end, its subdomains' too; another's, and one a bridge's own session carries, go on.
+#[test]
+fn a_blocked_domains_federated_calls_are_the_ones_to_end() {
+    use super::jingle::{blocked_legs, JingleSignal, Via};
+    let signal = |peer: &str, via: Via| JingleSignal {
+        sid: "s1".to_string(),
+        peer: peer.to_string(),
+        ours: "+15550100003@moqui.local/moqui".to_string(),
+        via,
+        answer: None,
+        offer: None,
+        begun: true,
+    };
+    let signals = std::collections::HashMap::from([
+        (
+            "a".to_string(),
+            signal("+15557770003@calls.other.example/sip", Via::Federation),
+        ),
+        (
+            "b".to_string(),
+            signal("+15557770004@else.example/sip", Via::Federation),
+        ),
+        (
+            "c".to_string(),
+            signal("+15557770005@other.example/sip", Via::Bridge("B1".to_string())),
+        ),
+    ]);
+    let blocks = moqui_xmpp::s2s::limits::Blocks::default();
+    assert!(blocked_legs(&signals, &blocks).is_empty());
+    blocks.set(["other.example".to_string()]);
+    assert_eq!(blocked_legs(&signals, &blocks), ["a"]);
+}
+
+/// What comes for a call on its way in is kept until it is here: its session's stanzas in their order, and the controls
+/// for its leg; and one server's calls leave room for another's.
+#[test]
+fn what_comes_for_a_call_on_its_way_waits_for_it() {
+    use super::jingle::Via;
+    use super::routing::{Routing, SessionKey};
+
+    let key = |sid: &str, peer: &str| SessionKey {
+        sid: sid.to_string(),
+        peer: peer.to_string(),
+        via: Via::Federation,
+    };
+    let stanza = |id: &str| -> moqui_xmpp::minidom::Element {
+        format!("<iq xmlns='jabber:client' type='set' id='{id}'/>")
+            .parse()
+            .unwrap()
+    };
+    let mut routing = Routing::default();
+    let answer = serde_json::json!({"action": "answer", "callLegId": "leg-1"});
+    assert!(!routing.keep_control(&answer), "no call is on its way");
+    let call = key("s1", "+15550100009@gateway.example");
+    assert!(routing.begin_session(&call, "gateway.example"));
+    assert!(routing.is_routing(&call));
+    assert!(routing.keep_stanza(&call, &stanza("a")) && routing.keep_stanza(&call, &stanza("b")));
+    assert!(!routing.keep_stanza(&key("s2", "+15550100009@gateway.example"), &stanza("c")));
+    // the session's end is kept, and is the last of it
+    let end: moqui_xmpp::minidom::Element =
+        "<iq xmlns='jabber:client' type='set' id='end' from='+15550100009@gateway.example' \
+        to='+15550100003@moqui.local'><jingle xmlns='urn:xmpp:jingle:1' action='session-terminate' sid='s1'/></iq>"
+            .parse()
+            .unwrap();
+    assert!(routing.keep_stanza(&call, &end) && routing.keep_stanza(&call, &stanza("d")));
+    assert!(routing.keep_control(&answer));
+    let dial = serde_json::json!({"action": "dial", "callLegId": "leg-2"});
+    assert!(!routing.keep_control(&dial), "a dial never waits");
+    let mut begun = 1;
+    while routing.begin_session(&key(&format!("t{begun}"), "x@gateway.example"), "gateway.example") {
+        begun += 1;
+    }
+    assert_eq!(begun, 8);
+    assert!(routing.begin_session(&key("s1", "y@other.example"), "other.example"));
+    let waited = routing.end_session(&call);
+    let ids: Vec<Option<&str>> = waited.stanzas.iter().map(|stanza| stanza.attr("id")).collect();
+    assert_eq!(ids, [Some("a"), Some("b"), Some("end")]);
+    assert!(!waited.blocked);
+    assert_eq!(routing.take_controls(), [answer]);
+}
+
+/// The far end answers a proposal from a full JID of the bare one it went to, and goes on from it.
+#[test]
+fn a_jingle_session_is_its_peers_whatever_device_answers() {
+    use super::jingle::{JingleSignal, Via};
+    let signal = JingleSignal {
+        sid: "s1".to_string(),
+        peer: "+15557770003@cheogram.com".to_string(),
+        ours: "+15550100003@moqui.local/moqui".to_string(),
+        via: Via::Federation,
+        answer: None,
+        offer: None,
+        begun: false,
+    };
+    assert!(signal.is_of("s1", "+15557770003@cheogram.com", &Via::Federation));
+    assert!(signal.is_of("s1", "+15557770003@Cheogram.com/sip-7", &Via::Federation));
+    assert!(!signal.is_of("s2", "+15557770003@cheogram.com/sip-7", &Via::Federation));
+}
+
+/// The number of a dial, by a trunk or by Jingle, as the engine places it: in E.164, an emergency number as dialed on
+/// the emergency path, and a kind of number the deployment calls.
+#[test]
+fn a_dial_is_placed_to_its_number_by_the_policy() {
+    let mut policy = DialPolicy::default();
+    let target = |number: &str, emergency: bool, policy: &DialPolicy| {
+        dial_target(&serde_json::json!({ "toNumber": number }), emergency, policy)
+    };
+    assert_eq!(target("(202) 555-0123", false, &policy), Ok("+12025550123".to_string()));
+    assert_eq!(target("911", true, &policy), Ok("911".to_string()));
+    policy.international_enabled = true;
+    assert_eq!(
+        target("+44 20 7946 0123", false, &policy),
+        Ok("+442079460123".to_string())
+    );
 }

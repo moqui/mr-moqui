@@ -199,6 +199,10 @@ function view(device, now) {
   }
 }
 
+/** Why a phone of the legacy profile (MD5) gets no password, or null: sip-server@md5-digest is off. */
+const md5Refusal = (profile) => profile === 'legacy' && property('sip-server@md5-digest') === 'false' ?
+  refuse('md5Off', 'Phones that know only MD5 are turned off on this server: use one that knows SHA-256') : null
+
 // ---------- the user's phones ----------
 
 function create(p) {
@@ -212,6 +216,8 @@ function create(p) {
     return refuse('tooManyDevices', 'Remove a phone before adding another')
   }
   const profile = p.deviceProfile === 'legacy' ? 'legacy' : 'standard'
+  const refusal = md5Refusal(profile)
+  if (refusal) return refusal
   const realm = domain()
   let credential = null
   for (let i = 0; i < 5 && !credential; i++) {
@@ -233,6 +239,8 @@ function rotate(p) {
   if (found.refusal) return found.refusal
   const device = found.device
   if (device.statusId !== 'SdsActive') return refuse('revoked', 'This phone was removed')
+  const refusal = md5Refusal(device.deviceProfile)
+  if (refusal) return refusal
   const revision = Number(device.credentialRevision || 1) + 1
   const realm = domain()
   const credential = makeCredential(realm, device.username, device.deviceProfile === 'legacy')
@@ -303,7 +311,10 @@ function deviceAuth(p) {
   const verifierList = []
   for (const v of rows(VERIFIER, { sipDeviceId: device.sipDeviceId, realm: String(p.realm || device.realm || '') })) {
     try {
-      if (Number(v.credentialRevision) === Number(device.credentialRevision)) verifierList.push({ algorithm: v.algorithm, ha1: v.ha1 })
+      if (Number(v.credentialRevision) !== Number(device.credentialRevision)) continue
+      // a verifier that did not decrypt is none: the phone is asked for a digest nothing answers
+      if (v.isUnreadable('ha1')) ec.logger.error(`SIP device ${device.sipDeviceId}: its ${v.algorithm} verifier could not be decrypted, so it is not used`)
+      else verifierList.push({ algorithm: v.algorithm, ha1: v.ha1 })
     } catch (err) {
       ec.logger.error(`SIP device ${device.sipDeviceId}: its ${v.algorithm} verifier does not read: ${err && err.message ? err.message : err}`)
     }

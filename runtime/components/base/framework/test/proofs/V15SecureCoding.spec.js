@@ -51,9 +51,9 @@ feature("v5.0.0-15.3.4: a client's forwarding headers do not change the address 
         const allowed = "10.99.99.99"
         return {
             allowed,
-            plain: restLogin("sec.ip.v4", "SecIpV41!!"),
-            named: restLogin("sec.ip.v4", "SecIpV41!!", forwarding(allowed)),
-            loop: restLogin("sec.ip.loop", "SecIpLoop1!!", forwarding(allowed)),
+            plain: restLogin("sec.ip.v4", "Maple-ridge-63!"),
+            named: restLogin("sec.ip.v4", "Maple-ridge-63!", forwarding(allowed)),
+            loop: restLogin("sec.ip.loop", "Lilac-ridge-62!", forwarding(allowed)),
         }
     },
     then({ allowed, plain, named, loop }) {
@@ -75,7 +75,7 @@ feature("v5.0.0-15.3.4: a client's forwarding headers do not change the address 
 // Does not prove: the address in the logs, nor a proxy that names the client in a header this list leaves out.
 feature("v5.0.0-15.3.4: a burst giving each request a new address is still limited as one client", {
     given() {
-        if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof")
+        if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof (./moq test-limits)")
         if (params.flood != "yes") skip("opt-in, as it gets this client's requests refused for a few seconds: --param flood=yes")
     },
     when() {

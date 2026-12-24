@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Sign in" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>/Login, with the terminal client's twin.</description>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/Login.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/ChangePassword.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/SecondFactor.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/FactorRecovery.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/sso.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/error/Unauthorized.xml"/>
+    <section id="srit4" title="Login">
+        <element id="envyq" kind="form" label="Login">
+            <shows>name and password; the code in place of the password once the password was right</shows>
+            <interaction>Sign in clicked</interaction>
+            <response>the page the user asked for, or the applications</response>
+            <link type="designs" ref="story/EnterApplications#aq3p6"/>
+            <link type="designs" ref="story/EnterApplications#a5d3r"/>
+            <link type="designs" ref="framework:story/SignIn#avwwp"/>
+            <link type="designs" ref="framework:story/SignIn#alcwy"/>
+            <field id="fs4dj" label="Username">
+                <link type="maps" artifact="field:moqui.security.UserAccount.username"/>
+            </field>
+            <field id="f6azi" label="Authentication Code">
+                <description>from an app, a mail, a text or the single use codes</description>
+            </field>
+        </element>
+        <element id="e7lsf" kind="form" label="I lost my second factor">
+            <shows>whom to ask, and a field for the code an administrator gave; while the code is asked for</shows>
+            <interaction>the code entered</interaction>
+            <response>a page with the key of a new authenticator app, whose first code signs in</response>
+            <link type="designs" ref="framework:story/SignIn#ax6sv"/>
+        </element>
+        <element id="erg4b" kind="button" label="SSO">
+            <shows>a button for each identity provider</shows>
+            <link type="designs" ref="story/EnterApplications#a28q1"/>
+            <link type="designs" ref="framework:story/SignIn#avwwp"/>
+        </element>
+        <element id="eyabs" kind="form" label="First administrator">
+            <shows>in place of the rest while there is no account and the setup is turned on, else a line on how to
+                turn it on; from another machine or through an edge node also the secret of the startup log</shows>
+            <link type="designs" ref="story/EnterApplications#aehpb"/>
+            <link type="designs" ref="framework:story/SignIn#anebf"/>
+            <field id="fg034" label="Also join Administrators - Advanced">
+                <description>who may run code on the server</description>
+            </field>
+        </element>
+    </section>
+    <section id="sj7mg" title="Password">
+        <element id="el4pa" kind="form" label="Reset Password">
+            <interaction>name recorded, Email Reset Password clicked</interaction>
+            <response>a mail with a password for one use</response>
+            <link type="designs" ref="story/EnterApplications#a8678"/>
+            <link type="designs" ref="framework:story/SignIn#atkjj"/>
+        </element>
+        <element id="ejz3d" kind="form" label="Change Password">
+            <shows>opened by itself when the password has expired or must be changed; the rule for a new one; a choice, ticked at
+                first, to end the account's login keys, app passwords, connected AI clients and mesh radios too; its SSH
+                keys and desk phones stay</shows>
+            <response>the user is signed in</response>
+            <link type="designs" ref="story/EnterApplications#a9fwd"/>
+        </element>
+    </section>
+</screen-outline>

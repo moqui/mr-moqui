@@ -32,7 +32,7 @@ They apply while the server runs (plans/archive/Runtime-Config.md RC8): from Sys
 by `hostname`) binds it again; every other setting applies to the next connection, and a session keeps the settings it
 started with. Turned off or moved, the listener takes no new connection at once and answers its open sessions
 `421 4.3.2` 5 seconds later (at once with "end connections now"), so the gateway queues the mail and sends it again. On
-but missing what it needs (no `allowed-addresses` outside internet mode, a `protocol` that is neither, `require-tls`
+but missing what it needs (no `allowed-addresses` outside internet mode, `proxy-protocol` with no proxy named, a `protocol` that is neither, `require-tls`
 without `starttls`), it is a Failed row on System Home naming it. A STARTTLS certificate that does not load fails the
 start: with nothing running the row is Failed; with a bind running, that bind is kept, taking the settings that apply
 in place, and its row says the new one did not bind, that STARTTLS is not offered there and that `require-tls` is not
@@ -45,13 +45,14 @@ that waits for another change of the settings that bind, or a turn on or change 
 | `smtp-server@listen-port` | `2525` | The port the gateway delivers to. Use a port above 1024: the gateway, not mr-moqui, has port 25. |
 | `smtp-server@listen-host` | `127.0.0.1` | The address to listen on: loopback for a gateway on the same host, the WireGuard or private address for a remote one. |
 | `smtp-server@allowed-addresses` | empty | The gateway's addresses, IPs and CIDRs separated by commas (`127.0.0.1`, `10.8.0.1`, `fd00::/8`). Every other address gets `554` at connect. **Empty does not start the listener**, so it never takes mail from everyone. |
-| `smtp-server` `proxy-protocol` | `false` | Each connection starts with a PROXY v1 or v2 header (a TCP proxy such as HAProxy in front of mr-moqui). The address the header names must be in `smtp-server@allowed-addresses` too, so list both the proxy's and the gateway's addresses. |
+| `smtp-server` `proxy-protocol` | `false` | Each connection starts with a PROXY v1 or v2 header (a TCP proxy such as HAProxy in front of mr-moqui). The address the header names must be in `smtp-server@allowed-addresses` (in internet mode with that list empty, any address). |
+| `smtp-server` `proxy-addresses` | empty | With `proxy-protocol`, the addresses the proxy connects from (IPs and CIDRs): its header is believed, and every other peer gets `554` at connect. Empty means `smtp-server@allowed-addresses`, which must then list the proxy beside the gateway. **With both empty (internet mode) the listener does not start**: set this to the proxy's address. |
 | `smtp-server@hostname` | `webapp-list/webapp[webroot]@http-host` | The name in the greeting and in the `Received` field. |
 | `smtp-server@authserv-id` | empty | The authserv-id the gateway writes in its `Authentication-Results` (Rspamd: the `authserv_id` of its milter headers, usually the gateway's host name). Only those fields are kept on the message; any other `Authentication-Results` (such as one a sender forged) is dropped. Empty keeps them all as they came. A warning says so at startup on a node whose listener takes mail from a gateway, on a local node paired with an edge node (mail the edge node passes on without an authserv-id of its own is kept as it came); not on an edge node or a listener in internet mode (`smtp-server@internet`), whose listener writes its own fields under its hostname (`smtp-server@hostname`) when this is empty, and Mantle trusts that hostname the same way. It is the listener's one id, matched exactly: a mail provider's id for a synced (IMAP or POP3) mailbox is not put here (a list breaks the listener) but in Mantle's `mantle@mail-provider-authserv-ids`. Mantle counts only a message's topmost `Authentication-Results` field. |
 | `smtp-server` `spam-headers` | `X-Spam-Flag,X-Spam-Status,X-Spam` | The gateway's spam verdict fields. A message where one of them starts with `yes` or `true` (`X-Spam-Flag: YES`, `X-Spam-Status: Yes, score=7.2`) goes to the account's Junk folder. |
 | `smtp-server` `plus-separator` | `+` | The plus-addressing characters: `sales+news@example.com` goes to `sales@example.com`. Several characters are each a separator (`+-`); `none` turns it off. |
 | `smtp-server` `max-message-size` | `26214400` (25 MiB) | Bytes, advertised as `SIZE`. A larger message is refused with `552` (at `MAIL FROM` when its `SIZE` says so, else after its data). A message is held in memory while it is stored. |
-| `smtp-server` `max-recipients` | `100` | Recipients of one message; the next gets `452` and the gateway sends to it later. |
+| `smtp-server` `max-recipients` | `100` | Recipients of one message; the next gets `452` and the gateway sends to it later. With `smtp-server@rspamd-url` also the next past 48 KiB of recipients, which over a hundred of the longest addresses reach. An address over 254 octets gets `501`. |
 | `smtp-server` `max-connections` | `20` | Connections at once; the next gets `421`. |
 | `smtp-server` `command-timeout` | `300` | Seconds for each command line and each chunk of data. |
 | `smtp-server` `session-timeout` | `1800` | Seconds for a whole connection. |
@@ -154,12 +155,41 @@ recipients:
    Each of these logs its own failure, and the message stays stored.
 
 The listener answers `250` when every account has it. When a store fails (the database is down, the account has no Inbox
-folder) or no request worker is free, it answers `451` and the gateway tries again later; an account that stored the
+folder), a malware scanner is set and does not answer, or no request worker is free, it answers `451` and the gateway tries again later; an account that stored the
 message the first time sees the same Message-ID and does not store it again. A message with no header fields is refused
 with `554`. In LMTP each recipient gets its own answer ([LMTP](#lmtp)).
 
 The `Received` field names the protocol (RFC 3848, RFC 6531): `ESMTP`, `ESMTPS` after STARTTLS, `LMTP`, `LMTPS`, and
 `UTF8SMTP`, `UTF8LMTPS` and so on for `SMTPUTF8` mail.
+
+### The malware scan
+
+A gateway that filters viruses refuses such mail before the server sees it. Where there is none, or for external accounts,
+set the server's own scanner ([Run-Deploy](../Run-Deploy.md#malware-scan)); it is off as shipped. Each file of a message, from the
+listener, a sync or an import, is then scanned before the message is stored, a rule reads it or it is filed. The message
+is never lost for it: a file the scan refuses is taken out, and a short text under its name with `.txt` after it says so
+in its place. The files of a message attached to it are scanned too, up to five messages deep: with a bad file in it, or one
+nested deeper, the attached message is taken out whole. The sender is told nothing.
+
+While the scanner does not answer, no message is taken: the listener answers `451` and the gateway tries again, and a sync
+or a poll stops at the message, leaves it on its server and starts with it the next time.
+
+A file can also take the scanner longer than `timeout-seconds`, whoever sends it. When the scanner answers a ping just after,
+the sync or the poll leaves that message for the next time and goes on with the others. In the third session that ends so,
+the message is taken with the text in the file's place, as for a refused one; the file is never let in. An IMAP sync counts the
+sessions on the folder (`EmailFolder.storeFailCount`, where the lowest such message is counted); a POP3 sync and
+`poll#EmailServer` count in memory, so a restart, or another member of a cluster, begins again. The listener answers `451`
+for such a file each time, and the gateway gives up as for any mail it cannot deliver.
+
+The files of one message have a time limit together too: 3 minutes in a sync, at the listener and in an import, 2 in
+`poll#EmailServer` (a fifth of the sync's lock and of the poll's transaction). A message past it is treated as one with such a
+file, and in the third session the files not scanned by then have the text without a scan. Once half of the session (7.5
+minutes, 5 in the poll) went by in scans, the messages with a file still to scan wait for the next session, not counted, and
+the others are taken.
+
+A message taken with the text for a file that was not scanned stays on its POP3 server, though the server is set to delete
+what is read: only there is the file. The sync does not read it again. `poll#EmailServer`, which keeps no list of what it read,
+does delete it.
 
 ### Mailbox quota
 
@@ -220,21 +250,29 @@ relay answering).
 The SMTP listener runs in internet mode (`moqui_conf__smtp_server__internet=true`): set `moqui_conf__smtp_server__enabled=true`, `moqui_conf__smtp_server__listen_port=25`, `moqui_conf__smtp_server__listen_host=0.0.0.0`
 (or `::`) and `smtp-server@hostname` (the MX name, also the authserv-id of its `Authentication-Results`) in the edge node's
 `.env`. It offers STARTTLS with the web certificate, limits each address (`max-connections-per-ip`,
-`connections-per-minute`), checks SPF, DKIM, DMARC and ARC after the data, removes any `Authentication-Results`
+`connections-per-minute`), leaves the addresses of one network (an IPv4 /24, an IPv6 /48) at most a quarter of
+`max-connections` together (or `max-connections-per-ip`, when that is more; clients named in `allowed-addresses` have no
+such share), closes a connection that has no accepted recipient within 60 seconds of its opening or of its last message,
+checks SPF, DKIM, DMARC and ARC after the data, removes any `Authentication-Results`
 claiming its name, refuses a DMARC failure whose policy is reject (550) and files a quarantine one in Junk. A message
 whose author is not one domain (two `From` fields, no `From` address, or `From` addresses of two domains), which DMARC
-cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1).
+cannot judge, is refused (550 5.7.1, RFC 7489 section 6.6.1). So is a message whose header block cannot be read, one
+with a line that is neither a field nor the continuation of one.
 
 - **Hourly limits.** `smtp-server` `internet-messages-per-hour` (1000) and `internet-bytes-per-hour` (1073741824, 1 GiB)
-  limit the messages stored in an hour from one client address (IPv6 by its /64), over all its connections, and from
-  one envelope sender (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
-  its `SIZE` counted toward the bytes, is answered `451 4.7.1` and the peer tries again later. A message counts once,
+  limit the messages of an hour from one client address (IPv6 by its /64), over all its connections, each message
+  whose data was read, whether it was stored or refused; and the messages stored in an hour from one envelope sender
+  (in any case), over all addresses, whichever is reached first. A `MAIL` that would go past one,
+  its `SIZE` counted toward the bytes, is answered `451 4.7.1` and the peer tries again later. Mail counts as its
+  sender's only when SPF passed for it; other mail that names the sender counts by the network it comes from, with the
+  same limits, and past them is answered `451 4.7.1` after its data. A message counts once,
   whatever its recipients; a bounce (the null reverse path) counts only against its client address.
 
 - **Spam.** With `smtp-server@rspamd-url` (Rspamd's HTTP API, `http://127.0.0.1:11333`) Rspamd's verdict sets `X-Spam-Flag`
   and `X-Spam-Status` (any that came are removed); without it there is no spam check. Both fail open: Rspamd not
   reached, or a check that fails, is logged and the mail taken (as not spam); checks that do not finish in 45 seconds
-  answer 451.
+  answer 451, and so does a check not made since a limit of this server's was reached (`resource-facade@outbound-max-connections`
+  and those beside it). The names Rspamd is given are the client's, whole, in UTF-8, without control characters.
 - **DMARC** is RFC 9989's (`t=y` lowers the policy; there is no `pct`), and a passing ARC chain sealed by one of
   `smtp-server@arc-trusted-sealers` (a forwarder or list you trust) overrides a reject or quarantine when that sealer's
   `ARC-Authentication-Results` records `dmarc=pass` for the From domain (the stored `dmarc=fail` then says it was
@@ -386,7 +424,8 @@ mail of its sync window, `EmailAccount.syncWindowDays` (empty or 0 for all mail;
   message with neither, or whose dates do not parse, is taken as inside the window. A message that arrived before the
   window is skipped, not an end: a message dated long ago does not hide the mail below it. Ten such messages in a row
   end the scan, as arrival times are in order but for a few out of place (a relay's clock, a message delivered again),
-  so a session reads at most ten headers past the window's mail. A skipped message stays new and is read again at the
+  so a session reads at most ten headers past the window's mail. One whose only date is its sender's is not one of the
+  ten: 200 in a row with those end the scan too, so a server that writes no `Received:` costs a session at most that. A skipped message stays new and is read again at the
   next sync. A server that answers `TOP` with `-ERR` (TOP is optional in RFC 1939) gets no window: its new mail is
   fetched whatever its age, with a warning. A connection that fails during the scan fails the sync, as any POP3 error
   does.

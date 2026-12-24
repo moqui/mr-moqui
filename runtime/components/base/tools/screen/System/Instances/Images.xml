@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The images, each of a kind (store#InstanceImage). A registry login is the item InstanceImage:<id>:registry of the
     image's vault, leased by the provision that pulls it. MR Moqui's own image is podman/build.sh's localhost/moqui. -->
+<!-- hemp: tools:outline/InstanceSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Images" default-menu-index="4">
 
@@ -26,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="StoreImageDialog" button-text="New image">
+            <!-- hemp: tools:outline/InstanceSetup#ee5so -->
             <form-single name="StoreImage" transition="storeImage">
                 <field name="instanceImageId"><default-field title="Id"><text-line size="30"/></default-field></field>
                 <field name="instanceKindId"><default-field title="Kind">
@@ -43,6 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/InstanceSetup#ee5so -->
         <form-list name="ImageList" list="imageList" skip-form="true">
             <field name="instanceImageId"><default-field title="Id"><display/></default-field></field>
             <field name="kindDescription"><default-field title="Kind"><display/></default-field></field>

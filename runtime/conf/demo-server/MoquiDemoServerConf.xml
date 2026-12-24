@@ -5,7 +5,7 @@
     sets for any public demo server is here too, since one conf is used at a time. It runs in the container of the Containerfile beside this file, behind Cloudflare. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <!-- as conf/MoquiDemoConf.xml: all data on the first start, the test payment gateways, no SSH -->
-    <tools empty-db-load="all"/>
+    <tools empty-db-load="all" demo-data-confirmed="true"/>
     <entity-facade query-stats="true"/>
     <mantle allow-test-gateways="true"/>
     <ssh-server enabled="false"/>

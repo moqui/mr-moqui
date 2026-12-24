@@ -28,6 +28,7 @@ use std::cell::RefCell;
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
+use indexmap::IndexSet;
 use url::Url;
 
 /// What of the page is converted.
@@ -53,8 +54,12 @@ const DROPPED: [&str; 17] = [
     "aside", "form", "button", "select", "textarea",
 ];
 
-/// Convert `html`, whose page is at `base`.
-pub fn convert(html: &str, base: &Url, pick: Pick) -> Converted {
+/// How deep a quote's marks and a list's indent are written: what is nested deeper is written at this depth.
+const DEPTH_WRITTEN: usize = 32;
+
+/// Convert `html`, whose page is at `base`; `None` once its markdown is longer than `most` bytes (a list, a quote and a
+/// table each repeat their marks on every line, so the markdown can be far longer than the page).
+pub fn convert(html: &str, base: &Url, pick: Pick, most: usize) -> Option<Converted> {
     let scope = match pick {
         Pick::All => None,
         Pick::Article => ["article", "main"].into_iter().find(|name| has_element(html, name)),
@@ -64,20 +69,24 @@ pub fn convert(html: &str, base: &Url, pick: Pick) -> Converted {
             base: Some(base.clone()),
             scope,
             in_scope: scope.is_none(),
+            most,
             ..State::default()
         }),
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(html));
+    input.push_back(StrTendril::from_slice(&crate::html_bounds::bounded(html)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut state = tokenizer.sink.state.into_inner();
     state.block();
-    Converted {
-        markdown: tidy(&state.out),
-        images: state.images,
+    if state.is_over() {
+        return None;
     }
+    Some(Converted {
+        markdown: tidy(&state.out),
+        images: state.images.into_iter().collect(),
+    })
 }
 
 /// Whether `html` has a `name` element (a quick scan, before the conversion picks its scope).
@@ -130,6 +139,9 @@ impl TokenSink for Sink {
 
     fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<()> {
         let mut state = self.state.borrow_mut();
+        if state.is_over() {
+            return TokenSinkResult::Continue;
+        }
         match token {
             Token::TagToken(tag) => return state.tag(&tag),
             Token::CharacterTokens(text) => state.characters(&text),
@@ -168,7 +180,13 @@ struct State {
     /// The table's rows of cells, and the cell being written.
     table: Option<Vec<Vec<String>>>,
     cell: Option<String>,
-    images: Vec<String>,
+    /// The bytes of the table's cells so far.
+    table_bytes: usize,
+    images: IndexSet<String>,
+    images_bytes: usize,
+    /// The most bytes of markdown; past it nothing more is written ([`State::is_over`]).
+    most: usize,
+    over: bool,
 }
 
 fn attr(tag: &Tag, name: &str) -> Option<String> {
@@ -190,7 +208,55 @@ fn escape(text: &str) -> String {
     out
 }
 
+/// A URL as a link's or an image's destination: what would end it, or a table's cell, percent-encoded. `Url` has done so
+/// for most of an `http` URL, and for nearly nothing of a `mailto` one.
+fn destination(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for c in url.chars() {
+        if matches!(c, ' ' | '(' | ')' | '<' | '>' | '\\' | '|' | '`' | '"') {
+            out.push_str(&format!("%{:02X}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 impl State {
+    /// Whether the markdown is longer than it may be. What was written goes, so a page that is over takes no more memory.
+    fn is_over(&mut self) -> bool {
+        let held = self.out.len()
+            + self.line.len()
+            + self.pre_text.len()
+            + self.cell.as_ref().map_or(0, String::len)
+            + self.table_bytes;
+        if !self.over && (held > self.most || self.images_bytes > self.most) {
+            self.over = true;
+            self.out = String::new();
+            self.line = String::new();
+            self.pre_text = String::new();
+            self.cell = None;
+            self.table = None;
+            self.table_bytes = 0;
+            self.link = None;
+            self.images.clear();
+        }
+        self.over
+    }
+
+    /// The marks of the quotes a line is in.
+    fn quote_marks(&self) -> String {
+        "> ".repeat(self.quote.min(DEPTH_WRITTEN))
+    }
+
+    /// One line goes out in its quotes. False when the markdown is then longer than it may be.
+    fn put_line(&mut self, quote: &str, line: &str) -> bool {
+        self.out.push_str(quote);
+        self.out.push_str(line);
+        self.out.push('\n');
+        self.out.len() <= self.most
+    }
+
     fn base(&self) -> &Url {
         self.base
             .as_ref()
@@ -218,14 +284,13 @@ impl State {
         if text.is_empty() {
             return;
         }
-        let quote = "> ".repeat(self.quote);
+        let quote = self.quote_marks();
         for line in text.lines() {
-            self.out.push_str(&quote);
-            self.out.push_str(line.trim_start());
-            self.out.push('\n');
+            if !self.put_line(&quote, line.trim_start()) {
+                return;
+            }
         }
-        self.out.push_str(&quote);
-        self.out.push('\n');
+        self.put_line(&quote, "");
     }
 
     fn tag(&mut self, tag: &Tag) -> TokenSinkResult<()> {
@@ -323,7 +388,7 @@ impl State {
             }
             ("li", true) => {
                 self.block_tight();
-                let depth = self.lists.len().saturating_sub(1);
+                let depth = self.lists.len().saturating_sub(1).min(DEPTH_WRITTEN);
                 let marker = match self.lists.last_mut() {
                     Some(list) if list.ordered => {
                         let n = list.next;
@@ -345,15 +410,16 @@ impl State {
                 self.pre -= 1;
                 if self.pre == 0 {
                     let text = std::mem::take(&mut self.pre_text);
-                    let fence = if text.contains("```") { "~~~~" } else { "```" };
-                    let quote = "> ".repeat(self.quote);
-                    self.out.push_str(&format!("{quote}{fence}\n"));
+                    let fence = fence_for(&text);
+                    let quote = self.quote_marks();
+                    self.put_line(&quote, &fence);
                     for line in text.trim_matches('\n').lines() {
-                        self.out.push_str(&quote);
-                        self.out.push_str(line);
-                        self.out.push('\n');
+                        if !self.put_line(&quote, line) {
+                            break;
+                        }
                     }
-                    self.out.push_str(&format!("{quote}{fence}\n\n"));
+                    self.put_line(&quote, &fence);
+                    self.out.push('\n');
                 }
             }
             ("a", true) => {
@@ -371,21 +437,23 @@ impl State {
                     if empty {
                         self.write(&escape(&href));
                     }
-                    self.write(&format!("]({})", href.replace(' ', "%20").replace(')', "%29")));
+                    self.write(&format!("]({})", destination(&href)));
                 }
             }
             ("img", true) => {
                 if let Some(src) = attr(tag, "src").and_then(|src| self.absolute(&src, &["http", "https"])) {
                     let alt = escape(&clean(&attr(tag, "alt").unwrap_or_default()));
-                    self.write(&format!("![{alt}]({})", src.replace(' ', "%20").replace(')', "%29")));
-                    if !self.images.contains(&src) {
-                        self.images.push(src);
+                    self.write(&format!("![{alt}]({})", destination(&src)));
+                    let bytes = src.len();
+                    if self.images.insert(src) {
+                        self.images_bytes += bytes;
                     }
                 }
             }
             ("table", true) => {
                 self.block();
                 self.table = Some(Vec::new());
+                self.table_bytes = 0;
             }
             ("tr", true) => {
                 if let Some(rows) = self.table.as_mut() {
@@ -396,12 +464,15 @@ impl State {
             ("td" | "th", false) => {
                 if let (Some(cell), Some(rows)) = (self.cell.take(), self.table.as_mut()) {
                     if let Some(row) = rows.last_mut() {
-                        row.push(cell.split_whitespace().collect::<Vec<_>>().join(" "));
+                        let text = cell.split_whitespace().collect::<Vec<_>>().join(" ");
+                        self.table_bytes += text.len();
+                        row.push(text);
                     }
                 }
             }
             ("table", false) => {
                 if let Some(rows) = self.table.take() {
+                    self.table_bytes = 0;
                     self.write_table(&rows);
                 }
             }
@@ -417,11 +488,11 @@ impl State {
         if text.trim().is_empty() {
             return;
         }
-        let quote = "> ".repeat(self.quote);
+        let quote = self.quote_marks();
         for line in text.lines() {
-            self.out.push_str(&quote);
-            self.out.push_str(line);
-            self.out.push('\n');
+            if !self.put_line(&quote, line) {
+                return;
+            }
         }
     }
 
@@ -440,19 +511,19 @@ impl State {
             return;
         }
         let row_text = |row: &Vec<String>| {
-            let cells: Vec<String> = (0..width).map(|i| row.get(i).cloned().unwrap_or_default()).collect();
+            let cells: Vec<&str> = (0..width).map(|i| row.get(i).map_or("", String::as_str)).collect();
             format!("| {} |", cells.join(" | "))
         };
         let mut rows = rows.iter().filter(|row| !row.is_empty());
         let Some(head) = rows.next() else {
             return;
         };
-        self.out.push_str(&row_text(head));
-        self.out.push('\n');
-        self.out.push_str(&format!("|{}\n", " --- |".repeat(width)));
+        self.put_line("", &row_text(head));
+        self.put_line("", &format!("|{}", " --- |".repeat(width)));
         for row in rows {
-            self.out.push_str(&row_text(row));
-            self.out.push('\n');
+            if !self.put_line("", &row_text(row)) {
+                return;
+            }
         }
         self.out.push('\n');
     }
@@ -487,6 +558,16 @@ impl State {
             self.write(" ");
         }
     }
+}
+
+/// The fence of a preformatted text: longer than any run of its mark in the text, so no line of it closes the block.
+fn fence_for(text: &str) -> String {
+    let (mut longest, mut run) = (0, 0);
+    for c in text.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    "`".repeat((longest + 1).max(3))
 }
 
 /// Text as words: control characters dropped, white space one space.

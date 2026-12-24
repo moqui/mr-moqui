@@ -17,6 +17,8 @@
 //! `OR`, `IN`, `IS NULL`, `UPPER(...) LIKE UPPER(?)` (with `ESCAPE 'c'` too), ordering, and paging, view selects that join member tables on
 //! equal columns, and the sequence refill.
 
+pub mod json_fields;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -683,13 +685,15 @@ impl MemConn {
         if sql.starts_with("CREATE SCHEMA sim_") || sql.starts_with("DROP SCHEMA IF EXISTS sim_") {
             return Ok((0, Vec::new()));
         }
-        if sql.contains("ON CONFLICT") && sql.contains("sequence_value_item") {
+        // the refill of a bank; any other upsert of the table stores the row it is given
+        if sql.contains("GREATEST") && sql.contains("sequence_value_item") {
             return self.sequence(params);
         }
         if sql.contains("xmin") && sql.contains("txid_current") {
             return self.xmin_rows(sql);
         }
-        let stmt = parse(sql).map_err(|err| Error::new(format!("{err} sql={sql}")))?;
+        let mut stmt = parse(sql).map_err(|err| Error::new(format!("{err} sql={sql}")))?;
+        self.read_related(&mut stmt, params)?;
         // an autocommit statement reads its table and puts it back: one at a time, as a database applies each
         // statement whole, so two conditional updates of one row (a claim) never both apply
         let whole = Arc::clone(&self.whole);
@@ -909,6 +913,48 @@ impl MemConn {
         }
     }
 
+    /// Read the rows each `EXISTS` of the statement looks in, with the statement's parameters in their order.
+    fn read_related(&self, stmt: &mut Stmt, params: &[Value]) -> Result<(), Error> {
+        let (table, pred, mut idx) = match stmt {
+            Stmt::Insert { .. } => return Ok(()),
+            Stmt::Update { table, columns, pred } => (&*table, pred, columns.len()),
+            Stmt::Delete { table, pred } => (&*table, pred, 0),
+            Stmt::Select(query) => {
+                let query = &mut **query;
+                let mut idx = shadow_slots(query.shadow.as_ref());
+                for join in &mut query.joins {
+                    idx += shadow_slots(join.shadow.as_ref());
+                    if let Some(held) = &mut join.held {
+                        self.read_exists(held, &query.table, params, &mut idx)?;
+                    }
+                }
+                (&query.table, &mut query.pred, idx)
+            }
+        };
+        match pred {
+            Some(pred) => self.read_exists(pred, table, params, &mut idx),
+            None => Ok(()),
+        }
+    }
+
+    fn read_exists(&self, pred: &mut Pred, owner: &str, params: &[Value], idx: &mut usize) -> Result<(), Error> {
+        match pred {
+            Pred::And(parts) | Pred::Or(parts) => parts
+                .iter_mut()
+                .try_for_each(|part| self.read_exists(part, owner, params, idx)),
+            Pred::Not(inner) => self.read_exists(inner, owner, params, idx),
+            Pred::Exists(related) => {
+                related.rows = self.read_source(&related.table, related.shadow.as_ref(), params, idx)?;
+                related.owner = owner.to_string();
+                self.read_exists(&mut related.pred, &related.alias, params, idx)
+            }
+            other => {
+                *idx += count_slots(other);
+                Ok(())
+            }
+        }
+    }
+
     /// The rows of the select's table, and of each join, with every column also under `"ALIAS.column"`.
     /// The rows of a member source, its shadow applied with the parameters from `idx` on.
     fn read_source(
@@ -976,8 +1022,10 @@ impl MemConn {
                     if matches {
                         let mut merged = left.clone();
                         qualified(candidate, &join.alias, &mut merged);
-                        next.push(merged);
-                        found = true;
+                        if keep(&join.held, &merged, params, idx)? {
+                            next.push(merged);
+                            found = true;
+                        }
                     }
                 }
                 if !found && join.outer {
@@ -985,6 +1033,7 @@ impl MemConn {
                 }
             }
             rows = next;
+            idx += pred_slots(&join.held);
         }
         Ok((rows, idx))
     }
@@ -1241,6 +1290,12 @@ fn pred_slots(pred: &Option<Pred>) -> usize {
     pred.as_ref().map(count_slots).unwrap_or(0)
 }
 
+fn shadow_slots(shadow: Option<&ShadowSpec>) -> usize {
+    shadow.map_or(0, |shadow| {
+        pred_slots(&shadow.hidden) + shadow.rows * shadow.columns.len()
+    })
+}
+
 fn count_slots(pred: &Pred) -> usize {
     match pred {
         Pred::Cmp { .. } => 1,
@@ -1248,6 +1303,7 @@ fn count_slots(pred: &Pred) -> usize {
         Pred::IsNull { .. } | Pred::Fields { .. } => 0,
         Pred::And(parts) | Pred::Or(parts) => parts.iter().map(count_slots).sum(),
         Pred::Not(inner) => count_slots(inner),
+        Pred::Exists(related) => shadow_slots(related.shadow.as_ref()) + count_slots(&related.pred),
     }
 }
 
@@ -1303,6 +1359,27 @@ fn eval_pred(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Resul
             Ok(any)
         }
         Pred::Not(inner) => Ok(!eval_pred(inner, row, params, idx)?),
+        Pred::Exists(related) => {
+            *idx += shadow_slots(related.shadow.as_ref());
+            let named = row.iter().map(|(column, value)| {
+                let name = if column.contains('.') {
+                    column.clone()
+                } else {
+                    format!("{}.{column}", related.owner)
+                };
+                (name, value.clone())
+            });
+            let mut both: Row = named.collect();
+            let mut any = false;
+            for candidate in &related.rows {
+                for (column, value) in candidate {
+                    both.insert(format!("{}.{column}", related.alias), value.clone());
+                }
+                any = any || eval_pred(&related.pred, &both, params, &mut idx.clone())?;
+            }
+            *idx += count_slots(&related.pred);
+            Ok(any)
+        }
     }
 }
 
@@ -1592,6 +1669,20 @@ enum Pred {
     And(Vec<Pred>),
     Or(Vec<Pred>),
     Not(Box<Pred>),
+    Exists(Box<Related>),
+}
+
+/// `EXISTS (SELECT 1 FROM "table" "alias" WHERE ...)`, whose condition names the columns of the row asked by its table's
+/// name or alias.
+struct Related {
+    table: String,
+    shadow: Option<ShadowSpec>,
+    alias: String,
+    pred: Pred,
+    /// What the statement calls the row asked, for the columns the row has under their own names.
+    owner: String,
+    /// The table's rows, read before the statement runs ([`MemConn::read_related`]).
+    rows: Vec<Row>,
 }
 
 #[derive(Clone, Copy)]
@@ -1607,13 +1698,14 @@ enum Op {
     NotLike(Option<char>),
 }
 
-/// A member table joined on equal columns, `ON "A"."x" = "B"."x" AND ...`.
+/// A member table joined on equal columns, `ON "A"."x" = "B"."x" AND ...`, and on `held`, an `EXISTS` after them.
 struct Join {
     table: String,
     shadow: Option<ShadowSpec>,
     alias: String,
     outer: bool,
     on: Vec<(String, String)>,
+    held: Option<Pred>,
 }
 
 /// A member table read as a transaction sees it (moqui-db `TableShadow`): `(SELECT "c", ... FROM "table" WHERE NOT
@@ -1808,7 +1900,12 @@ fn parse_select(cur: &mut Cur) -> Result<Stmt, Error> {
             let alias = cur.quoted_part()?;
             cur.expect_keyword("ON")?;
             let mut on = Vec::new();
+            let mut held = None;
             loop {
+                if cur.peek_keyword("EXISTS") {
+                    held = Some(parse_and(cur)?);
+                    break;
+                }
                 let left = cur.quoted()?;
                 cur.expect_symbol(b'=')?;
                 on.push((left, cur.quoted()?));
@@ -1822,6 +1919,7 @@ fn parse_select(cur: &mut Cur) -> Result<Stmt, Error> {
                 alias,
                 outer,
                 on,
+                held,
             });
         }
     }
@@ -2068,6 +2166,34 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
         let pred = parse_or(cur)?;
         cur.expect_symbol(b')')?;
         return Ok(pred);
+    }
+    // `1 = 0` and `1 = 1`, what a list with nothing in it renders
+    if cur.eat_symbol(b'1') {
+        cur.expect_symbol(b'=')?;
+        if cur.eat_symbol(b'1') {
+            return Ok(Pred::And(Vec::new()));
+        }
+        cur.expect_symbol(b'0')?;
+        return Ok(Pred::Or(Vec::new()));
+    }
+    if cur.eat_keyword("EXISTS") {
+        cur.expect_symbol(b'(')?;
+        cur.expect_keyword("SELECT")?;
+        cur.expect_symbol(b'1')?;
+        cur.expect_keyword("FROM")?;
+        let (table, shadow) = parse_source(cur)?;
+        let alias = cur.quoted_part()?;
+        cur.expect_keyword("WHERE")?;
+        let pred = parse_or(cur)?;
+        cur.expect_symbol(b')')?;
+        return Ok(Pred::Exists(Box::new(Related {
+            table,
+            shadow,
+            alias,
+            pred,
+            owner: String::new(),
+            rows: Vec::new(),
+        })));
     }
     let upper = cur.eat_keyword("UPPER") || cur.eat_keyword("LOWER");
     if upper {

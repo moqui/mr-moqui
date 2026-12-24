@@ -7,6 +7,7 @@
 //! Stores direct agent outputs, manifests, patches, and final deliverable pointers once per run,
 //! rejecting regenerable heavy build-cache paths.
 
+// hemp: agent-code:interface/RunRecords
 use std::collections::HashSet;
 
 use moqui_core::entity::{EntityFacade, EntityValue};

@@ -24,7 +24,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
 
-use crate::browse::{short_name, RefInfo};
+use crate::browse::{short_name, CommitDiffs, RefInfo};
 use crate::diff::{FileChange, FileDiff};
 use crate::values::{commit_value, map, opt_text, tag_value, timestamp};
 use crate::{GitProvider, GIT_ARTIFACT_TYPE};
@@ -386,7 +386,7 @@ fn import_repository(
         return Ok(BTreeMap::new());
     };
     let source = text(parameters, "source");
-    if let Err(why) = import_source_allowed(&id, source.as_deref()) {
+    if let Err(why) = import_source_allowed(&id, source.as_deref(), flag(parameters, "trustedSource")) {
         add_error(why);
         return Ok(BTreeMap::new());
     }
@@ -457,51 +457,50 @@ fn own_remote_allowed(provider: &GitProvider, id: &str, remote_only: bool) -> Re
 const IMPORT_HOST_PERMISSION: &str = "TERMINAL_HOST";
 
 /// Whether the caller may import repository `id` from `source` (plans/archive/Security-Review.md SEC-GIT-01). No source is the
-/// repository's own `remoteUrl`, which whoever configured it chose. A URL is fetched only over https (http with
-/// `webhook-private-network`), with no credential in it, from a host whose addresses are all public unless private
-/// networks are allowed, whoever calls. With authorization on, another repository (`git://<id>`) needs the view right
-/// on it, and a directory or another scheme the sealed `TERMINAL_HOST`.
-fn import_source_allowed(id: &str, source: Option<&str>) -> Result<(), String> {
+/// repository's own `remoteUrl`, which whoever configured it chose. An http(s) URL, by the scheme it is fetched with
+/// ([`RemoteUrl`](moqui_lib::remote_url::RemoteUrl)), is taken only over https (http with `webhook-private-network`),
+/// with no credential in it, from a host whose addresses are all public unless private networks are allowed, whoever
+/// calls. With authorization on, another repository (`git://<id>`) needs the view right on it, and a directory or
+/// another scheme the sealed `TERMINAL_HOST`. With authorization disabled there is no caller to ask, and the address may
+/// be one the caller was given: only a call that says the source is its own (`trusted`) takes any of those.
+fn import_source_allowed(id: &str, source: Option<&str>, trusted: bool) -> Result<(), String> {
     let Some(source) = source.map(str::trim).filter(|source| !source.is_empty()) else {
         return Ok(());
     };
-    let authz_off = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
+    let from = || format!("cannot import {id} from {}", moqui_core::outbound::redacted(source));
+    if crate::http_url(source) {
+        let private = crate::mirror::private_network();
+        let remote = moqui_lib::remote_url::RemoteUrl::parse(source).map_err(|why| format!("{}: {why}", from()))?;
+        crate::server::smart_http::check_url(remote.as_str(), private).map_err(|why| format!("{}: {why}", from()))?;
+        if !private {
+            moqui_lib::net::guarded_addresses(remote.host(), remote.port())
+                .map_err(|err| format!("{}: {err}", from()))?;
+        }
+        return Ok(());
+    }
+    if internal_call() {
+        return if trusted {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}: only an https URL, unless the call says with trustedSource that the source is its own",
+                from()
+            ))
+        };
+    }
     if let Some(other) = source.strip_prefix("git://") {
         let other = other.trim_matches('/');
-        if authz_off || crate::server::permitted(other, "view") {
+        if crate::server::permitted(other, "view") {
             return Ok(());
         }
         return Err(format!("Repository {other} not found"));
     }
-    if source.starts_with("https://") || source.starts_with("http://") {
-        let private = crate::mirror::private_network();
-        crate::server::smart_http::check_url(source, private).map_err(|why| {
-            format!(
-                "cannot import {id} from {}: {why}",
-                moqui_core::outbound::redacted(source)
-            )
-        })?;
-        if !private {
-            let rest = source.split_once("://").map_or("", |(_, rest)| rest);
-            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            let default_port = if source.starts_with("https://") { 443 } else { 80 };
-            let (host, port) =
-                moqui_core::sftp::split_host_port(authority, default_port).map_err(|err| err.message().to_string())?;
-            moqui_lib::net::public_addresses(&host, port).map_err(|err| {
-                format!(
-                    "cannot import {id} from {}: {err}",
-                    moqui_core::outbound::redacted(source)
-                )
-            })?;
-        }
-        return Ok(());
-    }
-    if authz_off || moqui_core::user::has_permission(IMPORT_HOST_PERMISSION).unwrap_or(false) {
+    if moqui_core::user::has_permission(IMPORT_HOST_PERMISSION).unwrap_or(false) {
         return Ok(());
     }
     Err(format!(
-        "cannot import {id} from {}: only an https URL or another repository, unless you have {IMPORT_HOST_PERMISSION}",
-        moqui_core::outbound::redacted(source)
+        "{}: only an https URL or another repository, unless you have {IMPORT_HOST_PERMISSION}",
+        from()
     ))
 }
 
@@ -666,7 +665,7 @@ fn get_log(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Resu
 }
 
 /// `get#GitCommit`: a commit and the files it changed against its first parent, with line counts. Out: `commit`,
-/// `fileList`, `insertions`, `deletions`; no `commit` when the revision names no commit.
+/// `fileList`, `filesTruncated`, `insertions`, `deletions`; no `commit` when the revision names no commit.
 fn get_commit(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -677,21 +676,23 @@ fn get_commit(
     let _hidden = hidden_guard(parameters);
     let revision = text(parameters, "commitId").unwrap_or_default();
     let with_stats = text(parameters, "stats").is_none_or(|stats| stats != "false" && stats != "N");
-    let outcome = provider.commit_changes(&id, &revision).and_then(|found| {
-        let Some((commit, changes)) = found else {
-            return Ok(None);
-        };
-        let diffs = if with_stats {
-            provider
-                .commit_diffs(&id, &commit.id.to_string(), None)?
-                .unwrap_or_default()
-        } else {
-            changes.into_iter().map(|change| (change, empty_diff())).collect()
-        };
-        Ok(Some((commit, diffs)))
-    });
+    let outcome = if with_stats {
+        provider.commit_diffs(&id, &revision, None)
+    } else {
+        provider.commit_changes(&id, &revision).map(|found| {
+            found.map(|(commit, changes)| CommitDiffs {
+                commit,
+                files: changes.files.into_iter().map(|change| (change, empty_diff())).collect(),
+                cut: changes.cut,
+            })
+        })
+    };
     match outcome {
-        Ok(Some((commit, diffs))) => {
+        Ok(Some(CommitDiffs {
+            commit,
+            files: diffs,
+            cut,
+        })) => {
             let (mut insertions, mut deletions) = (0, 0);
             for (_, diff) in &diffs {
                 if let Some(diff) = &diff.diff {
@@ -710,6 +711,7 @@ fn get_commit(
                             .collect(),
                     ),
                 ),
+                ("filesTruncated", Value::Bool(cut)),
                 ("insertions", count(insertions)),
                 ("deletions", count(deletions)),
             ]))
@@ -733,7 +735,8 @@ fn empty_diff() -> FileDiff {
 /// `get#GitCommitDiff`: the line diff of each file a commit changed (or of the one at `path`): the file's change with
 /// `unifiedDiff` and `html` (the escaped `moqui-diff` table) when it is text under the size limit; with `diffLineLimit`
 /// its `hunks` instead, of only the lines of that window from `diffLineOffset`, as get#GitCompare's
-/// ([`hosting::diff_window`]). Out: `fileDiffList`.
+/// ([`hosting::diff_window`]). No `html` with `withHtml` false, and with
+/// `maxDiffBytes` no more `unifiedDiff` text than that in all (the files past it have `diffOmitted`). Out: `fileDiffList`, `filesTruncated`.
 fn get_commit_diff(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -747,32 +750,47 @@ fn get_commit_diff(
     let most = crate::browse::commit_max_diff_files();
     let line_offset = number(parameters, "diffLineOffset", 0);
     let line_limit = number(parameters, "diffLineLimit", 0);
+    let with_html = text(parameters, "withHtml").is_none() || flag(parameters, "withHtml");
+    let max_bytes = number(parameters, "maxDiffBytes", 0);
+    let mut given = 0usize;
     match provider.commit_diffs(&id, &revision, path.as_deref()) {
-        Ok(Some(diffs)) => Ok(out([(
-            "fileDiffList",
-            Value::List(
-                diffs
-                    .iter()
-                    .enumerate()
-                    .map(|(position, (change, diff))| {
-                        let mut value = change_value(change, Some(diff));
-                        // past the first files a file is counted, not shown (its hunks have no lines)
-                        let full = path.is_some() || position < most;
-                        if let (Value::Map(entries), Some(text)) = (&mut value, &diff.diff) {
-                            if full && line_limit > 0 {
-                                hosting::diff_window(entries, text, line_offset, line_limit);
-                            } else if full {
-                                entries.insert("unifiedDiff".to_string(), Value::string(text.unified()));
-                                entries.insert("html".to_string(), Value::string(text.render_html()));
-                            } else {
-                                entries.insert("diffOmitted".to_string(), Value::Bool(true));
+        Ok(Some(found)) => Ok(out([
+            ("filesTruncated", Value::Bool(found.cut)),
+            (
+                "fileDiffList",
+                Value::List(
+                    found
+                        .files
+                        .iter()
+                        .enumerate()
+                        .map(|(position, (change, diff))| {
+                            let mut value = change_value(change, Some(diff));
+                            // past the first files a file is counted, not shown (its hunks have no lines)
+                            let full = path.is_some() || position < most;
+                            if let (Value::Map(entries), Some(text)) = (&mut value, &diff.diff) {
+                                if full && line_limit > 0 {
+                                    hosting::diff_window(entries, text, line_offset, line_limit);
+                                    return value;
+                                }
+                                let unified = full.then(|| text.unified());
+                                if let Some(unified) =
+                                    unified.filter(|unified| max_bytes == 0 || given + unified.len() <= max_bytes)
+                                {
+                                    given += unified.len();
+                                    entries.insert("unifiedDiff".to_string(), Value::string(unified));
+                                    if with_html {
+                                        entries.insert("html".to_string(), Value::string(text.render_html()));
+                                    }
+                                } else {
+                                    entries.insert("diffOmitted".to_string(), Value::Bool(true));
+                                }
                             }
-                        }
-                        value
-                    })
-                    .collect(),
+                            value
+                        })
+                        .collect(),
+                ),
             ),
-        )])),
+        ])),
         Ok(None) => Ok(BTreeMap::new()),
         Err(err) => {
             add_caught(err.message(), &err);

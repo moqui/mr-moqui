@@ -47,7 +47,7 @@ come only through an edge node's ports and the WebSocket writes both empty (`<xm
 | `xmpp-server@s2s-enabled` | `false` | Federation's switch ([Federation](#federation)) |
 | `xmpp-server@s2s-port`, `xmpp-server@s2s-host` | `5269`, `xmpp-server@host` | Other servers' streams (STARTTLS); empty leaves the port closed, outbound streams still go |
 | `xmpp-server@dialback-secret` | generated | The key of dialback keys (XEP-0185), the same on every node of the domain |
-| `xmpp-server@s2s-rate`, `xmpp-server@s2s-burst` | 50, 500 | Stanzas a remote domain sends a second, and at once |
+| `xmpp-server@s2s-rate`, `xmpp-server@s2s-burst` | 50, 500 | Stanzas a remote domain sends a second, and at once ([Federation](#federation), Limits) |
 | `xmpp-server@s2s-max-domains` | 1000 | Remote domains with an outbound stream at once |
 | `xmpp-server@s2s-idle-seconds` | 600 | A stream idle this long is closed |
 | `xmpp-server@s2s-require-valid-certs` | `false` | Federate only with servers whose certificate proves their domain: no dialback |
@@ -150,9 +150,21 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   `_xmpp-server._tcp` (or `s2s-hosts`), then the domain on 5269, at public addresses only; our certificate for the domain
   from `runtime/cert` is presented, EXTERNAL tried and dialback after. With `s2s-require-valid-certs` neither way takes
   dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
-- **Limits.** `s2s-rate` and `s2s-burst` a remote domain (past them a stanza is dropped), stanza size and depth as the
-  client streams', `s2s-max-domains` outbound streams, and an idle close. A stanza that cannot go within 30 seconds
-  comes back to its sender as `remote-server-timeout`.
+- **Limits.** `s2s-rate` and `s2s-burst` a remote domain, 4 times them for the domains under one parent domain and for
+  those at one source address, 20 times for all: past any the stream is read no faster than that, so its server's stanzas
+  wait with it, and one whose turn is more than 10 seconds off is dropped. Stanza size and depth as the client streams',
+  and on both a stanza has at most 8192 parts (elements, attributes and texts), and at most 16 KiB until its sender is
+  authenticated. Stanzas of other servers use at most a quarter of the request workers (at least 2) at once: past that the
+  streams are not read until there is room, so nothing is lost and web requests keep the rest. `s2s-max-domains`
+  outbound streams, of which the domains under one parent have at most a quarter: past either, the stream unused the
+  longest closes for the new one and opens again when needed. A stream opened only to verify a dialback key closes 30
+  seconds after its last answer; those have a quarter of the places, a source address or parent domain an eighth of
+  that. An idle stream closes. What waits for a remote domain's stream is at most 2048 stanzas and about 16 MiB, about
+  128 MiB for all of them; past it a stanza is refused, and a chat message is tried again by its delivery. A stanza that
+  cannot go within 30 seconds comes back to its sender as `remote-server-timeout`, those of one server one after another
+  with the other servers' stanzas. A user sends other servers at most 10 times `routed-burst` at once and `routed-rate` a
+  second (a server with no stream yet counts for 8), past it refused `resource-constraint`; with every stream's place
+  taken, one user's stanzas take the place of another's stream only while they had less than a quarter of them started.
 - **The server's own.** Its iqs (XEP-0199 ping, XEP-0030 disco#info), push notifications to app servers
   ([Push](#push)), and stanzas the code below the host sends through `moqui_core::comms::XmppLink` (the JMP bridge).
 - **People on other servers** (J2c, `XmppFederation.js`). A conversation of a user and a remote JID is a room of type
@@ -161,10 +173,11 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   is. What the remote sends goes through `XmppServices.receive#RemoteStanza` to `ingest#Event` (the sender a member, as
   a `ChatExternalUser`, from its first message); what the user writes there, from the web or an XMPP app, goes out
   through the bridge's delivery as a `chat` message from the user's bare JID asking for a receipt (XEP-0184), and the
-  remote's `<received>` marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
+  remote's `<received>`, from that JID, marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
   the JID. Chat states, markers and Jingle messages to or from a remote JID pass as they are, not kept.
 - **Files.** A remote's file link (XEP-0066 `jabber:x:oob`; a body that is only the link is no text, as XMPP apps send
-  a file) is fetched by the federation bridge's adapter into the message: public addresses over HTTPS only (unless
+  a file) is fetched by the federation bridge's adapter into the message, which is posted once
+  its files are here or a minute passed (threads of their own, [Chat bridges](Chat-Bridges.md)): public addresses over HTTPS only (unless
   `s2s-allow-internal`), at most the bridge media size, its name from the link, a content type outside the safe list
   kept as `application/octet-stream`. A file the user sends goes after the text as its own message whose body and link
   are the file's signed URL on `/xmpp-upload/` (`get#BridgeAttachmentUrls`, the URL XMPP apps get for it); a
@@ -173,15 +186,40 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   (`ChatServices.update#Room` `federationEnabled`; never an encrypted room, a room with disappearing messages, or an
   external one, and a federated room takes no timer). Someone of another server joins it at
   `<chatRoomId>@rooms.<domain>/<nick>` by presence (XEP-0045): refused `registration-required` while it is closed,
-  `conflict` for a nickname another occupant or a member's username has. A joiner is a `moqui.xmpp.XmppRemoteOccupant`
+  `forbidden` when a moderator took them out, `conflict` for a nickname another occupant has or that is a member's
+  username or shown name (case, letter width, spaces and characters that show nothing do not tell two names apart),
+  `service-unavailable` while the room has 1000 people of other servers, or 500 of theirs, or 2000 apps of them all, or
+  1000 of theirs. A person has at most 10 apps in a room: past that, or in a room with no place for one more, the one of
+  theirs that joined longest ago is out. The members see an occupant as `<nick> (<server>)`. A
+  joiner is a `moqui.xmpp.XmppRemoteOccupant`
   and gets the other remote occupants' presence, its own (status 110) and the subject; the room is mapped to the
-  federation bridge by its own JID. An occupant's groupchat message is stored as theirs (a `ChatExternalUser`, a member
-  from its first message) and reflected to every occupant from its nickname; what the room's people write goes to each
-  occupant from the writer's name, text and files. Unavailable leaves; closing the room removes its occupants.
+  federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
+  write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
+  and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
+  to, corrects, takes back or reacts to, its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  what the room's people write goes to each occupant from the
+  writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
+  outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are
+  told (unavailable, status 301) and join again only after a moderator's or owner's invitation from an XMPP app or
+  with Invite back under the members in the web chat (`get#Room` `removedList` names who was taken out;
+  `invite#RemoteMember`, sent to them by the room; any member may invite someone who was not taken out). Closing the
+  room takes everyone on other servers out (status 322); they may join if it opens again.
 - **Who may write.** A user's choice in Settings, Chat, "Messages from other XMPP servers" (`CHAT_XMPP_REMOTE`):
-  contacts (the default: a JID in their roster, or one they already have a conversation with), anyone, or nobody. Never
-  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked (`moqui.xmpp.XmppRemoteDomain`
-  with a `blockedDate`; no screen yet). A message not taken is dropped, not answered, so a stranger learns nothing.
+  contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
+  nobody. A request to see the user's presence makes no contact until the user accepts it or adds the JID; at most 200
+  wait for a user, 50 from one server, and a declined one is deleted. Never
+  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked. A message not taken is
+  dropped, not answered, so a stranger learns nothing.
+- **Blocking a server.** An administrator blocks a domain, and its subdomains with it, with a comment in System, Mail
+  and protocols, XMPP servers (`org.moqui.admin.ConfigurationServices.store#XmppBlock`, `ADMIN_CONNECTION_MANAGE`),
+  which lists each server blocked now or before (`moqui.xmpp.XmppRemoteDomain`, blocked while it has a `blockedDate`).
+  It holds both ways: at once nothing from it reaches a user or a room, and its people are out of every room (not
+  told, as nothing goes to it); within 10 seconds, on each node of a cluster, its streams close, none opens, and the
+  calls federation carries with it end. What a user writes in a conversation with someone there fails as
+  `domainBlocked`. Lift ends the block and keeps the server listed: its people may join the rooms again, by each
+  room's rules. Behind an edge node the local node's list goes to the edge node, which refuses the server for that
+  node's domains alone ([Federation behind an edge node](#federation-behind-an-edge-node)); a block in the edge node's
+  own list holds for every paired node.
 - **Roster and presence** (RFC 6121). Outside JIDs are `moqui.xmpp.XmppRosterItem` rows with their subscription: a
   roster set adds one, a subscription the user sends or receives moves it (`note#RosterSubscription` and
   `receive#RemoteStanza`). A remote contact's presence reaches the user only once the user subscribed to it; the user's
@@ -213,12 +251,22 @@ servers whether a local node is up or away, and the stanzas cross the link on th
 - **The edge node** listens on `edge@xmpp-s2s-port` (5269; on `edge@xmpp-s2s-host`) for every pairing's domain, its
   `rooms.` and `upload.` (each pairing's last Configure), with its own certificates (`runtime/cert`, ACME on System,
   Certificates) and the `xmpp-server` stream settings (`dialback-secret`, `s2s-rate`, `s2s-ca-file`, `s2s-hosts` and the
-  rest); its row is "XMPP federation (edge)". It answers the domains' ping and disco#info itself. Each paired node
+  rest); its row is "XMPP federation (edge)". At most 64 stanzas wait to be queued; past that the streams are not read
+  until there is room. While a pairing's waiting items pass half of `edge@queue-max-megabytes`, a message for it comes
+  back to its sender as `resource-constraint` (to try again) and presence is dropped, so mail and the pairing's other
+  work keep the rest. It answers the domains' ping and disco#info itself. Each paired node
   replicates its users, its rooms open to other servers and its JMP numbers (set `xmppJids`), so a stanza to anyone else
-  is not found at the edge node, up or away. While the node is away: messages and subscriptions wait on the queue and
+  goes no further than the edge node, up or away: to a room or number that is not there it is answered
+  `item-not-found`, and to a username that is not there it is dropped with no answer, as a message its user does not
+  take is. While the node is away: messages and subscriptions wait on the queue and
   arrive in order, once; an iq to a JID and a room join are refused `recipient-unavailable`; other presence is not kept.
   Nothing is sent out, as the local node is the source. `send#QueuedStanza` sends a node's `xmppOut` only from that
   pairing's domains.
+- **Blocked servers.** Each paired node replicates its block list (set `xmppBlocks`), kept apart from the others': the
+  edge node refuses a blocked server's streams, dialback and stanzas to that node's domains, and sends it nothing from
+  them, while the server may still speak with the other paired nodes. A stream open when the block arrives closes when
+  every domain it was used for blocks the server; on one that other nodes' domains share, only what names the blocking
+  node's is dropped. The list holds while the node is away, as the copy stays.
 - **DNS.** `_xmpp-server._tcp.<domain>` and `_xmpp-server._tcp.rooms.<domain>` name the edge node and its s2s port; the
   Edge Node wizard's Apply checks them once the edge node offers the port.
 - **An all-in-one node** serves its paired nodes' domains on its own `xmpp-server@s2s-port`, beside its own.
@@ -269,6 +317,8 @@ with a second factor signs in with an app password, which is made after it.
   revoked and the account may still sign in; when either fails the session ends (`not-authorized`).
 - **Failures** count against the source address, as the SIP engine counts failed digests (moqui-lib
   `source_guard.rs`): 5 in 10 minutes block the address (an IPv6 /64) for an hour. The account is never locked.
+  A sign-in started and never finished (the client starts another, or the connection ends in the middle) counts apart: 50
+  in 10 minutes block the address as well.
 
 ## Limits
 
@@ -278,7 +328,8 @@ with a second factor signs in with an app password, which is made after it.
 - A connection must sign in and bind a resource within a minute (closed at the next 30-second tick), and one with
   nothing from the client for 10 minutes is closed.
 - At most 20 connections from one source (an IPv4 address or an IPv6 /64; over WebSocket, the client a trusted proxy
-  names) and 10,000 in all, TCP and WebSocket counted together. Failed sign-ins are counted per address, as above.
+  names; a trusted proxy's own TCP connections, a load balancer's, are not held to it) and 10,000 in all, TCP and
+  WebSocket counted together. Failed sign-ins are counted per address, as above.
 - Stream management keeps at most 1,000 unacknowledged stanzas; past that the oldest go and the session cannot be
   resumed. A user has at most 10 sessions waiting for resumption.
 - A stanza acts on at most 20 reactions, invitations or linked uploads; a session asks a client about at most 4
@@ -437,13 +488,14 @@ count only, at most once a minute. The app servers are other XMPP servers, so th
 ## What is served
 
 Service discovery answers one list (`moqui-xmpp` `features.rs`), and `session::tests::every_advertised_feature_answers`
-sends a request for each advertised feature and checks it is served.
+sends a request for each advertised feature and checks it is served. A query for the server's software version (XEP-0092)
+is answered `service-unavailable`: any user of a federated server may ask.
 
 | | Served |
 | --- | --- |
 | Streams | RFC 6120 c2s (STARTTLS, SASL, binding), RFC 7395 WebSocket, XEP-0368 direct TLS, XEP-0198 stream management with resumption |
 | Sign-in | SCRAM-SHA-256(-PLUS), PLAIN over TLS, XEP-0388 SASL2, XEP-0386 Bind 2, XEP-0484 FAST, XEP-0440 tls-exporter |
-| IM | RFC 6121 (roster of direct rooms, presence), XEP-0030, XEP-0115 (resolved for PEP notifications), XEP-0199, XEP-0092, XEP-0280, XEP-0191, XEP-0054 (read only: the name) |
+| IM | RFC 6121 (roster of direct rooms, presence), XEP-0030, XEP-0115 (resolved for PEP notifications), XEP-0199, XEP-0280, XEP-0191, XEP-0054 (read only: the name) |
 | Rooms | XEP-0045 (members-only and public rooms, no configuration or private messages), XEP-0249, XEP-0410 |
 | History | XEP-0313 (rooms and the user's archive, RSM, `start` and `end`) |
 | Messages | XEP-0308, XEP-0424, XEP-0444, XEP-0461, XEP-0333 (displayed), XEP-0085, XEP-0359, XEP-0066 links to uploads |

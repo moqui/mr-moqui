@@ -29,6 +29,7 @@
 //! What is advertised is one list ([`features`]), so service discovery and the docs' XEP-0479 claims cannot drift
 //! apart from what the session answers.
 
+// hemp: framework:interface/ChatFederation
 /// The element type stanzas are, for the host's federation code (moqui-host links no XML crate of its own).
 pub use minidom;
 
@@ -73,7 +74,8 @@ pub struct Config {
     pub max_stanza_bytes: usize,
     /// How long a FAST token lasts.
     pub fast_token_lifetime: Duration,
-    /// The version answered to XEP-0092 software version queries; empty answers none.
+    /// The version answered to XEP-0092 software version queries; empty answers none, as the host leaves it: any user of a
+    /// federated server may ask (OWASP ASVS 13.4.6).
     pub software_version: String,
     /// Whether external services (XEP-0215) hand out TURN credentials (`xmpp-server@turn-enabled`, off by default). While off,
     /// the feature is not advertised and a request is answered with no services.
@@ -226,6 +228,11 @@ impl Server {
 /// [`NoFederation`].
 pub trait Outbound: Send + Sync {
     fn send(&self, stanza: minidom::Element) -> Result<(), String>;
+
+    /// Whether `domain` is reached without a new connection: its stream is open, or no stream is opened for it here.
+    fn reaches(&self, _domain: &str) -> bool {
+        true
+    }
 }
 
 /// No federation: a stanza for another server is not sent.
@@ -241,5 +248,35 @@ impl Outbound for NoFederation {
 /// the error returned for a stanza of ours that could not be sent, in the client namespace with the remote domain it
 /// came from. It is called on the stream's task, so it hands the stanza on rather than waiting.
 pub trait Router: Send + Sync {
-    fn route(&self, domain: &str, stanza: minidom::Element);
+    /// Hand on `stanza` from `domain`; `place` is kept until its work has ended.
+    fn route(&self, domain: &str, stanza: minidom::Element, place: Place);
+
+    /// Wait for a [`Place`] in the router's work for one more stanza. An inbound stream asks before it hands one on,
+    /// and reads nothing more until it has it, so what other servers send waits at their end while the work is full.
+    /// A router that keeps no count has always one.
+    fn place(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Place> + Send + '_>> {
+        Box::pin(async { Place::default() })
+    }
+}
+
+/// A stanza's place in the work of a [`Router`] that bounds it, given back when dropped; the default is none (a stanza
+/// that is not counted: an iq's answer).
+#[derive(Default)]
+pub struct Place {
+    _held: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl Place {
+    /// The next free place of `places`, waited for.
+    pub async fn of(places: &std::sync::Arc<tokio::sync::Semaphore>) -> Place {
+        Place {
+            _held: std::sync::Arc::clone(places).acquire_owned().await.ok(),
+        }
+    }
+
+    /// A place of `places` when one is free now.
+    pub fn try_of(places: &std::sync::Arc<tokio::sync::Semaphore>) -> Option<Place> {
+        let held = std::sync::Arc::clone(places).try_acquire_owned().ok()?;
+        Some(Place { _held: Some(held) })
+    }
 }

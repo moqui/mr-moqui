@@ -259,10 +259,18 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `EntityLib.rowInEffect(rows, date, rank)`. A save keeps a setting it is not given and clears only one given empty
   (`EntityLib.keepUnsent(p, row, fields)`), since a form need not show every setting. A setting that is a list or names a
   record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
+- **An entity whose row lets someone in says so.** Where a row signs someone in, grants something or has something done
+  as a user (a link's or an invitation's token hash, a one-use code, a member of a shared thing, an approval, a
+  `runAsUserId`), its definition has `generic-access="read"`: the generic tools read it and only its services write it.
+  `none` keeps its reads from them too, for a session, a PIN or a key. The entity lint refuses a credential field in an
+  entity that says neither; `any` says that it was looked at and lets nobody in. A record of such an entity is not
+  written nested in another's: its service writes it.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
-  write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows
-  rather than keeping a field for it.
+  write share a `changeId` and a `changedDate`, and the rows of one transaction, whatever records they are of, a
+  `changedInTransactionId`: group by it for what one save changed (it is empty on a row a data load brought without one).
+  It counts the server's transactions, so a service that shows history to a user gives a number for each group, not the id.
+  Read who changed a record's children (a budget's items) from its rows rather than keeping a field for it.
 - **Audit identity.** On an association with a sequenced period id, mark each public business identifier
   `audit-identity="true"` to keep its value on the audit rows of a change. Use `enable-audit-log` separately
   for the fields whose changes trigger those rows. Each audit row carries the original entity name and named
@@ -274,6 +282,51 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `moqui_core::entity::audit_identity::preserve_original_key` to retain the original name and positions
   (`positional-v1`, `entity`, `primary`, `secondary`, `rest`) without guessing the names of deleted fields.
   Use the business rows for effective dates and the shared change id for attribution.
+- **Entity filters hold writes too.** A user's write is held to the `EntityFilter` rows of the grant that authorizes it,
+  as their finds are ([Attack-Surface-Data](../security/Attack-Surface-Data.md)). With `write-filters="refuse"` in the
+  conf, the default, an update or a delete of a row the filters leave out is the error of a row that is not there, and a
+  create, or a change of a field a filter reads, that leaves a row outside them is an authorization error; with `log` each
+  goes on, and with both the log has the warning `Write outside the entity filters`. Write services for `refuse`:
+  - Write the organization (or the owner) in the create itself, not in an update after it, and leave no row of a filtered
+    entity without one unless its filter says so.
+  - `ec.artifactExecution.disableAuthz()` in a service does not hold for the services it calls: a `create#`, `update#` or
+    `delete#` call checks the user again. A service whose own check allows a write the user's filters do not puts
+    `.disableAuthz()` (`disable-authz="true"`) on that one call, after the check, with a comment naming the check.
+  - A filter whose `filterMap` lists the rows of the user by id needs a `writeMap`, since a new row cannot be in the
+    list. It says what the user may create: the organization, the owner, the kind of record and the permission, never
+    any row. With no `writeMap` such a create is refused.
+  - A script that catches the error of a write must not take "does not exist" for a row that was deleted: it may be one
+    the user does not see.
+- **A part is held as its header is.** Give an entity whose records belong to another record a `filter-through` mark on
+  the relationship to it, not a filter with a list of ids, so every filter set that holds the header holds the part:
+  `<relationship type="one" related="mantle.shipment.Shipment" filter-through="all"/>`.
+  - Mark the nearest record whose key the entity has; it may be a part itself. `all` when the record must be held in each
+    relationship so marked, `any` when one of them is enough (a reservation: the asset or the order).
+  - A record that names no parent is found by nobody a filter set holds; `filter-empty="shared"` is for one all may read.
+    On an entity with a filter of its own, `emptyMeans` says it for the fields of the `filterMap`.
+  - A filter on the entity itself replaces the marks in its set. One with no `filterMap` says the set has no rule for it.
+  - Create the header before its parts, with its organization, and move a part to another header only as a user who sees
+    both.
+  - On a view, an optional member held by a mark that the user does not see reads as one that is not there, so a condition
+    such as "has no invoice" finds a record whose invoice is hidden, and a sum over an optional member leaves out what is
+    hidden. Where that matters, the service checks and reads with authorization off. A filter on the member's own entity
+    leaves the main row out with a member outside it.
+  - No filter reaches the records inside a member that is itself a view (a summary joined to its record). Join it by the key of a
+    record the filters hold, and give it the organization too when it is joined by a product, a party or another shared record.
+  - A sum that decides a quantity or a limit (what is left to ship, bill or return, a customer's credit) is read with
+    authorization off after the service's own check, so a row the user does not see never makes it wrong.
+  - A `filterMap` whose script reads entities does so with authorization off: what it reads may be held by the map itself.
+  - Rows held by the people or things joined to them take a map with `_exists`, which the database answers row by row, rather than
+    a list of their ids: `({_exists: "mantle.work.effort.WorkEffortParty", _on: {workEffortId: "workEffortId"}, _where: {partyId: me}})`.
+    `_on` and `_where` are both needed (`_where: {}` for any record), and an index of the named entity begins with the
+    fields of `_on`. With `_not: true` beside them it holds the rows that no such record names.
+    An empty list in `_where` finds no record, so with `_not` it holds every row: a list that may be empty, such as the user's
+    organizations, does not belong there, or the map answers for the empty list first.
+  - On MySQL a sorted page of a very large table can take a few hundred milliseconds under a mark or `_exists`, as MySQL joins and
+    sorts before it takes the page, and on any database a count of all under `any` takes seconds once a million records count.
+    For such a table prefer a filter on a field of its own.
+  - A set for one more kind of user names the set it is like in `includeFilterSetId` and has only the filters that differ.
+    Its filter on an entity replaces the included one, unless it is `someRecordsOnly`: then both count.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system
@@ -506,6 +559,26 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **A transition with no actions is a link.** The form that targets it renders as a GET link form (`m-form-link`),
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
+- **A transition names the HTTP method it takes**; any other is a 405 before its actions run (OWASP ASVS 3.5.3 and 4.1.4;
+  mr-boss's `InProcessProofs` and mr-pass's `SourceRules` refuse one that names none). A `get` one takes a HEAD too. One that
+  names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and DELETE, which the REST transitions dispatch by. Choose
+  it by who calls it, not by its name:
+
+  | The transition | Declare | Because |
+  |---|---|---|
+  | Changes something | `method="post"` | Forms, `hidden-form` links, `editable`, boards, calendars and trees send a POST, and a link to it is a form |
+  | Only reads, for a drop-down (`dynamic-options`), a link, an image, a `dynamic-dialog`, a tui `source` or a `moqui.request` with no method | `method="get" read-only="true"` | Those send a GET. An `m-drop-down` of a `.qvue` posts unless it has `options-method="get"` |
+  | Only reads, for a `form-list`, a `default-transition`, a `dynamic-transition` or an `editable-load` | `method="post"` | They post in every client, whatever the transition declares |
+  | Only reads, for a `form-single` or a `hidden-form` link | `method="post"` | The browser client sends a GET to a `get` one, with the fields in its address and without the session's token, but the `html` render and the terminal always post: there it would be a 405 |
+  | Only reads, and both a link and a form call it | `method="any" read-only="true"`, with a comment that says so | The one use of `any` |
+  | Has no actions | `method="get"` | It is a link |
+
+  A page's own actions write nothing either, whatever its parameters, and start no work that a link on another site must not
+  (a test that signs in to a server, a run of many calls): the button's POST, or the step before, does it. What a page shows once
+  (a new link, a code, a test's result) is made by the POST and kept in the session until the page reads it (mr-boss's
+  `template/ShownOnce.js`, basic-comms' `template/MailTest.js`). In a spec, `render(path, parameters, null)` is a GET: give
+  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be. The
+  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
@@ -593,7 +666,12 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **Record header** on detail and 360 screens (style-guide §3.3, §3.4), as in `Projects/Projects/ProjectDetail.xml`:
   `m-record-header` holding `m-record-title` (a key chip, an h5 name and a caption of facts),
   `m-record-status` (a `status-bar` or a state chip), `m-record-foot` (tags, links) and `m-record-actions`. Readers
-  see the same header with fewer actions, not a separate label stack.
+  see the same header with fewer actions, not a separate label stack. Actions with no facts beside them stand in the
+  status-bar's column (`m-record-status m-status-with-actions`), not in a foot of their own.
+- **A record on one page**, without tabs: `m-record-body` holding `m-record-columns` with `m-record-main`,
+  `m-record-side` (the side boxes) and `m-record-last`, in the order a phone shows them. The side boxes are a column at
+  the right when the page itself, not the window, has 1100px. Its facts are `m-field-text` rows in the groups of an
+  `m-fact-grid`, as many groups beside each other as fit; `m-fact-wide` is a line under them.
 - **One primary action**, chosen by status (Approve, Publish, Activate; New when there is no record yet):
   `btn-type="primary"` on a link, `type="primary"` on a `container-dialog`. The other actions go in a `button-menu`
   "More" with `icon="more_horiz"`.

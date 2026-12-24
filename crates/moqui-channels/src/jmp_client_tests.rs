@@ -16,7 +16,7 @@
 //! carbon, archived), the owner's own (a sent carbon), an error, the catch-up's pages, the trace's redaction, and a send
 //! going to the session of the node that holds the account, or tried again elsewhere.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use moqui_core::service::chat_bridge::{BridgeInfo, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest};
@@ -67,6 +67,20 @@ fn a_client_bridge_needs_its_number_bare_jid_and_password() {
         Login::of(&bridge(json!({"jid": "ann@example.org", "password": "x"}))).is_err(),
         "no number"
     );
+}
+
+/// `allowInternalAddresses` is a test's: a production instance ignores it, so its login and its uploads go to public
+/// addresses only.
+#[test]
+fn a_production_instance_ignores_the_test_switch_for_internal_addresses() {
+    let mut fake = config();
+    fake["allowInternalAddresses"] = json!(true);
+    let allowed = || Login::of(&bridge(fake.clone())).unwrap().allow_internal;
+    assert!(allowed());
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(Some(true)));
+    let on_production = allowed();
+    moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(None));
+    assert!(!on_production);
 }
 
 #[test]
@@ -125,16 +139,27 @@ fn a_send_goes_to_the_holders_session_and_is_tried_again_where_none_runs() {
             ..
         }
     ));
-    // this node holds it: the message goes to the session's outbox, to the gateway, from the account
+    // this node holds it: signed in, the message goes to the session's outbox, to the gateway, from the account
     let (outbox, mut inbox) = mpsc::unbounded_channel();
+    let connected = Arc::new(AtomicBool::new(false));
     lock(&adapter.inner.sessions).insert(
         "JMPC1".to_string(),
         Running {
             outbox,
             stop: Arc::new(AtomicBool::new(false)),
+            connected: Arc::clone(&connected),
+            bridge: bridge.clone(),
             thread: None,
         },
     );
+    assert!(matches!(
+        adapter.deliver(&bridge, &bot_request()),
+        DeliveryOutcome::Retry {
+            not_connected: true,
+            ..
+        }
+    ));
+    connected.store(true, Ordering::SeqCst);
     let outcome = adapter.deliver(&bridge, &bot_request());
     assert!(matches!(outcome, DeliveryOutcome::Accepted { .. }), "{outcome:?}");
     let sent = inbox.try_recv().expect("the session's outbox has it");
@@ -325,15 +350,21 @@ fn a_calls_stanzas_from_the_gateway_go_to_the_sip_engine_and_anyone_elses_are_le
          <jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='c1'/></iq>",
     );
     // no SIP engine here: a message is dropped, an iq refused
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", propose)), Some(None));
-    let refused = jingle_of("JMPC1", &account, &initiate)
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("received", propose)),
+        Some(None)
+    );
+    let refused = jingle_of("JMPC1", "ann@example.org", &account, &initiate)
         .unwrap()
         .expect("an error for the iq");
     assert_eq!(refused.attr("type"), Some("error"));
     // with one: handed over for the bridge's number, from the gateway's domain
     moqui_core::comms::install_jingle_sink(sink);
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", propose)), Some(None));
-    assert_eq!(jingle_of("JMPC1", &account, &initiate), Some(None));
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("received", propose)),
+        Some(None)
+    );
+    assert_eq!(jingle_of("JMPC1", "ann@example.org", &account, &initiate), Some(None));
     let handed = lock(&HANDED).clone();
     assert_eq!(
         handed,
@@ -354,10 +385,16 @@ fn a_calls_stanzas_from_the_gateway_go_to_the_sip_engine_and_anyone_elses_are_le
     );
     // another's call is the person's other apps', a sent carbon of a call theirs too, and a text no call's
     let friend = propose.replace("+15557778888@cheogram.com/phone", "friend@example.net/app");
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("received", &friend)), Some(None));
-    assert_eq!(jingle_of("JMPC1", &account, &carbon("sent", propose)), Some(None));
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("received", &friend)),
+        Some(None)
+    );
+    assert_eq!(
+        jingle_of("JMPC1", "ann@example.org", &account, &carbon("sent", propose)),
+        Some(None)
+    );
     assert_eq!(lock(&HANDED).len(), 2);
     let text =
         parse("<message xmlns='jabber:client' from='+15557778888@cheogram.com' type='chat'><body>hi</body></message>");
-    assert_eq!(jingle_of("JMPC1", &account, &text), None);
+    assert_eq!(jingle_of("JMPC1", "ann@example.org", &account, &text), None);
 }

@@ -28,9 +28,14 @@
 //! function and complex aliases that read only that member are computed inside it, and a
 //! condition on an alias that reads that member directly is applied inside it, as Java does.
 //!
+//! A condition of one member's rows ([`Condition::OfMember`]) goes where a row outside it is as one that is not there:
+//! in the `ON` of a member that may be missing, inside a sub-select, and in the `WHERE` for any other, which is then
+//! joined whether the find reads it or not.
+//!
 //! `${}` in a complex-alias or case expression is expanded per find. A reference written as
 //! `ALIAS.UPPER_SNAKE_NAME`, Java's column naming, is rewritten to that member's column.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
@@ -43,7 +48,8 @@ use crate::model::{
 };
 
 use super::condition::{Column, Condition, FieldRef, LimitOffset, OrderBy, Writer};
-use super::ident::{quote_column, quote_ident, quote_physical_ident};
+use super::ident::{is_mysql, quote_column, quote_ident, quote_physical_ident};
+use super::json::{json_column, selected_key};
 use super::statement::{lock_rows, write_table, SelectOptions, TableShadow};
 use super::{ConditionValues, Statement};
 
@@ -88,7 +94,15 @@ pub fn select_view_with(
     }
     let mut out = Writer::new(dialect);
     renderer.write_select(&mut out, &query, true)?;
-    let columns = |field: &FieldRef| renderer.column(field, true);
+    // a distinct or grouped select is ordered by what it selects, a json key's whole value
+    let whole = query.distinct || renderer.grouped();
+    let columns = |field: &FieldRef| {
+        let mut column = renderer.column(field, true)?;
+        if whole && column.json.take().is_some() {
+            column.sql = selected_key(dialect, column.sql, field, &query.order_by, renderer.grouped());
+        }
+        Ok(column)
+    };
     out.order_by(&query.order_by, page.is_set(), &columns)?;
     out.page(page);
     lock_rows(&mut out, options.lock);
@@ -120,11 +134,29 @@ pub fn count_view(
 
 /// One find against the view, with the view's own `entity-condition` merged in.
 struct Query<'a> {
-    selected: Vec<&'a FieldAlias>,
+    selected: Vec<Cow<'a, FieldAlias>>,
     where_condition: Option<Condition>,
     having: Option<Condition>,
     order_by: Vec<OrderBy>,
     distinct: bool,
+    /// The condition of the rows of a member ([`Condition::OfMember`]), by the member's alias.
+    held: BTreeMap<String, Condition>,
+}
+
+/// `condition` without its [`Condition::OfMember`] terms, which go to `held`.
+fn take_held(condition: Condition, held: &mut BTreeMap<String, Condition>) -> Option<Condition> {
+    match condition {
+        Condition::OfMember(entity_alias, inner) => {
+            let all = Condition::and_opt(held.remove(&entity_alias), Some(*inner));
+            held.extend(all.map(|all| (entity_alias, all)));
+            None
+        }
+        Condition::And(list) => {
+            let kept: Vec<Condition> = list.into_iter().filter_map(|part| take_held(part, held)).collect();
+            (!kept.is_empty()).then_some(Condition::And(kept))
+        }
+        other => Some(other),
+    }
 }
 
 /// A column a sub-select member shows to the outer query.
@@ -219,23 +251,24 @@ impl<'a> Renderer<'a> {
             // A distinct select can only be ordered by what it selects, so the order-by fields are selected too, as
             // Java's EntityFindBase adds them.
             for order in order_by {
-                if self.view.alias(&order.field.name).is_some() && !names.contains(&order.field.name.as_str()) {
+                if self.view.can_read(&order.field.name) && !names.contains(&order.field.name.as_str()) {
                     names.push(order.field.name.as_str());
                 }
             }
         }
-        let selected: Vec<&FieldAlias> = if names.is_empty() {
+        let selected: Vec<Cow<'a, FieldAlias>> = if names.is_empty() {
             self.view
                 .aliases
                 .iter()
                 .filter(|alias| !alias.no_default_select)
+                .map(Cow::Borrowed)
                 .collect()
         } else {
             names
                 .iter()
                 .map(|name| {
                     self.view
-                        .alias(name)
+                        .alias_read(name)?
                         .ok_or_else(|| Error::new(format!("{} has no field {name}", self.view.full_name)))
                 })
                 .collect::<Result<_, _>>()?
@@ -254,7 +287,12 @@ impl<'a> Renderer<'a> {
             Some(having) => having.build(self.view, self.model, None, self.values)?,
             None => None,
         };
-        let where_condition = Condition::and_opt(condition.cloned(), own_where);
+        let mut held = BTreeMap::new();
+        let condition = condition.and_then(|condition| take_held(condition.clone(), &mut held));
+        for entity_alias in held.keys() {
+            self.member(entity_alias)?;
+        }
+        let where_condition = Condition::and_opt(condition, own_where);
         let having = Condition::and_opt(options.having.clone(), own_having);
         if having.is_some() && !self.grouped() {
             return Err(Error::new(format!(
@@ -279,7 +317,19 @@ impl<'a> Renderer<'a> {
             having,
             order_by: ordering,
             distinct,
+            held,
         })
+    }
+
+    /// The condition of `member`'s rows, on the member as the outer query reads it.
+    fn held_rows(&self, member: &MemberEntity, condition: &Condition) -> Result<Statement, Error> {
+        let resolve = |field: &FieldRef| match field.expr {
+            Some(_) => Ok(Column::plain(self.dialect, field)),
+            None => self.column(&FieldRef::aliased(&member.entity_alias, &field.name), false),
+        };
+        let mut out = Writer::reading(self.dialect, None, self.shadows);
+        out.condition(condition, &resolve)?;
+        Ok(out.finish())
     }
 
     fn member(&self, entity_alias: &str) -> Result<&'a MemberEntity, Error> {
@@ -346,6 +396,9 @@ impl<'a> Renderer<'a> {
     fn member_column(&self, entity_alias: &str, field: &str) -> Result<String, Error> {
         let member = self.member(entity_alias)?;
         let entity = self.member_entity(member)?;
+        if let Some(column) = self.member_key(entity_alias, field)? {
+            return Ok(column.sql);
+        }
         let qualifier = self.member_alias(entity_alias);
         match self.kind(member)? {
             Kind::Table => {
@@ -379,6 +432,35 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// A key of a member's json field (`customFields.severity`) as the outer query reads it, on the field as
+    /// [`Self::member_column`] writes it; `None` when `field` is no such key.
+    fn member_key(&self, entity_alias: &str, field: &str) -> Result<Option<Column>, Error> {
+        let entity = self.member_entity(self.member(entity_alias)?)?;
+        let Some(key) = entity.json_key(field)? else {
+            return Ok(None);
+        };
+        let document = self.member_column(entity_alias, key.field())?;
+        json_column(self.dialect, &document, &key).map(Some)
+    }
+
+    /// A field of the plain entity `entity`, or a key of a json one, on the table the query calls `qualifier`.
+    fn table_column(&self, qualifier: &str, entity: &EntityDefinition, field: &str) -> Result<Column, Error> {
+        if let Some(key) = entity.json_key(field)? {
+            let document = self.table_column(qualifier, entity, key.field())?;
+            return json_column(self.dialect, &document.sql, &key);
+        }
+        let definition = entity
+            .field(field)
+            .ok_or_else(|| Error::new(format!("invalid field name {field} for entity {}", entity.full_name)))?;
+        Ok(Column {
+            sql: format!("{qualifier}.{}", quote_column(self.dialect, &definition.column_name)),
+            text: Some(definition.is_text()),
+            java_type: Some(definition.java_type.clone()),
+            fts: None,
+            json: None,
+        })
+    }
+
     fn expose(&self, entity_alias: &str, exposure: Exposure) {
         let mut exposures = self.exposures.borrow_mut();
         let list = exposures.entry(entity_alias.to_string()).or_default();
@@ -392,14 +474,7 @@ impl<'a> Renderer<'a> {
         if let Some(member) = self.computed_inside(alias) {
             let entity = self.member_entity(member)?;
             let inner_column = |entity_alias: &str, field: &str| -> Result<String, Error> {
-                let definition = entity
-                    .field(field)
-                    .ok_or_else(|| Error::new(format!("invalid field name {field} for entity {}", entity.full_name)))?;
-                Ok(format!(
-                    "{}.{}",
-                    self.member_alias(entity_alias),
-                    quote_column(self.dialect, &definition.column_name)
-                ))
+                Ok(self.table_column(&self.member_alias(entity_alias), entity, field)?.sql)
             };
             let sql = self.alias_expression(alias, &inner_column)?;
             self.expose(
@@ -567,7 +642,7 @@ impl<'a> Renderer<'a> {
         let mut quoted = false;
         // the word before, for `CAST(x AS INTEGER)`: MySQL casts to `SIGNED`, and has no INTEGER type for a cast
         let mut after_as = false;
-        let mysql = super::ident::is_mysql(self.dialect);
+        let mysql = is_mysql(self.dialect);
         while index < chars.len() {
             let ch = chars[index];
             if ch == '\'' {
@@ -637,18 +712,28 @@ impl<'a> Renderer<'a> {
         if let Some(entity_alias) = &field.entity_alias {
             let member = self.member(entity_alias)?;
             let entity = self.member_entity(member)?;
+            if let Some(column) = self.member_key(entity_alias, &field.name)? {
+                return Ok(column);
+            }
             return Ok(Column {
                 sql: self.member_column(entity_alias, &field.name)?,
                 text: entity.java_type_of(&field.name).map(is_text_java_type),
                 java_type: entity.java_type_of(&field.name).map(str::to_string),
                 fts: None,
+                json: None,
             });
         }
         let alias = self
             .view
-            .alias(&field.name)
+            .alias_read(&field.name)?
             .ok_or_else(|| Error::new(format!("{} has no field {}", self.view.full_name, field.name)))?;
-        let (sql, aggregate) = self.alias_sql(alias)?;
+        // an alias that is a key compares as the key itself, by the field's index
+        if let (None, Some(entity_alias)) = (alias.function.as_deref(), alias.direct_member()) {
+            if let Some(column) = self.member_key(entity_alias, alias.field_name())? {
+                return Ok(column);
+            }
+        }
+        let (sql, aggregate) = self.alias_sql(&alias)?;
         if aggregate && !allow_aggregate {
             return Err(Error::new(format!(
                 "a condition on aggregate alias {} must be a having condition",
@@ -660,6 +745,7 @@ impl<'a> Renderer<'a> {
             text: (!alias.java_type.is_empty()).then(|| is_text_java_type(&alias.java_type)),
             java_type: (!alias.java_type.is_empty()).then(|| alias.java_type.clone()),
             fts: None,
+            json: None,
         })
     }
 
@@ -669,89 +755,64 @@ impl<'a> Renderer<'a> {
             return None;
         }
         let (entity_alias, member_field) = match &field.entity_alias {
-            Some(entity_alias) => (entity_alias.as_str(), field.name.clone()),
+            Some(entity_alias) => (entity_alias.clone(), field.name.clone()),
             None => {
-                let alias = self.view.alias(&field.name)?;
-                if self.computed_inside(alias).is_some() {
+                let alias = self.view.alias_read(&field.name).ok()??;
+                if self.computed_inside(&alias).is_some() {
                     return None;
                 }
-                (alias.direct_member()?, alias.field_name().to_string())
+                (alias.direct_member()?.to_string(), alias.field_name().to_string())
             }
         };
-        let member = self.view.member(entity_alias)?;
+        let member = self.view.member(&entity_alias)?;
         member.sub_select.is_on().then_some((member, member_field))
     }
 
-    /// The where condition without the parts that move into sub-selects. An `or` stays whole
-    /// unless every part moves, as Java `ListCondition.filter` does.
+    /// The sub-select member all of a condition's fields are read from, so the condition moves into its sub-select as a
+    /// whole; none when it reads another member too, or no field.
+    fn moves_into(&self, condition: &Condition) -> Option<&'a MemberEntity> {
+        let mut into: Option<&MemberEntity> = None;
+        let mut whole = true;
+        condition.visit_fields(&mut |field| match (self.sub_select_member(field), into) {
+            (Some((found, _)), Some(member)) => whole &= found.entity_alias == member.entity_alias,
+            (Some((found, _)), None) => into = Some(found),
+            (None, _) => whole = false,
+        });
+        into.filter(|_| whole)
+    }
+
+    /// The where condition without the parts that move into sub-selects ([`Self::moves_into`]): each part of an `and` for
+    /// itself, and any other condition whole, as Java `ListCondition.filter` does.
     fn outer_part(&self, condition: &Condition) -> Option<Condition> {
-        match condition {
-            Condition::And(list) => {
-                let kept: Vec<Condition> = list.iter().filter_map(|child| self.outer_part(child)).collect();
-                match kept.len() {
-                    0 => None,
-                    1 => kept.into_iter().next(),
-                    _ => Some(Condition::And(kept)),
-                }
-            }
-            Condition::Or(list) => list
-                .iter()
-                .any(|child| self.outer_part(child).is_some())
-                .then(|| condition.clone()),
-            Condition::Not(inner) => self.outer_part(inner).map(|_| condition.clone()),
-            Condition::IgnoreCase(inner) => self.outer_part(inner).map(|_| condition.clone()),
-            Condition::CompareFields(left, _, right) => {
-                match (self.sub_select_member(left), self.sub_select_member(right)) {
-                    (Some((a, _)), Some((b, _))) if a.entity_alias == b.entity_alias => None,
-                    _ => Some(condition.clone()),
-                }
-            }
-            leaf => {
-                let mut moved = false;
-                leaf.visit_fields(&mut |field| moved = self.sub_select_member(field).is_some());
-                (!moved).then(|| leaf.clone())
-            }
-        }
+        self.part(condition, &|part| self.moves_into(part).is_none().then(|| part.clone()))
     }
 
     /// The parts of the where condition that apply inside `member`'s sub-select, with fields
     /// renamed to the member's own field names.
     fn inner_part(&self, condition: &Condition, member: &MemberEntity) -> Option<Condition> {
-        let on_member = |field: &FieldRef| {
-            self.sub_select_member(field)
-                .is_some_and(|(found, _)| found.entity_alias == member.entity_alias)
+        self.part(condition, &|part| {
+            self.moves_into(part)
+                .filter(|into| into.entity_alias == member.entity_alias)?;
+            Some(
+                part.clone()
+                    .map_fields(&mut |field| match self.sub_select_member(&field) {
+                        Some((_, member_field)) => FieldRef::new(member_field),
+                        None => field,
+                    }),
+            )
+        })
+    }
+
+    /// What `take` keeps of a condition, or of each part of an `and`.
+    fn part(&self, condition: &Condition, take: &dyn Fn(&Condition) -> Option<Condition>) -> Option<Condition> {
+        let Condition::And(list) = condition else {
+            return take(condition);
         };
-        let rename = |condition: Condition| {
-            condition.map_fields(&mut |field| match self.sub_select_member(&field) {
-                Some((_, member_field)) => FieldRef::new(member_field),
-                None => field,
-            })
-        };
-        match condition {
-            Condition::And(list) => {
-                let kept: Vec<Condition> = list.iter().filter_map(|child| self.inner_part(child, member)).collect();
-                match kept.len() {
-                    0 => None,
-                    1 => kept.into_iter().next(),
-                    _ => Some(Condition::And(kept)),
-                }
-            }
-            Condition::Or(list) => list
-                .iter()
-                .all(|child| self.inner_part(child, member).is_some())
-                .then(|| rename(condition.clone())),
-            other => {
-                let mut all = true;
-                let mut any = false;
-                other.visit_fields(&mut |field| {
-                    if on_member(field) {
-                        any = true;
-                    } else {
-                        all = false;
-                    }
-                });
-                (any && all).then(|| rename(other.clone()))
-            }
+        let kept: Vec<Condition> = list.iter().filter_map(|child| self.part(child, take)).collect();
+        match kept.len() {
+            0 => None,
+            1 => kept.into_iter().next(),
+            _ => Some(Condition::And(kept)),
         }
     }
 
@@ -764,7 +825,7 @@ impl<'a> Renderer<'a> {
             }
             if let Some(entity_alias) = &field.entity_alias {
                 used.insert(entity_alias.clone());
-            } else if let Some(alias) = self.view.alias(&field.name) {
+            } else if let Ok(Some(alias)) = self.view.alias_read(&field.name) {
                 used.extend(alias.entity_aliases_used().into_iter().map(str::to_string));
             }
         };
@@ -776,6 +837,11 @@ impl<'a> Renderer<'a> {
         }
         for entry in &query.order_by {
             add_field(&entry.field, &mut used);
+        }
+        for entity_alias in query.held.keys() {
+            if !self.view.may_be_missing(self.member(entity_alias)?) {
+                used.insert(entity_alias.clone());
+            }
         }
         let main = self
             .view
@@ -853,7 +919,7 @@ impl<'a> Renderer<'a> {
         let resolve_having = |field: &FieldRef| self.column(field, true);
         // A dry render resolves the condition and order columns; the text is written below.
         if let Some(condition) = &outer_where {
-            Writer::new(self.dialect).condition(condition, &resolve)?;
+            Writer::reading(self.dialect, None, self.shadows).condition(condition, &resolve)?;
         }
         if let Some(having) = &query.having {
             Writer::new(self.dialect).condition(having, &resolve_having)?;
@@ -862,7 +928,7 @@ impl<'a> Renderer<'a> {
             self.column(&entry.field, true)?;
         }
         let used = self.used_members(query)?;
-        let from = self.write_from(&used, query.where_condition.as_ref())?;
+        let from = self.write_from(&used, query)?;
 
         if list {
             out.push(if query.distinct { "SELECT DISTINCT " } else { "SELECT " });
@@ -872,14 +938,22 @@ impl<'a> Renderer<'a> {
         }
         out.push(" FROM ");
         out.append(from);
+        let mut terms = Vec::new();
         if let Some(condition) = &outer_where {
-            let mut inner = Writer::new(self.dialect);
+            let mut inner = Writer::reading(self.dialect, None, self.shadows);
             inner.condition(condition, &resolve)?;
-            let rendered = inner.finish();
-            if !rendered.sql.is_empty() {
-                out.push(" WHERE ");
-                out.append(rendered);
+            terms.push(inner.finish());
+        }
+        for (entity_alias, condition) in &query.held {
+            let member = self.member(entity_alias)?;
+            if !member.sub_select.is_on() && !self.view.may_be_missing(member) {
+                terms.push(self.held_rows(member, condition)?);
             }
+        }
+        terms.retain(|term| !term.sql.is_empty());
+        for (index, term) in terms.into_iter().enumerate() {
+            out.push(if index == 0 { " WHERE " } else { " AND " });
+            out.append(term);
         }
         if grouped && !group_by.is_empty() {
             out.push(" GROUP BY ");
@@ -901,7 +975,7 @@ impl<'a> Renderer<'a> {
 
     /// Java `makeSqlFromClause` for a view: joined members in document order, then any used
     /// member that is not joined, after a comma.
-    fn write_from(&self, used: &HashSet<String>, where_condition: Option<&Condition>) -> Result<Statement, Error> {
+    fn write_from(&self, used: &HashSet<String>, query: &Query<'_>) -> Result<Statement, Error> {
         let use_parens = self.dialect.join_style.as_deref() != Some("ansi-no-parenthesis");
         // ON conditions and join fields can add exposures, so resolve them before any sub-select.
         let mut joins = Vec::new();
@@ -912,7 +986,8 @@ impl<'a> Renderer<'a> {
             if !used.contains(&member.entity_alias) || !used.contains(join_from) {
                 continue;
             }
-            joins.push((member, join_from, self.join_on(member, join_from)?));
+            let held = query.held.get(&member.entity_alias);
+            joins.push((member, join_from, self.join_on(member, join_from, held)?));
         }
         let mut out = Writer::new(self.dialect);
         let mut joined: HashSet<&str> = HashSet::new();
@@ -923,7 +998,7 @@ impl<'a> Renderer<'a> {
                     out.push("(");
                 }
                 let link = self.member(join_from)?;
-                self.member_source(&mut out, link, where_condition)?;
+                self.member_source(&mut out, link, query)?;
                 joined.insert(join_from);
             } else if !joined.contains(join_from) {
                 return Err(Error::new(format!(
@@ -938,7 +1013,7 @@ impl<'a> Renderer<'a> {
             } else {
                 " INNER JOIN "
             });
-            self.member_source(&mut out, member, where_condition)?;
+            self.member_source(&mut out, member, query)?;
             out.push(" ON ");
             out.append(on);
         }
@@ -953,14 +1028,14 @@ impl<'a> Renderer<'a> {
                 out.push(", ");
             }
             empty = false;
-            self.member_source(&mut out, member, where_condition)?;
+            self.member_source(&mut out, member, query)?;
         }
         Ok(out.finish())
     }
 
-    /// The `ON` text for a joined member: its key map, then its own `entity-condition`. A lateral
-    /// sub-select joins `ON 1=1`; its keys are inside it.
-    fn join_on(&self, member: &MemberEntity, join_from: &str) -> Result<Statement, Error> {
+    /// The `ON` text for a joined member: its key map, then its own `entity-condition`, then the condition its rows are
+    /// held to when it may be missing. A lateral sub-select joins `ON 1=1`; its keys are inside it.
+    fn join_on(&self, member: &MemberEntity, join_from: &str, held: Option<&Condition>) -> Result<Statement, Error> {
         let mut out = Writer::new(self.dialect);
         if self.kind(member)? == (Kind::SubSelect { lateral: true }) {
             out.push("1=1");
@@ -990,6 +1065,15 @@ impl<'a> Renderer<'a> {
                     }
                     out.append(rendered);
                 }
+            }
+        }
+        if let Some(held) = held.filter(|_| !member.sub_select.is_on() && self.view.may_be_missing(member)) {
+            let rendered = self.held_rows(member, held)?;
+            if !rendered.sql.is_empty() {
+                if !out.sql.is_empty() {
+                    out.push(" AND ");
+                }
+                out.append(rendered);
             }
         }
         if out.sql.is_empty() {
@@ -1026,20 +1110,15 @@ impl<'a> Renderer<'a> {
     }
 
     /// The table, view sub-select, or member sub-select, and the member alias.
-    fn member_source(
-        &self,
-        out: &mut Writer<'_>,
-        member: &MemberEntity,
-        where_condition: Option<&Condition>,
-    ) -> Result<(), Error> {
+    fn member_source(&self, out: &mut Writer<'_>, member: &MemberEntity, query: &Query<'_>) -> Result<(), Error> {
         let entity = self.member_entity(member)?;
         match self.kind(member)? {
             Kind::Table => self.write_table(out, entity)?,
             Kind::View => {
                 let nested = Renderer::new(entity, self.model, self.dialect, self.values)?.shadowed(self.shadows);
-                let query = nested.query(None, &SelectOptions::default(), &[])?;
+                let rows = nested.query(None, &SelectOptions::default(), &[])?;
                 out.push("(");
-                nested.write_select(out, &query, true)?;
+                nested.write_select(out, &rows, true)?;
                 out.push(")");
             }
             Kind::SubSelect { lateral } => {
@@ -1047,7 +1126,7 @@ impl<'a> Renderer<'a> {
                     out.push("LATERAL ");
                 }
                 out.push("(");
-                self.sub_select(out, member, entity, lateral, where_condition)?;
+                self.sub_select(out, member, entity, lateral, query)?;
                 out.push(")");
             }
         }
@@ -1063,7 +1142,7 @@ impl<'a> Renderer<'a> {
         member: &MemberEntity,
         entity: &EntityDefinition,
         lateral: bool,
-        where_condition: Option<&Condition>,
+        query: &Query<'_>,
     ) -> Result<(), Error> {
         let mut exposures = self
             .exposures
@@ -1090,7 +1169,13 @@ impl<'a> Renderer<'a> {
                 member.entity_alias, self.view.full_name
             )));
         }
-        let inner_condition = where_condition.and_then(|condition| self.inner_part(condition, member));
+        let inner_condition = Condition::and_opt(
+            query
+                .where_condition
+                .as_ref()
+                .and_then(|condition| self.inner_part(condition, member)),
+            query.held.get(&member.entity_alias).cloned(),
+        );
         let correlation: Vec<(String, String)> = match (lateral, join_from) {
             (true, Some(join_from)) => pairs
                 .iter()
@@ -1124,15 +1209,7 @@ impl<'a> Renderer<'a> {
             return nested.write_select(out, &query, true);
         }
         let qualifier = self.member_alias(&member.entity_alias);
-        let column = |field: &str| -> Result<String, Error> {
-            let definition = entity
-                .field(field)
-                .ok_or_else(|| Error::new(format!("invalid field name {field} for entity {}", entity.full_name)))?;
-            Ok(format!(
-                "{qualifier}.{}",
-                quote_column(self.dialect, &definition.column_name)
-            ))
-        };
+        let column = |field: &str| -> Result<String, Error> { Ok(self.table_column(&qualifier, entity, field)?.sql) };
         let mut items = Vec::new();
         let mut group_by = Vec::new();
         let mut aggregates = false;
@@ -1172,14 +1249,9 @@ impl<'a> Renderer<'a> {
                 if field.expr.is_some() {
                     return Ok(Column::plain(self.dialect, field));
                 }
-                Ok(Column {
-                    sql: column(&field.name)?,
-                    text: entity.field(&field.name).map(|definition| definition.is_text()),
-                    java_type: entity.java_type_of(&field.name).map(str::to_string),
-                    fts: None,
-                })
+                self.table_column(&qualifier, entity, &field.name)
             };
-            let mut inner = Writer::new(self.dialect);
+            let mut inner = Writer::reading(self.dialect, None, self.shadows);
             inner.condition(condition, &resolve)?;
             let rendered = inner.finish();
             if !rendered.sql.is_empty() {

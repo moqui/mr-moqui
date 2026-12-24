@@ -253,11 +253,12 @@ pub struct ChangeRow {
     /// Where a value of a screen's tool comes from when the call does not give it: `default`; `page`; `replaceable`, the
     /// page's unless the screen sets another; `screen`, what the screen sets (no value when that is not known before it
     /// runs); `defaultOrScreen` and `maybeScreen`, a default or none unless a script of the screen sets one; and
-    /// `pageOnly`, of the page and no parameter of the tool.
+    /// `pageOnly`, of the page and no parameter of the tool. Of a value a screen write posts that is no change of a field:
+    /// `address`, `password`, `hidden` or `asItWas` ([`crate::screen::PostedOrigin`]). Empty for a change.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
     /// The card keeps it under "Details": the words of the tool's preview say what it comes to
-    /// ([`crate::tools::screen_tool`] decides, never the tool).
+    /// ([`crate::tools::screen_tool`] decides, never the tool), or the page had it before a screen write.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folded: bool,
     /// Of a folded one: the words do not say it whole, so the fold says that there is more.
@@ -352,6 +353,9 @@ pub struct ApprovalRequest {
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
+    /// A read of another system, asked for only because its conversation is private ([`crate::private`]): the agent needs no
+    /// leave to write for it, and Plan does not refuse it.
+    pub outside_read: bool,
     /// Why the user decides it in Auto-approve, where its tool knows more than the arguments say ([`auto::file_asks`]).
     pub asks: Option<String>,
     /// What the server knows of the act, for Auto-approve's classifier ([`auto`]): facts of the tool's own, never a word
@@ -501,7 +505,8 @@ impl ApprovalView {
 
     /// The values of a hand-off: each as it goes into the form, and as its card shows it (`shown`) where something is hidden in it.
     pub(crate) fn handoff_values(&self) -> Vec<Json> {
-        let each = self.changes().into_iter().map(|change| {
+        let given = self.changes().into_iter().filter(|change| change.origin.is_empty());
+        let each = given.map(|change| {
             let mut value = json!({"field": change.field, "label": change.label, "value": change.proposed});
             let mut hidden = Hidden::default();
             let shown = visible::mark(&change.proposed, &mut hidden);
@@ -760,6 +765,9 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// is the card it would have been, with the reason on it. Whatever the mode, an Allow once of the user's for exactly this
 /// call is taken before anything is judged.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
+    // what takes words of a private conversation to another system is its user's alone to decide
+    let private = crate::private::must_ask(ctx, request);
+    let request = private.as_ref().unwrap_or(request);
     // the round's calls began in a mode that a stop, or the user, may have ended since
     // a call the user's leave may let through is as good as judged: it never runs by a mode they have ended
     if mode::judging(ctx) || (request.document.is_some() && !mode::planning(ctx)) {
@@ -771,7 +779,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     let rule = ctx.approvals.write_rule;
     let class = request.classification;
     let is_plan = request.target_kind == TargetKind::Plan;
-    if !is_plan && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive)) {
+    if !is_plan
+        && !request.outside_read
+        && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive))
+    {
         return Requested::Refused(format!(
             "this agent may not make {} calls with {}, so nothing was changed",
             class.as_str(),

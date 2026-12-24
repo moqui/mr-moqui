@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::field_path_to_list;
+use super::{default_field_name, field_path_to_list};
 
 #[test]
 fn a_post_query_condition_compares_by_the_document_value_type() {
@@ -52,6 +52,22 @@ fn a_date_expression_returning_epoch_millis_is_a_timestamp() {
 }
 
 #[test]
+fn a_field_with_no_alias_is_named_by_the_end_of_its_path() {
+    for (path, name) in [
+        ("orderId", "orderId"),
+        ("part:vendorRoles:roleTypeId", "roleTypeId"),
+        ("mantle.party.Party:partyId", "partyId"),
+        ("customFields.severity", "severity"),
+        ("customFields.weight:number-decimal", "weight"),
+        ("parts:customFields.weight:number-decimal", "weight"),
+        ("parts:customFields.colour:id", "colour"),
+        ("(a.b ? c : d.e)", "(a.b ? c : d.e)"),
+    ] {
+        assert_eq!(default_field_name(path), name, "{path}");
+    }
+}
+
+#[test]
 fn field_paths_keep_expression_colons() {
     assert_eq!(field_path_to_list("orderId"), vec!["orderId"]);
     assert_eq!(
@@ -63,6 +79,14 @@ fn field_paths_keep_expression_colons() {
         vec!["issuances", "(acquireCost ? issuedQuantity * acquireCost : null)"]
     );
     assert_eq!(field_path_to_list("(a ?: b)"), vec!["(a ?: b)"]);
+    // a key of a json field keeps its type; a relationship named by its entity is a part of its own
+    let typed = "customFields.weight:number-decimal";
+    assert_eq!(field_path_to_list(typed), vec![typed]);
+    assert_eq!(field_path_to_list(&format!("parts:{typed}")), vec!["parts", typed]);
+    assert_eq!(
+        field_path_to_list("test.Task:mantle.party.Party:customFields.a"),
+        vec!["test.Task", "mantle.party.Party", "customFields.a"]
+    );
 }
 
 // HL-001: child merging during assembly. A reference copy of the linear merge the index replaced: the documents
@@ -95,6 +119,7 @@ fn node(entity: &str, fields: Vec<DocField>, relationships: Vec<RelNode>) -> Fie
         member_alias: entity.into(),
         fields,
         relationships,
+        audits_column: false,
     }
 }
 

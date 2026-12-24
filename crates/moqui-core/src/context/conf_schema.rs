@@ -186,9 +186,11 @@ pub static CATALOG: &[Unit] = &[
         "tools",
         Class::Restart("the tool factories and the worker and request pools start at boot"),
     )
-    // read on each use: the audit's days at its purge, the external databases' address rule at each pool
+    // read on each use: the audit's days at its purge, the external databases' address rule at each pool, the demo
+    // data's confirmation at each load
     .attrs(&[
         ("database-audit-days", Class::Live),
+        ("demo-data-confirmed", Class::Live),
         ("external-database-private-network", Class::Live),
     ])
     .children(&[keyed(
@@ -291,6 +293,7 @@ pub static CATALOG: &[Unit] = &[
         single("password", Class::Live),
         single("login-key", Class::Live),
         single("login", Class::Live).secrets(&[("initial-admin-secret", Secret::Kept)]),
+        single("factor-recovery", Class::Live),
         single("authz", Class::Live).children(&[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),
@@ -318,6 +321,8 @@ pub static CATALOG: &[Unit] = &[
             single("document-reader", Class::Live),
             // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
             single("rich-text-images", Class::Live),
+            // the scan of files people give the server (resource::malware)
+            single("malware-scan", Class::Live),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)
@@ -327,6 +332,7 @@ pub static CATALOG: &[Unit] = &[
             keyed("screen-output", &["type"], SCREENS),
             keyed("screen", &["location"], SCREENS).children(&[keyed("subscreens-item", &["name"], SCREENS)]),
             single("pdf", Class::Live),
+            keyed("custom-field-record", &["type"], SCREENS),
         ]),
     single(
         "service-facade",
@@ -388,7 +394,16 @@ pub static CATALOG: &[Unit] = &[
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         single("auto-approve", LLM),
         // read by clean#AgentData each time it runs
-        single("retention", LLM).attrs(&[("run-days", Class::Live), ("conversation-days", Class::Live)]),
+        single("retention", LLM).attrs(&[
+            ("run-days", Class::Live),
+            ("conversation-days", Class::Live),
+            ("private-days", Class::Live),
+        ]),
+        single("self-audit", LLM).attrs(&[
+            ("days", Class::Live),
+            ("issue-url", Class::Live),
+            ("security-address", Class::Live),
+        ]),
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
@@ -399,6 +414,7 @@ pub static CATALOG: &[Unit] = &[
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
+        .attrs(&[("sync-account-identity", Class::Live)])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(
@@ -565,6 +581,7 @@ pub static CATALOG: &[Unit] = &[
             ("rtp-host", LISTENERS),
             ("public-address", LISTENERS),
             ("domain", LISTENERS),
+            ("md5-digest", LISTENERS),
             ("stun-server", Class::Live),
         ])
         .children(&[
@@ -705,7 +722,10 @@ pub static CATALOG: &[Unit] = &[
         "logging",
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),
     )
-    .attrs(&[("request-log", Class::Restart("read once"))]),
+    .attrs(&[
+        ("request-log", Class::Restart("read once")),
+        ("client-address", Class::Restart("read once")),
+    ]),
     single("report", Class::Live),
     // CalcGrid: slow-ms and max-ms are read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
     single("calc", Class::Live),

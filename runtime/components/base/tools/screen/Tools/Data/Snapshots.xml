@@ -12,11 +12,12 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataFiles -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Snapshots" default-menu-index="7">
 
-    <transition name="exportSnapshot" begin-transaction="false" authz-action="update">
+    <transition name="exportSnapshot" method="post" begin-transaction="false" authz-action="update">
         <actions>
             <script><![CDATA[
                 if (!entitiesToInclude) entitiesToInclude = null
@@ -24,31 +25,59 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!entitiesToSkip) entitiesToSkip = null
                 if (entitiesToSkip != null && !Array.isArray(entitiesToSkip)) entitiesToSkip = [entitiesToSkip]
                 if (fileType == "CSV") filePerEntity = true
+                // the file's name as the job writes it: with no ADMIN_BACKUP_DOWNLOAD it ends in -partial
+                baseFilename = ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').exportName(baseFilename)
+                if (!baseFilename) return
                 jobRunId = ec.service.job("ExportEntityDataSnapshot")
                     .parameters({fromDate: fromDate, thruDate: thruDate, baseFilename: baseFilename, fileType: fileType,
                                  filePerEntity: filePerEntity, isoDateTime: isoDateTime, tableColumnNames: tableColumnNames,
                                  entitiesToSkip: entitiesToSkip, entitiesToInclude: entitiesToInclude}).run()
             ]]></script>
-            <message>Started Export Entity Data Snapshot ${baseFilename} (Job ID ${jobRunId})</message>
+            <if condition="baseFilename"><message>Started Export Entity Data Snapshot ${baseFilename} (Job ID ${jobRunId})</message></if>
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="downloadSnapshot" begin-transaction="false" read-only="true" authz-action="update">
+    <!-- a snapshot holds any record, a holder's with every password hash and encrypted value: whoever takes one is asked what
+        whoever brings one is (uploadSnapshot) -->
+    <transition name="downloadSnapshot" method="get" begin-transaction="false" read-only="true" authz-action="update">
         <parameter name="filename"/>
         <actions><script><![CDATA[
-            if (!WebUtilities.isSafeSinglePathSegment(filename)) {
-                ec.web.sendJsonError(404, "Snapshot not found")
-            } else {
-                ec.web.sendResourceResponse("runtime://db/snapshot/" + filename)
+            if (!WebUtilities.isSafeSinglePathSegment(filename)) { ec.web.sendJsonError(404, "Snapshot not found"); return }
+            // a full snapshot is a whole backup: its download needs what making it did
+            if (!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').allowed(filename)) {
+                ec.message.addError('Downloading this snapshot needs ADMIN_BACKUP_DOWNLOAD'); return
             }
+            if (!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent) return
+            ec.web.sendResourceResponse("runtime://db/snapshot/" + filename)
         ]]></script></actions>
         <default-response type="none"/>
+        <error-response url="."/>
     </transition>
-    <transition name="deleteSnapshot" begin-transaction="false" authz-action="update">
+    <!-- the terminal's form, with the password (and the code) in it: a POST, as a link's address must hold neither. It sends the
+        file itself: a terminal takes one as the answer to a form, not from where the answer sends it -->
+    <transition name="confirmDownload" method="post" begin-transaction="false" authz-action="update">
+        <parameter name="filename"/>
+        <actions>
+            <if condition="!WebUtilities.isSafeSinglePathSegment(filename)">
+                <message error="true">Snapshot not found</message><return/></if>
+            <if condition="!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').allowed(filename)">
+                <message error="true">Downloading this snapshot needs ADMIN_BACKUP_DOWNLOAD</message><return/></if>
+            <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                    out-map="reauthOut" transaction="force-new"/>
+            <check-errors/>
+            <if condition="reauthOut.codeNeeded"><message type="warning">${reauthOut.codeText}</message></if>
+            <if condition="reauthOut.reauthenticated"><script>ec.web.sendResourceResponse('runtime://db/snapshot/' + filename)</script></if>
+        </actions>
+        <conditional-response type="none"><condition><expression>reauthOut?.reauthenticated</expression></condition></conditional-response>
+        <default-response url="."/>
+    </transition>
+    <transition name="deleteSnapshot" method="post" begin-transaction="false" authz-action="update">
         <parameter name="filename"/>
         <actions><script><![CDATA[
             if (!WebUtilities.isSafeSinglePathSegment(filename)) {
                 ec.message.addError(ec.l10n.localize("Snapshot not found"))
+            } else if (!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').allowed(filename)) {
+                ec.message.addError(ec.l10n.localize("Deleting this snapshot needs ADMIN_BACKUP_DOWNLOAD"))
             } else {
                 ec.resource.getLocationReference("runtime://db/snapshot/" + filename).delete()
             }
@@ -64,6 +93,16 @@ along with this software (see the LICENSE.md file). If not, see
                 <message error="true">Importing a snapshot needs ADMIN_BACKUP_DOWNLOAD</message><return/></if>
             <if condition="!WebUtilities.isSafeSinglePathSegment(zipFilename)">
                 <message error="true">Snapshot not found</message><return/></if>
+            <!-- the terminal's form has the password (and the code) in it; a browser asks before it sends (recent-auth) -->
+            <if condition="context.password || context.code">
+                <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                        out-map="reauthOut" transaction="force-new"/>
+                <check-errors/>
+                <if condition="reauthOut.codeNeeded"><message type="warning">${reauthOut.codeText}</message><return/></if>
+            </if>
+            <!-- before the foreign keys are planned and the job is made, which ask too -->
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
             <script><![CDATA[
                 const importParameters = {zipFilename, dummyFks: String(context.dummyFks) == 'true', useTryInsert: String(context.useTryInsert) == 'true',
                     disableEntityEca: String(context.disableEntityEca) != 'false', disableAuditLog: String(context.disableAuditLog) != 'false',
@@ -102,13 +141,17 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="uploadSnapshot" begin-transaction="false" authz-action="update">
+    <transition name="uploadSnapshot" method="post" begin-transaction="false" authz-action="update">
         <actions><script><![CDATA[
             // what an import restores is a holder of ADMIN_BACKUP_DOWNLOAD's to bring (SEC-DAT-89)
             if (!ec.user.hasPermission('ADMIN_BACKUP_DOWNLOAD')) { ec.message.addError('Uploading a snapshot needs ADMIN_BACKUP_DOWNLOAD'); return }
+            if (!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent) return
             const filename = WebUtilities.lastPathSegment(snapshotFile.getName())
             if (!filename?.endsWith(".zip") || !WebUtilities.isSafeSinglePathSegment(filename)) {
                 ec.message.addError(`File ${filename} is not a zip file, should be a zip containing one or more xml data files`); return
+            }
+            if (!ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js').uploadable(filename)) {
+                ec.message.addError(ec.l10n.localize('A name that ends in -partial is for a snapshot with no restricted records: rename the file')); return
             }
             // written beside the exported snapshots, where Import finds it; one of the same name is replaced
             const stream = snapshotFile.getInputStream()
@@ -121,17 +164,28 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions>
         <script><![CDATA[
+            const snapshots = ec.resource.script('component://framework/service/org/moqui/impl/Snapshots.js')
             const snapshotDir = ec.resource.getLocationReference('runtime://db/snapshot')
             snapshotList = []
             if (snapshotDir != null && snapshotDir.exists) for (const sfile of snapshotDir.getDirectoryEntries())
                 if (!sfile.isDirectory() && sfile.fileName.endsWith(".zip") && sfile.getSize() > 0)
-                    snapshotList.push({name: sfile.fileName, lastModified: sfile.getLastModified(), size: sfile.getSize()})
+                    snapshotList.push({name: sfile.fileName, lastModified: sfile.getLastModified(), size: sfile.getSize(), allowed: snapshots.allowed(sfile.fileName)})
         ]]></script>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="snapshotStamp" from="ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd-HHmm')"/>
+        <!-- a terminal has no "Confirm it is you" dialog: a form of the download and the import's own ask when the sign-in is
+            not recent -->
+        <set field="askInForm" from="false"/>
+        <if condition="sri.getRenderMode() === 'tui'">
+            <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="recentAuth"/>
+            <set field="askInForm" from="!recentAuth.recent"/>
+            <!-- it signs in only through its provider, which takes a browser -->
+            <set field="askInBrowser" from="askInForm &amp;&amp; recentAuth.method !== 'password'"/>
+        </if>
     </actions>
     <widgets>
         <container-dialog id="ExportDialog" button-text="Export Snapshot">
+            <!-- hemp: tools:outline/DataFiles#efgqh -->
             <form-single name="ExportData" transition="exportSnapshot">
                 <field name="entitiesToInclude"><default-field tooltip="Defaults to include all if none selected and one or more skip entities specified">
                     <drop-down allow-multiple="true" size="80">
@@ -160,7 +214,9 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
         <container-dialog id="UploadDialog" button-text="Upload Snapshot">
-            <form-single name="UploadSnapshot" transition="uploadSnapshot">
+            <label type="p" text="A snapshot can replace accounts, passwords, permissions and scheduled jobs. Import only a file you trust." style="text-warning"/>
+            <!-- hemp: tools:outline/DataFiles#eycwu -->
+            <form-single name="UploadSnapshot" transition="uploadSnapshot" recent-auth="true">
                 <field name="snapshotFile"><default-field><file size="50"/></default-field></field>
                 <field name="submitButton"><default-field title="Upload Snapshot"><submit/></default-field></field>
             </form-single>
@@ -172,10 +228,28 @@ along with this software (see the LICENSE.md file). If not, see
                 <row-col sm="4"><label text="${sfile.name}"/></row-col>
                 <row-col sm="2"><label text="${ec.l10n.format(basicConvert(sfile.lastModified, 'Timestamp'), null)}"/></row-col>
                 <row-col sm="2"><label text="${ec.l10n.format(sfile.size/(1024*1024), '#,##0.00')} MiB"/></row-col>
-                <row-col sm="1"><link url="downloadSnapshot" text="Download" parameter-map="{filename:sfile.name}"/></row-col>
-                <row-col sm="1"><link url="deleteSnapshot" text="Delete" parameter-map="{filename:sfile.name}" confirmation="Really delete ${sfile.name}?"/></row-col>
+                <row-col sm="1">
+                    <link url="downloadSnapshot" text="Download" parameter-map="{filename:sfile.name}" recent-auth="true"
+                            condition="sfile.allowed &amp;&amp; (!askInForm || askInBrowser)"/>
+                    <section name="ConfirmDownloadSection" condition="sfile.allowed &amp;&amp; askInForm &amp;&amp; !askInBrowser"><widgets>
+                        <container-dialog id="DownloadDialog" button-text="Download">
+                            <form-single name="ConfirmDownload" transition="confirmDownload">
+                                <field name="filename" from="sfile.name"><default-field><display/></default-field></field>
+                                <field name="password"><default-field title="Your password" tooltip="Confirm it is you: you signed in more than five minutes ago">
+                                    <password size="30"/></default-field></field>
+                                <field name="code"><default-field title="Authentication code" tooltip="Only for an account with a second factor">
+                                    <text-line size="10"/></default-field></field>
+                                <field name="submitButton"><default-field title="Download"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                    </widgets></section>
+                </row-col>
+                <row-col sm="1"><link url="deleteSnapshot" text="Delete" condition="sfile.allowed" parameter-map="{filename:sfile.name}" confirmation="Really delete ${sfile.name}?"/></row-col>
                 <row-col sm="1"><container-dialog id="ImportDialog" button-text="Import">
-                    <form-single name="ImportForm" transition="importSnapshot">
+                    <label type="p" text="A snapshot can replace accounts, passwords, permissions and scheduled jobs. Import only a file you trust." style="text-warning"/>
+                    <label condition="askInBrowser" type="p" text="Confirm it is you: your account signs in through its provider, so do this in a browser." style="m-muted"/>
+                    <!-- hemp: tools:outline/DataFiles#eycwu -->
+                    <form-single name="ImportForm" transition="importSnapshot" recent-auth="true">
                         <field name="zipFilename" from="sfile.name"><default-field><display/></default-field></field>
                         <field name="dummyFks"><default-field><radio no-current-selected-key="false">
                             <option key="true"/><option key="false"/></radio></default-field></field>
@@ -192,6 +266,10 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="transactionTimeout"><default-field><text-line size="6" default-value="3600"/></default-field></field>
                         <field name="wrapForeignKeys" hide="!ec.user.hasPermission('DATABASE_ADMIN')"><default-field title="" tooltip="The foreign keys of the snapshot&apos;s tables are dropped, the snapshot imported on a worker, and the keys made again after it, as database jobs (DATABASE_ADMIN)">
                             <check><option key="true" text="Drop foreign keys first and create them after"/></check></default-field></field>
+                        <field name="password" hide="!askInForm || askInBrowser"><default-field title="Your password" tooltip="Confirm it is you: you signed in more than five minutes ago">
+                            <password size="30"/></default-field></field>
+                        <field name="code" hide="!askInForm || askInBrowser"><default-field title="Authentication code" tooltip="Only for an account with a second factor">
+                            <text-line size="10"/></default-field></field>
                         <field name="submitButton"><default-field title="Import Snapshot"><submit/></default-field></field>
                     </form-single>
                 </container-dialog></row-col>

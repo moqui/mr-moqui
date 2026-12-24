@@ -12,30 +12,185 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What one remote domain may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second across all of its
-//! inbound streams, and a block list an admin keeps. The stanza size and depth limits are the framing's
-//! ([`crate::framing::StreamReader`]).
+//! What other servers may send (plans/archive/JMP-Chat.md §4.2): a rate and a burst of stanzas a second for one remote domain
+//! across all of its inbound streams, [`SHARED`] times it for the domains of one parent and for those of one source
+//! address, and [`TOTAL`] times it for all of them, a stanza past any of them waiting with its stream; and the domains
+//! an administrator blocked ([`Blocks`]), for every domain served here or for one. The stanza size and depth limits are
+//! the framing's ([`crate::framing::StreamReader`]).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
+use tokio::sync::watch;
 
-/// The domains whose allowance is kept; past this the full ones are let go, then the one used longest ago.
+/// The allowances kept; past this the full ones are let go, then the one used longest ago.
 const KEPT: usize = 10_000;
+/// The domains of one parent (a server's own, its rooms' and services'), and those at one source address (a host of
+/// many domains), may together send this many times one domain's rate.
+const SHARED: f64 = 4.0;
+/// Every domain together may send this many times one domain's rate.
+const TOTAL: f64 = 20.0;
+
+/// Whose allowance.
+#[derive(PartialEq, Eq, Hash, Clone)]
+enum Whose {
+    All,
+    Source(IpAddr),
+    Parent(String),
+    Domain(String),
+}
 
 struct Buckets {
     rate: f64,
     burst: f64,
-    /// domain → (stanzas left, when last counted)
-    left: HashMap<String, (f64, Instant)>,
+    /// (stanzas left, when last counted, the times one domain's rate it has)
+    left: HashMap<Whose, (f64, Instant, f64)>,
 }
 
-/// The per-domain rate and block list, shared by every s2s stream of a node.
+impl Buckets {
+    /// How long until `whose` allowance, `times` one domain's rate, has a stanza at `now`: none when it has one. A new
+    /// `whose` has its whole burst, and nothing is kept for it until it takes from it ([`Buckets::take`]).
+    fn wait(&self, whose: &Whose, times: f64, now: Instant) -> Option<Duration> {
+        let rate = self.rate * times;
+        let left = self.left.get(whose).map_or(self.burst * times, |(count, at, _)| {
+            (*count + now.saturating_duration_since(*at).as_secs_f64() * rate).min(self.burst * times)
+        });
+        (left < 1.0).then(|| Duration::try_from_secs_f64((1.0 - left) / rate).unwrap_or(Duration::MAX))
+    }
+
+    /// Take one stanza from `whose` allowance at `now`.
+    fn take(&mut self, whose: Whose, times: f64, now: Instant) {
+        let (rate, burst) = (self.rate, self.burst);
+        let left = &mut self.left;
+        if left.len() >= KEPT && !left.contains_key(&whose) {
+            left.retain(|_, (count, at, times)| {
+                *count + now.saturating_duration_since(*at).as_secs_f64() * rate * *times < burst * *times
+            });
+            while left.len() >= KEPT {
+                let Some(oldest) = left
+                    .iter()
+                    .min_by_key(|(_, (_, at, _))| *at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                left.remove(&oldest);
+            }
+        }
+        let (count, at, _) = left.entry(whose).or_insert((burst * times, now, times));
+        *count = (*count + now.saturating_duration_since(*at).as_secs_f64() * rate * times).min(burst * times) - 1.0;
+        *at = now;
+    }
+}
+
+/// The blocked domains now.
+#[derive(Default)]
+pub(crate) struct Lists {
+    /// For every domain served here.
+    all: HashSet<String>,
+    /// For one domain served here, by it.
+    of: HashMap<String, HashSet<String>>,
+}
+
+/// The remote domains an administrator blocked, with their subdomains: no stream of theirs opens and none stays open.
+/// The list is the node's, for every domain it serves; an edge node also has one for each domain of a paired node
+/// ([`Blocks::set_each`]), which holds for that domain alone.
+#[derive(Default)]
+pub struct Blocks {
+    lists: watch::Sender<Lists>,
+}
+
+impl Blocks {
+    /// Block `domains` and no other from now on, for every domain served; true when that changed what is blocked. The
+    /// streams of a domain just blocked close.
+    pub fn set(&self, domains: impl IntoIterator<Item = String>) -> bool {
+        let domains = normalized(domains);
+        self.lists.send_if_modified(|now| {
+            let changed = now.all != domains;
+            if changed {
+                now.all = domains;
+            }
+            changed
+        })
+    }
+
+    /// Block what `lists` has for each domain served here, by it, and nothing else for one domain alone from now on;
+    /// true when that changed what is blocked. A stream used only for domains that block its server closes.
+    pub fn set_each(&self, lists: impl IntoIterator<Item = (String, Vec<String>)>) -> bool {
+        let lists: HashMap<String, HashSet<String>> = lists
+            .into_iter()
+            .map(|(ours, domains)| (normalize(&ours), normalized(domains)))
+            .filter(|(_, domains)| !domains.is_empty())
+            .collect();
+        self.lists.send_if_modified(|now| {
+            let changed = now.of != lists;
+            if changed {
+                now.of = lists;
+            }
+            changed
+        })
+    }
+
+    /// The domains blocked for every domain served, sorted.
+    pub fn list(&self) -> Vec<String> {
+        let mut domains: Vec<String> = self.lists.borrow().all.iter().cloned().collect();
+        domains.sort();
+        domains
+    }
+
+    /// Whether `domain`, or a domain it is a subdomain of, is blocked for every domain served.
+    pub fn is_blocked(&self, domain: &str) -> bool {
+        holds(&self.lists.borrow().all, domain)
+    }
+
+    /// Whether `domain`, or a domain it is a subdomain of, is blocked for `ours`, a domain served here.
+    pub fn is_blocked_for(&self, ours: &str, domain: &str) -> bool {
+        let lists = self.lists.borrow();
+        holds(&lists.all, domain)
+            || (!lists.of.is_empty() && lists.of.get(&normalize(ours)).is_some_and(|list| holds(list, domain)))
+    }
+
+    /// Tells of each change from now on.
+    pub(crate) fn changes(&self) -> watch::Receiver<Lists> {
+        self.lists.subscribe()
+    }
+}
+
+/// Whether `blocked` has `domain` or a domain it is a subdomain of.
+fn holds(blocked: &HashSet<String>, domain: &str) -> bool {
+    if blocked.is_empty() {
+        return false;
+    }
+    let domain = normalize(domain);
+    let mut rest = domain.as_str();
+    loop {
+        if blocked.contains(rest) {
+            return true;
+        }
+        match rest.split_once('.') {
+            Some((_, parent)) => rest = parent,
+            None => return false,
+        }
+    }
+}
+
+fn normalized(domains: impl IntoIterator<Item = String>) -> HashSet<String> {
+    domains
+        .into_iter()
+        .map(|domain| normalize(&domain))
+        .filter(|domain| !domain.is_empty())
+        .collect()
+}
+
+/// The rates and block list, shared by every s2s stream of a node.
 pub struct Limits {
     buckets: Mutex<Buckets>,
-    blocked: Mutex<HashSet<String>>,
+    /// The blocked domains, which whoever reads the administrator's list sets.
+    pub blocks: Arc<Blocks>,
 }
 
 impl Limits {
@@ -46,77 +201,80 @@ impl Limits {
                 burst,
                 left: HashMap::new(),
             }),
-            blocked: Mutex::new(HashSet::new()),
+            blocks: Arc::default(),
         }
     }
 
-    /// Take new limits; each domain's allowance carries on under them.
+    /// Take new limits; each allowance carries on under them.
     pub fn set_limits(&self, rate: f64, burst: f64) {
         let mut buckets = lock(&self.buckets);
         buckets.rate = rate;
         buckets.burst = burst;
     }
 
-    /// Whether `domain` may send one more stanza at `now`, which takes it from its allowance.
-    pub fn allow(&self, domain: &str, now: Instant) -> bool {
+    /// Whether `domain`, on a stream from `source`, may send one more stanza at `now`, which takes it from their
+    /// allowances: its own, its parent's, the source's and all domains'.
+    pub fn allow(&self, domain: &str, source: IpAddr, now: Instant) -> bool {
+        self.wait(domain, source, now).is_none()
+    }
+
+    /// Take a stanza of `domain`, on a stream from `source`, from their allowances at `now`: none when it was taken, else
+    /// how long until they may have one. All of them are asked before any is taken from, so a server past its own rate
+    /// takes nothing of what the others share.
+    pub fn wait(&self, domain: &str, source: IpAddr, now: Instant) -> Option<Duration> {
         let mut buckets = lock(&self.buckets);
-        let (rate, burst) = (buckets.rate, buckets.burst);
-        let left = &mut buckets.left;
-        if left.len() >= KEPT && !left.contains_key(domain) {
-            left.retain(|_, (count, at)| *count + now.saturating_duration_since(*at).as_secs_f64() * rate < burst);
-            while left.len() >= KEPT {
-                let Some(oldest) = left.iter().min_by_key(|(_, (_, at))| *at).map(|(key, _)| key.clone()) else {
-                    break;
-                };
-                left.remove(&oldest);
+        let whose = [
+            (Whose::Domain(domain.to_string()), 1.0),
+            (Whose::Parent(parent(domain).to_string()), SHARED),
+            (Whose::Source(source_key(source)), SHARED),
+            (Whose::All, TOTAL),
+        ];
+        let wait = whose
+            .iter()
+            .filter_map(|(whose, times)| buckets.wait(whose, *times, now))
+            .max();
+        if wait.is_none() {
+            for (whose, times) in whose {
+                buckets.take(whose, times, now);
             }
         }
-        let (count, at) = left.entry(domain.to_string()).or_insert((burst, now));
-        *count = (*count + now.saturating_duration_since(*at).as_secs_f64() * rate).min(burst);
-        *at = now;
-        if *count < 1.0 {
-            return false;
-        }
-        *count -= 1.0;
-        true
+        wait
     }
 
-    /// Block `domain` and its subdomains: their streams are refused, and an open one is closed at its next stanza.
-    pub fn block(&self, domain: &str) {
-        lock(&self.blocked).insert(normalize(domain));
-    }
-
-    pub fn unblock(&self, domain: &str) {
-        lock(&self.blocked).remove(&normalize(domain));
-    }
-
-    /// The blocked domains, sorted.
-    pub fn blocked(&self) -> Vec<String> {
-        let mut domains: Vec<String> = lock(&self.blocked).iter().cloned().collect();
-        domains.sort();
-        domains
-    }
-
-    /// Whether `domain`, or a domain it is a subdomain of, is blocked.
+    /// Whether `domain`, or a domain it is a subdomain of, is blocked for every domain served.
     pub fn is_blocked(&self, domain: &str) -> bool {
-        let blocked = lock(&self.blocked);
-        if blocked.is_empty() {
-            return false;
-        }
-        let domain = normalize(domain);
-        let mut rest = domain.as_str();
-        loop {
-            if blocked.contains(rest) {
-                return true;
-            }
-            match rest.split_once('.') {
-                Some((_, parent)) => rest = parent,
-                None => return false,
-            }
-        }
+        self.blocks.is_blocked(domain)
+    }
+
+    /// Whether `domain`, or a domain it is a subdomain of, is blocked for `ours`, a domain served here.
+    pub fn is_blocked_for(&self, ours: &str, domain: &str) -> bool {
+        self.blocks.is_blocked_for(ours, domain)
+    }
+}
+
+/// The labels country registries register names under.
+const REGISTRY_LABELS: [&str; 10] = ["ac", "co", "com", "edu", "go", "gov", "ne", "net", "or", "org"];
+
+/// The domain one party likely holds `domain` under: its last two labels, or three where the last two look like a
+/// registry's (`co.uk`, `com.au`). Unrelated domains of a longer public suffix share one, which only makes them share
+/// limits meant for many domains.
+pub(crate) fn parent(domain: &str) -> &str {
+    let mut dots = domain.rmatch_indices('.').map(|(at, _)| at);
+    let (Some(last), Some(second)) = (dots.next(), dots.next()) else {
+        return domain;
+    };
+    let registry = domain.len() - last - 1 == 2 && REGISTRY_LABELS.contains(&&domain[second + 1..last]);
+    match (registry, dots.next()) {
+        (true, Some(third)) => &domain[third + 1..],
+        (true, None) => domain,
+        (false, _) => &domain[second + 1..],
     }
 }
 
 fn normalize(domain: &str) -> String {
     domain.trim().trim_end_matches('.').to_lowercase()
 }
+
+#[cfg(test)]
+#[path = "limits_tests.rs"]
+mod tests;

@@ -80,7 +80,7 @@ function makeUsers() {
     // A's two encryption devices, and a push device: an app's distributor whose device key is good, at an endpoint that
     // takes nothing (the worker's sends fail at once; the rows stay)
     for (const deviceId of ["DEVA1", "DEVA2", "DEVA3"]) make("moqui.chat.ChatDevice", {userId: A, deviceId, displayName: "Browser " + deviceId, createdDate: new Date(T0)})
-    make("moqui.security.UserLoginKey", {loginKey: "CHAT_SCHED_DEVICE_KEY", userId: A, fromDate: new Date(T0 - 3600000)})
+    make("moqui.security.UserLoginKey", {loginKey: "CHAT_SCHED_DEVICE_KEY", userId: A, scope: "account", fromDate: new Date(T0 - 3600000)})
     make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified",
         endpoint: "http://127.0.0.1:9/chat-sched", endpointHash: "chat-sched-spec", loginKey: "CHAT_SCHED_DEVICE_KEY", p256dhKey: "x", authSecret: "y"})
 }

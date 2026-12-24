@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Call handling" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Who reaches the user by phone and when. The desk phones and phone programs that ring with them have
+        a page of their own.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/CallHandling.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/PhoneDevices.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/PhoneDevicesTui.xml"/>
+    <section id="s02kp" title="Handling">
+        <element id="eyhcu" kind="form" label="Settings">
+            <interaction>do not disturb, call waiting, the number hidden, the user's mobile rung too</interaction>
+            <link type="designs" ref="story/CallsAndVoicemail#a8z7t"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a2vbt"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#HandlingSettings"/>
+        </element>
+        <element id="exaoe" kind="table" label="Rules">
+            <shows>the rules in order; the first that applies decides</shows>
+            <interaction>a rule added: which callers, at which hours, and where their calls go</interaction>
+            <link type="designs" ref="story/CallsAndVoicemail#a8z7t"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Rules"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#NewRule"/>
+        </element>
+        <element id="ebw3t" kind="table" label="Caller lists">
+            <shows>the lists of numbers the rules use</shows>
+            <link type="designs" ref="story/CallsAndVoicemail#a8z7t"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Lists"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#NewList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Entries"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#NewEntry"/>
+        </element>
+        <element id="epkab" kind="table" label="Blocked numbers">
+            <interaction>a number, or all that begin alike, blocked or unblocked</interaction>
+            <response>their calls are refused and their texts kept apart</response>
+            <link type="designs" ref="story/CallsAndVoicemail#ayew3"/>
+            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#Blocked"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#BlockNumber"/>
+        </element>
+        <element id="eay8g" kind="form" label="Filter spam texts">
+            <link type="designs" ref="story/CallsAndVoicemail#ayew3"/>
+            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/CallHandlingTui.xml#SpamFilter"/>
+        </element>
+    </section>
+    <section id="sx3mp" title="Desk and soft phones">
+        <element id="e7ebv" kind="form" label="Add a phone">
+            <interaction>the phone named</interaction>
+            <response>what is to be typed into the phone is shown once</response>
+            <link type="designs" ref="story/CallsAndVoicemail#al0a8"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneDevicesTui.xml#AddDevice"/>
+        </element>
+        <element id="evrka" kind="table" label="Phones">
+            <shows>each phone, and whether it is connected</shows>
+            <interaction>New password or Remove</interaction>
+            <response>the phone no longer rings until it has the new one</response>
+            <link type="designs" ref="story/CallsAndVoicemail#al0a8"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneDevicesTui.xml#DeviceList"/>
+        </element>
+    </section>
+</screen-outline>

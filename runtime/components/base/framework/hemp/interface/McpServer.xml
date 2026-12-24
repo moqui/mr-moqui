@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="MCP server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ai/MCP.md. The tools of the instance for assistants of other makers. The protocol itself is in
+        crates/moqui-llm and crates/moqui-host.</description>
+    <link type="designs" ref="story/AgentWork#a1qvr"/>
+    <link type="implements" artifact="service:org.moqui.agent.McpOAuthServices.show#Authorize"/>
+    <link type="implements" artifact="service:org.moqui.agent.McpOAuthServices.decide#Authorize"/>
+    <link type="implements" artifact="service:org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
+    <link type="code" file="crate://moqui-host/src/llm/mcp.rs"/>
+    <format>JSON-RPC (Model Context Protocol).</format>
+    <transport>HTTPS at /mcp, with a key of the user or a grant the user approved.</transport>
+</system-interface>

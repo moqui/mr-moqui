@@ -107,7 +107,9 @@
         sim-send-wait-hours: a text sent from another device that the phone has not sent in this many hours fails
         (phoneUnreachable), and the user may send it again. jmp-self-service false keeps users from connecting their own JMP number's texts
         (Settings, Chat; plans/archive/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
-        (sms-jmp-client, J6) one node signs in to at once.
+        (sms-jmp-client, J6) one node signs in to at once. jmp-sip-hosts: the host names, comma separated, a SIP account
+        that comes over such a session may be at (one of them or a name under it) to become the number's trunk; a person's
+        account on another server says what JMP answered, so another host is an administrator's to add.
         view-once-days (§18.3 phase 16; ChatExpiryServices): a view-once photo or video not opened by everyone goes this
         many days after it is sent; expiry-round-limit: the due events the expiry worker deletes in a round, which runs
         again at once while more are due. contact-service: the contacts hook of chat's people (§11.1,
@@ -141,7 +143,7 @@
             agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"
             held-overdue-days="7"
             schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" imessage-self-service="true" sim-sync="true" sim-send-wait-hours="72"
-            jmp-self-service="true" jmp-client-node-max="50" view-once-days="14"
+            jmp-self-service="true" jmp-client-node-max="50" jmp-sip-hosts="auth.bandwidth.com" view-once-days="14"
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
@@ -269,7 +271,8 @@
         of names that are no user's, so they stay the same across restarts and nodes (generated when unset). A stanza one user
         sends another's session (Jingle, a PEP notification, a presence or message to a full JID) is held to
         xmpp-server@routed-rate a second and xmpp-server@routed-burst at once from that user to that one; past them, or past the
-        target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued.
+        target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued. What a user
+        sends other servers is held to the same rate and 10 times the burst.
         Federation (server to server, C3b; plans/archive/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
         connect on xmpp-server@s2s-port (5269) on xmpp-server@s2s-host (else xmpp-server@host), TLS always, authenticated by
         SASL EXTERNAL with a certificate that proves their domain, else by dialback keyed by xmpp-server@dialback-secret
@@ -278,8 +281,8 @@
         public addresses unless xmpp-server@s2s-allow-internal is true (a private federation or a test), and
         xmpp-server@s2s-hosts (domain=host:port, comma separated) names a domain's server before its SRV records; peers' certificates
         are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
-        xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once; at most xmpp-server@s2s-max-domains remote
-        domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
+        xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once (4 times that for one parent domain or source
+        address, 20 times for all), past which its stream is read no faster; at most xmpp-server@s2s-max-domains remote domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
         s2s setting starts the node again. Behind an edge node (plans/archive/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
         federates through it: no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut), and the
         edge node takes 5269 for its paired nodes' domains on edge@xmpp-s2s-port (on edge@xmpp-s2s-host), with its own
@@ -307,6 +310,8 @@
         a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default);
         sip-server@stun-server a STUN server (host or host:port, 3478 by default) that gives a Jingle call's media a
         server-reflexive candidate behind a NAT (plans/JMP-Chat2.md JC2), none when empty.
+        sip-server@md5-digest: whether a phone or trunk that knows only the MD5 digest signs in, after SHA-256, which is offered
+        first; on, since many desk phones and trunks know nothing else. False where all of yours know SHA-256.
         Trunk credentials are VoiceTrunk.authJson, encrypted; the fraud limits are VoicePolicy (System/Voice). The flood caps
         (0 turns one off): sip-server/limits@request-rate new requests a second from one source, sip-server/limits@request-burst of them at once;
         sip-server/limits@max-transactions, past which new requests are dropped; sip-server/limits@max-connections, TCP and TLS connections at once,
@@ -323,7 +328,7 @@
         expiry is held between sip-server/registrar@min-expires and sip-server/registrar@max-expires seconds (sip-server/registrar@default-expires
         when the phone asks none), and to sip-server/registrar@nat-expires for a phone behind a NAT without Outbound (RFC 5626). -->
     <sip-server enabled="false" port="5060" host="127.0.0.1" tls-port="" tls-host="" tls-ca-file="" rtp-ports="20000-20999" rtp-host=""
-            public-address="" domain="" stun-server="">
+            public-address="" domain="" md5-digest="true" stun-server="">
         <limits request-rate="20" request-burst="100" max-transactions="2000" max-connections="500"
                 max-connections-per-source="100" max-connections-per-unknown-source="10" max-unknown-connections="250"
                 unauthenticated-seconds="30" edge-blocks-per-hour="200" edge-alerts-per-hour="10"/>
@@ -384,9 +389,11 @@
 
     <!-- Voicemail (V2; plans/archive/Comms-Framework.md §5.3, docs/interfaces/Voicemail.md): an inbound call to a user goes to their
         box after its rings (calls@ring-seconds by default), when they are in another call, or when they decline it.
-        voicemail@max-seconds: the longest message (10 to 600). voicemail@prompt-location: a folder (any resource location)
-        with the recorded speech played after the prompts' tones: greeting.wav (the default greeting), enter-box.wav,
-        enter-pin.wav, pin-refused.wav, menu.wav, no-messages.wav, goodbye.wav (16-bit PCM WAV); empty plays tones only.
+        voicemail@max-seconds: the longest message (10 to 600). voicemail@max-messages: the most messages a box holds, its
+        trash not counted (0: no limit); a full one tells the caller so and takes no more until some are deleted.
+        voicemail@prompt-location: a folder (any resource location) with the recorded speech played after the prompts'
+        tones: greeting.wav (the default greeting), enter-box.wav, enter-pin.wav, pin-refused.wav, menu.wav,
+        no-messages.wav, mailbox-full.wav, goodbye.wav (16-bit PCM WAV); empty plays tones only.
         voicemail@greeting-text: the default greeting as text, spoken by the model bound to speak when there is no
         greeting.wav (a box's own recording or greetingText comes first).
         voicemail@trash-days: messages in a trash are deleted after this many days (0 keeps them).
@@ -413,11 +420,13 @@
         (a further one is refused busy: each holds its speech models' compute for the call; auto: two per 16 GB of the
         engine helper's GPU, within its memory at the speech families' GPU variants, 1 on a CPU);
         calls/agent@services, a comma list of the services an agent user's moqui.call.agentService preference may name
-        (empty: no agent is asked to join a call). -->
+        (empty: no agent is asked to join a call); calls/agent@event-services, a comma list of the services join#AgentLeg
+        may name for an agent's events, besides those (empty: only those). For a paired node's call, on the edge or
+        all-in-one node its media is on, an event service must be one of edge's delegate elements. -->
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
             direct-path="true" forward-ring-seconds="30" forward-max-hops="5" prompt-voice="" prompt-speak-seconds="15"
             prompt-cache-mb="256">
-        <agent url="" token="" token-file="" services="" local-legs="1"/>
+        <agent url="" token="" token-file="" services="" event-services="" local-legs="1"/>
         <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
             browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
             on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
@@ -442,12 +451,13 @@
             speak: the tones alone). The default is the browser notice's own words. -->
         <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"/>
     </calls>
-    <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false">
+    <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false"
+            leg-packets-per-second="5000">
         <turn-server enabled="false" port="3478" tls-port="" tls443-host="" host="" public-host="" relay-ports="49152-65535"
                 credential-hours="4" external-urls="" max-allocations="1000" max-kbps="4000" allowed-peers=""
                 auth-secret="CHANGEME"/>
     </media-server>
-    <voicemail max-seconds="120" prompt-location="" trash-days="30" transcribe="false" transcribe-language=""
+    <voicemail max-seconds="120" max-messages="500" prompt-location="" trash-days="30" transcribe="false" transcribe-language=""
             pin-min-digits="6" greeting-text=""/>
 
     <!-- The PASS authority (mr-pass's deployments, docs in that component): grpc-enabled turns on its gRPC service, over
@@ -490,7 +500,7 @@
     <tools worker-queue="65535" worker-pool-core="16" worker-pool-max="22" worker-pool-alive="60"
             request-pool-max="16" request-queue="64"
             empty-db-load="seed,seed-initial,install"
-            on-start-load-types="none" on-start-load-components=""
+            demo-data-confirmed="false" on-start-load-types="none" on-start-load-components=""
             database-audit-days="90" external-database-private-network="false">
         <!-- Native components select linked ToolFactory implementations here.
              The cache facade is built in; Java H2/JCR/SMTP factories do not run in MR. -->
@@ -506,6 +516,9 @@
         <!-- The notification capture for specs: ec.factory.getTool('NotificationCapture').enable() listens on the
              notification topic as the host's socket does, so the shell counts are sent, and keeps the messages -->
         <tool-factory class="moqui_core::notify::capture::NotificationCaptureToolFactory" init-priority="5"/>
+        <!-- A malware scanner for specs: ec.factory.getTool('MalwareScanner').start() is the address of a stand-in for clamd
+             that finds the EICAR test string, for resource-facade/malware-scan@address (docs/dev/JS-Testkit.md) -->
+        <tool-factory class="moqui_core::resource::malware::stand_in::MalwareScannerToolFactory" init-priority="5"/>
     </tools>
 
     <cache-list warm-on-start="true" local-factory="MCache" distributed-factory="MCache">
@@ -724,7 +737,7 @@
                 grpc-listen-bind defaults to http-bind. A switch is true or false; a port is digits (0 is a port of the
                 kernel's choosing). "off" or an empty port is refused: write the switch.
             http-bind: the address the HTTP and HTTPS listeners bind, every address when empty; 127.0.0.1 keeps them
-                local (a dev instance with the dev-aide gives code execution to its users:
+                local, as the dev conf does (a dev instance with the dev-aide gives code execution to its users:
                 plans/archive/design-dev-aide.md 15).
             allowed-hosts: the Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a
                 listener must name, comma separated, or it is answered 421; empty takes any. The Desktop app's node sets
@@ -745,10 +758,17 @@
                 believed from any peer.
             csp-append: directives added to every screen response's Content-Security-Policy (with a semicolon), or the
                 whole policy where none is set; empty adds none. The Desktop app's sidecar sets upgrade-insecure-requests,
-                so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). -->
+                so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). A deployment that
+                collects what browsers refuse sets report-uri https://reports.example.com/csp (a service that takes the
+                browsers' JSON posts; the server has none of its own): a report names the page's address.
+            static-types-append: file extensions, comma separated (csv,zip), served from beside a screen besides those a
+                page loads (styles, scripts, fonts, images, audio, video, html, txt, json, pdf, wasm). A file of any other
+                type there, or with no extension, is a 404; sources (xml, sql, properties, templates) always are.
+            show-version: true shows the version of MR Moqui in the account menu and gives it to the browser and desktop
+                clients; false leaves it out for everyone, and System shows it to those who may open it. -->
         <webapp name="webroot" http-port="" http-host="" https-port="" https-host="" https-enabled="false"
                 http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
-                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append=""
+                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append="" static-types-append="" show-version="true"
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
                 qvt-static-only="false" transfer-workers="4"
@@ -818,13 +838,17 @@
                 <url-pattern>/dashboard/*</url-pattern>
             </servlet>
 
-            <!-- timeout: minutes without a request before a web session expires, 0 never. max: the most web sessions kept in
+            <!-- timeout: minutes without a request before a web session expires, 0 never. absolute-hours: hours after its
+                sign-in at which a session ends however much it is used, and with it the login keys made in it (an installed
+                app's, renewed or not); a fraction is allowed, empty or 0 sets none. max-per-user: the most browser sessions
+                one account may have, a sign-in over it ending those used longest ago; empty or 0 sets none. What each is for:
+                docs/Run-Deploy.md, Session limits. max: the most web sessions kept in
                 memory; over it the sessions used longest ago are written and dropped, and reload from HttpSession when
                 they come back; 0 keeps every session. flush: eventual, or guarantee to write a changed session before
                 the response. cookie-key: the HMAC key of the session cookie, 32 random bytes in base64, generated at the
                 first start into runtime/.env (moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key) and
                 the same on every member of a cluster. -->
-            <session-config timeout="60" flush="eventual" max="10000" cookie-key="CHANGEME"/>
+            <session-config timeout="60" absolute-hours="" max-per-user="" flush="eventual" max="10000" cookie-key="CHANGEME"/>
 
             <!-- Notification Message Endpoint: the html and qvt clients of a signed in user connect to it; enabled="false"
                 turns it off. timeout: milliseconds with nothing from the client before the socket closes. -->
@@ -844,23 +868,34 @@
             <response-header type="screen-resource-text" name="Cache-Control" value="max-age=86400, must-revalidate, public"/>
             <response-header type="screen-resource-template" name="Cache-Control" value="no-cache, no-store, must-revalidate, private"/>
             <response-header type="screen-server-static" name="Cache-Control" value="max-age=86400, must-revalidate, public"/>
-            <response-header type="screen-secure" name="Strict-Transport-Security" value="max-age=31536000"/>
+            <!-- Strict-Transport-Security: on every https answer, for a year and for the host's subdomains too; a deployment with a
+                subdomain served over plain http takes includeSubDomains out before a browser has seen it -->
+            <response-header type="screen-secure" name="Strict-Transport-Security" value="max-age=31536000; includeSubDomains"/>
+            <!-- The screen-render headers go on every answer but Cache-Control, which is the screens' alone: a screen's, and what a
+                host route (/dav, /git, /health...) or a refusal does not set itself -->
             <response-header type="screen-render" name="Cache-Control" value="no-cache, no-store, must-revalidate, private"/>
-            <!--
-            Content-Security-Policy by default to not allow use in iframe or allow form actions on different host
-            see https://content-security-policy.com/
-            consider "child-src 'self';", leaving out as default because 3rd party hosts needed for payment processing hosted forms, etc
-            consider "connect-src 'self';" Applies to XMLHttpRequest (AJAX), WebSocket or EventSource
-            CSP more secure, should work for back office (internal) but may not for ecommerce or custom apps depending on external resources used and their domain names:
-                see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy/default-src
-                value="frame-ancestors 'none'; form-action 'self'; default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline';"
-            -->
-            <response-header type="screen-render" name="Content-Security-Policy" value="frame-ancestors 'none'; form-action 'self';"/>
+            <!-- Content-Security-Policy (https://content-security-policy.com/): a page is in no frame, posts its forms to this host,
+                holds no plugin or base element, and runs scripts this host serves; one from another host needs that host in
+                script-src. 'unsafe-inline' and 'unsafe-eval' stay: the html mode's pages have inline scripts and the qvt client
+                compiles templates in the browser. 'wasm-unsafe-eval' is for WebAssembly, blob: workers for the whiteboard's images.
+                A page loads images, styles and data from any host, as payment pages and map tiles need; a deployment that needs
+                none adds default-src 'self' and the like. crates/moqui-core/src/context/factory.rs has a copy -->
+            <response-header type="screen-render" name="Content-Security-Policy"
+                    value="frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:"/>
             <response-header type="screen-render" name="X-Frame-Options" add="true" value="sameorigin"/>
             <!-- X-XSS-Protection: this is largely useless with the Content-Security-Policy but here because some web security scanners look for it -->
             <response-header type="screen-render" name="X-XSS-Protection" value="1; mode=block"/>
             <!-- X-Content-Type-Options: this could cause problems as much as help but here because some web security scanners look for it -->
             <response-header type="screen-render" name="X-Content-Type-Options" add="true" value="nosniff"/>
+            <!-- Cross-Origin-Opener-Policy: a page another site opens gets no handle on it and gives none; the pages' own pop-ups
+                (the mail sign-in window) still reach the page that opened them. Browsers take it over https and on localhost only -->
+            <response-header type="screen-render" name="Cross-Origin-Opener-Policy" value="same-origin-allow-popups"/>
+            <!-- The screen-signed-in headers go on what a signed-in user is answered, but not on a static file (a file under a
+                screen) nor on an answer that says a shared cache may keep it (Cache-Control public: a theme's or a shop's
+                image). Cross-Origin-Resource-Policy: no page of another site shows such an answer as an image, a video, a script
+                or a style, a share link's file too when its visitor is signed in here; pages of this site's other subdomains do.
+                same-origin keeps those out too. Opening a frame or a link, and what is asked with no sign-in, are not held to it -->
+            <response-header type="screen-signed-in" name="Cross-Origin-Resource-Policy" value="same-site"/>
             <!-- CORS actual and preflight headers -->
             <!-- NOTE: Access-Control-Allow-Origin is set dynamically by MoquiServlet if Origin request header value is in the value of the webapp.@allow-origins attribute -->
             <!-- Access-Control-Allow-Credentials - always true so cookies, authc, etc always allowed -->
@@ -919,7 +954,7 @@
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
                     SEC-WEB-87); with PASS sign-in (public/Account.js startSession, completeSession) at
                     its servlet path -->
-                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge" methods="POST"
+                <rate-limit name="login" path="/Login/**,/ReAuth/password,/rest/login,/rest/login/**,/rest/verifyOtp,/rest/verifyOtp/**,/rest/sendOtp,/rest/sendOtp/**,/SecondFactor/**,/FactorRecovery/**,/ChangePassword/**,/rest/s1/pass/v1/sites/*/account/session,/rest/s1/pass/v1/sites/*/account/challenge,/rest/s1/pass/v1/sites/*/account/code,/rest/s1/pass/v1/sites/*/account/factorrecovery" methods="POST"
                         requests="10" seconds="60" burst="10"/>
                 <!-- git with no credentials (a clone or fetch of a public repository, its LFS files; a clone is three or
                     more requests), under /git/ and at a page's URL on a public-site host. A signed-in client is not
@@ -947,7 +982,12 @@
         <artifact-execution type="AT_XML_SCREEN_TRANS" authz-enabled="true" tarpit-enabled="true"/>
         <artifact-execution type="AT_SERVICE" authz-enabled="true" tarpit-enabled="true"/>
         <!-- NOTE: entity tarpit disabled by default for performance and tracking overhead reasons -->
-        <artifact-execution type="AT_ENTITY" authz-enabled="true" tarpit-enabled="false"/>
+        <!-- write-filters: how a write is held to the entity filters (EntityFilter) of the grant that authorizes it, which
+            every find is held to: refuse (an update or a delete of a row outside them fails as one of a row that is not there,
+            a create or a changed field as one the user is not authorized for), log (it goes on, with a warning in the log) or
+            off. An update or a delete is held to them by the row as it is stored, a create or a changed field by the row as
+            it is written. -->
+        <artifact-execution type="AT_ENTITY" authz-enabled="true" tarpit-enabled="false" write-filters="refuse"/>
         <artifact-execution type="AT_LLM" authz-enabled="true" tarpit-enabled="true"/>
         <!-- Clone, fetch and push of git repositories (GitRepository.repositoryId), and the get#Git* services. The git
             server refuses to serve when this is not enabled. -->
@@ -959,7 +999,13 @@
         <artifact-execution type="AT_OTHER" authz-enabled="true" tarpit-enabled="true"/>
     </artifact-execution-facade>
     <user-facade>
-        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="1" min-others="1"
+        <!-- min-digits, min-others: no kind of character is asked for by default (a rule such as "one digit" makes
+            passwords easier to guess, not harder). screen: a new password may not be common or breached (a list the
+            server ships) nor contain a name of the account, the host or the organization (crates/moqui-core/src/user/
+            screen.rs). refuse-words: more words it may not contain, comma separated. refuse-words-service: a service that
+            answers the organization's names as the list words. None of these stops a sign-in with a password set before. -->
+        <password encrypt-hash-type="SHA-256" min-length="8" min-digits="0" min-others="0"
+                  screen="true" refuse-words="" refuse-words-service=""
                   history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
                   argon2-memory-kib="65536" argon2-passes="3"/>
         <login-key encrypt-hash-type="SHA-256" expire-hours="144" device-expire-hours="2160"/><!-- default expire 6 days, 144 hours; a device's key 90 days -->
@@ -971,9 +1017,24 @@
             peer through no proxy); in-process, only a request made in the server's own process, as the Desktop app's
             window, which its node sets so that another account of the computer needs the secret (SEC-CLI-101).
             initial-admin-secret: the setup secret, when the server's starter chooses it and hands it to its own client
-            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log. -->
-        <login max-failures="3" disable-minutes="5" history-store="true" initial-admin-enabled="false"
+            (the Desktop app for its sidecar); empty, the server makes one and writes it to its startup log.
+            sent-code-minutes: how long a code sent by email or text message is good for, 10 at most. sent-codes-per-hour:
+            how many an account may have sent in an hour, to all its addresses and phones, besides one each half minute.
+            authenticator-drift-steps: 1 takes an authenticator app's code of the 30 seconds before and after too, so one is
+            good for about 90 seconds and a phone's clock may be off by that; 0 takes the present code only (OWASP ASVS
+            v5.0.0-6.5.5, 30 seconds at most). phone-codes: false takes text
+            messages out of the second factors: none is set up or sent, and an account that has only a phone takes its code
+            by email. -->
+        <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
+               phone-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
+        <!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md). customer-wait-hours: how long a
+            customer who asked for one on a PASS site waits for its code, while notices go out that the owner can cancel it
+            by; 24 at least. staff-code-minutes: how long the code an administrator hands over is good for, 5 to 1440.
+            customer-enabled: false leaves every account to an administrator, as a second factor required of ALL_USERS does.
+            approver-scope-service: a component's service that says which administrators (administratorIds) reach the account
+            (userId), where it limits them to organizations. -->
+        <factor-recovery customer-wait-hours="72" staff-code-minutes="60" customer-enabled="true" approver-scope-service=""/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
             already a member, except during trusted setup. Disabling artifact authorization leaves membership
             and sealed permission checks in force. Members of SYSMSG_RECEIVE may call
@@ -1029,16 +1090,28 @@
         that browser; after access is taken away the ranges it already has stay readable there until then, and any
         other is refused at once; 0 asks each time. trash-days: how many days a dbresource file or folder a user deleted
         stays in the trash (dbresource://.trash, or its drive's .trash) before purge#Trash deletes it for good; 0 keeps
-        it until the trash is emptied. -->
+        it until the trash is emptied.
+        outbound-hosts: the hosts the server may call when the address comes from a user or a stored row (a link's preview,
+        a webhook, a remote, an http resource location, a script's rest(), a mail server, a git remote), beside the refusal
+        of internal addresses: on a production instance, and also for a row or setting that allows the private network.
+        Entries apart by commas or white space: api.example.com, api.example.com:8443, *.example.com (the names
+        below it), or a URL whose path and those below it are allowed. Empty, the default, is no list. Not held to
+        it: mail to its recipients' servers and XMPP federation, which go where an address says.
+        outbound-max-uri-length and outbound-max-header-bytes: the characters of a URL and the bytes of the headers a
+        request to another server may have; a longer one fails here with an error that says so, where the receiver would
+        refuse it. outbound-max-connections: the requests to other servers open at once, each until its answer is read, a
+        model's streamed one too; one more waits up to its connect timeout (10 seconds) for a place and then fails. 0 is no
+        limit for each. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"
             image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false" script-heap-cap-mib="64"
             drive-root="dbresource://drive"
-            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
+            collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400" outbound-hosts=""
+            outbound-max-uri-length="16384" outbound-max-header-bytes="65536" outbound-max-connections="512">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
-            folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds; a larger folder is refused, not
-            cut. folder-zip-builds-per-link: the zips made for a link in ten minutes (a zip kept and sent again counts
+            folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds (and the most folders below it); a
+            larger folder is refused, not cut. folder-zip-builds-per-link: the zips made for a link in ten minutes (a zip kept and sent again counts
             nothing). folder-zip-downloads-per-requester: the folder zips one requester asks for in ten minutes.
             upload-max-files and upload-max-bytes: one upload call; upload-link-max-files and upload-link-max-bytes: through
             a link in all; upload-calls-per-link and upload-calls-per-requester: upload calls in an hour. -->
@@ -1054,6 +1127,15 @@
             or some dozens of phone photos, the larger cost, so the bytes are the limit a heavy user meets first. -->
         <document-reader max-bytes="16777216" result-chars="12000" max-concurrent="4" max-per-user="2" timeout-seconds="30"/>
         <rich-text-images max-per-user="1000" max-bytes-per-user="209715200"/>
+        <!-- The scan for malware of files that people and other systems give the server, by a clamd the deployer runs
+            (docs/Run-Deploy.md, "Malware scan"). address: its host:port, or the path of its Unix socket; empty scans nothing.
+            While it is set, a file is refused when something is found in it, and when the scanner gives no answer within
+            timeout-seconds. max-bytes: the largest file sent to it, no more than its own StreamMaxLength (100 MB as clamd
+            ships). over-size: what becomes of a larger one, refuse or allow (let through, named in the log); refuse, as
+            a file made large would else pass the scan. max-scans: how many files are with the scanner at a time, over all
+            requests of this server; the others wait their turn within their time limit, and one user or address has at most half of
+            them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
+        <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
@@ -1121,6 +1203,8 @@
             (/usr/bin, /snap/bin, /opt; /Applications; Program Files). Startup logs each one found and the one used. With
             none the server starts and PDF reports it is not available. -->
         <pdf chromium-path="" page-limit="4" timeout="60" preview-max-size="26214400"/>
+        <!-- what a custom field of a user is a record of; a component with parties says what one of a party is -->
+        <custom-field-record type="CftUser" entity-name="moqui.security.UserAccount" text="UserAccountNameTemplate"/>
         <!-- Each type is written by a JavaScript macro module, see framework/template/screen/. These are the only render
             modes: there are none built in. output-kind is how a failed section is written (text, html, vue or json);
             without it the mime type decides: application/json is json, text/html is html, anything else text. -->
@@ -1244,6 +1328,7 @@
         <bind feature="summarize" reasoning="none"/>
         <bind feature="classify" reasoning="none"/>
         <bind feature="ai-field" reasoning="low"/>
+        <bind feature="self-audit" reasoning="low"/>
         <limits max-concurrent-runs="8" run-queue="64" max-steps="100" user-max-steps="400" max-run-seconds="1800"
                 user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" plan-ttl-minutes="240"
                 lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"
@@ -1260,7 +1345,13 @@
         <content-log enabled="false" redact="true" retention-days="14"/>
         <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
             conversation this many days after it ended; 0 keeps them -->
-        <retention run-days="90" conversation-days="365"/>
+        <!-- private-days: a conversation its user made private goes this many days after its last message, or after it was made
+            private when that is later (docs/ai/Assist.md, Private conversations); 0 keeps it as any other -->
+        <retention run-days="90" conversation-days="365" private-days="7"/>
+        <!-- self audits (docs/ai/Self-Audit.md): how long one is kept, 0 for always; and where a person files its reports: the
+            page of a new issue, and the private address for security problems. Nothing is sent there by the server -->
+        <self-audit days="365" issue-url="https://github.com/moqui/mr-moqui/issues/new/choose"
+                security-address="moqui-board@googlegroups.com"/>
         <!-- a model whose window is under compact-below-tokens gets the Constitution's rule ids, titles and levels with its
             instructions, and reads a rule's text with the rule tool (plans/archive/LLM-A2A-Assist2.md AS32); 0 never -->
         <constitution compact-below-tokens="49152"/>
@@ -1475,6 +1566,9 @@
         helper-command: the helper's program, by default moqui-gpl-helper beside the server's own executable (where
         ./moq build puts it), else on the PATH; any other value is used as it is, a name on the PATH or a path (a program
         alone: no arguments are read from it).
+        require-sandbox: convert nothing unless the kernel holds the helper to its own directory (Landlock) and refuses it new
+        sockets (seccomp), which 64-bit Linux kernels from 5.13 on can. Off, what a system does not have is a warning in the
+        helper's log and the helper goes on; on, media processing is unavailable there, as it is on macOS and Windows.
         workers: the helpers, each a long-running process that runs one job at a time.
         threads: the threads a job may use (0: FFmpeg's own count).
         queue: the jobs that may wait for a helper; past it a job is refused busy.
@@ -1502,8 +1596,8 @@
         was built with. For example:
         <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
                 options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
-    <media enabled="true" helper-command="moqui-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
-            memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
+    <media enabled="true" helper-command="moqui-gpl-helper" require-sandbox="false" workers="2" threads="0" queue="32"
+            job-timeout-seconds="1800" memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
             stream-sessions="4"/>
 
@@ -1533,8 +1627,9 @@
         {email}; empty for autoconfig.{domain}, the domain's .well-known URL and the Thunderbird ISPDB. dns-server: the
         DNS server (host:port) for its SRV lookups; empty for the first in /etc/resolv.conf. tls-ca-file: a PEM file of
         more certificate authorities to trust, for a mail server with its own.
-        oauth-redirect-uri: the callback a sign-in provider sends the browser back to, exactly as registered there; empty
-        for the webroot webapp's URL from this conf (its http-host, https-enabled and ports) and /emailOAuth/callback.
+        oauth-redirect-uri: the address the sign-in providers send the browser back to; empty for the webroot webapp's URL
+        from this conf (its http-host, https-enabled and ports) and /emailOAuth/callback. Each provider's own is this with
+        / and its id (EopGoogle, EopMicrosoft), which is what is registered there.
         It is never taken from a request.
         capture-sends: true makes send#EmailMessage keep the message in memory instead of connecting, for specs (the
         MailCapture tool; docs/Build-Test.md); refused on a server that is not a test run.
@@ -1642,7 +1737,9 @@
         webhook-private-network="true". A repository has at most max-webhooks webhooks and max-mirrors push mirrors
         (0: no cap); one pass of the webhook retries or of the mirror queue starts sends for queue-pass-seconds (0: no
         bound), the rest waiting for the next run, and a pass starts at least queue-pass-gap-seconds after the last one on
-        the node started (0: no gap; a push's own mirror is pushed at once). The REST find#MergeRequests gives at most merge-requests-max-page a
+        the node started (0: no gap; a push's own mirror is pushed at once). A fetch from another server (a mirror's, an
+        import) ends with an error after remote-fetch-max-seconds or once its pack passes remote-fetch-max-bytes (0: no
+        limit); raise them for the first fetch of a larger repository. The REST find#MergeRequests gives at most merge-requests-max-page a
         page and, naming no repository, looks in the first merge-requests-max-repositories the caller may view, by id.
         lfs-upload-check-service: a service asked before Git LFS objects new to a
         repository are accepted (the interface org.moqui.git.GitServices.check#GitLfsUpload), for an application's
@@ -1704,6 +1801,7 @@
             lfs-max-object-size="5368709120" lfs-max-locks="1000" lfs-locks-max-page="100" lfs-upload-check-service=""
             outbound-check-service="" eca-max-commits="10000"
             webhook-private-network="false" max-webhooks="20" max-mirrors="10" queue-pass-seconds="300" queue-pass-gap-seconds="300"
+            remote-fetch-max-seconds="7200" remote-fetch-max-bytes="8589934592"
             merge-requests-max-page="100" merge-requests-max-repositories="500" blame-max-bytes="1048576" blame-max-lines="50000"
             blame-max-commits="10000" blame-max-diffs="2000" blame-max-seconds="10"
             blob-max-bytes="16777216" commit-max-diff-files="300" log-max-commits="10000"
@@ -1769,8 +1867,10 @@
         resolver, or a DMARC DNS error where it matters (the domain's record not read, or its policy reject or
         quarantine), answer 451, so an instance in internet mode with no DNS defers all mail unless
         mail-delivery@dns-offline is true.
-        proxy-protocol: each connection starts with a PROXY v1 or v2 header, and
-        the address it names must be in allowed-addresses too. spam-headers: the gateway's spam verdict fields; mail one
+        proxy-protocol: each connection starts with a PROXY v1 or v2 header, and the address it names must be in
+        allowed-addresses (any, in internet mode with that list empty). proxy-addresses: the proxies' IPs and CIDRs, the
+        only peers taken then; empty for allowed-addresses, which then names the proxy too. With neither the listener
+        does not start. spam-headers: the gateway's spam verdict fields; mail one
         of them says yes to goes to Junk. plus-separator: the plus-addressing characters (sales+news@ is sales@); none
         turns it off. max-message-size is bytes; the timeouts are seconds (each command or data chunk, and a whole
         session). protocol: smtp, or lmtp (LHLO, and a reply per recipient after the data). starttls: offer STARTTLS,
@@ -1780,14 +1880,15 @@
         STARTTLS. chunking: BDAT (RFC 3030). dsn: the DSN parameters (RFC 3461) and "delivered" reports; a delivered
         report goes only when the sender is authenticated: authserv-id is set and its Authentication-Results show
         spf=pass, or dmarc=pass with header.from aligned with the envelope sender's domain.
-        internet-messages-per-hour and internet-bytes-per-hour: in internet mode, the messages and their bytes stored in
-        an hour from one client address (IPv6 by its /64) and from one envelope sender, whichever is reached first; a
+        internet-messages-per-hour and internet-bytes-per-hour: in internet mode, the messages and their bytes in an
+        hour from one client address (IPv6 by its /64), stored or refused once their data was read, and stored from one
+        envelope sender, whichever is reached first; a
         MAIL that would go past one (with its SIZE) is answered 451 4.7.1. A message counts once, whatever its
         recipients.
     -->
     <smtp-server enabled="false" listen-port="2525" listen-host="127.0.0.1"
             allowed-addresses="" hostname="" authserv-id="" internet="false" rspamd-url="" arc-trusted-sealers=""
-            proxy-protocol="false" spam-headers="X-Spam-Flag,X-Spam-Status,X-Spam" plus-separator="+"
+            proxy-protocol="false" proxy-addresses="" spam-headers="X-Spam-Flag,X-Spam-Status,X-Spam" plus-separator="+"
             max-message-size="26214400" max-recipients="100" max-connections="20" command-timeout="300"
             session-timeout="1800" protocol="smtp" starttls="false" require-tls="false"
             tls-cert-file="" tls-key-file="" chunking="true" dsn="false"
@@ -1806,7 +1907,7 @@
         never sent in clear text. Empty: STARTTLS when offered, any certificate, else clear text. mx-override (testing and
         staging only): domain=host:port pairs, * for any, in place of the MX. dns-offline (testing only): true makes no
         DNS query.
-        dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-2048) into runtime/.env
+        dkim key: the node's DKIM private key (base64 PKCS#8 DER, or PEM), made (RSA-3072) into runtime/.env
         (moqui_conf__mail_delivery__dkim__key) the first time a server needs it; an edge node signs what it delivers with
         it, and a send by SMTP is signed only when it is set or goes to this node's own listener. key-next: a key being
         rolled in under a selector of its own (org.moqui.mail.EmailServices.roll#DkimKey: next, then switch once DNS
@@ -1918,11 +2019,17 @@
             <entity name="moqui.chat.ChatRoom" fields="federationEnabled"/>
             <entity name="moqui.call.PhoneNumber" fields="messagingBridgeId"/>
         </replicate>
-        <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
+        <!-- the servers this node's administrator blocks (System, Mail and protocols, XMPP servers), which the edge
+            node's streams refuse for this node's domains alone -->
+        <replicate set="xmppBlocks">
+            <entity name="moqui.xmpp.XmppRemoteDomain" fields="blockedDate"/>
+        </replicate>
+        <!-- calls with the edge node as media node (E7): its media events, its agents' ends and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link
             itself (Link.Signal), not one of these. -->
         <delegate service="org.moqui.call.CallServices.note#MediaEvent"/>
+        <delegate service="org.moqui.call.CallAgentServices.leave#AgentLeg"/>
         <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
         <delegate service="org.moqui.call.CallCaptionServices.store#CallTranscript"/>
         <delegate service="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"/>
@@ -1955,7 +2062,7 @@
         <!-- its engine's trunks and policy (get#EngineConfig on the edge node reads the copy, so the trunks register
             and take calls while the local node is away), and each number's fallback for that time -->
         <replicate set="voiceTrunks">
-            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,isRegister,emergencyCapable,inboundAddresses,fromDomain,disabled"/>
+            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,isRegister,emergencyCapable,inboundAddresses,fromDomain,ownPhoneNumber,disabled"/>
             <entity name="moqui.call.VoicePolicy" fields="internationalEnabled,premiumEnabled,maxConcurrentCalls,authFailureLimit,authFailureWindowSeconds,authBlockSeconds,homeCountryCode,emergencyNumbers,premiumPrefixes"/>
             <!-- the numbers alone, by which an edge node with several pairings finds the owner of a call (E16) -->
             <entity name="moqui.call.PhoneNumber" fields="voiceTrunkId"/>
@@ -1971,8 +2078,11 @@
         color, auto (a terminal, and not NO_COLOR), always or never, files staying plain. The level and color are read
         before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
-        address, route; no query and no headers), for tracing a client's failing calls. -->
-    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"/>
+        address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
+        "hidden" for each IP address in a line but loopback's, for a server whose log is to have none of its clients'
+        (a public demo); an operator needs them to see who was refused. -->
+    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
+            client-address="true"/>
 
     <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's
@@ -2027,22 +2137,23 @@
         first start waits for its bootstrap bundle once unsealed. On a manager: link-url is the address its instances
         dial (its HTTPS listener), which a provision gives them; ssh-command is the ssh program of the SSH transport;
         address-change-wait-seconds is how long after an instance's link went down a link of it from another address is
-        refused unless an operator confirms the move; monitor-url is where its instances send their telemetry with their
+        refused unless an operator confirms the move, and address-confirm-hours how long an unused confirmation holds
+        (0: until it is used); monitor-url is where its instances send their telemetry with their
         ingest keys (https, on link-url's host unless monitor-other-host is true; empty, link-url's origin);
         deploy-wait-seconds is how long a deploy waits for a changed instance to report healthy and unsealed (§4.6) before
         it puts the old container back and stops the roll; drain-wait-seconds how long it lets a drained cluster member
         finish the requests it was serving before it changes it; backup-wait-seconds how long a backup before a deploy may
         run; rotate-retry-days how long the rotation job leaves a due item whose last rotation failed, telling the
-        administrators instead (plans/archive/Vault-Instances.md §4.7). -->
+        administrators instead, and after how long it asks again for one that waits for an approval (plans/archive/Vault-Instances.md §4.7). -->
     <manage url="" pin="" token-file="/run/secrets/moqui-pairing-token" key-store="file" bootstrap-wait-seconds="120"
-            link-url="" ssh-command="ssh" address-change-wait-seconds="300" monitor-url="" monitor-other-host="false"
-            deploy-wait-seconds="600" drain-wait-seconds="30" backup-wait-seconds="3600" rotate-retry-days="7"/>
+            link-url="" ssh-command="ssh" address-change-wait-seconds="300" address-confirm-hours="24" monitor-url=""
+            monitor-other-host="false" deploy-wait-seconds="600" drain-wait-seconds="30" backup-wait-seconds="3600" rotate-retry-days="7"/>
 
     <!-- Rust: java names for fresh schemas; set sql-name-style="legacy" before opening an old Rust database.
         crypt-pass is the key of encrypted fields: at CHANGEME it is generated at the first start and kept in runtime/.env
         (moqui_conf__entity_facade__crypt_pass), which must be kept with the database's backups. crypt-pass-old is the
-        one before it, for values encrypted under it (the decrypt-alt entries marked old); its default is the public
-        default pass, so values stored before a pass was generated still read. database-locale empty is the instance's
+        one before it, for values encrypted under it (the decrypt-alt entries marked old); one left at its default, the
+        public default pass, is not used once crypt-pass is another. database-locale empty is the instance's
         default-locale. -->
     <entity-facade sql-name-style="java"
             default-group-name="transactional" entity-eca-enabled="true" sequenced-id-prefix=""
@@ -2051,15 +2162,24 @@
             rest-max-page-size="1000" screen-max-rows="100000" max-reply-bytes="1073741824"
             crypt-salt="20201202" crypt-iter="10" crypt-algo="PBEWithHmacSHA256AndAES_128"
             crypt-pass="MoquiDefaultPassword:CHANGEME" crypt-pass-old="MoquiDefaultPassword:CHANGEME"
-            crypt-read-plain="false"
-            disable-fk-create="false">
+            crypt-read-plain="false" crypt-read-java="false"
+            disable-fk-create="false" sync-account-identity="false">
+        <!-- sync-account-identity: true lets an entity sync change the username, email address, disabled flag and the
+            other identity fields of an account that is here, for a replica that follows its source's accounts; off, an
+            account here keeps its own and the rest of the sync is stored -->
         <!-- crypt-read-plain: true reads the stored text of an encrypted field that is not ciphertext as its value
             (logged), for a migration of values stored before their field was encrypted; off, such text is
-            _DECRYPT_FAILED_ (SEC-DAT-10) -->
+            _DECRYPT_FAILED_ and a random part, which nothing takes for the secret (SEC-DAT-10) -->
+        <!-- crypt-read-java: true reads values in the formats of Moqui Java (the crypt-algo of this element and of the
+            decrypt-alt entries: AES-CBC and DES-CBC with no integrity check), only for a migration: turn it on, run
+            org.moqui.impl.EntityServices.rewrap#EncryptedFields, turn it off. Off, such a value is _DECRYPT_FAILED_, kept
+            as it is, and the start logs an error naming the first it finds; once one finds none, no start looks
+            again until an import from Moqui Java -->
 
-        <!-- alternate decrypt using original algo (PBEWithMD5AndDES), etc for decrypting old values, all new values will
-            encrypt using the 4 attributes on entity-facade element; one with no crypt-pass takes the entity-facade's,
-            and one with old="true" its crypt-pass-old -->
+        <!-- alternate decrypt using original algo (PBEWithMD5AndDES), etc for decrypting old values while crypt-read-java is
+            on; new values are always in the v2 format. One with no crypt-pass takes the entity-facade's, and one with
+            old="true" its crypt-pass-old. The passes named here also open v2 values written under them, whatever
+            crypt-read-java says -->
         <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES"/>
         <!-- alternate decrypts for crypt pass migration with both DES and AES -->
         <decrypt-alt crypt-salt="SkcorIuqom" crypt-iter="10" crypt-algo="PBEWithMD5AndDES" old="true"/>
@@ -2108,14 +2228,15 @@
             authority and name, "verify-ca" the authority only, "require" encrypts without checking (libpq and pgjdbc),
             and none falls back to a connection without TLS. sslrootcert is a PEM file of the authorities to trust in
             place of the public ones, such as a managed database's own (with it "require" checks as "verify-ca", as in
-            libpq). For a server, set them in runtime/.env:
+            libpq). sslcert and sslkey are PEM files of the certificate this server shows a Postgres server and of its
+            key, for a role that signs in by certificate and so has no password here. For a server, set them in runtime/.env:
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__host=db.example.com
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__user=moqui
                 moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=...
             The datasource's own inline-jdbc (xa-properties, or jdbc-uri) is read after these, for a conf from Java. -->
         <datasource group-name="transactional" database-conf-name="embedded" host="127.0.0.1" port="" database="moqui"
-                user="" password="" sslmode="" sslrootcert="" schema-name=""
+                user="" password="" sslmode="" sslrootcert="" sslcert="" sslkey="" schema-name=""
                 runtime-add-missing="false" startup-add-missing="true" pg-stat-statements="false">
             <!-- by default no inline-jdbc or jndi-jdbc elements, use default from database conf -->
         </datasource>
@@ -2125,7 +2246,7 @@
             their own (docs/Run-Deploy.md "Content database"). With database-conf-name empty it is the database named by
             database in the embedded cluster when the transactional datasource is embedded, and the transactional
             database itself when that is an external server. postgres, mysql or mysql8 name a server for it: host, port,
-            user, password, sslmode and sslrootcert, each empty for the transactional datasource's, so setting only
+            user, password, sslmode, sslrootcert, sslcert and sslkey, each empty for the transactional datasource's, so setting only
             moqui_conf__entity_facade__datasource__CONTENT__database_conf_name puts it in the database named by database
             on the transactional server. One transaction spans it and the transactional database, which commits after
             it, without two-phase commit. pool-maxsize is the transactional pool's, 90: a transaction can hold a
@@ -2133,7 +2254,7 @@
             webapp's 4 transfer-workers, each reading a window of a streamed download (81), as the transactional pool
             does when the content shares it. -->
         <datasource group-name="content" database-conf-name="" host="" port="" database="moqui_content"
-                user="" password="" sslmode="" sslrootcert="" schema-name=""
+                user="" password="" sslmode="" sslrootcert="" sslcert="" sslkey="" schema-name=""
                 runtime-add-missing="false" startup-add-missing="true" pg-stat-statements="false">
             <inline-jdbc pool-maxsize="90"/>
         </datasource>
@@ -2190,9 +2311,11 @@
         <load-data location="component://framework/data/SecurityTypeData.xml"/>
         <load-data location="component://framework/data/AgentTypeData.xml"/>
         <load-data location="component://framework/data/AgentEvalData.xml"/>
+        <load-data location="component://framework/data/SelfAuditData.xml"/>
         <load-data location="component://framework/data/DevToolsSecurityData.xml"/>
         <load-data location="component://framework/data/UnitData.xml"/>
         <load-data location="component://framework/data/MoquiSetupData.xml"/>
+        <load-data location="component://framework/data/PublicAccountSetupData.xml"/>
         <load-data location="component://framework/data/TelemetryData.xml"/>
         <load-data location="component://framework/data/RecoverySetupData.xml"/>
         <load-data location="component://framework/data/ReportSetupData.xml"/>
@@ -2264,6 +2387,11 @@
             the field names, the framework adds the column beside the table on Postgres with pgvector, and no select or
             write of the entity carries it. -->
         <dictionary-type type="vector" java-type="String" default-sql-type="TEXT"/>
+
+        <!-- json is a flat map of named values (docs/data/Custom-Fields.md): a JSON document where the database has the
+            type, else its text, which only stores and reads it. A find compares one key of it, as customFields.severity,
+            on Postgres, MySQL, MariaDB and SQLite. -->
+        <dictionary-type type="json" java-type="Map" default-sql-type="CLOB"/>
 
         <dictionary-type type="binary-very-long" java-type="Blob" default-sql-type="BLOB"/>
 
@@ -2347,6 +2475,7 @@
             <database-type type="text-long" sql-type="NVARCHAR(4000)"/>
             <database-type type="text-very-long" sql-type="TEXT"/>
             <database-type type="text-fts" sql-type="TEXT"/>
+            <database-type type="json" sql-type="TEXT"/>
 
             <database-type type="binary-very-long" sql-type="IMAGE"/>
         </database>
@@ -2392,6 +2521,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="LONGTEXT"/>
             <database-type type="text-fts" sql-type="LONGTEXT"/>
+            <database-type type="json" sql-type="JSON"/>
             <database-type type="binary-very-long" sql-type="LONGBLOB"/>
 
             <name-replace original="CONDITION" replace="THE_CONDITION"/>
@@ -2431,6 +2561,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="LONGTEXT"/>
             <database-type type="text-fts" sql-type="LONGTEXT"/>
+            <database-type type="json" sql-type="JSON"/>
             <database-type type="binary-very-long" sql-type="LONGBLOB"/>
 
             <name-replace original="CONDITION" replace="THE_CONDITION"/>
@@ -2470,6 +2601,7 @@
             <database-type type="text-long" sql-type="VARCHAR2(4000)"/>
             <database-type type="text-very-long" sql-type="CLOB"/>
             <database-type type="text-fts" sql-type="CLOB"/>
+            <database-type type="json" sql-type="CLOB"/>
         </database>
 
         <!-- for future reference (OrientDB with JDBC driver): <database name="orientdb"
@@ -2510,6 +2642,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="TEXT"/>
             <database-type type="text-fts" sql-type="TEXT"/>
+            <database-type type="json" sql-type="JSONB"/>
 
             <database-type type="binary-very-long" sql-type="BYTEA"/>
 
@@ -2549,6 +2682,7 @@
             <database-type type="text-long" sql-type="TEXT"/>
             <database-type type="text-very-long" sql-type="TEXT"/>
             <database-type type="text-fts" sql-type="TEXT"/>
+            <database-type type="json" sql-type="TEXT"/>
 
             <database-type type="binary-very-long" sql-type="BLOB"/>
         </database>

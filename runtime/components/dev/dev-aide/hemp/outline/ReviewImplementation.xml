@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Implementation Review" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Review › Implementation Review (plans/Dev-HEMP.md §7.5): a story's review in rounds, review/(Story).xml,
-        each round an item for each activity of the story and its detailed stories, marked functionally supported, not
-        supported or not applicable by the Business Analyst and accepted or not by the Expert User, each mark with who and
+    <description>Review › Implementation Review: a story's review in rounds, review/(Story).xml, each round an item
+        for each activity of the story and its detailed stories, marked functionally supported, not supported or not
+        applicable by the Business Analyst and accepted or not by the Expert User, each mark with who and
         when.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/Implementation.xml"/>
     <link type="code" file="src/hemp/review.rs"/>
@@ -34,11 +34,12 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>the current round's items by mark (not marked, functionally supported, not supported, not applicable),
                 by acceptance (not decided, accepted, not accepted) and by text</shows>
             <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/ReviewImplementation#az3xe"/>
         </element>
         <element id="ercr2" kind="table" label="Items of the current round">
             <shows>each activity's sentence and derived state, its mark with its note and who marked it when, and its
                 acceptance with who and when</shows>
-            <interaction>a mark picked (not applicable is Coarchy's "Condition not met") and Save clicked; Accept, Not
+            <interaction>a mark picked (not applicable: the activity's condition was not met) and Save clicked; Accept, Not
                 accepted, Undecided on an item marked functionally supported or not applicable; Delete, Restore</interaction>
             <response>the review saved, given its hash as read; the activity's state on the story rows and the Overview
                 follows its newest item</response>

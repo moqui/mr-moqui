@@ -254,6 +254,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const meshKey = "b1c2d3e4f5a6" + "0".repeat(52)
         const mesh = sys(() => {
             ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", meshKey).condition("thruDate", null).updateAll({thruDate: ec.user.nowTimestamp})
+            // a code is made after the user confirmed who they are
+            call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: "moqui"})
             const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
             return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
         })
@@ -631,7 +633,7 @@ feature("out of office retains user-zone date strings and supplies instants to t
             checkFormDates(cleared)
             // TUI can edit dates and subject, but deliberately omits the read-only HTML fields. Exercise the actual
             // transition's preparation with real services; the one QVT template/actions render above remains enough.
-            const prepare = /<transition name="storeReply">[\s\S]*?<script><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(source)[1]
+            const prepare = /<transition name="storeReply" method="post">[\s\S]*?<script><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(source)[1]
             const parameters = {emailAccountId, enabled:"N", fromDate:"2026-11-08 09:00", thruDate:"2026-11-09 09:00",
                 subject:"Read-only body fixture", replyOncePerDays:"4"}
             assert.equal(settings("store#OutOfOffice", Object.assign({}, parameters, {

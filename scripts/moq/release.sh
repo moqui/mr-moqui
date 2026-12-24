@@ -4,7 +4,7 @@
 # release-test runs the suites of scripts/moq/test.sh with their output kept for its report.
 
 # The steps release-test can leave out, by --skip.
-RELEASE_TEST_STEPS='lints regression compatibility old-writers acceptance clients android build source'
+RELEASE_TEST_STEPS='lints regression limits compatibility old-writers acceptance clients android build source'
 
 # The entity model of each release, frozen at its release (plans/archive/Data-Model-Review.md §7 F2; docs/Build-Test.md, Entity
 # compatibility): compatibility/<version>/framework.json (base and dev) and apps.json (with the add-ons addons.xml
@@ -42,14 +42,13 @@ task_release_audit() {
     [ -n "$version" ] || die "no [workspace.package] version in Cargo.toml: give --version"
     command -v cargo-deny >/dev/null 2>&1 || dry_run ||
         warn "no cargo-deny (cargo install --locked cargo-deny): its checks are reported as not run"
-    # the apps' crates are outside the workspace: their locks seeded and the desktop's generated crate written, as
-    # deny-apps does, so cargo deny and cargo metadata can read them
+    # the apps' crates and the GPL helper's are outside the workspace: their locks seeded and the generated crates
+    # written, as deny-apps does, so cargo deny and cargo metadata can read them
     apps=()
     for line in $DENY_APP_TARGETS; do
         dir=${line%%|*}
         target=${line#*|}
-        seed_app_lock "$dir"
-        [ "$dir" != crates/moqui-desktop ] || write_desktop_app_crate
+        deny_app_ready "$dir"
         apps+=(--app "$dir=$target")
     done
     local status=0 out="$MOQ_CWD/release-audit-$version.md" log compat
@@ -69,6 +68,70 @@ task_release_audit() {
     fi
     rm -f "$log"
     return $status
+}
+
+# The targets of the release's server archives (release_archive_files), whose crates its inventory lists.
+SBOM_TARGETS=x86_64-unknown-linux-gnu,aarch64-apple-darwin
+
+task_sbom() {
+    local version='' file='' dir helper=helpers/mr-gpl-helper
+    local -a outside=()
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --version)
+                [ $# -ge 2 ] || die "--version needs a value"
+                version=$2
+                shift
+                ;;
+            -*) die "unknown option $1 (sbom takes --version and a file)" ;;
+            *)
+                [ -z "$file" ] || die "sbom takes one file name"
+                file=$1
+                ;;
+        esac
+        shift
+    done
+    version=${version:-$(workspace_version)}
+    [ -n "$version" ] || die "no [workspace.package] version in Cargo.toml: give --version"
+    file=$(abs_path "${file:-mr-moqui-$version.cdx.json}")
+    # what is built outside the workspace: the apps, and the GPL helper with its FFmpeg, when its clone is here
+    for dir in $LOCKED_APPS; do outside+=(--lock "$dir/Cargo.lock"); done
+    if [ -f "$ROOT/$helper/Cargo.lock" ]; then
+        outside+=(--lock "$helper/Cargo.lock" --pins "$helper/scripts/build-ffmpeg.sh")
+    else
+        warn "no $helper here (./moq build clones it): the inventory has nothing of the GPL helper"
+    fi
+    release_tool sbom --root "$ROOT" --version "$version" --build "moqui=$(package_features release)" \
+        --build "moqui-ml-helper=vulkan" --target "$SBOM_TARGETS" "${outside[@]}" --out "$file" || return 1
+    dry_run || info "Created $(rel "$file")"
+}
+
+task_advisories() {
+    local line dir release=''
+    local -a apps
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --release) release=1 ;;
+            *) die "unknown argument $1 (advisories takes --release)" ;;
+        esac
+        shift
+    done
+    need_cargo
+    command -v cargo-deny >/dev/null 2>&1 || dry_run || die "no cargo-deny: cargo install --locked cargo-deny"
+    apps=()
+    for line in $DENY_APP_TARGETS; do
+        dir=${line%%|*}
+        deny_app_ready "$dir"
+        apps+=(--app "$dir=${line#*|}")
+    done
+    release_tool advisories --root "$ROOT" ${release:+--release} "${apps[@]}"
+}
+
+# The project's open issues in the file that a self audit reads (docs/ai/Self-Audit.md), before the tag; it asks GitHub
+# through the gh command.
+task_release_known_issues() {
+    [ $# -le 1 ] || die "release-known-issues takes a repository (owner/name)"
+    release_tool known-issues --root "$ROOT" "$@"
 }
 
 # release_skipped <step>: whether --skip named it.
@@ -160,6 +223,12 @@ $(ml_helper_glslc_hint)"
     if release_skipped regression; then suite_skip "regression suite" "--skip regression"; else
         framework_suites
         apps_suites
+    fi
+    # the limits on one client, against a server of their own that is not on loopback
+    if release_skipped limits; then suite_skip "moq test-limits" "--skip limits"; else
+        suite_report_args "moq test-limits" client
+        suite "moq test-limits" "$MOQ" test-limits ${package[@]+"${package[@]}"} --nobuild \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     # the model against each frozen release's (F2), and a prior release's binary writing beside this one
     if release_skipped compatibility; then suite_skip "entity compatibility" "--skip compatibility"; else
@@ -438,8 +507,8 @@ help_release_audit() {
 Writes release-audit-<version>.md in the current directory: what a Board member checks before a
 release (the Governance proposal's Addendum 2) and what a customized build's owner checks before
 theirs. The version is the workspace's (Cargo.toml) unless --version names another. It reports:
-  Security advisories  cargo deny check advisories for the workspace and the apps' targets, and
-                       ./moq audit-js
+  Security advisories  cargo deny check advisories for the workspace, the apps' targets and the GPL
+                       helper's crates, and ./moq audit-js
   Repositories         each one's origin, branch, HEAD, last v tag, and whether it is clean and
                        even with its upstream (as of the last fetch: nothing is fetched)
   AUTHORS signatures   each commit author of each repository against both lists of its AUTHORS.md,
@@ -459,6 +528,47 @@ cargo-deny (cargo install --locked cargo-deny); the advisories and npm audit rea
 EOF
 }
 
+help_sbom() {
+    cat <<EOF
+Writes the inventory of the release's third-party components as CycloneDX 1.6 JSON, to
+mr-moqui-<version>.cdx.json in the current directory or the file named: each crate the server and the
+ML helper link on Linux x86-64 and macOS (Cargo.lock, with its checksum and license), those that only
+run while building (scope excluded), every library of the components' MANIFEST.json, the pinned
+Postgres, pgvector and OpenSearch, and every crate the locks of the mobile and desktop apps and of the
+GPL helper name, with the archives of the helper's FFmpeg. Not a Chromium that is downloaded.
+A release has it beside its downloads (./moq release-archives, and the release pipeline in ci.xml).
+  ./moq sbom
+  ./moq sbom --version 2.1.0-acme.3 dist/acme.cdx.json
+EOF
+}
+
+help_advisories() {
+    cat <<EOF
+Lists the security advisories against the crates of the workspace, of the apps and of the GPL helper
+(helpers/mr-gpl-helper, cloned when it is not there; without it they are named as not checked, and the
+exit is 1), by cargo deny check advisories, each vulnerability with the day that is the goal for its fix: 14 days after its publication
+when it is critical, 30 when it is high, by its CVSS 3 score or what the advisory says. One that says
+nothing, as about half do, is taken as high and listed as "no score, look at it". The goal for everything
+else is the next release. These are goals of a volunteer project, not commitments. As a reminder to the maintainers the exit is 1 when one is past its goal, and with --release
+when there is any; CI runs it every night (ci.xml), not on a push. The libraries of npm are
+./moq audit-js's. The bundled programs (Postgres, OpenSearch, the browser engine, and the FFmpeg with its
+codecs that the GPL helper links) and the crates taken from git forks are in no advisory check.
+Needs cargo-deny (cargo install --locked cargo-deny) and the network.
+  ./moq advisories
+  ./moq advisories --release
+EOF
+}
+
+help_release_known_issues() {
+    cat <<EOF
+Writes the numbers and titles of the project's open issues to
+runtime/components/base/framework/docs/Upstream.json, before a release is tagged: a finding of a self
+audit (docs/ai/Self-Audit.md) that is like one becomes an addition to it. It asks GitHub through the
+gh command, which must be signed in; the repository is moqui/mr-moqui unless one is named.
+  ./moq release-known-issues
+EOF
+}
+
 help_release_test() {
     cat <<EOF
 Runs the release validation and writes release-test-<version>.md in the current directory, with
@@ -467,6 +577,7 @@ step's result, time and counts, each failure with its message and log, the budge
 not run and the archives' SHA-256. The steps, in order; one that fails does not stop the rest:
   lints        cargo lint, cargo lint-min, scripts/check-packages.sh
   regression   the suites of test-all
+  limits       test-limits: the limits on one client, against a server that answers this machine alone
   compatibility  compat-check: the entity model against each frozen release's
   old-writers  old-writers: with --prior-binary FILE (the prior release's moqui; its source is
                --prior-ref, v<its version> by default); without one, not run, or failed once
@@ -588,7 +699,7 @@ RELEASE_GLIBC_MAX=2.39
 release_archive_files() {
     local version=$1 system=${2:-}
     if [ "$system" != macos ]; then
-        printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version-linux-x86_64.tar.gz" \
+        printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version.cdx.json" "mr-moqui-$version-linux-x86_64.tar.gz" \
             "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "mr-moqui-desktop_${version}_amd64.deb" \
             "mr-moqui-mobile-$version-android.apk"
     fi
@@ -597,26 +708,34 @@ release_archive_files() {
     fi
 }
 
-# release_archives_repos: the repositories of the release, the root's and those of the add-ons addons.xml names that
-# are checked out, one a line.
+# release_archives_repos: the repositories of the release: the root's, those of the add-ons addons.xml names, and the
+# GPL helper's, whose program and source the archives carry; one a line.
 release_archives_repos() {
     local name
     printf '%s\n' "$ROOT"
     while IFS= read -r name; do
-        [ -e "$ROOT/runtime/components/addon/$name/.git" ] && printf '%s\n' "$ROOT/runtime/components/addon/$name"
+        printf '%s\n' "$ROOT/runtime/components/addon/$name"
     done < <(compat_addons)
+    gpl_helper_dir
 }
 
-# release_archives_ready <version> <untagged>: each add-on of addons.xml checked out, and each repository of the release
-# clean and at its tag v<version>; with <untagged> (a rehearsal) a repository not at the tag, or with changes, is a
-# warning.
+# release_archives_ready <version> <untagged>: each add-on of addons.xml and the GPL helper checked out, and each
+# repository of the release clean and at its tag v<version>, with nothing of another beside them that would be packed
+# too; with <untagged> (a rehearsal) a repository not at the tag, with changes, or with no git to tell by (an unpacked
+# zip), is a warning (SEC-SUP-201).
 release_archives_ready() {
     local version=$1 untagged=$2 name repo tag
     while IFS= read -r name; do
         [ -f "$ROOT/runtime/components/addon/$name/component.xml" ] ||
-            die "addons.xml names $name, which is not in runtime/components/addon: ./moq component-get"
+            die "addons.xml names $name, which is not in runtime/components/addon: ./moq component-get $name"
     done < <(compat_addons)
     while IFS= read -r repo; do
+        if [ ! -e "$repo/.git" ]; then
+            if [ -n "$untagged" ]; then warn "$(rel "$repo") is no git clone: a rehearsal goes on"; else
+                die "$(rel "$repo") is no git clone, so nothing says what is in it: clone it at v$version (./moq component-get --tag v$version, or ./moq build for the GPL helper)"
+            fi
+            continue
+        fi
         if [ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]; then
             if [ -n "$untagged" ]; then warn "$(rel "$repo") has changes: a rehearsal goes on"; else
                 die "$(rel "$repo") has changes: a release is made from clean repositories (./moq git-status)"
@@ -629,6 +748,59 @@ release_archives_ready() {
             fi
         fi
     done < <(release_archives_repos)
+    release_archives_beside "$version" "$untagged"
+}
+
+# release_beside <repository> [path...]: what lies in a repository of the release, in the paths given, that git ignores
+# and the archives would still pack: a component that addons.xml does not name, a copy of .env, an instance's own file.
+# Not the build's output, nor what archive-excludes.txt leaves out of every archive. One path a line, under the root.
+release_beside() {
+    local repo=$1 line path within addons
+    shift
+    addons=" $(compat_addons | tr '\n' ' ')"
+    while IFS= read -r -d '' line; do
+        case $line in '!! '*) path=${line#'!! '} ;; *) continue ;; esac
+        path=${path%/}
+        [ "$repo" = "$ROOT" ] || path=${repo#"$ROOT"/}/$path
+        within=${path#runtime/components/*/*/}
+        case $path in
+            runtime/components/base/webroot/screen/webroot/libs/* | runtime/components/base/webroot/build/fonts/selected.txt | \
+                runtime/components/base/webroot/screen/webroot/js/vault/moqui_vault.wasm | \
+                runtime/components/base/webroot/screen/webroot/js/vault/moqui_vault.wasm.json) continue ;;
+            runtime/components/addon/*/*) ;;
+            # an add-on of the release is looked at as a repository of its own
+            runtime/components/addon/*) case $addons in *" ${path##*/} "*) continue ;; esac ;;
+        esac
+        ! archive_leaves_out "$within" || continue
+        printf '%s\n' "$path"
+    done < <(git -C "$repo" status --porcelain -z --untracked-files=all --ignored=matching -- "$@" 2>/dev/null)
+}
+
+# release_all_beside: release_beside for each repository whose tree the archives pack.
+release_all_beside() {
+    local repo
+    while IFS= read -r repo; do
+        [ -e "$repo/.git" ] || continue
+        case $repo in
+            "$ROOT") release_beside "$repo" runtime/components runtime/conf ;;
+            "$ROOT"/runtime/components/*) release_beside "$repo" ;;
+        esac
+    done < <(release_archives_repos)
+}
+
+# release_archives_beside <version> <untagged>: nothing lies beside the release's repositories, in what the archives
+# pack, that no tag names; with <untagged> a warning.
+release_archives_beside() {
+    local version=$1 untagged=$2 path found=''
+    while IFS= read -r path; do
+        found=$found$'\n'"  $path"
+    done < <(release_all_beside)
+    [ -n "$found" ] || return 0
+    if [ -n "$untagged" ]; then
+        warn "not of the release, and in the archives this rehearsal makes:$found"
+    else
+        die "not of the release, and would go into its archives: move these out of the checkout, or make the release from fresh clones at v$version:$found"
+    fi
 }
 
 # release_glibc_needed <file>: the newest GLIBC_ symbol version an ELF file needs, or nothing.
@@ -682,6 +854,8 @@ release_archives_linux_server() {
 # binary in it checked (the app's own is in usr/share, linked from usr/bin; CEF's beside it).
 release_archives_linux_desktop() {
     local version=$1 dir=$2 deb unpacked=$ROOT/target/build-image/release-archives-deb
+    # an earlier build's is not taken for this one's
+    run_cmd rm -f "$ROOT"/target/build-image/release/bundle/deb/*_"$version"_amd64.deb || die "could not remove the last .deb of $version"
     release_in_image ./moq desktop build --bundles deb
     deb=$(ls -t "$ROOT"/target/build-image/release/bundle/deb/*_"$version"_amd64.deb 2>/dev/null | head -1)
     [ -n "$deb" ] || die "the build image made no .deb of $version (target/build-image/release/bundle/deb)"
@@ -716,6 +890,8 @@ release_archives_macos() {
                 die "./moq archive failed"
             ;;
         desktop)
+            # an earlier build's is not taken for this one's
+            run_cmd rm -f "$ROOT"/target/release/bundle/dmg/*_"$version"_aarch64.dmg || die "could not remove the last dmg of $version"
             run_cmd "$MOQ" desktop build --bundles dmg || die "./moq desktop build failed"
             dmg=$(ls -t "$ROOT"/target/release/bundle/dmg/*_"$version"_aarch64.dmg 2>/dev/null | head -1)
             [ -n "$dmg" ] || die "no dmg of $version in target/release/bundle/dmg"
@@ -735,6 +911,45 @@ release_archives_sums() {
     done < <(release_archive_files "$version")
 }
 
+# The name the release's key signs under and the use it signs for (ssh-keygen -Y), as docs/release-signers has them.
+RELEASE_SIGNER=mr-moqui
+RELEASE_NAMESPACE=mr-moqui-release
+
+# release_signers: the file with the release's public key, when it has one.
+release_signers() {
+    local file=$ROOT/docs/release-signers
+    grep -q '^[^#[:space:]]' "$file" 2>/dev/null && printf '%s\n' "$file"
+}
+
+# release_archives_verify <dir>: SHA256SUMS.sig there is the release key's signature of SHA256SUMS. Non-zero with
+# what is wrong on standard output.
+release_archives_verify() {
+    local dir=$1 signers
+    signers=$(release_signers) || { printf 'docs/release-signers has no public key\n'; return 1; }
+    [ -f "$dir/SHA256SUMS.sig" ] || { printf 'no SHA256SUMS.sig\n'; return 1; }
+    ssh-keygen -Y verify -f "$signers" -I "$RELEASE_SIGNER" -n "$RELEASE_NAMESPACE" -s "$dir/SHA256SUMS.sig" \
+        <"$dir/SHA256SUMS" 2>&1 >/dev/null
+}
+
+# release_archives_sign <dir> <version> <key>: once all the release's files are there and match, SHA256SUMS of them all
+# and its signature by the SSH key <key> (a private key file, or the public key of one an agent holds), SHA256SUMS.sig
+# (SEC-SUP-203).
+release_archives_sign() {
+    local dir=$1 version=$2 key=$3 said
+    command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen (OpenSSH 8.0 or later) signs the release"
+    [ -f "$key" ] || die "--sign: no key file $key"
+    rm -f "$dir/SHA256SUMS.sig"
+    (release_archives_check "$dir" "$version") || die "not signed: every file of the release must be there and match"
+    release_archives_sums "$dir" "$version"
+    ssh-keygen -Y sign -f "$key" -n "$RELEASE_NAMESPACE" "$dir/SHA256SUMS" || die "ssh-keygen could not sign SHA256SUMS"
+    if said=$(release_archives_verify "$dir"); then
+        info "Signed: $(rel "$dir")/SHA256SUMS.sig, which docs/release-signers verifies"
+    else
+        rm -f "$dir/SHA256SUMS.sig"
+        die "the signature does not verify, so it is removed: ${said:-ssh-keygen refused it}. docs/release-signers needs the key's line: $RELEASE_SIGNER namespaces=\"$RELEASE_NAMESPACE\" <the public key>"
+    fi
+}
+
 # release_archives_notes <dir> <version> <untagged>: DOWNLOADS.md, docs/Downloads.md with the version and the commit.
 release_archives_notes() {
     local dir=$1 version=$2 untagged=$3 commit
@@ -749,10 +964,10 @@ release_archives_notes() {
     } >"$dir/DOWNLOADS.md"
 }
 
-# release_archives_check <dir> <version>: each file of the release there, matching its .sha256; exit 1 naming what is
-# missing or does not match.
+# release_archives_check <dir> <version>: each file of the release there, matching its .sha256, and a signature there
+# is the release key's, over sums that name every file; exit 1 naming what is missing or does not match.
 release_archives_check() {
-    local dir=$1 version=$2 name sum missing=0 bad=0
+    local dir=$1 version=$2 name sum said missing=0 bad=0
     [ -d "$dir" ] || die "no directory $dir"
     while IFS= read -r name; do
         if [ ! -f "$dir/$name" ]; then
@@ -769,6 +984,19 @@ release_archives_check() {
         fi
     done < <(release_archive_files "$version")
     [ -f "$dir/DOWNLOADS.md" ] || { printf '  missing   DOWNLOADS.md\n'; missing=$((missing + 1)); }
+    if [ ! -f "$dir/SHA256SUMS.sig" ]; then
+        printf '  unsigned  SHA256SUMS (./moq release-archives --sign <key> --dir %s)\n' "$(rel "$dir")"
+    elif ! said=$(release_archives_verify "$dir"); then
+        printf '  mismatch  SHA256SUMS.sig (%s)\n' "${said:-not by the release key}"
+        bad=$((bad + 1))
+    else
+        while IFS= read -r name; do
+            grep -qxF "$(cat "$dir/$name.sha256" 2>/dev/null)" "$dir/SHA256SUMS" && continue
+            printf '  mismatch  SHA256SUMS (signed without %s as it is here)\n' "$name"
+            bad=$((bad + 1))
+        done < <(release_archive_files "$version")
+        printf '  signed    SHA256SUMS\n'
+    fi
     if [ "$missing" -gt 0 ] || [ "$bad" -gt 0 ]; then
         printf 'release-archives %s: %d missing, %d not matching their sums, in %s\n' "$version" "$missing" "$bad" "$(rel "$dir")"
         exit 1
@@ -777,7 +1005,7 @@ release_archives_check() {
 }
 
 task_release_archives() {
-    local version='' dir='' check='' untagged='' system part
+    local version='' dir='' check='' sign='' untagged='' system part
     RELEASE_SKIP=
     while [ $# -gt 0 ]; do
         case $1 in
@@ -789,6 +1017,8 @@ task_release_archives() {
             --skip=*) RELEASE_SKIP=${1#--skip=} ;;
             --check) check=${2:-} && shift ;;
             --check=*) check=${1#--check=} ;;
+            --sign) sign=${2:-} && shift ;;
+            --sign=*) sign=${1#--sign=} ;;
             --untagged) untagged=1 ;;
             *) die "release-archives: unknown option $1 (./moq help release-archives)" ;;
         esac
@@ -798,6 +1028,12 @@ task_release_archives() {
     [ -n "$version" ] || die "no version: --version X, or the workspace's in Cargo.toml"
     if [ -n "$check" ]; then
         release_archives_check "$check" "$version"
+        return
+    fi
+    if [ -n "$sign" ]; then
+        dir=${dir:-$ROOT/target/release-archives/$version}
+        [ -d "$dir" ] || die "no directory $dir"
+        release_archives_sign "$dir" "$version" "$sign"
         return
     fi
     for part in ${RELEASE_SKIP//,/ }; do
@@ -817,6 +1053,8 @@ task_release_archives() {
     if [ "$system" = linux ]; then
         release_skipped source || run_cmd "$MOQ" source-archive "$dir/mr-moqui-$version-source.tar.gz" ||
             die "./moq source-archive failed"
+        release_skipped source || run_cmd "$MOQ" sbom --version "$version" "$dir/mr-moqui-$version.cdx.json" ||
+            die "./moq sbom failed"
         release_skipped server || release_archives_linux_server "$version" "$dir"
         release_skipped desktop || release_archives_linux_desktop "$version" "$dir"
         release_skipped android || release_archives_android "$version" "$dir"
@@ -831,7 +1069,7 @@ task_release_archives() {
     while IFS= read -r part; do
         if [ -f "$dir/$part" ]; then printf '  %s\n' "$part"; else printf '  (not made) %s\n' "$part"; fi
     done < <(release_archive_files "$version" "$system")
-    info "Copy the other system's files beside them, then: ./moq release-archives --check $(rel "$dir")"
+    info "Copy the other system's files beside them, then: ./moq release-archives --check $(rel "$dir"), and --sign <key> --dir $(rel "$dir")"
 }
 
 help_release_archives() {
@@ -839,6 +1077,7 @@ help_release_archives() {
 Makes the release's downloads (docs/Downloads.md) on this machine, into target/release-archives/<version>/:
 
   on Linux x86-64            mr-moqui-<version>-source.tar.gz         ./moq source-archive
+                             mr-moqui-<version>.cdx.json              ./moq sbom (with the source part)
                              mr-moqui-<version>-linux-x86_64.tar.gz   ./moq build --release and archive --tgz
                              moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz   --no-data --no-downloads
                                                                       --ml-helper-downloads,
@@ -853,8 +1092,10 @@ Makes the release's downloads (docs/Downloads.md) on this machine, into target/r
 with <file>.sha256 beside each, SHA256SUMS, and DOWNLOADS.md (docs/Downloads.md with the version and the
 commit). Every other system, package or option is built from the source archive.
 
-Each repository of the release (mr-moqui and the add-ons addons.xml names, which must be checked out) must
-be clean and at its tag v<version> (./moq release-tag), unless --untagged. The Linux binaries are built in
+Each repository of the release (mr-moqui, the add-ons addons.xml names and helpers/mr-gpl-helper, which must
+be git clones) must be clean and at its tag v<version> (./moq release-tag), with no other component in
+runtime/components and no file git ignores there or in runtime/conf but the build's output (each is named: they
+would be packed too, so make a release from fresh clones), unless --untagged. The Linux binaries are built in
 localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
 target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the APK needs the Android SDK
 and the signing variables of ./moq help android.
@@ -863,12 +1104,18 @@ Options:
       --version X      The release's version (default: the workspace's, Cargo.toml)
       --dir DIR        Where the files go (default target/release-archives/<version>)
       --skip PARTS     Leave out parts, separated by commas: source, server, desktop, android
-      --untagged       A rehearsal: repositories not at the tag, or with changes, are warnings
+      --untagged       A rehearsal: repositories not at the tag or with changes, and what is not of the
+                       release beside them, are warnings
       --check DIR      Check that DIR has all the release's files and each matches its .sha256 (after
-                       copying the other system's files beside these); exit 1 naming what is missing
+                       copying the other system's files beside these), and that a SHA256SUMS.sig there is
+                       the release key's; exit 1 naming what is missing or wrong
+      --sign KEY       With every file in the release's directory (--dir): check them, write SHA256SUMS of
+                       them all and sign it with the SSH key file KEY (ssh-keygen -Y sign), as
+                       SHA256SUMS.sig. Makes nothing else. The public key is in docs/release-signers
 
 Examples:
   ./moq release-archives --untagged --skip android
   ./moq release-archives --check target/release-archives/0.1.0
+  ./moq release-archives --sign ~/.ssh/mr-moqui-release --dir target/release-archives/0.1.0
 HELP
 }

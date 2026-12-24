@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take a line from a radio" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Chat-Mesh.md.</description>
+    <link type="designs" ref="story/Chat#al4um"/>
+    <link type="designs" ref="story/Chat#apg8i"/>
+    <link type="designs" ref="story/Chat#a1ryj"/>
+    <link type="implements" artifact="service:org.moqui.chat.MeshServices.create#LinkCode"/>
+    <link type="implements" artifact="service:org.moqui.chat.MeshServices.link#Address"/>
+    <link type="implements" artifact="service:org.moqui.chat.MeshServices.post#Line"/>
+    <link type="implements" artifact="service:org.moqui.chat.MeshAdminServices.accept#Line"/>
+    <link type="implements" artifact="service:org.moqui.chat.MeshAdminServices.enable#AddressAdmin"/>
+    <trigger>A line comes over a radio network to the instance's radio.</trigger>
+    <step id="t81rs"><text>Where it is a link code in force, make the radio's key the user's address, and use the
+        code up.</text></step>
+    <step id="tn8i5"><text>Where the key follows a room, post the line there, as its user or as an outside
+        person.</text></step>
+    <step id="tf11o"><text>Where the key may give commands, check its counter, its time and its code before running
+        one; drop a line seen before without an answer.</text></step>
+    <step id="tkrfm"><text>Make the address wait longer after each failure.</text></step>
+</process-outline>

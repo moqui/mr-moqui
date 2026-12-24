@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="scheduleMessage">
+    <transition name="scheduleMessage" method="post">
         <actions><script><![CDATA[
             const number = (value) => value == null || value === '' ? null : Number(value)
             const ids = chatAttachmentIds ? String(chatAttachmentIds).split(',').map((id) => id.trim()).filter((id) => id) : []
@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="updateScheduled">
+    <transition name="updateScheduled" method="post">
         <actions><script><![CDATA[
             const text = body != null && body !== '' ? body : null
             // a new text: its record cards again
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelScheduled">
+    <transition name="cancelScheduled" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.cancel#ScheduledMessage')
                     .parameter('chatScheduledMessageId', chatScheduledMessageId || '').call() || {}
@@ -61,14 +61,14 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="dismissScheduled">
+    <transition name="dismissScheduled" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatScheduleServices.dismiss#ScheduledMessage').parameter('chatScheduledMessageId', chatScheduledMessageId || '').call()
             ec.web.sendJsonResponse({})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sendScheduledNow">
+    <transition name="sendScheduledNow" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.send#ScheduledMessageNow')
                     .parameter('chatScheduledMessageId', chatScheduledMessageId || '').call() || {}
@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="claimHeld">
+    <transition name="claimHeld" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.claim#HeldMessage').parameters({
                 chatScheduledMessageId: chatScheduledMessageId || '', deviceId: deviceId || '', atOnce: atOnce === 'true' || atOnce === true}).call() || {}
@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sendHeld">
+    <transition name="sendHeld" method="post">
         <actions><script><![CDATA[
             let sealed = null
             try { sealed = encryptedJson ? JSON.parse(String(encryptedJson)) : null } catch (err) { sealed = {} }
@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="reportHeld">
+    <transition name="reportHeld" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.report#HeldFailure').parameters({
                 chatScheduledMessageId: chatScheduledMessageId || '', deviceId: deviceId || '', review: review === 'true' || review === true,
@@ -106,7 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="completeHeld">
+    <transition name="completeHeld" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.complete#HeldMessage').parameters({
                 chatScheduledMessageId: chatScheduledMessageId || '', deviceId: deviceId || '', eventSeq: eventSeq ? Number(eventSeq) : null,
@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="setReminder">
+    <transition name="setReminder" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.set#Reminder').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: eventSeq ? Number(eventSeq) : null, remindDate: remindDate ? Number(remindDate) : null}).call() || {}
@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="cancelReminder">
+    <transition name="cancelReminder" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatScheduleServices.cancel#Reminder')
                     .parameter('chatMessageReminderId', chatMessageReminderId || '').call() || {}

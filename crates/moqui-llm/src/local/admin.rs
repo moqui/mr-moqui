@@ -58,12 +58,15 @@ pub const ML_MODEL_ADMIN: &str = "ML_MODEL_ADMIN";
 pub const AGENT_ADMIN: &str = "AgentAdmin";
 
 /// The features the framework binds, offered by Bind beside those bound already.
-const FEATURES: [&str; 10] = [
+const FEATURES: [&str; 13] = [
     "embed",
     "classify",
     "transcribe",
     "transcribe-live",
     "speak",
+    "image",
+    "image-edit",
+    "video",
     "assist",
     "title",
     "summarize",
@@ -283,6 +286,8 @@ pub struct Tried {
     pub audio_seconds: Option<f64>,
     /// What a text to speech model said, as a 24 kHz mono 16-bit WAV.
     pub wav: Option<Vec<u8>>,
+    /// What an image model made, as a PNG.
+    pub png: Option<Vec<u8>>,
     /// A chat model's reply.
     pub reply: Option<String>,
     /// A chat model's time to its first token, in milliseconds.
@@ -291,8 +296,8 @@ pub struct Tried {
 
 /// Runs one Try of `model` in `mode` on `engine` and times it (a first Try includes the load): an embedder's texts a
 /// second with its dimensions and the first values of a vector, a classifier's label and scores, speech to text's
-/// transcript and text to speech's audio with the real-time factor, and a chat model's reply to a message with its
-/// tokens a second and the time to its first token.
+/// transcript and text to speech's audio with the real-time factor, a chat model's reply to a message with its
+/// tokens a second and the time to its first token, and an image model's image with its steps a second.
 ///
 /// # Errors
 ///
@@ -419,6 +424,49 @@ pub fn try_model(
                 ..Tried::default()
             })
         }
+        "image" => {
+            let prompt = input.text.trim();
+            moqui_ml_api::making::check_prompt(prompt).map_err(LocalError::Invalid)?;
+            // the steps are timed from the first word of the model, which the load comes before
+            let mut first: Option<Instant> = None;
+            let made = engine.generate_image(
+                model,
+                prompt,
+                &super::ImageOptions::default(),
+                &mut |_, _| {
+                    first.get_or_insert_with(Instant::now);
+                    true
+                },
+                call,
+            )?;
+            let Some(made) = made else {
+                return Err(LocalError::Failed(
+                    "The model stopped before the image was made".to_string(),
+                ));
+            };
+            let elapsed = seconds(started);
+            let steps = made.steps.unwrap_or(1).max(1);
+            let rate = f64::from(steps) / seconds(first.unwrap_or(started));
+            let mark = moqui_ml_api::making::Mark {
+                model: &model.name,
+                seed: made.seed,
+            };
+            let png =
+                moqui_ml_api::making::png(&made.rgb, made.width, made.height, &mark).map_err(LocalError::Failed)?;
+            Ok(Tried {
+                summary: format!(
+                    "Made an image of {} by {} in {elapsed:.1} s ({steps} steps, {rate:.2} steps/s, seed {})",
+                    made.width,
+                    made.height,
+                    made.seed.map_or_else(|| "?".to_string(), |seed| seed.to_string()),
+                ),
+                rate,
+                unit: "steps/s",
+                png: Some(png),
+                ..Tried::default()
+            })
+        }
+        "video" => try_video(engine, model, input.text.trim(), call),
         "chat" => {
             let message = input.text.trim();
             if message.is_empty() {
@@ -498,6 +546,61 @@ pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     out
 }
 
+/// A Try of a video model: one second of video, its last frame shown.
+fn try_video(engine: &dyn LocalEngine, model: &ModelConf, prompt: &str, call: &Call<'_>) -> Result<Tried, LocalError> {
+    crate::video::check_prompt(prompt).map_err(LocalError::Invalid)?;
+    let options = super::VideoOptions {
+        frames: Some(crate::video::frames_of(1)),
+        ..super::VideoOptions::default()
+    };
+    let started = Instant::now();
+    // timed from the first word of the model, which the load comes before
+    let mut first: Option<Instant> = None;
+    let mut last = Vec::new();
+    let made = engine.generate_video(
+        model,
+        prompt,
+        &options,
+        &mut |part| {
+            first.get_or_insert_with(Instant::now);
+            if let super::VideoPart::Frames {
+                frames,
+                mut rgb,
+                width,
+                height,
+                ..
+            } = part
+            {
+                let frame = width as usize * height as usize * 3;
+                last = rgb.split_off(rgb.len().min(frame * (frames as usize).saturating_sub(1)));
+            }
+            true
+        },
+        call,
+    )?;
+    let made = made.ok_or_else(|| LocalError::Failed("The model stopped before the video was made".to_string()))?;
+    let seconds = |since: Instant| since.elapsed().as_secs_f64().max(0.001);
+    let elapsed = seconds(started);
+    let rate = f64::from(made.frames) / seconds(first.unwrap_or(started));
+    let mark = moqui_ml_api::making::Mark {
+        model: &model.name,
+        seed: made.seed,
+    };
+    let png = moqui_ml_api::making::png(&last, made.width, made.height, &mark).map_err(LocalError::Failed)?;
+    Ok(Tried {
+        summary: format!(
+            "Made a second of video of {} by {} in {elapsed:.1} s ({rate:.1} frames/s, seed {}); this is its last frame",
+            made.width,
+            made.height,
+            made.seed.map_or_else(|| "?".to_string(), |seed| seed.to_string()),
+        ),
+        rate,
+        unit: "frames/s",
+        png: Some(png),
+        ..Tried::default()
+    })
+}
+
 /// The mode of a fake model for Try it: its `api-config` `mode`, else the label after `fake:` when it is a mode
 /// (`fake:embed`), else embed.
 fn fake_mode(model: &ModelConf) -> String {
@@ -511,7 +614,7 @@ fn fake_mode(model: &ModelConf) -> String {
             model
                 .name
                 .strip_prefix("fake:")
-                .filter(|label| ["embed", "classify", "stt", "tts", "chat"].contains(label))
+                .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video"].contains(label))
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "embed".to_string())
@@ -522,22 +625,25 @@ pub const TRY_AUDIO_DIR: &str = "tmp/ml-try";
 /// How long a Try file is kept when its user tries nothing more.
 const TRY_AUDIO_KEPT: Duration = Duration::from_secs(24 * 3600);
 
-/// The file the last Try of a text to speech model by `user` is kept in, under the runtime: one per user, named by the
+/// The file the last Try by `user` of a model that speaks (`wav`) or makes images (`png`) is kept in, under the runtime:
+/// one of each per user, named by the
 /// first 32 hex digits of the SHA-256 of the user id (as the screen's `tryAudio` names it with `digestText`), so no two
 /// users share one.
-pub fn try_audio_path(user: &str) -> String {
+pub fn try_file_path(user: &str, extension: &str) -> String {
     use sha2::{Digest, Sha256};
     let hash: String = Sha256::digest(user.as_bytes())
         .iter()
         .take(16)
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    format!("{TRY_AUDIO_DIR}/{hash}.wav")
+    format!("{TRY_AUDIO_DIR}/{hash}.{extension}")
 }
 
-/// Before a Try: removes `user`'s last Try file, and any file in the directory older than a day.
+/// Before a Try: removes `user`'s last Try files, and any file in the directory older than a day.
 fn sweep_try_audio(runtime: &std::path::Path, user: &str) {
-    let _ = std::fs::remove_file(runtime.join(try_audio_path(user)));
+    for extension in ["wav", "png"] {
+        let _ = std::fs::remove_file(runtime.join(try_file_path(user, extension)));
+    }
     let Ok(entries) = std::fs::read_dir(runtime.join(TRY_AUDIO_DIR)) else {
         return;
     };
@@ -576,7 +682,7 @@ fn upload_of(parameters: &Parameters, name: &str) -> Option<Vec<u8>> {
 
 /// `try#LocalModel`: one Try of `localModelId` (AgentAdmin). Out: `summary`, `rate`, `rateUnit`, `dims`, `excerpt`,
 /// `label`, `scores`, `transcript`, `audioSeconds`, `audioLocation` (the WAV a text to speech model spoke, under the
-/// runtime). The rate is kept per model and device.
+/// runtime), `imageLocation` (the PNG an image model made, there too). The rate is kept per model and device.
 pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !viewer() {
         return Ok(BTreeMap::new());
@@ -616,8 +722,14 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
         audio: upload_of(parameters, "audioFile"),
     };
     let call = Call::within(ADMIN_CALL);
-    let tried = engine_for(&model)
-        .and_then(|engine| super::with_permit(&call, || try_model(engine, &model, &mode, &input, &call)));
+    let tried = engine_for(&model).and_then(|engine| {
+        let work = || try_model(engine, &model, &mode, &input, &call);
+        if matches!(mode.as_str(), "image" | "video") {
+            super::in_line(&model.name, &call, work)
+        } else {
+            super::with_permit(&call, work)
+        }
+    });
     let tried = match tried {
         Ok(tried) => tried,
         Err(error) => {
@@ -631,13 +743,20 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
             tracing::error!(model = %id, "the speed of a Try was not kept: {error}");
         }
     }
-    let mut audio_location = Value::Null;
+    let (mut audio_location, mut image_location) = (Value::Null, Value::Null);
     let runtime = ExecutionContext::with_current(|ec| ec.factory().runtime_dir().to_path_buf());
     if let (Some(runtime), Some(user)) = (&runtime, current_user()) {
         sweep_try_audio(runtime, &user);
     }
-    if let (Some(bytes), Some(user)) = (&tried.wav, current_user()) {
-        let relative = try_audio_path(&user);
+    let files = [
+        (&tried.wav, "wav", &mut audio_location),
+        (&tried.png, "png", &mut image_location),
+    ];
+    for (bytes, extension, location) in files {
+        let (Some(bytes), Some(user)) = (bytes, current_user()) else {
+            continue;
+        };
+        let relative = try_file_path(&user, extension);
         let written = ExecutionContext::with_current(|ec| {
             let path = ec.factory().runtime_dir().join(&relative);
             path.parent()
@@ -645,8 +764,8 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
                 .and_then(|()| std::fs::write(&path, bytes))
         });
         match written {
-            Some(Ok(())) => audio_location = Value::string(format!("runtime://{relative}")),
-            Some(Err(error)) => tracing::error!(model = %id, "the audio of a Try was not kept: {error}"),
+            Some(Ok(())) => *location = Value::string(format!("runtime://{relative}")),
+            Some(Err(error)) => tracing::error!(model = %id, "the file of a Try was not kept: {error}"),
             None => {}
         }
     }
@@ -681,6 +800,7 @@ pub(crate) fn try_local_model(parameters: &Parameters, facade: &EntityFacade) ->
         ("reply", opt(tried.reply.as_ref())),
         ("firstTokenMs", tried.first_token_ms.map_or(Value::Null, count)),
         ("audioLocation", audio_location),
+        ("imageLocation", image_location),
     ]))
 }
 
@@ -750,6 +870,8 @@ pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
         "classify" => "classify",
         "transcribe" | "transcribe-live" => "stt",
         "speak" => "tts",
+        "image" | "image-edit" => "image",
+        "video" => "video",
         "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" => "chat",
         _ => return None,
     };

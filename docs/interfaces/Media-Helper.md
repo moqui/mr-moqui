@@ -29,7 +29,15 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
   Landlock before it reads the hello (plans/archive/Media.md D27); every job's directories lie inside a root. Landlock cannot
   widen per job, so the server gives each helper of its pool a root of its own, `runtime/tmp/media/w<N>`, makes that
   helper's job directories under it, and copies every source into the job's directory: no helper reaches another
-  helper's jobs or any other directory of the server. It has no database access, no credentials and no network.
+  helper's jobs or any other directory of the server. It has no database access, no credentials and no network: on
+  64-bit Linux a seccomp filter refuses it any new socket, and Landlock holds it from TCP and, on a kernel that has the
+  rules, from Unix sockets and from signalling other processes. On any Unix it writes no core file, which would hold a
+  user's file; where the system hands a crash to a program instead (Linux's `core_pattern` with a `|`), that program
+  decides what it keeps. What the system does not have is a warning in its log, and it goes on with the rest, unless
+  the conf's `media@require-sandbox` is on (`--require-sandbox`, off by default): then a helper that Landlock or the
+  seccomp filter does not hold answers its hello with `refused` and the reason and ends (exit status 4), and media
+  processing is unavailable there, as it always is on macOS and Windows with the setting on. A kernel that has a part of
+  Landlock's rules counts as having it. A helper older than the option ends before its hello, so it converts nothing either.
 
 ## The supervisor
 
@@ -58,7 +66,8 @@ Each line is checked after it is read and refused as a field error when it break
   version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed, and
   the presets it makes. When the ranges do not meet it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
-- **The version is 1.** A new optional field, a new line type or a new value of an open set does not change it.
+- **The version is 2**, and 1 is still spoken. A new optional field, a new line type or a new value of an open set does not
+  change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`.
 
 ## Jobs
 
@@ -97,7 +106,10 @@ mr-moqui to the helper, each with its `job`:
 
 - **`params`** of a transcode are typed and each optional: `max_width` and `max_height` (a box, the aspect kept, never
   scaled up), `video_kbps`, `audio_kbps`, `start_ms` and `end_ms` (a trim), `web_format` (`webm` or `mp4`, for
-  `web-video` and `web-audio`), `sample_rate` (8 to 192 kHz, `phone-wav`'s), `loudness` (EBU R128, phone audio).
+  `web-video` and `web-audio`), `sample_rate` (8 to 192 kHz, `phone-wav`'s), `loudness` (EBU R128, phone audio),
+  `tags` (words for the output's own metadata by name, such as `comment`: at most 8 of 500 characters, no control
+  characters). They need version 2: a helper of version 1 passes them over without a word, so mr-moqui refuses such a
+  transcode with one (`notAvailable`).
 - **`compose`** lays out a call recording (plans/archive/Media.md §2.4): each period's `duration_ms`, `layout` (`grid`, or
   `screen_large`: a screen share large, the cameras in a strip on the right; a grid where the period has no share) and
   `segments`, each with its `input`, `kind` (`camera`, `screen`, `audio`, or `mix`: the mixed sound, the video's

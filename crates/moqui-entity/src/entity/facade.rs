@@ -28,7 +28,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use moqui_lib::sync::{lock, read, write};
 
-use super::crypto::{pass_field_key, CryptConfig, FieldKeys};
+use super::crypto::{decrypt_with_alts, pass_field_key, CryptConfig, FieldKeys};
 use super::find::EntityFind;
 use super::load_feed::EcaIndex;
 use super::query_rest;
@@ -194,6 +194,8 @@ pub(crate) struct Inner {
     pub(crate) entity_files: Vec<std::path::PathBuf>,
     /// See [`super::cache::screen_config_generation`].
     pub(crate) screen_config_generation: AtomicU64,
+    /// See [`super::cache::custom_field_generation`].
+    pub(crate) custom_field_generation: AtomicU64,
     /// See [`super::cache::feed_definition_generation`].
     pub(crate) feed_definition_generation: AtomicU64,
     /// See [`super::cache::localized_generation`].
@@ -211,6 +213,8 @@ pub(crate) struct Inner {
     field_keys: RwLock<Option<Arc<FieldKeys>>>,
     /// `entity-facade` `crypt-read-plain`: stored text of an encrypted field that is not ciphertext reads as its value.
     crypt_read_plain: AtomicBool,
+    /// `entity-facade` `crypt-read-java`: a value in a format of Moqui Java is read ([`EntityFacade::java_plain`]).
+    crypt_read_java: AtomicBool,
     /// Where each entity's "v2 only" mark is kept (the seal's file), when one is set ([`super::rewrap::V2OnlyStore`]).
     v2_only: RwLock<Option<Arc<dyn super::rewrap::V2OnlyStore>>>,
     /// Where each read of an encrypted field is logged, when the framework set a log ([`super::decrypt_log`]).
@@ -227,6 +231,12 @@ pub(crate) struct Inner {
     pub(crate) derived: super::derived::DerivedDefinitions,
 }
 
+/// Why a value in a format of Moqui Java is not read by default (`entity-facade` `crypt-read-java`), and what to do.
+pub const JAVA_FORMAT_REFUSED: &str =
+    "the value is not in the v2 format, and a value in a format of Moqui Java is not read \
+    here: for a migration set entity-facade@crypt-read-java to true, restart, run \
+    org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set it back to false";
+
 /// Starts the sim overlay and answers its pool. See [`EntityFacade::set_sim_starter`].
 pub type SimStarter = Box<dyn Fn() -> Result<TransactionManager, Error> + Send + Sync>;
 
@@ -234,6 +244,12 @@ pub type SimStarter = Box<dyn Fn() -> Result<TransactionManager, Error> + Send +
 #[derive(Clone)]
 pub struct EntityFacade {
     pub(crate) inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for EntityFacade {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("EntityFacade").finish_non_exhaustive()
+    }
 }
 
 /// [`EntityFacade::downgrade`].
@@ -417,6 +433,7 @@ impl EntityFacade {
                 datasource_uuid: datasource_uuid(conf),
                 entity_files,
                 screen_config_generation: AtomicU64::new(0),
+                custom_field_generation: AtomicU64::new(0),
                 feed_definition_generation: AtomicU64::new(0),
                 localized_generation: AtomicU64::new(0),
                 eca_rules: RwLock::new(None),
@@ -427,6 +444,7 @@ impl EntityFacade {
                 field_key_source: RwLock::new(None),
                 field_keys: RwLock::new(None),
                 crypt_read_plain: AtomicBool::new(false),
+                crypt_read_java: AtomicBool::new(false),
                 v2_only: RwLock::new(None),
                 decrypt_log: RwLock::new(None),
                 sim_starter: Mutex::new(None),
@@ -536,6 +554,9 @@ impl EntityFacade {
 
     /// Overlay pool for sim mode. `None` with no starter means sim cannot be entered.
     pub fn set_sim_transactions(&self, transactions: Option<TransactionManager>) {
+        if let Some(overlay) = &transactions {
+            overlay.set_overlay();
+        }
         let mut slot = write(&self.inner.sim_tx);
         *slot = transactions;
     }
@@ -637,6 +658,12 @@ impl EntityFacade {
         }
     }
 
+    /// Whether a data load may write the keyring row `row` ([`FieldKeySource::check_key_row`]); any, with no key source.
+    pub(crate) fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error> {
+        let source = read(&self.inner.field_key_source).clone();
+        source.map_or(Ok(()), |source| source.check_key_row(row))
+    }
+
     /// Whether a key source is set ([`Self::set_field_key_source`]).
     pub fn has_field_key_source(&self) -> bool {
         read(&self.inner.field_key_source).is_some()
@@ -651,24 +678,38 @@ impl EntityFacade {
     /// alternate's pass as a version that only decrypts. `None` when no crypt pass is set and no source gives keys,
     /// which leaves field encryption off.
     ///
+    /// The keys held stay in use while the source reads newer ones, and when it cannot read them for now
+    /// ([`FieldKeysError::Unavailable`]): a database that does not answer once does not make every field unreadable.
+    /// They are dropped when the source refuses ([`FieldKeysError::Refused`]).
+    ///
     /// # Errors
     ///
-    /// The source cannot give its keys (sealed, a keyring row that does not open), or the crypt pass was refused.
+    /// The source refuses its keys (sealed, a keyring row that does not open), or cannot read them while none are held,
+    /// or the crypt pass was refused.
     pub fn field_keys(&self) -> Result<Option<Arc<FieldKeys>>, Error> {
         let source = read(&self.inner.field_key_source).clone();
         let held = read(&self.inner.field_keys).clone();
-        if let Some(held) = held {
-            match &source {
-                Some(source) if !source.still_held() => self.clear_field_keys(),
-                _ => return Ok(Some(held)),
-            }
+        if held.is_some() && source.as_ref().is_none_or(|source| source.still_held()) {
+            return Ok(held);
         }
         let pass_keys = self.pass_field_keys()?;
-        let loaded = match source {
-            Some(source) => match source.field_keys(self, &pass_keys)? {
-                Some(keys) => Some(keys),
-                None => keys_of(pass_keys)?,
+        let given = match &source {
+            Some(source) => match source.field_keys(self, &pass_keys) {
+                Ok(given) => given,
+                Err(FieldKeysError::Unavailable(err)) if held.is_some() => {
+                    tracing::warn!(error = %err, "The field keys could not be read again now: the ones held stay in use");
+                    return Ok(held);
+                }
+                Err(FieldKeysError::Unavailable(err)) => return Err(err),
+                Err(FieldKeysError::Refused(err)) => {
+                    self.clear_field_keys();
+                    return Err(err);
+                }
             },
+            None => None,
+        };
+        let loaded = match given {
+            Some(keys) => Some(keys),
             None => keys_of(pass_keys)?,
         };
         let Some(keys) = loaded else {
@@ -696,7 +737,8 @@ impl EntityFacade {
         Ok(out)
     }
 
-    /// Install the cipher from `entity-facade` and its `decrypt-alt` children, and `crypt-read-plain`. A `decrypt-alt`
+    /// Install the cipher from `entity-facade` and its `decrypt-alt` children, `crypt-read-plain` and
+    /// `crypt-read-java`. A `decrypt-alt`
     /// with no `crypt-pass` takes the `entity-facade`'s, and one with `old="true"` its `crypt-pass-old`
     /// (plans/archive/Conf-Paths.md §6.6); one whose pass is empty is left out.
     ///
@@ -717,6 +759,8 @@ impl EntityFacade {
         };
         let read_plain = facade.attribute("crypt-read-plain").unwrap_or_default();
         self.set_crypt_read_plain(read_plain.trim() == "true");
+        let read_java = facade.attribute("crypt-read-java").unwrap_or_default();
+        self.set_crypt_read_java(read_java.trim() == "true");
         let pass = facade.attribute("crypt-pass").unwrap_or_default();
         if pass.is_empty() {
             return match self.first_encrypted_field() {
@@ -773,9 +817,14 @@ impl EntityFacade {
         read(&self.inner.crypt).clone()
     }
 
+    /// Whether a crypt pass is set.
+    pub(crate) fn has_crypt(&self) -> bool {
+        read(&self.inner.crypt).is_some()
+    }
+
     /// Read stored text of an encrypted field that is not ciphertext as its value, each read logged: for a migration of
     /// values stored before their field was encrypted (`entity-facade` `crypt-read-plain`). Off, such text reads as
-    /// [`super::field_rw::DECRYPT_FAILED`], so a writer of the database cannot set a secret field to a value of their
+    /// [`super::field_rw::decrypt_failed`], so a writer of the database cannot set a secret field to a value of their
     /// choice (SEC-DAT-10).
     pub fn set_crypt_read_plain(&self, read_plain: bool) {
         self.inner.crypt_read_plain.store(read_plain, Ordering::Release);
@@ -783,6 +832,36 @@ impl EntityFacade {
 
     pub fn crypt_read_plain(&self) -> bool {
         self.inner.crypt_read_plain.load(Ordering::Acquire)
+    }
+
+    /// Read values in the formats of Moqui Java (AES-128-CBC and DES-CBC, with no MAC), for a migration until the rewrap
+    /// has moved them (`entity-facade` `crypt-read-java`). Off, one reads as [`super::field_rw::decrypt_failed`], with an
+    /// error naming the setting, and a write refuses that. The alternates stay installed either way: their passes also
+    /// give the keys of `v2` values written under an earlier crypt pass ([`Self::field_keys`]).
+    pub fn set_crypt_read_java(&self, read_java: bool) {
+        self.inner.crypt_read_java.store(read_java, Ordering::Release);
+    }
+
+    pub fn crypt_read_java(&self) -> bool {
+        self.inner.crypt_read_java.load(Ordering::Acquire)
+    }
+
+    /// The text of `stored`, a value in a format of Moqui Java, under the crypt pass or an alternate: the one way a
+    /// stored value of those formats is opened.
+    ///
+    /// # Errors
+    ///
+    /// [`JAVA_FORMAT_REFUSED`] while `crypt-read-java` is off, no crypt pass, or a value that does not open.
+    pub(crate) fn java_plain(&self, stored: &str) -> Result<String, Error> {
+        if !self.crypt_read_java() {
+            return Err(Error::new(JAVA_FORMAT_REFUSED));
+        }
+        let Some((primary, alts)) = self.crypt() else {
+            return Err(Error::new(
+                "the value is in a format of Moqui Java and there is no crypt pass to read it",
+            ));
+        };
+        decrypt_with_alts(stored, &primary, &alts)
     }
 
     /// The facade's flags, with the switches of the loads running on this thread ([`WriteSwitches::enter`]) added.
@@ -946,6 +1025,12 @@ impl EntityFacade {
 
     pub fn with_model<T>(&self, body: impl FnOnce(&EntityModel) -> T) -> T {
         body(&self.inner.model.model())
+    }
+
+    /// The model as it is now, for what outlives a call: a condition on another entity's record
+    /// (`moqui_db::sql::Exists`).
+    pub fn shared_model(&self) -> Arc<EntityModel> {
+        self.inner.model.model()
     }
 
     /// `body` with the definition of `name`, from the file model or else built at runtime ([`super::derived`]), the
@@ -1239,15 +1324,32 @@ pub trait FieldKeySource: Send + Sync {
     ///
     /// # Errors
     ///
-    /// The keyring cannot be read or opened (sealed, a row that does not open).
+    /// The keyring is refused (sealed, a row that does not open) or cannot be read now.
     fn field_keys(
         &self,
         facade: &EntityFacade,
         pass_keys: &[(String, moqui_vault::keys::Key32)],
-    ) -> Result<Option<FieldKeys>, Error>;
+    ) -> Result<Option<FieldKeys>, FieldKeysError>;
 
-    /// Whether keys this source gave are still to be used: false once the server is sealed.
+    /// Whether keys this source gave are used with no new load: false once the server is sealed, and to one caller at a
+    /// time when they are to be read again, so the others go on with the keys held while it reads.
     fn still_held(&self) -> bool;
+
+    /// Whether `row`, a keyring row a data load gives, is of this server's keyring.
+    ///
+    /// # Errors
+    ///
+    /// It does not open here, and why: it is another instance's.
+    fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error>;
+}
+
+/// Why a [`FieldKeySource`] gives no keys, and so whether the ones it gave before may still be used.
+#[derive(Debug)]
+pub enum FieldKeysError {
+    /// No: the server is sealed, or its keyring is refused.
+    Refused(Error),
+    /// Yes: the keyring could not be read (the database or a file did not answer), which says nothing of the keys.
+    Unavailable(Error),
 }
 
 /// The crypt pass's keys as field keys, the first the one written under; none when there are none.

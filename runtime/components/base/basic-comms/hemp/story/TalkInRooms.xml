@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Correspondent talk in rooms and directly"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity rooms of Communicate. How messages reach other networks is in
+        framework:story/Chat. docs/tools/Comms.md.</description>
+    <activity id="amj04" actors="framework:User">
+        <action>writes to one or more people directly</action>
+    </activity>
+    <activity id="ay3n4" actors="framework:User">
+        <action>creates a room for a subject and brings people into it</action>
+    </activity>
+    <activity id="a97di" actors="framework:User">
+        <action>finds a room and joins it, or asks to be let in</action>
+    </activity>
+    <activity id="ai4xv" actors="framework:User">
+        <action>reads what is new, first where they were named</action>
+    </activity>
+    <activity id="ah5t1" actors="framework:User">
+        <action>writes a message, answers one or reacts to it</action>
+    </activity>
+    <activity id="azvzk" actors="framework:User">
+        <action>corrects or deletes a message of theirs</action>
+    </activity>
+    <activity id="aaa2c" actors="framework:User">
+        <action>sends files, pictures, voice notes, polls and events</action>
+    </activity>
+    <activity id="athfp" actors="framework:User">
+        <action>has a message sent later, or is reminded of one</action>
+    </activity>
+    <activity id="amwt1" actors="framework:User">
+        <action>finds an earlier message, file or link again</action>
+    </activity>
+    <activity id="aa477" actors="framework:Correspondent framework:User">
+        <condition>If the correspondent uses text messages or another network</condition>
+        <action>write to each other, each from where they are</action>
+    </activity>
+    <break/>
+    <activity id="amz9e" actors="framework:User">
+        <condition>If they have conversations with one person on several networks</condition>
+        <action>keeps them together, and chooses the one to write in</action>
+    </activity>
+    <activity id="apxld" actors="framework:User">
+        <condition>If they look after the room</condition>
+        <action>decides who is in it, who may join and what others may do</action>
+    </activity>
+    <activity id="a9htr" actors="framework:User">
+        <action>chooses which rooms they hear of, and when they are not disturbed</action>
+    </activity>
+    <activity id="ar9be" actors="framework:User">
+        <action>keeps out people and messages they do not want</action>
+    </activity>
+    <activity id="almv2" actors="framework:User">
+        <action>shows the room where they are, for a time</action>
+    </activity>
+</process-story>

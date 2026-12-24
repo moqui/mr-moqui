@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Account Manager set up mail accounts, also shared ones"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity accounts of Communicate. docs/tools/Comms.md,
+        docs/interfaces/Mail-OAuth.md.</description>
+    <activity id="a4z6l" actors="framework:User">
+        <action>adds a mail account by its address</action>
+    </activity>
+    <activity id="acvp6" actors="framework:User">
+        <action>signs in at the provider, or gives the account's servers</action>
+    </activity>
+    <activity id="a5exf" actors="framework:User">
+        <action>confirms that mail goes out and comes in</action>
+    </activity>
+    <activity id="ajwpc" actors="framework:User">
+        <action>chooses how much old mail is taken in, and which folders</action>
+    </activity>
+    <activity id="ai4bb" actors="AccountManager">
+        <condition>If several people answer the mail</condition>
+        <action>gives each person the right to read, to send or to manage the account</action>
+    </activity>
+    <activity id="am2xs" actors="framework:User">
+        <condition>If they no longer look after a shared account</condition>
+        <action>leaves it</action>
+    </activity>
+    <activity id="aalq9" actors="framework:User AccountManager">
+        <condition>If the account stopped working</condition>
+        <action>see what is wrong and put it right</action>
+    </activity>
+    <activity id="a1p2b" actors="framework:User AccountManager">
+        <action>stop the account for a time, and go on with it later</action>
+    </activity>
+    <activity id="agmo6" actors="framework:User AccountManager">
+        <condition>If the account is no longer needed</condition>
+        <action>remove it, with its mail or without</action>
+    </activity>
+    <break/>
+    <activity id="axgnq" actors="framework:User AccountManager">
+        <action>record the names, addresses and signatures the account writes under</action>
+    </activity>
+    <activity id="abr2u" actors="framework:User">
+        <action>records texts to use again, for themselves or for a group</action>
+    </activity>
+    <activity id="abh6o" actors="framework:User">
+        <action>records what is to be done with mail of a kind, and tries it on mail already here</action>
+    </activity>
+    <activity id="aogx6" actors="framework:User">
+        <condition>While away</condition>
+        <action>has an automatic answer sent</action>
+    </activity>
+</process-story>

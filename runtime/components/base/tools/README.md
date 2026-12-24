@@ -14,6 +14,9 @@ root, for `MAPS_USERS` and `ADMIN`), `MAPS_DIALOG` (the local-map dialog and the
 allow of `Maps.xml` does not reach it). An app shows LocalMap under its own route by the
 thin-wrapper rule ([The local-map dialog](../../../../docs/tools/Maps.md#the-local-map-dialog)).
 
+`hemp/` has the requirements and designs of these four applications as a HEMP set
+([Dev-AIDE](../../../../docs/tools/Dev-AIDE.md)); check it with `moqui check --hemp runtime/components/base/tools`.
+
 Another app may show the Dashboards screens under its own root, as BOSS Insights does
 ([Mounting the report screens](../../../../docs/tools/Monitoring.md#mounting-the-report-screens)): its root sets
 `reportLinks` (where each report link goes) and `reportPolicy` (the app's policy for the screens, as data), which
@@ -69,7 +72,7 @@ actions:
 | --- | --- |
 | Instance | `ec.factory.getStartupReport()` (the purpose; a production instance gets one banner line), `get#DatabaseList` and `get#Capabilities` of the selected database (kind and version) with the picker of `template/DatabaseParts.xml`, and `ec.user.hasPermission` for `SQL_RUNNER_WEB`, `DATABASE_ADMIN`, `DATABASE_EXTERNAL` and `LOAD_RUNNER` (a missing one is muted, its tooltip naming the permission) |
 | Jump | Two server-search drop-downs over the `searchNames` transition (entity names, or the known service names, that hold the term; fifty at most). An entity opens in Data › Grid, or its definition; a service opens its detail, which has Run |
-| Counters | The last Check Tables run of this process, when there was one (what it changed and what failed, kept by Schema › Entities in the `tools.home.counts` cache); `ec.entity.getAllEntityInfo`, `ec.service.getKnownServiceNames`, the EECA and SECA rule counts, the database size of `get#Capabilities`, and the screens from `moqui.tools.ToolsHomeServices.get#ScreenCount`, which answers the count it kept and has `count#Screens` count again on a worker (the walk loads every screen: about two seconds the first time in a process), so the page never waits for it |
+| Counters | The last Check Tables run of this process, when there was one (what it changed and what failed, kept by Schema › Entities in the `tools.home.counts` cache); `ec.entity.getAllEntityInfo`, `ec.service.getKnownServiceNames`, the EECA and SECA rule counts, the database size of `get#Capabilities`, and the screens from `moqui.tools.ToolsHomeServices.get#ScreenCount`, which answers the count it kept and has `count#Screens` count again on a worker (the walk loads every screen: about two seconds the first time in a process), so the page never waits for it; a user who may not call `count#Screens` gets the page without that counter |
 | Main tools, More | The navigation catalog (`navCatalog`, below under System). SQL is left out without `SQL_RUNNER_WEB`, Load testing without `LOAD_RUNNER`; Dev AIDE is linked when its app is mounted |
 | Pick up where you left off | The preference `tools.recent` (the entities the user opened last in Data › Grid, twenty names, `template/ToolsRecent.js`), `find#GridViews`, and with `SQL_RUNNER_WEB` `find#SavedQueries` and `find#SqlHistory`; ten rows, hidden when empty |
 | Running and recent | `get#EtlRuns`, `get#DatabaseJobs` and, with `LOAD_RUNNER`, `find#LoadRuns`: five of each, newest first, hidden when empty |
@@ -98,7 +101,9 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   factors, which other apps mount by location), the Sign-in policy, Identity providers and a provider
   (IdentityProviderDetail) and Sessions. **Settings** (`System/Settings/`): the Instance settings (the registered
   preferences, and where each value of the configuration comes from), Localization (the translations of messages and
-  of registered labels) and the Settings index (SettingsHome: each owner's registered settings landing the viewer may
+  of registered labels), Custom fields (the fields users add to records, each in the dialog EditField, over
+  `org.moqui.impl.CustomFieldServices`, [Custom-Fields.md](../../../../docs/data/Custom-Fields.md#who-defines-a-field)) and the
+  Settings index (SettingsHome: each owner's registered settings landing the viewer may
   open, `ReadinessServices.find#Settings`). **Operations** (`System/Operations/`): Jobs, a job (JobDetail), Job runs, a
   run (JobRunDetail), Notification topics and a topic (TopicDetail), and Health (the readiness checks of every
   lightweight provider, with **Run extended checks** opening the expensive providers on demand, Check again and a registered refresh, `ReadinessServices.get#Readiness`, and the last day's
@@ -114,7 +119,8 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   routes). **Integrations** (`System/Integrations/`): Connections and a connection (ConnectionDetail: a
   gateway, a remote system, a mail sign-in provider, a printer), Message types and a type (MessageTypeDetail), System
   messages and a message (SystemMessageDetail). **Mail and protocols** (`System/Protocols/`): what each protocol is doing
-  (Home), Mail relays and a relay (MailRelayDetail), the Mail queue and the Server configuration. The connection screens
+  (Home), Mail relays and a relay (MailRelayDetail), the Mail queue, the Server configuration and the XMPP servers that
+  are blocked (XmppServers). The connection screens
   share `template/ConnectionParts.xml`. A screen's part for the instance administrator (a group's, a job's, a remote's,
   a message type's or a message's record changed directly, a group of any id and type created, a run or a message as it
   is stored, every produced message sent now, the visits by user, the stored translation rows changed directly, the
@@ -135,6 +141,8 @@ preference `database.selected`; `template/DatabaseParts.xml` has the picker.
   the confirmation it needs. System Home's Services and ports dialog includes it.
 - **LLM and Agents** (`System/Llm/`): among its screens, Evals (agent evals) and Traces (`Traces.xml`, Monitor › AI
   mounted a second time).
+- **Self Audit** (`System/SelfAudit/`): the system reviewed by a model from what people ask Assist, for holders of `SELF_AUDIT`
+  ([docs/ai/Self-Audit.md](../../../../docs/ai/Self-Audit.md)).
 - **Constitution** (`System/Constitution/`) reads and edits the instance's Constitution, previews its agent prompt
   section and manages the trusted reference origins ([docs/ai/Constitution.md](../../../../docs/ai/Constitution.md)); its
   shared parts are `template/ConstitutionParts.xml`.
@@ -190,6 +198,7 @@ one. The map is data only, never authority:
 |---|---|
 | `routes` | `{key: {url, idParameter, parameters, plain}}`: where a link to a record goes under the mount. The keys are the registrations' own (a recovery descriptor's or a transfer target's `ownerRoute`, a provider's or an audit projection's `linkKey`), one key for a screen, a readiness provider's or check's `fixRoute`, a settings entry's `destinationRoute` and a health card's `route`, and the screens' own for a place that is not the framework's (`mailAccount`, `voice`, `dataImport`: the import wizard, by `targetId`). The framework's records have routes by default, to the System screens beside the one shown (`frameworkRoutes` in `template/AdminMount.js`: `adminUser`, `adminGroup`, `adminIdentityProvider`, `adminInstanceSettings`, `adminLocalization`, `adminMessageType`, `adminConnection`, `adminMailRelay`, `adminSystemMessage`, `adminJob`, `adminTopic`, `adminExports`, `adminImport`, `adminBackups`); a mount adds its apps' routes and may replace a framework one (`null` removes it). A route's `url` is a screen path relative to a screen of an area (`<Root>/<Area>/<Screen>`, where every such screen is shown), so it holds under any root, and the link widget disables it for a user its screen does not open to; with `plain: true` it is a URL used as it is, for another app's page (`/qapps/<App>/...`). A key with no route is no link |
 | `hide` | The part keys the mount leaves out |
+| `customFieldApp` | Custom fields: the app's path under the apps root (`Admin`), whose screens a settings administrator of the app manages the fields of. The app takes in `endField` and `restoreField` and has `EditField.xml` as the subscreen `EditField` |
 
 `template/AdminMount.js` answers where a screen stands: `state()` gives `{mounted, raw, routes, hidden}` in a screen's
 actions, and `link(routes, key, id, more)` one record's `{url, parameters, plain, href}` (`more` is what else the link
@@ -221,7 +230,7 @@ Every transition of a raw part carries `AdminMount.js`'s `raw()` as its `conditi
 System screen's location: a grant there would open it under `/apps/system` too. The regression spec is
 `test/AdminMounts.spec.js`, over the test mount `test/screen/AdminMount.xml`; it also reads every screen of the areas
 (its `AREAS` list, which a new area is added to) and fails on a transition that acts and neither calls only
-`org.moqui.admin` services nor carries `raw()`. Its `NOT_AREA_SCREENS` names what an area's directory holds that is not an
+delegated services (its `DELEGATED` list: `org.moqui.admin`'s and `CustomFieldServices`) nor carries `raw()`. Its `NOT_AREA_SCREENS` names what an area's directory holds that is not an
 area's screen (Security's `UserAccount/`), and `UNGUARDED` a transition that acts and writes nothing, each with why.
 
 ## Tests

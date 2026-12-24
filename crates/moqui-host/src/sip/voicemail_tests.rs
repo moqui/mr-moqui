@@ -48,6 +48,21 @@ fn message(id: &str) -> Message {
     }
 }
 
+/// A full box: the caller hears so in the greeting's place and the call ends with nothing recorded; `*` still asks the PIN,
+/// so the owner can listen and delete.
+#[test]
+fn a_full_box_says_so_and_ends_the_call_but_opens_to_its_owner() {
+    let (mut machine, start) = Machine::full();
+    let (tag, says) = played(&start);
+    assert_eq!(says, vec![Say::Full]);
+    let (_, says) = played(&machine.on(Event::Played(tag)));
+    assert_eq!(says, vec![Say::Goodbye]);
+
+    let (mut machine, _) = Machine::full();
+    let (_, says) = played(&machine.on(Event::Digit('*')));
+    assert_eq!(says, vec![Say::EnterPin]);
+}
+
 /// No answer: the greeting, the beep, then the caller's audio as Ogg Opus until `#`, then goodbye and the hang-up.
 #[test]
 fn no_answer_plays_the_greeting_and_beep_then_records_an_ogg_until_the_hash_key() {
@@ -72,7 +87,9 @@ fn no_answer_plays_the_greeting_and_beep_then_records_an_ogg_until_the_hash_key(
     assert_eq!(recorded.error, None);
     assert_eq!(recorded.duration_ms, 1500);
     let bytes = std::fs::read(&recorded.plan.path).unwrap();
-    let packets = moqui_audio::ogg::packets(&bytes).unwrap();
+    let packets = moqui_audio::ogg::packets(&bytes)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
     assert!(packets[0].starts_with(b"OpusHead") && packets[1].starts_with(b"OpusTags"));
     let pcm = moqui_audio::ogg::decode_opus(&bytes, 60).unwrap();
     assert!(

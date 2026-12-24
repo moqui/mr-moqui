@@ -90,7 +90,9 @@ with no window (`detach-seconds`), a command or host session until it ends or ha
 (`host-detach-hours`). Coming back, a window that says how far it got goes on with nothing repeated, and one that does
 not gets the session's last output again (`replay-kb`, 2 MiB) with the modes in force; an apps session draws itself
 again. A second window of yours takes the typing of a command line or a shell, and the first watches on with Take it
-back (an apps session's first window is let go). A logout closes the windows and leaves the sessions. Typing in a terminal keeps your HTTP session from timing out.
+back (an apps session's first window is let go). A logout closes the windows and leaves the sessions.
+Closing your account (disabled for good, or past its end date) ends them within a minute. Typing in a terminal keeps your
+HTTP session from timing out.
 
 Host sessions are held by `moqui term-hold`, a process the server starts beside itself, so they outlive a restart of
 the server (`./moq run` again, Restart Now, a rebuild): the restarted server lists them again. The holder ends a minute
@@ -190,7 +192,8 @@ far behind is let go and comes back by what it drew. Only your own watching wind
 
 - **Share** in the session list shares one of your command lines or shells with a user, to watch it, or to type in it
   too when that user holds the kind's own permission (`SSH_SHELL`, `TERMINAL_HOST`). Sessions shared with you are
-  listed apart, with their owner; a session shared to watch only opens watching.
+  listed apart, with their owner; a session shared to watch only opens watching. Share it again to change what the user
+  may do: made one to watch, their open window watches from then on; made one to type in, they open it again to type.
 - The pane's header shows an eye with the count of watching windows, and the shares, each with Revoke; revoked, the
   user's windows on it close. A session's end ends its shares; they outlive a restart of the server.
 - A user with a share passes the same rules for the place as you do (a remote client needs `terminal@remote` and a
@@ -229,9 +232,12 @@ not change: drop `terminal_os_account` and `terminal_session_share` and start th
 name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
 nothing of the server's own environment. The server starts it through `sudo -n -- <moqui> term-exec --run-as
-<account>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts `/etc/moqui/run-as.conf` names
-(a group's members, accounts one by one, never root or the server's own), gives the account the pty, drops to it for
-the program, and ends the program when the session ends. sudo runs `terminal@run-as-exec` (empty: the server's own
+<account> --spec-file <path>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts
+`/etc/moqui/run-as.conf` names (a group's members, accounts one by one, never root or the server's own), gives the
+account the pty, drops to it for the program, which has its environment and enters its directory only then, and ends
+the program when the session ends. The program, its environment and its directory are in the file named, not in the
+command line, which the machine's other accounts can read: it is under `runtime/tmp/term-run-as`, the server's user's
+alone, emptied when read and removed after a minute. sudo runs `terminal@run-as-exec` (empty: the server's own
 binary), and `term-exec` refuses to run when that file or a directory above it is not root's or is writable by anyone
 else, since whoever could replace it would have root: where the binary is in the server user's own directory
 (`/opt/moqui`), a copy only root can change is installed for it. Setting it up is root's, once
@@ -250,7 +256,7 @@ exception to "what is shown is never recorded", so it is visible and bounded:
   owner cannot stop) or `off`. A recorded session shows REC on its pane, its window's title and its row.
 - The holder writes a held session's recording, so a restart of the server loses nothing of it; the server writes one
   in process. At `recording-max-mb` (256) a recording stops. Files are kept under
-  `runtime/terminal/recordings/<username>/`, `0600` in a `0700` directory, as the server's OS user.
+  `runtime/terminal/recordings/<user id>/`, `0600` in a `0700` directory, as the server's OS user.
 - **Recordings** (the Terminal's header) lists yours: Play (xterm.js at the recording's times, with play, pause,
   speed and seek) and Download (`.cast`, which asciinema plays too). Nobody else plays them; System › Terminal Sessions
   lists every user's and deletes them. They expire after `recording-days` (30).
@@ -360,12 +366,12 @@ typo never turns it on (and `true` on a production instance is a warning in the 
 
 ## The socket
 
-`GET /termws?session=<id>[&ticket=]`, by session cookie or a device's `login_key`; binary messages are the terminal's
+`GET /termws?session=<id>`, by session cookie or a device's `login_key`; binary messages are the terminal's
 bytes both ways, text messages JSON:
 
 | From | Message |
 | --- | --- |
-| page | `{"type":"attach","cols","rows","have"}`: the first, with how many of the session's bytes it drew (or null) |
+| page | `{"type":"attach","cols","rows","have","ticket"}`: the first, with how many of the session's bytes it drew (or null), and an app's ticket of a recent sign-in, which is never in the address |
 | server | `{"type":"attached","kind","title","cwd","cols","rows","from","reset"}` |
 | page | `{"type":"resize","cols","rows"}`, `{"type":"ack","count"}` (each 100,000 bytes drawn), `{"type":"view","visible"}` |
 | server | `{"type":"state","title","cwd","status","statusText","progress","unseen"}`, `{"type":"ended","status","reason"}` |

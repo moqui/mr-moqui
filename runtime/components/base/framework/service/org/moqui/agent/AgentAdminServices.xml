@@ -93,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="rollup" noun="LlmUsage" type="rust" location="moqui_llm::services::rollup_usage"
             authenticate="false" transaction="ignore">
         <description>Refresh the server rows of LlmUsageDaily from LlmCall for usageDate or for today and the days
@@ -113,16 +114,19 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="clearedCount" type="Long"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="clean" noun="AgentData" type="rust" location="moqui_llm::services::clean_agent_data"
             authenticate="false" transaction="ignore">
         <description>Delete the agent conversations whose last message is older than conversationDays and the runs with
             no conversation that ended more than runDays before (default the llm-facade retention element; 0 keeps),
-            with what they wrote and their files, each in its own transaction, until maxSeconds. A conversation with a
-            run that has not ended, or with a run an evaluation cites, is kept, as are the audit log, lessons, memories
+            with what they wrote and their files, each in its own transaction, until maxSeconds. A private conversation goes
+            privateDays after its last message, or after it was made private when that is later, whatever cites it. Any
+            other with a run that has not ended, or with a run an evaluation cites, is kept, as are the audit log, lessons, memories
             and usage. The job clean_AgentData_daily runs it.</description>
         <in-parameters>
             <parameter name="runDays" type="Integer"/>
             <parameter name="conversationDays" type="Integer"/>
+            <parameter name="privateDays" type="Integer"/>
             <parameter name="maxSeconds" type="Integer" default="600"/>
         </in-parameters>
         <out-parameters>
@@ -133,6 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ModelGateway framework:process/RunAgent -->
     <service verb="check" noun="LlmQuota" type="rust" location="moqui_llm::services::check_quota" transaction="ignore">
         <description>Whether a user (default the current one; another user's needs AgentAdmin) may make more calls in a
             scope (all, agent, gateway, api): the user's LlmQuota row, else the largest of their groups', else the
@@ -173,9 +178,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="ConversationClosed" type="rust" location="moqui_llm::services::check_conversation_closed"
             allow-remote="false">
         <description>Whether a conversation that keeps to local models is closed to the agent run this is called in, whose own
-            model is elsewhere (docs/ai/Assist.md, Workers). Never closed to a person's own session.</description>
-        <in-parameters><parameter name="conversationId" required="true"/></in-parameters>
-        <out-parameters><parameter name="closed" type="Boolean"/></out-parameters>
+            model is elsewhere (docs/ai/Assist.md, Workers). Never closed to a person's own session. isPrivate: its user, or
+            its manager's, made it private, so nothing that analyzes conversations may read it. keepsLocal: the model calls
+            of its runs, or of the run agentRunId, keep to local models (its own mark, its agent's or feature's setting, or a
+            manager's), so what sends its words to a model does too; also when that cannot be read.</description>
+        <in-parameters><parameter name="conversationId"/><parameter name="agentRunId"/></in-parameters>
+        <out-parameters><parameter name="closed" type="Boolean"/><parameter name="isPrivate" type="Boolean"/>
+            <parameter name="keepsLocal" type="Boolean"/></out-parameters>
     </service>
 
     <service verb="get" noun="DashboardTotals" type="rust" location="moqui_llm::services::get_dashboard_totals">
@@ -238,6 +247,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="modelList" type="List"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RunAgent -->
     <service verb="store" noun="AgentDefinition" type="rust" location="moqui_llm::agent_admin::store_agent_definition">
         <description>Make or change an agent (System > LLM > Agents). A field left out keeps its value; one given empty
             takes its default. Each field is checked as the runtime reads it: surfaces, tier, reasoning level, canvas
@@ -379,6 +389,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/EvaluateAgents -->
     <service verb="review" noun="AgentLesson" type="rust" location="moqui_llm::skills::services::review_agent_lesson">
         <description>For System > LLM > Lessons: approve a lesson for every user (statusId AglApproved), reject a proposed
             one or withdraw an approved one (AglRejected). A lesson is its author's alone until approved, and shows only
@@ -423,7 +434,9 @@ along with this software (see the LICENSE.md file). If not, see
             with payloads; approvalList) or an approval (with its arguments, snapshot, changes and edited arguments).
             Shown (shown true) for the content's own user, or for a user with AgentAudit, whose every read is logged in
             AgentAuditLog with the reason; for anyone else only the runs, steps, spend and the tool calls' names and statuses
-            come back, with the reason why. AgentAdmin alone does not show another user's content (D12).</description>
+            come back, with the reason why. AgentAdmin alone does not show another user's content (D12). Another user's
+            private conversation is shown only with a reason given (needsReason without one), and its user is told who read
+            it and why.</description>
         <in-parameters>
             <parameter name="conversationId"/>
             <parameter name="runId"/>
@@ -433,6 +446,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="shown" type="Boolean"/>
             <parameter name="audited" type="Boolean"/>
+            <parameter name="needsReason" type="Boolean"/>
             <parameter name="reason"/>
             <parameter name="conversation" type="Map"/>
             <parameter name="messageList" type="List"/>
@@ -454,6 +468,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="statusId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ModelGateway framework:process/ServeModel -->
     <service verb="store" noun="LlmApiClient" type="rust" location="moqui_llm::gateway::store_api_client">
         <description>Create or change a client of the A2A server, the MCP server or the LLM gateway (System > LLM >
             Gateway; docs/ai/Gateway.md). Its credential is an app password of its user (appPasswordId) or one of the user's
@@ -478,6 +493,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="clientId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ModelGateway -->
     <service verb="make" noun="LlmApiClientKey" type="rust" location="moqui_llm::gateway::make_api_client_key">
         <description>A new key for a gateway client (System > LLM > Gateway > a client, Make a key): a key of the client's
             user that opens the LLM gateway alone (UserLoginKey.scope gateway, named "LLM gateway client" and the client
@@ -489,6 +505,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="clientId" required="true"/></in-parameters>
         <out-parameters><parameter name="loginKey"><description>The key, shown this once</description></parameter></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunAgent -->
     <service verb="store" noun="AgentToolPolicy">
         <description>Create or change one rule of an agent's tool policy (System > LLM > Tools > Policies): a rule names the
             tool or the pattern it decides, so one with no toolPattern is refused (SEC-AI-87). A new rule goes at

@@ -500,12 +500,20 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
         "release-archives",
         "it makes a release's downloads, the Android app signed with the release key",
     ),
+    (
+        "release-known-issues",
+        "it writes what a project's public issues say into a file of the release",
+    ),
     ("trust-dev-cert", "it changes which certificates this machine trusts"),
     (
         "import-rehearsal",
         "it reads another database with the credentials its settings name",
     ),
     ("old-writers", "it runs the prior release's binary it is given"),
+    (
+        "test-limits",
+        "it may serve test users with known passwords on this machine's own network address",
+    ),
 ];
 pub(super) const MOQ_TASKS: &[&str] = &[
     "build",
@@ -550,6 +558,8 @@ pub(super) const MOQ_TASKS: &[&str] = &[
     "android",
     "release-audit",
     "release-test",
+    "sbom",
+    "advisories",
     "compat-check",
     "completion",
     "help",

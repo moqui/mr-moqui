@@ -24,6 +24,49 @@ repository until it is fixed.
 
 To report security issues that should not be disclosed publicly before they are fixed, please use the private **[moqui-board@googlegroups.com](mailto:moqui-board@googlegroups.com)** mailing list. Anyone can send messages to it. Only members of the group can read them.
 
+The report "Security" of a self audit ([Self-Audit.md](docs/ai/Self-Audit.md)) goes the same way: a person sends it to that list. Its other report is for a public issue, and is read once more for security problems before it is filed.
+
+A report helps most when it says how to make the problem happen: exact steps on the demo data, or a spec that fails. One that was not reproduced is welcome when it says so.
+
+## Vulnerable dependencies
+
+MR Moqui is a volunteer-driven open source project, not a commercial product. The times here are goals the contributors
+aim for, not commitments, and there is no service level agreement (SLA).
+
+The goal for a dependency with a published vulnerability is to fix it, or upgrade to a version that has the fix, within:
+
+| Severity | Goal |
+| --- | --- |
+| Critical | 14 days |
+| High | 30 days |
+| Everything else, an unmaintained or yanked package included | The next release |
+
+An advisory with no score, about half of the RustSec database's, is taken as high unless it says itself how severe it is.
+The time is counted from the day the advisory is published. For a library with no known vulnerability the goal is an update
+at each release ([Before a release](docs/Build-Test.md#before-a-release)).
+
+**How it is watched.** `cargo deny check advisories` compares `Cargo.lock` with the RustSec database: a vulnerability or
+a yanked version fails it, and [deny.toml](deny.toml) ignores none. `./moq deny-apps` does the same for the desktop and
+mobile apps' own targets and for the crates of the GPL helper, the separate program that converts media and talks to mesh
+radios. `./moq audit-js` checks the npm lock files and the libraries that are copied into the
+repository. `./moq release-audit` runs all three before a release. `./moq advisories` lists what the first two find with
+the day that is each one's goal, and what is past it; nightly jobs ([ci.xml](ci.xml)) run it, `cargo deny` and
+`./moq audit-js`, which fails on any advisory from the night the registry has it, since the registry gives no day of
+publication to count from. `./moq outdated-js` lists newer
+versions of the JavaScript libraries; `./moq update-js` takes one that is at least 14 days old, and with `--security` a
+newer one that fixes a vulnerability.
+
+**What they do not see.** A dependency taken from a git fork ([Forks](docs/Build-Test.md#forks)), and the programs that
+the packages carry or run (Postgres and its extensions, OpenSearch, the browser engine, and FFmpeg with the codec
+libraries that the GPL helper links: libvpx, SVT-AV1, dav1d, Opus, LAME), are in no advisory check; looking for newer
+versions of them is a step [before a release](docs/Build-Test.md#before-a-release). The project may not hear of a
+vulnerability in one, or may hear late, so for these the goal is counted from when a contributor learns of it. A report
+of one is welcome.
+
+**When no version has the fix.** The ways there are: patch it in a fork, replace the dependency, or leave the feature
+that uses it out of the build. An advisory that is let through instead is named under `ignore` in `deny.toml` with its
+reason, where the next audit shows it.
+
 ## Issues and Pull Requests
 
 For more information on submitting issues and pull requests please see the [Issue and Pull Request Guide](https://moqui.org/m/docs/moqui/Issue+and+Pull+Request+Guide) on moqui.org. Code contributions also need a signature in [AUTHORS.md](AUTHORS.md); its Contributing section says what happens to a pull request from an account that has not signed.

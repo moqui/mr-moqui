@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         as a view's alias of one, is no target or lookup field and is left out of an entity source's rows.
         load#SpreadsheetEntity reads a location from the same places. No Java counterpart. -->
 
+    <!-- hemp: tools:process/RunEtl -->
     <service verb="run" noun="EtlMapping" type="rust" location="moqui_tools::etl::service::run_etl_mapping"
             transaction="ignore" outside-effect="sql">
         <description>Run a mapping: a job on the worker pool (out runId, statusId EtlrPending), or here with wait. The

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Vault" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/security/Vaults.md. What the server stores of a vault it cannot read.</description>
+    <statement id="di0ou">
+        <text>Vault is personal or operational, has one or more members, and has a version of its key for each time
+            its members changed for good.</text>
+        <link type="designs" ref="story/Secrets#aqsbi"/>
+        <link type="implements" artifact="entity:moqui.security.vault.Vault"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultKeyVersion"/>
+    </statement>
+    <statement id="dqkwt">
+        <text>Vault Member has a role in the vault, and the vault's key sealed to a key of their own.</text>
+        <link type="designs" ref="story/Secrets#a6h9s"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultMember"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultPersonalKey"/>
+    </statement>
+    <statement id="dfhqj">
+        <text>Vault Item is of a type, is sealed, and has its earlier versions.</text>
+        <link type="designs" ref="story/Secrets#ams7r"/>
+        <link type="designs" ref="story/Secrets#aitd1"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultItem"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultItemHistory"/>
+    </statement>
+    <statement id="dmhc4">
+        <text>Delivery is a secret that a user or an instance sealed to a user.</text>
+        <link type="designs" ref="story/Secrets#acx4s"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultDelivery"/>
+    </statement>
+    <statement id="dzujh">
+        <text>Lease names the items, the operation, the server and the time, and who approved it.</text>
+        <link type="designs" ref="story/Secrets#appvg"/>
+        <link type="designs" ref="story/Secrets#avl8o"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultLease"/>
+    </statement>
+    <statement id="d3so1">
+        <text>Environment can have standing access to named items.</text>
+        <link type="designs" ref="story/Secrets#akb4b"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultMachineAccess"/>
+    </statement>
+    <statement id="dbndh">
+        <text>Recovery Key has several holders, some of whom together can recover a member's access.</text>
+        <link type="designs" ref="story/Secrets#a9e60"/>
+        <link type="designs" ref="story/Secrets#ak5pv"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultRecoveryKey"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultRecoveryHolder"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultRecoverySession"/>
+    </statement>
+    <statement id="de3y6">
+        <text>Vault has an event for each thing done with it.</text>
+        <link type="designs" ref="story/Secrets#ahi2b"/>
+        <link type="implements" artifact="entity:moqui.security.vault.VaultEvent"/>
+    </statement>
+</data-concept>

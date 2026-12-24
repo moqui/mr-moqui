@@ -22,6 +22,7 @@
 //! resolves it with what the user did. A change set that stays in the session's own worktree is not live, so Auto-approve lets it
 //! through unjudged ([`act_place`]).
 
+// hemp: dev-aide:outline/Sessions
 use std::collections::BTreeMap;
 
 use moqui_core::context::ExecutionContext;
@@ -573,6 +574,7 @@ pub(super) fn offer(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         always_asks: deletes > 0,
+        outside_read: false,
         // the editor's Review merges texts, and has no way to delete a file
         handoff: (deletes == 0).then(|| HandoffTarget {
             path: "/apps/dev/Workspace".into(),

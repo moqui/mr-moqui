@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Customization" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Customizations.xml"/>
+    <link type="code" file="src/dbform.rs"/>
+    <section id="slrsr" title="Site extensions">
+        <element id="erbj4" kind="table" label="Site extensions">
+            <shows>each extension by kind and file, what it extends, and OK or Broken with the place it no longer
+                finds</shows>
+            <interaction>opened in its view or its references followed</interaction>
+            <link type="designs" ref="story/FindArtifacts#abrp4"/>
+            <link type="designs" ref="story/TakeUpdates#aafp4"/>
+            <link type="designs" ref="story/TakeUpdates#afb6i"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Customizations.xml#CustomizationList"/>
+        </element>
+    </section>
+    <section id="sj5op" title="Changes of forms in the database">
+        <element id="ebcp9" kind="table" label="DbForm changes">
+            <interaction>Convert</interaction>
+            <response>the extension it would write, the rows it would delete and what is not carried over
+                show</response>
+            <link type="designs" ref="story/FindArtifacts#a664c"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Customizations.xml#DbFormList"/>
+        </element>
+        <element id="ex4bs" kind="form" label="Accept">
+            <response>the file is written and the rows deleted together</response>
+            <link type="designs" ref="story/FindArtifacts#a664c"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Implementation/Customizations.xml#AcceptConversionForm"/>
+        </element>
+    </section>
+</screen-outline>

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Calls" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The start page of calls: what goes on now, what was missed, and links to meet by; with the settings
+        of the user's microphone and camera.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/History.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/Calls.xml"/>
+    <section id="sczew" title="Now">
+        <element id="e65eh" kind="table" label="Now">
+            <shows>calls that ring for the user or that they are in</shows>
+            <interaction>Answer, Decline or Open</interaction>
+            <link type="designs" ref="story/MeetInCalls#af8o0"/>
+            <link type="designs" ref="story/CallsAndVoicemail#asrpn"/>
+            <link type="designs" ref="framework:story/CallRouting#az3t7"/>
+            <link type="target" ref="outline/CallView"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#ActiveCalls"/>
+        </element>
+        <element id="eu4cj" kind="form" label="New call">
+            <interaction>people chosen, with or without video, and whether it is encrypted, which leaves out
+                recording, captions, phones and guests</interaction>
+            <link type="designs" ref="story/MeetInCalls#aylnq"/>
+            <link type="designs" ref="story/MeetInCalls#abd2u"/>
+            <link type="designs" ref="framework:story/CallRouting#a7845"/>
+            <link type="target" ref="outline/CallView"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#NewCall"/>
+        </element>
+        <element id="eq3ev" kind="form" label="Call a number, Text a number">
+            <shows>only for a user who has a number to call from</shows>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ak0h7"/>
+            <link type="designs" ref="framework:story/CallRouting#a7845"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#CallNumber"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#TextNumber"/>
+        </element>
+    </section>
+    <section id="sv8bo" title="History">
+        <element id="ebf8e" kind="table" label="All, Missed, Placed, Answered">
+            <shows>each call with whom, when and how long</shows>
+            <interaction>Call back or Transcript</interaction>
+            <response>opening Missed marks the missed calls as seen</response>
+            <link type="designs" ref="story/CallsAndVoicemail#a0gv5"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="designs" ref="framework:story/CallRouting#aeasi"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#CallHistory"/>
+        </element>
+        <element id="e1wq8" kind="table" label="Voicemail">
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="framework:story/CallRouting#athil"/>
+            <link type="target" ref="outline/Voicemail"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#VoicemailList"/>
+        </element>
+    </section>
+    <section id="ss1tr" title="Links and meetings">
+        <element id="e6lvy" kind="form" label="Call links">
+            <shows>the links in force</shows>
+            <interaction>for a new one a name, whether guests wait to be let in, whether the call is encrypted, and
+                how long the link works; Open or Revoke on one there is</interaction>
+            <response>the link is shown once, to be given to the guests</response>
+            <link type="designs" ref="story/MeetInCalls#a5fvs"/>
+            <link type="designs" ref="story/MeetInCalls#abd2u"/>
+            <link type="designs" ref="framework:story/CallRouting#a50oj"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#NewCallLink"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#CallLinks"/>
+        </element>
+        <element id="e0c5j" kind="table" label="Meetings">
+            <shows>the meetings that have a call</shows>
+            <interaction>Join</interaction>
+            <link type="designs" ref="story/MeetInCalls#aylnq"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/History.xml#MeetingList"/>
+        </element>
+    </section>
+    <section id="s4kpq" title="Call settings">
+        <element id="eisto" kind="form" label="Microphone, Camera, Speaker">
+            <shows>the sound and picture as the others will have them</shows>
+            <interaction>a device chosen and tried; a ringtone; starting muted or without camera</interaction>
+            <response>the choice is kept in this browser</response>
+            <link type="designs" ref="story/MeetInCalls#a9ebh"/>
+        </element>
+        <element id="ez7kb" kind="field" label="Always relay my calls">
+            <response>the other person's device does not learn the user's network address</response>
+            <link type="designs" ref="story/MeetInCalls#a9ebh"/>
+        </element>
+    </section>
+</screen-outline>

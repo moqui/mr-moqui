@@ -12,21 +12,27 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/UserAccounts -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" standalone="true">
 
-    <parameter name="factorId"/>
+    <!-- required: setup#UserAuthcFactorTotp makes a factor when there is none, and the page is opened by a GET -->
+    <parameter name="factorId" required="true"/>
     <parameter name="userId" required="true"/>
 
-    <transition name="verifyUserAuthcFactor">
+    <transition name="verifyUserAuthcFactor" method="post">
         <service-call name="org.moqui.impl.UserServices.validate#UserAuthcFactorCode" in-map="context" out-map="context"/>
         <actions><if condition="!verified"><message type="danger">Authentication code is not valid</message></if></actions>
         <default-response url=".."/>
     </transition>
 
     <actions>
+        <!-- what the page shows is the service's answer alone -->
+        <set field="qrLabel" from="null"/><set field="qrIssuer" from="null"/><set field="qrSecret" from="null"/>
+        <set field="qrUri" from="null"/><set field="needsValidation" from="null"/>
         <service-call name="org.moqui.impl.UserServices.setup#UserAuthcFactorTotp" in-map="{userId:userId, factorId:factorId}" out-map="context"/>
+        <set field="qrSvg" from="qrUri ? ec.resource.barcodeSvg('QR', qrUri, {moduleWidth: 1, quietZone: 4}) : null"/>
     </actions>
 
     <widgets>
@@ -37,8 +43,13 @@ along with this software (see the LICENSE.md file). If not, see
             <container type="li"><label text="Choose Either of the Options Below"/></container>
             <!-- the key of the second factor: whoever reads it signs in with it, so no model does -->
             <section name="TotpKey" ai-opt-out="true"><widgets><container type="ul">
-                <container type="li"><label text="Scan this QR Code"/></container>
-                <text>&lt;img src="${dataUri}"/&gt;</text>
+                <section name="TotpQr" condition="qrSvg"><widgets>
+                    <container type="li"><label text="Scan this QR Code"/></container>
+                    <render-mode>
+                        <text type="qvt">&lt;div class="bg-white q-pa-xs" style="display:inline-block"&gt;${qrSvg}&lt;/div&gt;</text>
+                        <text type="html">${qrSvg}</text>
+                    </render-mode>
+                </widgets></section>
                 <container type="li"><label text="Enter the Data Below Manually"/></container>
                 <container type="ul">
                     <container type="li"><label  text="Label: ${qrLabel}"/></container>
@@ -47,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
             </container></widgets></section>
             <container type="li"><label text="Verify by Entering the Generated Code into the Text Box below" condition="needsValidation == 'Y'"/><label text="You're Already Verified that's It!" condition="needsValidation == 'N'"/></container>
+            <!-- hemp: tools:outline/UserAccounts#etsae -->
             <form-single name="VerifyUserAuthcFactor" transition="verifyUserAuthcFactor">
                 <field name="userId" from="userId"><conditional-field condition="needsValidation == 'Y'"><hidden/></conditional-field></field>
                 <field name="factorTypeEnumId"><conditional-field condition="needsValidation == 'Y'"><hidden default-value="UafTotp"/></conditional-field></field>

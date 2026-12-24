@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Built-in models and helpers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Models that run on the instance's own machine, and on other machines that are paired with
+        it.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/BuiltIn.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/BuiltInModel.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Helpers.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/Images.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/Videos.xml"/>
+    <section id="scapc" title="Built-in models">
+        <element id="esv1l" kind="table" label="Hardware">
+            <shows>the memory and the graphics processors models can use, and what is free</shows>
+            <link type="designs" ref="story/ServeModels#aek5u"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#HardwareList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#GpuList"/>
+        </element>
+        <element id="elmqd" kind="table" label="Catalog">
+            <shows>each model with its size, whether it fits, its license and how far a download is</shows>
+            <interaction>Download, after reading the license</interaction>
+            <response>the files are fetched and checked, and the model is installed</response>
+            <link type="designs" ref="story/ServeModels#aek5u"/>
+            <link type="designs" ref="framework:story/AgentWork#adw9r"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#CatalogList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#Download_${localModelId}"/>
+        </element>
+        <element id="ephpp" kind="table" label="Installed">
+            <shows>each installed model, whether it is loaded and what it is used for</shows>
+            <interaction>Load, Unload, Try it, Bind or Remove</interaction>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="designs" ref="story/ServeModels#ai54k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#InstalledList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#TryModel_${localModelId}"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#BindModel_${localModelId}"/>
+        </element>
+        <element id="em2gw" kind="form" label="Add from disk">
+            <interaction>the directory of the model's files given</interaction>
+            <response>it is listed with the installed ones</response>
+            <link type="designs" ref="story/ServeModels#aj2jp"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#AddFromDisk"/>
+        </element>
+        <element id="ekww9" kind="form" label="Confirm script">
+            <shows>the script that runs the model, with its checksum</shows>
+            <response>the script may run; after a change of the file it must be confirmed again</response>
+            <link type="designs" ref="story/ServeModels#aj2jp"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#ConfirmScript_${localModelId}"/>
+        </element>
+    </section>
+    <section id="simgs" title="Images">
+        <element id="eimgm" kind="form" label="Make image">
+            <shows>the model that makes them, and the steps as they are done</shows>
+            <interaction>a prompt, a size and a seed given, then Make image; Cancel, Download or Save to Files</interaction>
+            <response>the image, with the model and the seed that make it again</response>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/Images.xml#make:post"/>
+        </element>
+    </section>
+    <section id="svids" title="Videos">
+        <element id="evidm" kind="form" label="Make video">
+            <shows>the model that makes them, and the sizes and lengths it makes</shows>
+            <interaction>a prompt, a size, a length and a seed given, then Make video</interaction>
+            <response>the video joins the list below; it is made whether or not the page stays open</response>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/Videos.xml#request:post"/>
+        </element>
+        <element id="evidl" kind="table" label="Your videos">
+            <shows>each with how far it is, or the video itself from the user's own files, or why it was not made</shows>
+            <interaction>Cancel, Use again, Download or Remove from this list</interaction>
+            <link type="designs" ref="story/ServeModels#axinp"/>
+            <link type="implements" artifact="transition:component://tools/screen/System/Llm/Models/Videos.xml#videos:get"/>
+        </element>
+    </section>
+    <section id="s8jh4" title="Set up">
+        <element id="ewyo4" kind="button" label="Make a model for agents">
+            <response>the local model stands among the models that agents and features are given &gt; Models</response>
+            <link type="designs" ref="story/ServeModels#a27jv"/>
+        </element>
+        <element id="e8o5t" kind="table" label="Compare variants">
+            <shows>the variants of the model side by side, and where each would load</shows>
+            <link type="designs" ref="story/ServeModels#a4m97"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltInModel.xml#VariantList"/>
+        </element>
+        <element id="e2wnw" kind="table" label="Its settings">
+            <shows>each setting with its value and where it comes from</shows>
+            <interaction>a value changed</interaction>
+            <response>it holds from the next load</response>
+            <link type="designs" ref="story/ServeModels#a4m97"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltInModel.xml#SettingList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltInModel.xml#ChangeSetting_${settingName}"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/BuiltIn.xml#ModelSettings_${localModelId}"/>
+        </element>
+    </section>
+    <section id="sqwgi" title="Helpers">
+        <element id="ex9p8" kind="table" label="ML helpers">
+            <shows>each machine with its state, and whether it may take work that must stay on the site</shows>
+            <interaction>one added by its address and first key; marked local or remote; disabled</interaction>
+            <response>the pairing replaces the machine's keys</response>
+            <link type="designs" ref="story/ServeModels#a3o08"/>
+            <link type="designs" ref="framework:story/AgentWork#adw9r"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Helpers.xml#HelperList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Helpers.xml#RegisterHelperForm"/>
+        </element>
+        <element id="ezftg" kind="table" label="Models">
+            <shows>the models on each machine, and the order in which machines with the same model are asked</shows>
+            <interaction>a model set up, tried, loaded, unloaded or removed</interaction>
+            <link type="designs" ref="story/ServeModels#a3o08"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Helpers.xml#HelperModelList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Helpers.xml#ConfigureRemoteModel"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Helpers.xml#TryRemoteModel"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Helpers.xml#HelperMembers"/>
+        </element>
+    </section>
+</screen-outline>

@@ -402,6 +402,7 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
     const off = chat.on("sent", (payload) => sent.push(payload.clientRef));
     chat.state = freshState();
     chat.me = "ann";
+    moqui.claimUnsent("ann");
     chat.started = true;
     const item = (clientRef, more) => Object.assign({ clientRef, chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>hi</p>" }, text: "hi" }, more);
     try {
@@ -452,6 +453,13 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
         // its push came first (another tab sent it): it waits no more
         chat.receive(push("chatRoom:R1", { kind: "event", chatRoomId: "R1", event: event({ eventSeq: 11, senderUserId: "ann", clientRef: "c4" }) }));
         assert.deepEqual(chat.state.outbox, []);
+        // v5.0.0-14.3.1: another user signed in from another tab: this page alone has what is written here, its storage nothing
+        stored.set("moqui.unsent.user", "bob");
+        await chat.send(item("c6"));
+        assert.equal(chat.pendingIn("R1", null).length, 1);
+        assert.equal(stored.has("moqui.chat.outbox.ann"), false);
+        chat.dropOutbox("c6");
+        stored.set("moqui.unsent.user", "ann");
         chat.state.online = true;
         // too large for the outbox: refused
         await assert.rejects(chat.send(item("c5", { params: { body: "x".repeat(70 * 1024) } })), (err) => err.outbox === true);
@@ -2340,4 +2348,14 @@ test("a voice note's WebM gets its duration in the Segment Info, added or writte
     // not a WebM: as it was
     const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2]);
     assert.equal(chat.webmWithDuration(ogg, 1000), ogg);
+});
+
+test("the plain text of a message's HTML loads and runs nothing of it (SEC-CLI-201)", async () => {
+    window.plainTextRan = 0;
+    const text = chat.plainText('<p>Hello <b>Ann</b></p><p>two<br>three</p><img src="data:image/png;base64,no" onerror="window.plainTextRan++">');
+    assert.equal(text, "Hello Ann\ntwo\nthree");
+    // an image of a div made in the page would have loaded, and failed, by now
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(window.plainTextRan, 0);
+    delete window.plainTextRan;
 });

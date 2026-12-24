@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User, Agent and Administrator get work done with agents"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ai/Assist.md, MCP.md, A2A.md, Gateway.md, Built-In-Models.md, Constitution.md. Screens: the
+        Assist drawer (webroot) and System (tools).</description>
+    <activity id="a2x1u" actors="User">
+        <action>asks for something, on the page they are on, in a room or by voice</action>
+    </activity>
+    <activity id="alv21" actors="Agent">
+        <action>works out what is wanted and what to do</action>
+    </activity>
+    <activity id="azfn6" actors="Agent">
+        <action>reads records and proposes changes, with the user's rights</action>
+    </activity>
+    <activity id="a642u" actors="User">
+        <condition>If a change needs their word</condition>
+        <action>reviews it as it would be made and approves, changes or refuses it</action>
+    </activity>
+    <activity id="awdi6" actors="Agent">
+        <action>answers with what it found and did</action>
+    </activity>
+    <activity id="afcwe" actors="User">
+        <action>says what is to be kept in mind, and what not</action>
+    </activity>
+    <activity id="a289l" actors="User">
+        <action>stops the agent</action>
+    </activity>
+    <break/>
+    <activity id="apw6m" actors="Host">
+        <condition>If an agent is to present in a call</condition>
+        <action>has it join</action>
+    </activity>
+    <activity id="a83ig" actors="Host">
+        <action>directs what it presents, pauses it or ends it</action>
+    </activity>
+    <break/>
+    <activity id="ake2w" actors="Administrator">
+        <condition>If work comes by the clock or with an event</condition>
+        <action>records what starts the agent, and as whom it works</action>
+    </activity>
+    <activity id="aqdt9" actors="Administrator">
+        <action>reviews each step of a run, and what it cost</action>
+    </activity>
+    <activity id="ar1qy" actors="Administrator">
+        <action>compares agents and models on the same tasks</action>
+    </activity>
+    <activity id="asn4g" actors="Administrator">
+        <action>approves what agents learned before all of them use it</action>
+    </activity>
+    <activity id="aejq7" actors="Administrator">
+        <action>records the principles that hold for every agent</action>
+    </activity>
+    <activity id="azhyl" actors="Administrator">
+        <action>decides for each tool whether an agent may use it, must ask, or may not</action>
+    </activity>
+    <activity id="a4uyg" actors="Administrator">
+        <action>limits what users and programs may spend</action>
+    </activity>
+    <break/>
+    <activity id="a5d7l" actors="Administrator">
+        <action>records the models and where they are served</action>
+    </activity>
+    <activity id="adw9r" actors="Administrator">
+        <action>downloads a model and runs it on the instance's own machines</action>
+    </activity>
+    <activity id="a1qvr" actors="ClientProgram">
+        <condition>If a user allowed it</condition>
+        <action>uses the instance's tools for the user from another assistant</action>
+    </activity>
+    <activity id="a6muq" actors="Agent">
+        <condition>If a remote agent is allowed</condition>
+        <action>gives a task to it, or takes one from it</action>
+    </activity>
+    <activity id="angtd" actors="Administrator">
+        <condition>If agents need the tools of another system</condition>
+        <action>connects its tool server, and says which agents may use them</action>
+    </activity>
+    <activity id="a39fu" actors="ClientProgram">
+        <condition>If it has a key</condition>
+        <action>uses the instance's models under its limits</action>
+    </activity>
+    <activity id="auawp" actors="User">
+        <action>has a text summarized, translated, sorted or written, in the field they are in</action>
+    </activity>
+</process-story>

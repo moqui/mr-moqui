@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Reports and scheduled reports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md, Report delivery.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Reports.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Schedules.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/ScheduledReportDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/ReportDelivery.xml"/>
+    <section id="s6ni6" title="Reports">
+        <element id="elcbb" kind="table" label="Dashboard reports">
+            <shows>the reports and dashboards the user may read</shows>
+            <interaction>one taken out as PDF, PNG, CSV or Excel, or Compose a multi-dashboard report</interaction>
+            <link type="designs" ref="story/DeliverReports#a3rb9"/>
+            <link type="designs" ref="story/DeliverReports#ahyyq"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Reports.xml#ReportPreviews"/>
+        </element>
+        <element id="e8ziv" kind="form" label="Schedule a report in owner mode">
+            <interaction>a report, when it runs, and an address, a group or a location on the server given</interaction>
+            <response>it goes out as its owner reads it, without a check of each recipient</response>
+            <link type="designs" ref="story/DeliverReports#an35h"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Reports.xml#CreateReportSchedule"/>
+        </element>
+    </section>
+    <section id="s0szk" title="Scheduled reports">
+        <element id="epc8j" kind="table" label="Scheduled reports">
+            <shows>each schedule with the report or the saved list it sends, its times, recipients, state and last
+                run</shows>
+            <interaction>Pause or Resume, and for a report Send now, each confirmed with the recipients
+                named</interaction>
+            <link type="designs" ref="story/DeliverReports#aovif"/>
+            <link type="designs" ref="story/DeliverReports#ao4nb"/>
+            <link type="designs" ref="story/DeliverReports#au6jk"/>
+            <link type="designs" ref="framework:story/Reporting#ayomb"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#ScreenScheduledList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#ScheduleFind"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#PauseSelected"/>
+        </element>
+        <element id="erbpf" kind="form" label="New schedule">
+            <interaction>a report, when, a format and a subject given; to the user alone, or to people and
+                groups</interaction>
+            <link type="designs" ref="story/DeliverReports#an35h"/>
+            <link type="designs" ref="story/DeliverReports#ald41"/>
+            <link type="designs" ref="framework:story/Reporting#anjkk"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#NewScheduleForm"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ScheduledReportDetail.xml#EditScreenScheduled"/>
+        </element>
+        <element id="ej81l" kind="form" label="Recipients">
+            <shows>each person, and whether they may receive the report or why not</shows>
+            <response>recipients who do not read exactly what the owner reads are refused with the reason</response>
+            <link type="designs" ref="story/DeliverReports#ald41"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ScheduledReportDetail.xml#ReportAudience"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ScheduledReportDetail.xml#AudienceMembers"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ScheduledReportDetail.xml#AudienceResults"/>
+        </element>
+        <element id="el477" kind="label" label="Your preview">
+            <shows>the report as the owner reads it now</shows>
+            <link type="designs" ref="story/DeliverReports#ahyyq"/>
+        </element>
+        <element id="eq1q5" kind="table" label="Received">
+            <shows>the reports sent to the user, and why one was not</shows>
+            <interaction>Open my report</interaction>
+            <response>it is made again with what the user may read now</response>
+            <link type="designs" ref="story/DeliverReports#aftm3"/>
+            <link type="designs" ref="framework:story/Reporting#afrez"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Schedules.xml#ReceivedList"/>
+        </element>
+    </section>
+    <section id="s0woh" title="Delivery">
+        <element id="ei9m5" kind="table" label="Recipients">
+            <shows>each recipient's result and its reason, never what the report held</shows>
+            <interaction>failed ones chosen, and Retry with a reason; Export status</interaction>
+            <response>each is checked again and gets the report; one already sent is never sent twice</response>
+            <link type="designs" ref="story/DeliverReports#aovif"/>
+            <link type="designs" ref="story/DeliverReports#aotg3"/>
+            <link type="designs" ref="framework:story/Reporting#af5kf"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ReportDelivery.xml#RecipientOutcomes"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ReportDelivery.xml#RetryRecipients"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ScheduledReportDetail.xml#ScheduleRuns"/>
+        </element>
+        <element id="etpnv" kind="form" label="Reconcile">
+            <shows>that it is not known whether the message arrived</shows>
+            <interaction>It did arrive or It did not arrive, and how the user knows</interaction>
+            <response>only one that did not arrive can be sent again</response>
+            <link type="designs" ref="story/DeliverReports#ainrh"/>
+            <link type="designs" ref="framework:story/Reporting#af5kf"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/ReportDelivery.xml#ReconcileRecipient_${deliveryId}"/>
+        </element>
+    </section>
+</screen-outline>

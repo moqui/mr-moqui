@@ -161,8 +161,8 @@ feature("Text a number opens the pair's room once, with the user in it; the same
 feature("Chat's pickers: a number the texter types is offered to text, their numbers listed, and textRoom opens the pair's room; a stranger gets none of it", {
     when() {
         ec.user.internalLoginUser("basic.comms.texter")
-        const offered = JSON.parse(render("Chat/searchUsers", {term: "(555) 222-4000", numbers: "true"}).output || "[]")
-        const plain = JSON.parse(render("Chat/searchUsers", {term: "(555) 222-4000"}).output || "[]")
+        const offered = JSON.parse(render("Chat/searchUsers", {term: "(555) 222-4000", numbers: "true"}, "post").output || "[]")
+        const plain = JSON.parse(render("Chat/searchUsers", {term: "(555) 222-4000"}, "post").output || "[]")
         const numbers = JSON.parse(render("Chat/textNumbers", {}).output || "{}")
         const opened = JSON.parse(render("Chat/textRoom", {textTo: "(555) 222-4000", textFrom: OURS}, "post").output || "{}")
         ec.user.internalLoginUser("basic.comms.text.stranger")

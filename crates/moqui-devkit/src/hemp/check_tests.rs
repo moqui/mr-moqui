@@ -18,12 +18,18 @@
 use super::*;
 use crate::index::extract::extract;
 
-/// The memory index of `files` (a kind, a component, a path in it and its text), with `src/pack.rs` of my-site there.
+/// The memory index of `files` (a kind, a component, a path in it or a `crate://` location, and its text), with
+/// `src/pack.rs` of my-site there and an untagged file of a crate.
 fn index_of(files: &[(ArtifactKind, &str, &str, &str)]) -> MemoryIndex {
     let mut index = MemoryIndex::default();
     for (kind, component, file, text) in files {
-        let location = format!("component://{component}/{file}");
-        let path = format!("/c/{component}/{file}");
+        let (location, path) = match file.strip_prefix(CRATE_SCHEME) {
+            Some(path) => (file.to_string(), format!("/crates/{path}")),
+            None => (
+                format!("component://{component}/{file}"),
+                format!("/c/{component}/{file}"),
+            ),
+        };
         let info = FileInfo {
             path: &path,
             location: &location,
@@ -33,7 +39,9 @@ fn index_of(files: &[(ArtifactKind, &str, &str, &str)]) -> MemoryIndex {
         let read = extract(&info, text).unwrap_or_else(|err| panic!("{file}: {err}"));
         index.take_rows(path.clone(), read);
     }
-    index.resolve_all(&|location: &str| location.ends_with("my-site/src/pack.rs"));
+    index.resolve_all(&|location: &str| {
+        location.ends_with("my-site/src/pack.rs") || location == "crate://moqui-x/src/plain.rs"
+    });
     index
 }
 
@@ -42,7 +50,7 @@ fn problems_of(index: &MemoryIndex) -> Vec<Problem> {
     let scope = Scope {
         writable: &|component| component != "upstream",
     };
-    index_problems(index, &["my-site".to_string()], &scope)
+    index_problems(index, &["my-site".to_string()], true, &scope)
 }
 
 /// Each problem as (rule, file name, line).
@@ -621,31 +629,117 @@ fn a_change_that_breaks_a_link_names_the_link_and_where_its_target_may_have_move
     );
 }
 
-/// The framework's Rust tags (§3.4) resolve as any other, with no HEMP side; tests beside the code are fixtures.
+const INTERFACE: (ArtifactKind, &str, &str, &str) = (
+    ArtifactKind::Hemp,
+    "my-site",
+    "hemp/interface/Mail.xml",
+    r#"<system-interface title="Mail">
+    <link type="code" file="crate://moqui-x/src/smtp.rs"/>
+    <link type="code" file="crate://moqui-x/src/plain.rs"/>
+    <link type="code" file="crate://moqui-x/src/gone.rs"/>
+</system-interface>"#,
+);
+
+/// The framework's Rust (§3.4) is linked and tagged as a component's: a link and its tag find each other, a file with no
+/// tag, one not there and a tag with no link are told, and the tags are checked only when the crates are asked for.
 #[test]
-fn the_tags_in_the_frameworks_crates_resolve_and_tests_are_left_out() {
-    let index = index_of(&[ACTORS, STORY]);
-    let dir = std::env::temp_dir().join(format!("moqui-hemp-crates-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("moqui-x/src")).unwrap();
-    std::fs::write(
-        dir.join("moqui-x/src/lib.rs"),
-        "// hemp: my-site:story/FulfilOrder#a7k2\nfn a() {}\n// hemp: my-site:story/Old#a6al\nfn b() {}\n\
+fn a_crates_file_is_linked_and_tagged_both_ways() {
+    let rust = (
+        ArtifactKind::Rust,
+        "framework",
+        "crate://moqui-x/src/smtp.rs",
+        "// hemp: my-site:interface/Mail\nfn a() {}\n// hemp: my-site:story/Old#a6al\nfn b() {}\n\
          // hemp: my-site:story/Nope\nfn c() {}\n// hemp: other:story/X\nfn d() {}\n",
-    )
-    .unwrap();
-    std::fs::write(dir.join("moqui-x/src/lib_tests.rs"), "// hemp: my-site:story/Gone\n").unwrap();
-    let problems = crate_tag_problems(&index, &dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    );
+    let index = index_of(&[ACTORS, STORY, INTERFACE, rust]);
+    let problems = problems_of(&index);
     assert_eq!(
         rules(&problems),
         [
-            ("hemp.alias", "lib.rs", 3),
-            ("hemp.broken", "lib.rs", 5),
-            ("hemp.unverifiable", "lib.rs", 7)
+            ("hemp.alias", "smtp.rs", 3),
+            ("hemp.broken", "Mail.xml", 4),
+            ("hemp.broken", "smtp.rs", 5),
+            ("hemp.unlinked", "smtp.rs", 3),
+            ("hemp.untagged", "Mail.xml", 3),
+            ("hemp.unverifiable", "smtp.rs", 7)
         ],
         "{problems:#?}"
     );
+    let scope = Scope { writable: &|_| true };
+    let without = index_problems(&index, &["my-site".to_string(), "framework".to_string()], false, &scope);
+    assert!(
+        without.iter().all(|problem| problem.path.ends_with("Mail.xml")),
+        "{without:#?}"
+    );
+}
+
+/// Without the crates' source, as in a package, a link to one of its files is not verifiable, and said once for a crate.
+#[test]
+fn a_link_to_a_crates_file_is_not_verifiable_without_the_source() {
+    let mut index = index_of(&[ACTORS, STORY, INTERFACE]);
+    index.resolve_all(&|_| false);
+    let problems = problems_of(&index);
+    assert_eq!(
+        rules(&problems),
+        [("hemp.unverifiable", "Mail.xml", 2)],
+        "{problems:#?}"
+    );
+}
+
+/// A script the index reads as an artifact of its own is linked as a code file, by its path, with its tag.
+#[test]
+fn a_code_link_names_a_script_by_its_path() {
+    let process = (
+        ArtifactKind::Hemp,
+        "my-site",
+        "hemp/process/Text.xml",
+        r#"<process-outline title="Text">
+    <link type="code" file="service/my/Text.js"/>
+    <link type="code" file="service/my/Plain.js"/>
+</process-outline>"#,
+    );
+    let tagged = (
+        ArtifactKind::Script,
+        "my-site",
+        "service/my/Text.js",
+        "// hemp: my-site:process/Text\nconst a = 1\n",
+    );
+    let plain = (ArtifactKind::Script, "my-site", "service/my/Plain.js", "const a = 1\n");
+    let index = index_of(&[process, tagged, plain]);
+    let problems = problems_of(&index);
+    assert_eq!(rules(&problems), [("hemp.untagged", "Text.xml", 3)], "{problems:#?}");
+}
+
+/// A template is linked as a code file: a `.fancy` and an XML include have their tags read, on a line of their own.
+#[test]
+fn a_code_link_names_a_template_by_its_path() {
+    let process = (
+        ArtifactKind::Hemp,
+        "my-site",
+        "hemp/process/Papers.xml",
+        r#"<process-outline title="Papers">
+    <link type="code" file="template/my/Note.print.html.fancy"/>
+    <link type="code" file="template/my/Lines.xml"/>
+    <link type="code" file="template/my/Plain.xml"/>
+</process-outline>"#,
+    );
+    let template = |file: &'static str, text: &'static str| (ArtifactKind::ScreenText, "my-site", file, text);
+    let index = index_of(&[
+        process,
+        template(
+            "template/my/Note.print.html.fancy",
+            "<#-- hemp: my-site:process/Papers -->\n<p>${note}</p>\n",
+        ),
+        template(
+            "template/my/Lines.xml",
+            "<?xml version=\"1.0\"?>\n<!-- hemp: my-site:process/Papers -->\n<widgets><label text=\"a\"/></widgets>\n",
+        ),
+        template("template/my/Plain.xml", "<widgets/>\n"),
+    ]);
+    let problems = problems_of(&index);
+    // the file without a tag is not in the index, so only its location tells whether it exists
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0].line, 4, "{problems:#?}");
 }
 
 /// The HEMP roots' schema applies to a component's own HEMP set, by the path in the component: not to a file named like

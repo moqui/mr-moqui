@@ -48,7 +48,7 @@ feature("code editor names reach the editable content, restored buffers and the 
 })
 
 browser.runInPage({
-    scripts: ["/js/MoquiLib.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    scripts: ["/js/MoquiLib.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js", "/libs/dompurify/purify.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.markdown.page.js",
 })
 
@@ -219,7 +219,7 @@ feature("the data grid loads rows, edits, saves with a refused row, pastes a ran
             cell.getElement().querySelector("input").blur()
             const format = (field, value) => grid.getColumn(field).getDefinition().formatter({
                 getValue: () => value, getElement: () => document.createElement("div")
-            })
+            }).textContent
             return {display, unchanged: cell.getValue() === raw, undo: grid.getHistoryUndoSize(),
                 empty: format("created", null), text: format("description", "00123")}
         })

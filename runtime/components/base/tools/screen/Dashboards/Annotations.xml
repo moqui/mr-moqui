@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/ExploreAndAnalyse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Annotations" default-menu-index="10"
         menu-image="sym_o_edit_note" menu-image-type="icon">
     <!-- Explore's links and forms resolve against this screen's URL, so its transitions run here, under this app's authorization. -->
@@ -19,6 +20,7 @@
     <pre-actions><set field="datasetId" from="datasetId || 'monitor_annotations'"/></pre-actions>
     <widgets>
         <container-dialog id="NewAnnotation" button-text="Add annotation">
+            <!-- hemp: tools:outline/ExploreAndAnalyse#e4fcx -->
             <form-single name="NewAnnotation" transition="create">
                 <field name="annotationText"><default-field title="Note"><text-area rows="4" cols="80"/></default-field></field>
                 <field name="annotationTime"><default-field title="Start (empty = now)" tooltip="A time such as now-1h, 2026-11-01 08:30 or an ISO time"><text-line/></default-field></field>

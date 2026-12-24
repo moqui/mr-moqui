@@ -147,7 +147,7 @@ takes an `<else>`.
 
 ```js
 if (true) {
-    var call_service_result = ec.service.callXml("mantle.party.PartyServices.find#Party", 0, null, ec.context, null);
+    var call_service_result = ec.service.callXml("mantle.party.PartyServices.find#Party", 0, null, ec.context, null, "found");
     if (call_service_result != null) found = Object.assign({}, found || {}, call_service_result);
     if (ec.message.hasError()) return;
 }
@@ -158,7 +158,7 @@ if (true) {
 | `name` | The service; a `${}` in it is expanded |
 | `in-map` | An expression for the parameters. `true` or `context` passes the whole context, of which the service takes its declared in-parameters |
 | `<field-map field-name from value/>` | One parameter: `from` is an expression, `value` is text, and with neither the value is the name `field-name` |
-| `out-map` | The name the results are assigned to, merged over what it holds. With `out-map-add-to-existing="false"` it is replaced. `context` puts each result in the context by name |
+| `out-map` | The name the results are assigned to, merged over what it holds. With `out-map-add-to-existing="false"` it is replaced. `context` puts each result in the context by name. In a screen, a value that came with the request and that nothing has set is not part of the results ([below](#an-out-map-and-the-requests-values)) |
 | `transaction` | `ignore`, `force-new`, `cache`, `force-cache`; `transaction-timeout` in seconds |
 | `disable-authz="true"` | Turn off authorization for this synchronous call only. A service it calls as a signed-in user is checked by default. [Nested calls and queued work](JS-Service-Scripts.md#authorization) |
 | `multi="true"` | A multi call: once for each row of `name_0`, `name_1` parameters, each row's value first and the plain one for a name the row lacks. In a multi call a screen transition makes itself (not one of the services it calls), a posted `name_N` is taken only for a row field of the screen's multi forms that post to the transition (all in-parameters when none does, or a form's fields are assembled), and never for a name the path's screens or the transition pin: an always-actions `set` field, a `parameter` with `from` or `value`; a name a `script` assigns is not seen (SEC-RTE-81). `multi="parameter"` does that when the request's `_isMulti` is `true` |
@@ -166,6 +166,29 @@ if (true) {
 | `optional="true"`, `failure-field` | A read the page can do without (Big-Reviews1 4.6): flag 64 of `callXml`, which answers `{out, failure}` (`ec.service.sync()...optional()` in a script). It runs in a transaction of its own, so it does not see the caller's uncommitted writes and must not write or lock what the caller wrote (it would wait on the caller's suspended transaction); when it refuses or fails its errors are taken back, with the calls skipped under it, the `out-map` gets nothing and the actions go on. With errors standing before it, it does not run, they stay, and the actions return there as after a plain call. `failure-field` is set to null when it worked, else to `{kind, code, reason}`: `refusal` (validation, and a thrown coded text such as `RECORD_UNAVAILABLE: ...`, for the optional call only), `unauthorized`, `authenticationRequired`, `fault` (its text stays in the log; the page gets one warning message for the request) or `skipped`. `code` is a refusal's `CODE: ` prefix, `reason` its words (at most 300 characters) or a fixed sentence. Refused when the actions load with `ignore-error`, `async`, `multi`, or a `transaction` other than `force-new` or `force-cache`, and `failure-field` without it |
 | `async="true"` | `ec.service.async().name(...).parameters(...).call()`. `async="distribute"` is refused when the actions load, and so is an `out-map` on an async call, which has no results to give |
 | `web-send-json-response` | `true` sends the results as the JSON response, a name sends that out-parameter; sent before the error check |
+
+#### An out-map and the request's values
+
+In a screen or a transition every value of the request is a context name, so a request can have a value under a name the
+actions use for results. After a `<service-call>` such a name holds the service's answer alone:
+
+- **`out-map="found"`.** When `found` is still what the request sent, the results begin a map of their own. After a call that
+  failed and that the actions go on from (`ignore-error`, `optional`), `found` is null.
+- **`out-map="context"`.** An out-parameter that the service declares and left out is null when its name is still what the
+  request sent, also after a call that failed and that the actions go on from. An in-parameter of the service keeps its
+  value, and so does a `<parameter>` that the transition or a screen on its path declares.
+
+A name is no longer the request's once something sets it: a `<set>`, a `<script>`, an entity find, an earlier call, or a
+`<parameter>` without `from` and `value`, which takes the request's value for the screen. So a map that the actions set
+before the call is merged, and a default that they set before it stays when the answer has no value for it. Changing a
+member of a map that came with the request does not make the map the screen's; assign it first. After a plain call that
+failed the request's values stay as they were, for the error response. In a service nothing is the request's: its context
+holds its own parameters.
+
+This is what the `<service-call>` element does. A script that calls a service takes the answer as it is, or merges it into
+a map of its own; and a call that the actions skip changes no name, so set the name to null before the condition.
+
+Declare as `<parameter>` what a screen takes under the name of a result that one of its calls may leave out.
 
 ### Entity finds
 
@@ -224,7 +247,7 @@ A find with `search-form-inputs` that paginates also sets `<list>Count`, `<list>
 | `<entity-update value-field/>`, `<entity-delete value-field/>` | `value.update();`, `value.delete();` |
 | `<entity-sequenced-id-primary value-field/>`, `<entity-sequenced-id-secondary value-field/>` | `value.setSequencedIdPrimary();`, `value.setSequencedIdSecondary();` |
 | `<entity-delete-related value-field relationship-name/>` | `value.deleteRelated("relationship");` |
-| `<entity-delete-by-condition entity-name>` | The find of its conditions, then `.deleteAll();` |
+| `<entity-delete-by-condition entity-name>` | The find of its conditions, then `.deleteAll();`, which refuses a name of an `econdition-object` map that the entity does not have |
 
 `disable-authz="true"` on `entity-create`, `entity-update`, `entity-delete` and the sequenced id elements wraps the
 call:

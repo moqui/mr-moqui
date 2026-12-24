@@ -45,6 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('checkPath', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="find" noun="Sessions" allow-remote="false">
         <description>The sessions of an account, newest first: each visit since sinceDays (30 by default) or, with activeOnly, those
             with a live web session; each named by its visit (sessionKey), never its cookie, token or contents, with when it
@@ -67,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('findSessions', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="Sessions" allow-remote="false">
         <description>Ends sessions at once on every server (impl-admin F4): those named by sessionKey (a visit), or with allOthers
             every other session of the account (userId, else the caller's). The caller's own sessions but the current one, or
@@ -75,8 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
             lacks (bounded delegation), is refused and counted. Ending another account's sessions also needs the caller's sign-in in
             the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode reauthRequired and the
             X-Moqui-Reauth header; a caller with authorization disabled passes); the caller's own do not. Its next request starts
-            over signed out and its notification socket closes at its next check. Credentials (keys, app passwords) are left:
-            revoke#AccountAccess ends them.</description>
+            over signed out, its browser gets no more pushes, and its notification socket closes at its next check. Credentials
+            (keys, app passwords) are left: revoke#AccountAccess ends them.</description>
         <in-parameters>
             <parameter name="sessionKeyList" type="List"/>
             <parameter name="userId"/>
@@ -90,10 +92,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeSessions', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RevokeAccess -->
     <service verb="get" noun="AccountCredentials" allow-remote="false">
         <description>An account's sign-in factors (kind, verified, dates; the count of unused single use codes) and credentials
-            (access tokens, device and sign-in keys, app passwords, SSH keys with their fingerprints, phones: kind, id, name,
-            dates, last use), metadata only: never a secret, hash, verifier, factor option or recovery code. Current ones, with
+            (access tokens, device and sign-in keys, an MCP client's connection until its grant's end, app passwords, SSH keys
+            with their fingerprints, phones, linked mesh radios: kind, id, name, dates, last use), metadata only: never a secret, hash, verifier, factor option or recovery code. Current ones, with
             includeEnded the ended too. The caller's own, or another user's with ADMIN_IDENTITY_VIEW.</description>
         <in-parameters>
             <parameter name="userId"/>
@@ -106,13 +109,27 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('accountCredentials', context))</script></actions>
     </service>
-    <service verb="revoke" noun="AccountAccess" allow-remote="false">
+    <!-- hemp: framework:process/RevokeAccess -->
+    <service verb="revoke" noun="AccountAccess" allow-remote="false" transaction="ignore">
         <description>Another user's access ended at once (impl-admin F3, F42), each kind on its own (one that fails is named in
-            failedKinds and the others still end): sessions (every server; the account's hasLoggedOut set, so a session no row
-            names yet signs out at its next request), loginKeys (access tokens, device and sign-in keys), appPasswords (XMPP's
-            sign-in too), sshKeys, sipDevices (each live SIP engine drops the phone) and agents (the triggers that run as the
-            user paused with their cron jobs, the user's open agent runs asked to cancel); kindList narrows them, or one
-            credential by credentialKind (accessToken, deviceKey, loginKey, appPassword, sshKey, sipDevice) and credentialId.
+            failedKinds and the others still end). Called alone, or with a new transaction asked for, each kind runs in a
+            transaction of its own, so one that fails is rolled back alone and the counts are what was committed; inside a
+            caller's transaction every kind runs in it and the caller owns the outcome. The kinds: sessions (every server;
+            the account's hasLoggedOut set, so a session no row names yet signs out at its next request, and its
+            accessEndedDate, which closes SSH connections signed in by its password within a minute), loginKeys (access tokens, device and sign-in keys, and the OAuth grants of
+            the account's MCP clients, so none refreshes its access token), appPasswords (XMPP's
+            sign-in too), sshKeys, sipDevices (each live SIP engine drops the phone), meshRadios (the radios linked to the
+            account, with their command keys and a link code not used yet), fastTokens (XMPP FAST), deviceCredentials (the
+            shared devices that open as the account), passDelegations (PASS), ingestKeys (Monitor), shareLinks (the file share
+            links and chat invite links it made), callLinks (its call links, with their guests), issuedAccess (what was mailed
+            or handed out for the account and lets its holder in later, org.moqui.impl.UserServices.end#IssuedAccess: reset
+            passwords, codes, verification links, and an application's invitations), factorRecoveries (an open recovery of its
+            lost second factor cancelled, whoever began it) and agents (the triggers that
+            run as the user paused with their cron jobs, the user's open agent runs asked to cancel); kindList narrows them,
+            or one credential by credentialKind (accessToken, deviceKey, loginKey, appPassword, sshKey, sipDevice, meshRadio)
+            and credentialId. What the account set that others may use goes on and is named in leftList, for the
+            administrator to decide: repository push mirrors and webhooks, chat bridges of its own, and the shared devices it
+            registered for other accounts. CI runner and pool tokens name no account: revoke#AllAccess ends them.
             The account is not disabled (the lifecycle's, P6). Needs ADMIN_IDENTITY_MANAGE, and is refused for an account in a
             privileged group the caller is not in or holding a sealed permission the caller lacks; the caller scopes the target and
             asks for ADMIN_IDENTITY_GLOBAL where the identity is shared. Every kind, sessions included, also needs the caller's sign-in in
@@ -129,6 +146,9 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="revokedCounts" type="Map"/>
             <parameter name="failedKinds" type="List"/>
+            <parameter name="leftList" type="List"><description>What goes on without the account: each kind (gitMirror,
+                gitWebhook, chatBridge, sharedDevice), id, name (an outside address by its host alone) and where (its
+                repository, network or display account); at most 200 of a kind, empty for one credential</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAccountAccess', context))</script></actions>
@@ -158,20 +178,28 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="revoke" noun="AllAccess" allow-remote="false" transaction="ignore">
         <description>Containment in an incident (plans/archive/Sealed-Secrets.md §3.12, docs/security/Incident-Response.md): every
             credential of every account ended at once, and the jobs and agent triggers paused. Kinds (kindList narrows
-            them): sessions (every server, each account's hasLoggedOut set; the caller's own other visits too, the one
-            asking kept), loginKeys, appPasswords, sshKeys, sipDevices, fastTokens (XMPP FAST), deviceCredentials (shared
+            them): sessions (every server, each account's hasLoggedOut set, with their browsers' pushes; the caller's own
+            other visits too, the one asking kept; SSH connections signed in by a password, the caller's too), loginKeys (MCP clients' OAuth grants too), appPasswords, sshKeys, sipDevices, meshRadios (the radios
+            linked to accounts, their command keys and the link codes not used yet), fastTokens (XMPP FAST), deviceCredentials (shared
             devices), passDelegations (PASS), ciTokens (CI runners, runner pool registrations, job tokens), ingestKeys
-            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), agents (every
+            (Monitor), shareLinks (file share links, chat invite links), callLinks (call links and guests), issuedAccess (what was
+            mailed or handed out and lets its holder in later: reset passwords, codes, verification links, invitations), portalLinks (links to one record of an application, with the codes, downloads and payment return keys of one),
+            otherLinks (guest location links, file addresses over XMPP, published calendars, public request forms, reply addresses
+            of a forum), mcpTokens (turn tokens of outside chat members, addresses for the updates of an A2A task),
+            factorRecoveries (open recoveries of a lost second factor cancelled), agents (every
             trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
-            resume after). Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
+            resume after). Of issuedAccess to mcpTokens the components end their own by a rule on end#ComponentLinks. With countOnly
+            nothing is written or paused: revokedCounts is what a run would end. Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
             fails (named in failedKinds) is rolled back alone and the counts are what was committed; called inside a
             caller's transaction, every kind runs in it and the caller owns the outcome. A row that cannot be written is
-            logged. One audit row with the counts, never a credential, and a security event
+            logged and its kind named in failedKinds, and the rest go on. One audit row with the counts, never a credential, and a security event
             for the alert outside the server. Needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the
             caller's sign-in in the last five minutes (require#RecentAuth: reasonCode reauthRequired). The account
-            passwords and second factors stay: rotate the keys and the external credentials after it (the runbook).</description>
+            passwords and second factors stay, and so do unsubscribe links and ticket codes: rotate the keys and the external
+            credentials after it (the runbook). On the server `moqui operator end-links` does the same.</description>
         <in-parameters>
             <parameter name="kindList" type="List"/>
+            <parameter name="countOnly" type="Boolean"/>
             <parameter name="reason"/>
         </in-parameters>
         <out-parameters>
@@ -182,13 +210,32 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAllAccess', context))</script></actions>
     </service>
-    <service verb="revoke" noun="OwnAccess" allow-remote="false">
+    <service verb="end" noun="ComponentLinks" allow-remote="false">
+        <description>Internal, called by revoke#AllAccess and `moqui operator end-links` for each of the kinds issuedAccess,
+            portalLinks, otherLinks and mcpTokens, in a transaction of its own: what the components gave out of that kind. It
+            ends nothing itself; a component that gives links or codes adds a post-service rule (SECA) that ends its own of the kind and
+            adds to results.endedCount, and to results.failedCount for each it could not end (which it logs), with
+            org/moqui/admin/GivenLinks.js endGiven. With countOnly the rule counts what it would end and writes nothing.
+            Who may do it is the caller's to check.</description>
+        <in-parameters>
+            <parameter name="kind" required="true"/>
+            <parameter name="countOnly" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="endedCount" type="Integer"/>
+            <parameter name="failedCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>endedCount = 0; failedCount = 0</script></actions>
+    </service>
+    <!-- hemp: framework:process/RevokeAccess -->
+    <service verb="revoke" noun="OwnAccess" allow-remote="false" transaction="ignore">
         <description>The account Security page's "sign out everywhere and end my keys and app passwords" (SEC-WEB-06): the
             caller's own sessions on every server end, the current one included (the account's hasLoggedOut is set, so it
-            signs out at its next request), with the caller's login keys (access tokens, device and sign-in keys) and app
-            passwords, each kind on its own as revoke#AccountAccess ends them (one that fails is named in failedKinds and
-            the others still end); SSH keys and phones are left. Self-service, so it needs no permission but the caller's
-            sign-in in the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode
+            signs out at its next request), and SSH connections signed in by the account's password, with the caller's login keys
+            (access tokens, device and sign-in keys, and the OAuth grants of the caller's MCP clients), app passwords and linked
+            mesh radios, each kind on its own and in its own transaction as revoke#AccountAccess ends them (one that fails is
+            named in failedKinds and the others still end); SSH keys and phones are left. Self-service, so it needs no
+            permission but the caller's sign-in in the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode
             reauthRequired and the X-Moqui-Reauth header, which a browser form answers by asking and sending again).</description>
         <out-parameters>
             <parameter name="revokedCounts" type="Map"/>
@@ -196,6 +243,39 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeOwnAccess', context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/RevokeAccess -->
+    <service verb="find" noun="AccountFileLinks" allow-remote="false">
+        <description>The public file links an account made that are open (not revoked or past their end), newest first, at most
+            200, with fileLinkCount of them all: each shareId, driveId, driveName, path (empty for the whole drive),
+            isDirectory, linkLabel, permissionEnumId, hasPassword, createdDate, expireDate, openedCount and lastOpenedDate; never
+            the link's token. The caller's own (userId empty), or another account's with ADMIN_IDENTITY_VIEW. A disabled
+            account's file links go on working until ended here or by whoever manages the drive.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <out-parameters>
+            <parameter name="fileLinkList" type="List"/>
+            <parameter name="fileLinkCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccountFileLinks.js').execute('findLinks', context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/RevokeAccess -->
+    <service verb="end" noun="AccountFileLinks" allow-remote="false">
+        <description>End open public file links an account made: those of shareIdList, or every one with allLinks. The caller's own,
+            or another account's with ADMIN_IDENTITY_MANAGE and the caller's sign-in in the last five minutes
+            (org.moqui.sso.RecentAuthServices.require#RecentAuth: an error, reasonCode reauthRequired and the X-Moqui-Reauth
+            header), refused for an account that holds access the caller lacks, as revoke#AccountAccess. A share of another
+            account, or one ended already, is not counted. Another account's is recorded in the audit log with the reason.</description>
+        <in-parameters>
+            <parameter name="userId"/>
+            <parameter name="shareIdList" type="List"/>
+            <parameter name="allLinks" type="Boolean" default="false"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="endedCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccountFileLinks.js').execute('endLinks', context))</script></actions>
     </service>
     <!-- The owned-resource contract of an account's lifecycle (mr-boss plan/impl-admin.md P6, design-admin §14 Lifecycle participant):
         an owner of a kind of resource a user can own (a shared drive, a shared mail account, a calendar, a contact book, the
@@ -258,6 +338,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The new-device sign-in notice (mr-boss plan/design-admin.md §4 Sessions; impl-admin P10, F15; IdentityNewDevice.js).
         Called by the EECA UserLoginHistoryNewDevice once a successful sign-in's history row is written, with authorization
         off; no group is authorized to call it, so a signed-in user cannot ask for a notice to another account. -->
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="notify" noun="NewDeviceSignIn" allow-remote="false">
         <description>Tells an account's owner of a successful sign-in from a client the account was not seen from within
             the window (the instance preference signin.newDeviceWindowDays, 90 days): a client is the browser and system of

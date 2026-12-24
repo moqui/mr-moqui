@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Artifact search, references and docs" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Search.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Refs.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Doc.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/DocExport.xml"/>
+    <link type="code" file="src/artifacts.rs"/>
+    <link type="code" file="src/docs.rs"/>
+    <section id="smqqf" title="Search">
+        <element id="ebqqe" kind="form" label="Search">
+            <link type="designs" ref="story/FindArtifacts#a4wpi"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Artifacts/Search.xml#ArtifactSearch"/>
+            <field id="flj5o" label="Name"/>
+            <field id="f11v4" label="Kind"/>
+        </element>
+        <element id="e5x31" kind="table" label="Results">
+            <shows>each artifact with its kind, full name, component, file and line</shows>
+            <interaction>opened in its view, in its text or in the Browser &gt; outline/ArtifactBrowser</interaction>
+            <link type="designs" ref="story/FindArtifacts#a4wpi"/>
+            <link type="designs" ref="story/FindArtifacts#ayxtk"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Artifacts/Search.xml#ArtifactResults"/>
+        </element>
+    </section>
+    <section id="spp0c" title="References">
+        <element id="esiiy" kind="table" label="Used by">
+            <shows>what refers to the artifact, how, with file and line</shows>
+            <link type="designs" ref="story/FindArtifacts#a8oye"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Artifacts/Refs.xml#UsedByList"/>
+        </element>
+        <element id="eepok" kind="table" label="Uses">
+            <link type="designs" ref="story/FindArtifacts#a8oye"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Artifacts/Refs.xml#UsesList"/>
+        </element>
+    </section>
+    <section id="szqto" title="Docs">
+        <element id="ebm77" kind="label" label="Documentation">
+            <shows>the artifact's, package's or component's document with its diagrams, as the definitions are
+                now</shows>
+            <link type="designs" ref="story/FindArtifacts#ahhbx"/>
+        </element>
+        <element id="eeqdd" kind="form" label="Export docs">
+            <interaction>what to export, a root and a folder chosen</interaction>
+            <response>the documents are written there</response>
+            <link type="designs" ref="story/FindArtifacts#aezef"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Artifacts/DocExport.xml#ExportDocs"/>
+        </element>
+    </section>
+</screen-outline>

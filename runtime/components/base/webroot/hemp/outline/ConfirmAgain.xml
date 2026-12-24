@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Confirm who you are" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The dialog and pages that ask again, or ask for another program or device.</description>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/ReAuth.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/oauth.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/oauth/mcp.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/Device.xml"/>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/emailOAuth.xml"/>
+    <section id="s3fru" title="Confirm">
+        <element id="ecxt4" kind="form" label="Re-Login">
+            <shows>password and code; a code to their address for an account without a password</shows>
+            <response>what the user was doing goes on</response>
+            <link type="designs" ref="story/EnterApplications#abo71"/>
+            <link type="designs" ref="framework:story/SignIn#aqbd3"/>
+        </element>
+    </section>
+    <section id="sxwsh" title="Another program">
+        <element id="enemp" kind="form" label="Allow">
+            <shows>which program asks, for what and as whom</shows>
+            <interaction>Allow or Deny clicked</interaction>
+            <response>the program works with what was allowed until that is ended</response>
+            <link type="designs" ref="story/EnterApplications#as9lv"/>
+            <link type="designs" ref="framework:story/AgentWork#a1qvr"/>
+        </element>
+        <element id="eby7g" kind="form" label="Sign in to the app">
+            <shows>which installed app asks, and as whom</shows>
+            <interaction>Sign in or Cancel clicked</interaction>
+            <response>the app gets a key of its own, which the user can end</response>
+            <link type="designs" ref="story/EnterApplications#as9lv"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#aw2ga"/>
+            <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCode:get"/>
+            <link type="implements" artifact="transition:component://webroot/screen/webroot/sso.xml#appCodeConfirm:post"/>
+        </element>
+    </section>
+    <section id="s8ig8" title="Mail provider">
+        <element id="er4l0" kind="label" label="Connected">
+            <shows>whether the mail account was connected at its provider</shows>
+            <link type="designs" ref="framework:story/Mail#art3m"/>
+        </element>
+    </section>
+    <section id="sstr4" title="Shared device">
+        <element id="eohf1" kind="form" label="Register this device">
+            <shows>the registration code, good once and for a few minutes</shows>
+            <response>this browser opens the display it was registered for</response>
+            <link type="designs" ref="story/EnterApplications#a0xhw"/>
+            <link type="implements" artifact="form:component://webroot/screen/webroot/Device.xml#RedeemDevice"/>
+        </element>
+    </section>
+</screen-outline>

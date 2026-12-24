@@ -1241,6 +1241,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::abandon_agent_handoff",
         "moqui_llm::services::cancel_agent_run",
         "moqui_llm::services::check_conversation_closed",
+        "moqui_llm::services::get_build_revision",
         "moqui_llm::services::check_quota",
         "moqui_llm::services::clean_agent_data",
         "moqui_llm::services::clean_call_content",
@@ -1294,6 +1295,13 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::constitution::services::store_reference_origins",
         "moqui_llm::constitution::services::validate_constitution",
         "moqui_llm::gateway::store_api_client",
+        "moqui_host::media::services::get_media_status", // a stand-in of these tests (video/mod.rs)
+        "moqui_llm::imagine::generate_image",
+        "moqui_llm::imagine::get_image_provider",
+        "moqui_llm::imagine::stream_image",
+        "moqui_llm::video::check_video",
+        "moqui_llm::video::get_video_model",
+        "moqui_llm::video::make_video_file",
         "moqui_llm::helpers::get_ml_helpers",
         "moqui_llm::helpers::manage_ml_helper",
         "moqui_llm::helpers::refresh_ml_helpers",
@@ -1972,4 +1980,29 @@ fn a_run_keeps_to_the_fallback_of_an_endpoint_it_found_down() {
     down.remember("R1", &local.endpoint.id, &further);
     assert_eq!(down.recall("R1", &hosted, false).unwrap().model.id, "further-model");
     assert_eq!(down.recall("R1", &local, false).unwrap().model.id, "further-model");
+}
+
+#[test]
+fn a_message_is_through_a_bridge_when_its_mapping_says_it_came_in() {
+    let facade = facade();
+    for (id, seq, origin) in [("1", 4, "CeoInbound"), ("2", 5, "CeoOutbound")] {
+        let mut value = facade.make_value("moqui.chat.ChatEventExternal").unwrap();
+        for (name, text) in [
+            ("chatEventExternalId", id),
+            ("chatRoomId", "R1"),
+            ("chatBridgeId", "RADIO"),
+            ("externalRoomId", "follow:1"),
+            ("externalEventId", id),
+            ("originEnumId", origin),
+        ] {
+            value.set(name, Value::string(text));
+        }
+        value.set("eventSeq", Value::I64(seq));
+        value.create(&facade).unwrap();
+    }
+    let came_in: Vec<bool> = [3, 4, 5]
+        .into_iter()
+        .map(|seq| crate::chat::through_bridge(&facade, "R1", seq).unwrap())
+        .collect();
+    assert_eq!(came_in, [false, true, false]);
 }

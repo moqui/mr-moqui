@@ -16,6 +16,7 @@ usable with only the framework ([plans/archive/Comms-Framework.md](../../../../p
 | `data/` | The `BASIC_COMMS` artifact group, granted to the `BASIC_COMMS_USERS` group and `ADMIN` (not `ALL_USERS`: an account needs the group to open BasicComms), and the do-not-disturb job |
 | `skill/` | What Assist loads for these screens: `board-drawing.md`, drawing on a whiteboard ([Assist](../../../../docs/ai/Assist.md#whiteboards)) |
 | `docs/` | `screen/`: the help shown on these screens by their help button, attached in `data/BasicCommsScreenDocumentData.xml`; the folder is the Knowledge space *Docs: basic-comms* |
+| `hemp/` | The requirements and designs of Comms as a HEMP set ([Dev-AIDE](../../../../docs/tools/Dev-AIDE.md)); check it with `moqui check --hemp runtime/components/base/basic-comms` |
 | `test/` | Server specs; `test/client/` the browser specs (a call in two browsers), `test/MoquiConf.xml` turns call media on for their server; `test/agent/` the evaluation tasks of Assist on a whiteboard, with a replay that needs no model |
 
 An app adds to these screens without copying them: it mounts them under its own root, adds widgets and subscreens with

@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Alerts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md, Alerts and Business alerts.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Alerts.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/AlertRule.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/AlertShared.xml"/>
+    <section id="s3ouq" title="Alerts">
+        <element id="en7b1" kind="table" label="Alert rules">
+            <shows>each rule with its state and the state of each series it watches</shows>
+            <interaction>Pause, Activate, Evaluate now or Delete</interaction>
+            <link type="designs" ref="story/WatchAlerts#aaqjo"/>
+            <link type="designs" ref="story/WatchAlerts#a5rqt"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#AlertRules"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#AlertFind"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#PauseSelected"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#AlertInstances"/>
+        </element>
+        <element id="e9m58" kind="table" label="Templates">
+            <interaction>Copy</interaction>
+            <response>the copy is the user's own; one over business data stays off until its limit and its
+                recipients are set</response>
+            <link type="designs" ref="story/WatchAlerts#a5bad"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#TemplateList"/>
+        </element>
+        <element id="elhhf" kind="table" label="Received">
+            <shows>the alerts the user was told of, with their state</shows>
+            <link type="designs" ref="story/WatchAlerts#anabl"/>
+            <link type="designs" ref="framework:story/Reporting#at7fb"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#ReceivedList"/>
+        </element>
+    </section>
+    <section id="su622" title="Alert rule">
+        <element id="e4ndd" kind="form" label="Reading and condition">
+            <interaction>a query, a condition with its limit, how often it is asked and how long it must be crossed;
+                Test, then Activate</interaction>
+            <response>Test says what the rule finds now; missing data never counts as good</response>
+            <link type="designs" ref="story/WatchAlerts#aafza"/>
+            <link type="designs" ref="story/WatchAlerts#aw45v"/>
+            <link type="designs" ref="story/WatchAlerts#aw1f1"/>
+            <link type="designs" ref="framework:story/Reporting#af5ih"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AlertBasis"/>
+        </element>
+        <element id="egq7l" kind="form" label="Audience, Contact points">
+            <shows>for a rule over business data, people and groups, each checked to read what the owner reads; for
+                one over telemetry, contact points</shows>
+            <interaction>people or contact points added: a notification, a mail or a call to another
+                system</interaction>
+            <link type="designs" ref="story/WatchAlerts#aekgb"/>
+            <link type="designs" ref="framework:story/Reporting#af5ih"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AlertAudience"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AudienceResults"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#Contacts"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AddContact"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#SharedRefs"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AddSharedRef"/>
+        </element>
+        <element id="ez02o" kind="form" label="One-off silences, Recurring mute timings">
+            <interaction>a time from now on, or hours that come again, in which nobody is told</interaction>
+            <link type="designs" ref="story/WatchAlerts#a8msm"/>
+            <link type="designs" ref="story/WatchAlerts#az7w8"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#Silences"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AddSilence"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#MuteTimings"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AddMute"/>
+        </element>
+        <element id="eq657" kind="table" label="State, Deliveries">
+            <shows>each series with its value and since when it is so, and what became of each message</shows>
+            <link type="designs" ref="story/WatchAlerts#aaqjo"/>
+            <link type="designs" ref="story/WatchAlerts#anabl"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#OwnAlertState"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertRule.xml#AlertDeliveryStatus"/>
+        </element>
+    </section>
+    <section id="szz7g" title="Shared parts">
+        <element id="eowis" kind="table" label="Shared contact points, silences and mute timings">
+            <shows>each one with the rules that use it</shows>
+            <interaction>one made, changed, copied or deleted</interaction>
+            <response>every rule that names it follows, and a silence with labels also holds for the rules that
+                match them; one that a rule still names is not deleted</response>
+            <link type="designs" ref="story/WatchAlerts#ayiyb"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedContactPoints"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedSilences"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Alerts.xml#SharedMuteTimings"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertShared.xml#SharedContactPoint"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertShared.xml#SharedSilence"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertShared.xml#SharedMuteTiming"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertShared.xml#CopySharedItem"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertShared.xml#SharedItemUses"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/AlertShared.xml#DeleteShared"/>
+        </element>
+    </section>
+</screen-outline>

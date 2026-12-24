@@ -101,6 +101,7 @@ pub mod services {
     pub const STORE_ROSTER_ITEM: &str = "org.moqui.chat.XmppServices.store#RosterItem";
     pub const REMOVE_ROSTER_ITEM: &str = "org.moqui.chat.XmppServices.remove#RosterItem";
     pub const ROSTER_SUBSCRIPTION: &str = "org.moqui.chat.XmppServices.note#RosterSubscription";
+    pub const INVITE_REMOTE: &str = "org.moqui.chat.XmppServices.invite#RemoteMember";
     pub const RECEIVE_REMOTE: &str = "org.moqui.chat.XmppServices.receive#RemoteStanza";
     pub const FEDERATION_BRIDGE: &str = "org.moqui.chat.XmppServices.ensure#FederationBridge";
     /// A JMP number's stanza from its gateway (plans/archive/JMP-Chat.md J3): the `sms-jmp` bridge of the number takes it

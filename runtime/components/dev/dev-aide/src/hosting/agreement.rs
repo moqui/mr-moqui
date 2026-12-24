@@ -18,6 +18,7 @@
 //! author's line under both lists of the repository's `AUTHORS.md` and commits that file alone, by the user. It is a
 //! person's act: from a session, never a header login, and no agent tool makes it.
 
+// hemp: dev-aide:outline/MergeRequests
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;

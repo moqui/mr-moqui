@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     changes, users who may push (update) approve and only their approvals count, the author or a user with update
     changes one, update merges. Guide: docs/interfaces/Git-Hosting.md, Merge requests. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="create" noun="MergeRequest">
         <description>Open a merge request into a target branch (the default branch when empty), as the current user:
             of a source branch of the same repository, by a user who may push to it; or of a branch of another
@@ -226,7 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
                         if (targetThere) {
                             const open = importedStatus === 'GmrOpen' || importedStatus === 'GmrDraft'
                             const checked = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare')
-                                    .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, checkMergeable: open, includeHidden: true})
+                                    .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, withFiles: false, checkMergeable: open, includeHidden: true})
                                     .disableAuthz().call()
                             if (ec.message.hasError()) return
                             if (checked && checked.headCommitId) {
@@ -257,7 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const startHidden = !!hidden || !!(synced && synced.startHidden)
                 if (startHidden && !mr.hiddenDate) { mr.hiddenDate = now; mr.update(); noteHidden() }
                 let compare = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare')
-                        .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, checkMergeable: true, includeHidden: startHidden})
+                        .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, withFiles: false, checkMergeable: true, includeHidden: startHidden})
                 if (startHidden || proposal) compare = compare.disableAuthz()
                 const checked = compare.call()
                 if (ec.message.hasError()) return
@@ -485,6 +486,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const allowed = Array.from(rules.allowedMergeMethods || [])
                 if (allowed.length && !allowed.includes(mergeMethodEnumId)) missingList.push('The branch rules allow ' + allowed.join(', '))
                 canEdit = !!ec.user.userId && (ec.user.userId === mr.authorUserId || access.canUpdate) && ['GmrDraft', 'GmrOpen'].includes(mr.statusId)
+                if (rules.mayMerge === false) missingList.push(ec.l10n.localize('Only members of the target\'s push group merge into it, as its rules ask for no approval'))
                 if (mr.hiddenDate) missingList.push('It is hidden')
                 canMerge = !!access.canUpdate && missingList.length === 0
                 if (!access.canUpdate) missingList.push(ec.l10n.localize('You may not push to the target'))
@@ -611,14 +613,19 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="submit" noun="MergeRequestReview">
         <description>A review of a merge request at its current head by the current user, who may view the repository:
             approve, request changes or comment, with a summary. Only a user who may push (update on the repository)
-            approves; a viewer comments or requests changes. The author does not approve their own. A reviewer not
-            requested becomes one. Webhooks get a merge_request event (reviewed).</description>
+            approves; a viewer comments or requests changes. The author does not approve their own. An approval names the
+            commit its reviewer read (expectedHeadCommitId). A reviewer not requested becomes one. Webhooks get a
+            merge_request event (reviewed).</description>
         <in-parameters>
             <parameter name="mergeRequestId" required="true"/>
             <parameter name="decision" required="true"><description>approve, request_changes or comment</description></parameter>
+            <parameter name="expectedHeadCommitId"><description>The head the reviewer read (the one whose diff was
+                shown), which an approval must name: without it the approval is not recorded and the error is
+                GitHeadRequired; when the merge request's head is another now, GitStaleRef</description></parameter>
             <parameter name="note" allow-html="any"/>
         </in-parameters>
         <out-parameters><parameter name="statusId"/></out-parameters>
@@ -638,6 +645,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (statusId === 'GmrrApproved' && (me === mr.authorUserId || me === mr.importedByUserId)) { ec.message.addError(ec.l10n.localize('You do not approve your own merge request')); return }
                 if (statusId === 'GmrrApproved' && !access.canUpdate) {
                     ec.message.addError(ec.l10n.localize('Approving needs the right to push to the repository: you may comment or request changes')); return }
+                // an approval is of the commit its reviewer read, never of one pushed since
+                if (statusId === 'GmrrApproved' && !expectedHeadCommitId) {
+                    ec.message.addError('GitHeadRequired: ' + ec.l10n.localize('An approval names the commit its reviewer read: give the headCommitId of the merge request as expectedHeadCommitId')); return }
+                if (statusId === 'GmrrApproved' && expectedHeadCommitId !== mr.headCommitId) {
+                    ec.message.addError(`GitStaleRef: the head of merge request !${mr.mergeRequestNum} is ${mr.headCommitId}, not ${expectedHeadCommitId}: it moved since it was read`); return }
                 let row = ec.entity.find('moqui.resource.GitMergeRequestReviewer').condition({mergeRequestId, userId: me}).disableAuthz().one()
                 const fields = {statusId, reviewedCommitId: mr.headCommitId, reviewedDate: ec.user.nowTimestamp, reviewNote: note || null}
                 if (row) {
@@ -703,6 +715,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="merge" noun="MergeRequest" type="rust" location="moqui_git::service::hosting::merge_merge_request"
             transaction="ignore">
         <description>Merge an open merge request by its method (the one given, else its own, else the repository's
@@ -862,6 +875,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="withHtml" type="Boolean" default="true"><description>As get#GitCompare's</description></parameter>
             <parameter name="diffLineOffset" type="Integer" default="0"><description>As get#GitCompare's</description></parameter>
             <parameter name="diffLineLimit" type="Integer" default="0"><description>As get#GitCompare's</description></parameter>
+            <parameter name="forVisitor" type="Boolean" default="false"><description>As get#GitCompare's</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="baseCommitId"/>
@@ -871,6 +885,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="behindBy" type="Integer"/>
             <parameter name="commitList" type="List"/>
             <parameter name="fileList" type="List"/>
+            <parameter name="filesTruncated" type="Boolean"/>
             <parameter name="insertions" type="Integer"/>
             <parameter name="deletions" type="Integer"/>
         </out-parameters>
@@ -892,22 +907,30 @@ along with this software (see the LICENSE.md file). If not, see
                 const base = open ? 'refs/heads/' + mr.targetRef : (mr.baseCommitId || 'refs/heads/' + mr.targetRef)
                 const head = open ? sourceHead : (mr.headCommitId || sourceHead)
                 let call = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare')
-                        .parameters({repositoryId: mr.repositoryId, base, head, withDiffs, path: path || null, maxDiffLines: maxDiffLines || 0, maxFileDiffLines: maxFileDiffLines || 0, withHtml: withHtml !== false, diffLineOffset: diffLineOffset || 0, diffLineLimit: diffLineLimit || 0, includeHidden: !!mr.hiddenDate && internal})
+                        .parameters({repositoryId: mr.repositoryId, base, head, withDiffs, path: path || null, maxDiffLines: maxDiffLines || 0, maxFileDiffLines: maxFileDiffLines || 0, withHtml: withHtml !== false, diffLineOffset: diffLineOffset || 0, diffLineLimit: diffLineLimit || 0, forVisitor: !!forVisitor, includeHidden: !!mr.hiddenDate && internal})
                 if (internal) call = call.disableAuthz()
                 const compared = call.call() || {}
                 baseCommitId = compared.baseCommitId; headCommitId = compared.headCommitId; mergeBaseId = compared.mergeBaseId
                 aheadBy = compared.aheadBy; behindBy = compared.behindBy; commitList = compared.commitList
-                fileList = compared.fileList; insertions = compared.insertions; deletions = compared.deletions
+                fileList = compared.fileList; filesTruncated = compared.filesTruncated; insertions = compared.insertions; deletions = compared.deletions
             ]]></script>
         </actions>
     </service>
 
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="check" noun="MergeRequest">
         <description>Read a merge request's merge base and mergeability again (a trial merge of its head into its
             target: the source branch's for a branch of the same repository, else its own head ref); merged when the
             target already holds the head. For sync#MergeRequest and the services that change a request's branches,
-            with authorization disabled only: it takes any merge request, a hidden one's too.</description>
-        <in-parameters><parameter name="mergeRequestId" required="true"/></in-parameters>
+            with authorization disabled only: it takes any merge request, a hidden one's too. One that is found merged was
+            merged by the change (GitUpdate) that brought its head to the target, whoever's event finds it: when that change's own
+            event has not run yet, the merge request waits for it.</description>
+        <in-parameters>
+            <parameter name="mergeRequestId" required="true"/>
+            <parameter name="updateId"><description>The change whose event runs (refresh#MergeRequests). It has merged the merge
+                request (mergeUpdateId, and its user as mergedByUserId) when it moved the target from a commit without the head to one
+                with it; else who merged it is not known, as when a change of its target or its reopening finds it merged</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="mergeableEnumId"/></out-parameters>
         <actions>
             <script><![CDATA[
@@ -929,10 +952,29 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 if (checked.alreadyMerged) {
+                    const targetRefName = 'refs/heads/' + mr.targetRef
+                    const update = updateId ? ec.entity.find('moqui.resource.GitUpdate').condition('updateId', updateId).disableAuthz().one() : null
+                    // of this repository, not a fork's, and a move of the target that was made
+                    const row = update?.repositoryId === mr.repositoryId
+                        ? ec.entity.find('moqui.resource.GitUpdateRef').condition({updateId, refName: targetRefName}).disableAuthz().one() : null
+                    const moved = row?.result === 'ok' ? row : null
+                    // whether a commit has the head in its history: nothing is ahead of it. False for one that cannot be read
+                    const holds = (commitId) => {
+                        const compared = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare').parameters({repositoryId: mr.repositoryId,
+                            base: commitId, head: mr.headCommitId, withFiles: false, includeHidden: true}).disableAuthz().call()
+                        const read = !ec.message.hasError()
+                        ec.message.clearErrors()
+                        return {read, held: read && compared?.aheadBy === 0}
+                    }
+                    const before = moved?.oldObjectId && moved.newObjectId ? holds(moved.oldObjectId) : {}
+                    const merging = before.read && !before.held && holds(moved.newObjectId).held ? update : null
+                    // the change that did it is told of by its own event, in the name of who made it
+                    if (!merging && ec.service.sync().name('org.moqui.git.GitReviewServices.find#WaitingUpdate').parameters({repositoryId: mr.repositoryId,
+                            refName: targetRefName, updateId}).disableAuthz().call()?.isWaiting) { mergeableEnumId = mr.mergeableEnumId; return }
                     const target = ec.service.sync().name('org.moqui.git.GitServices.get#GitRefs').parameters({repositoryId: mr.repositoryId, refType: 'branch'}).disableAuthz().call()
                     const targetRef = Array.from(target.refList || []).find((ref) => ref.shortName === mr.targetRef)
                     mr.setFields({statusId: 'GmrMerged', mergeableEnumId: 'GmaMerged', conflictPaths: null, mergedDate: now, lastUpdatedDate: now,
-                        mergeCommitId: targetRef ? targetRef.commitId : null}, true, null, null)
+                        mergedByUserId: merging?.userId || null, mergeUpdateId: merging?.updateId || null, mergeCommitId: targetRef ? targetRef.commitId : null}, true, null, null)
                     mr.update()
                     mergeableEnumId = 'GmaMerged'
                     ec.service.sync().name('org.moqui.git.GitReviewServices.queue#MergeRequestEvent').parameters({mergeRequestId, action: 'merged'}).disableAuthz().call()
@@ -946,20 +988,47 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="find" noun="WaitingUpdate" allow-remote="false">
+        <description>Whether the events of a change of a ref, other than the change updateId, have still to run: what the ref has now may be that
+            change's, whose own event says it in the name of who made it. For check#MergeRequest and sync#MergeRequest, with authorization
+            disabled only.</description>
+        <in-parameters>
+            <parameter name="repositoryId" required="true"/>
+            <parameter name="refName" required="true"/>
+            <parameter name="updateId"/>
+        </in-parameters>
+        <out-parameters><parameter name="isWaiting" type="Boolean"/></out-parameters>
+        <actions><script><![CDATA[
+            isWaiting = false
+            if (!ec.artifactExecution.authzDisabled()) { ec.message.addError('find#WaitingUpdate is called by the framework\'s merge request services only'); return }
+            const waiting = Array.from(ec.entity.find('moqui.resource.GitUpdate').condition('repositoryId', repositoryId)
+                    .condition('ecaStatus', 'in', ['recording', 'pending', 'running']).selectField('updateId').disableAuthz().list())
+                    .map((row) => row.updateId).filter((id) => id !== updateId)
+            isWaiting = waiting.length > 0 && ec.entity.find('moqui.resource.GitUpdateRef').condition('updateId', 'in', waiting)
+                    .condition('refName', refName).disableAuthz().count() > 0
+        ]]></script></actions>
+    </service>
+
     <service verb="sync" noun="MergeRequest">
         <description>Bring an open merge request to its source's head as it is now (sync#MergeRequestHead: its head ref
             follows a source branch, of its repository or of a fork): a new head is recorded, its approvals set back to
             requested when the target's branch rules dismiss stale ones, and webhooks get a merge_request event
             (synchronize); then its mergeability is checked again (check#MergeRequest), and it is merged when the
-            target holds its head. For refresh#MergeRequests and propose#MergeRequest, with authorization disabled only:
+            target holds its head. In the event of a change (updateId), a source branch that another change has moved since is
+            left to that change's own event, as its approvals, pipelines and notices are of who pushed it. For refresh#MergeRequests and propose#MergeRequest, with authorization disabled only:
             it moves any merge request's head and status.</description>
-        <in-parameters><parameter name="mergeRequestId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="mergeRequestId" required="true"/>
+            <parameter name="updateId"><description>As check#MergeRequest's</description></parameter>
+        </in-parameters>
         <actions>
             <script><![CDATA[
                 if (!ec.artifactExecution.authzDisabled()) { ec.message.addError('sync#MergeRequest is called by the framework\'s merge request services only'); return }
                 const mr = ec.entity.find('moqui.resource.GitMergeRequest').condition('mergeRequestId', mergeRequestId).disableAuthz().one()
                 if (!mr || !['GmrDraft', 'GmrOpen'].includes(mr.statusId)) return
-                const synced = ec.service.sync().name('org.moqui.git.GitReviewServices.sync#MergeRequestHead')
+                const isLeft = updateId && mr.pushedForReview !== 'Y' && ec.service.sync().name('org.moqui.git.GitReviewServices.find#WaitingUpdate')
+                        .parameters({repositoryId: mr.sourceRepositoryId || mr.repositoryId, refName: 'refs/heads/' + mr.sourceRef, updateId}).disableAuthz().call()?.isWaiting
+                const synced = isLeft ? null : ec.service.sync().name('org.moqui.git.GitReviewServices.sync#MergeRequestHead')
                         .parameters({mergeRequestId}).disableAuthz().call()
                 if (ec.message.hasError()) return
                 const head = synced ? synced.headCommitId : null
@@ -975,7 +1044,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.service.sync().name('org.moqui.git.GitReviewServices.queue#MergeRequestEvent')
                             .parameters({mergeRequestId, action: 'synchronize'}).disableAuthz().call()
                 }
-                ec.service.sync().name('org.moqui.git.GitReviewServices.check#MergeRequest').parameters({mergeRequestId}).disableAuthz().call()
+                ec.service.sync().name('org.moqui.git.GitReviewServices.check#MergeRequest').parameters({mergeRequestId, updateId}).disableAuthz().call()
             ]]></script>
         </actions>
     </service>
@@ -992,6 +1061,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="oldId"/>
             <parameter name="newId"/>
             <parameter name="changeType"/>
+            <parameter name="updateId"><description>The GitUpdate of the change</description></parameter>
         </in-parameters>
         <actions>
             <script><![CDATA[
@@ -1013,7 +1083,8 @@ along with this software (see the LICENSE.md file). If not, see
                     // the branch's head now, not the event's newId: the events of each change run on their own job, so a
                     // late event of an older change would set a merge request's head back to a commit its branch has left
                     try {
-                        ec.service.sync().name('org.moqui.git.GitReviewServices.sync#MergeRequest').parameters({mergeRequestId: mr.mergeRequestId}).disableAuthz().call()
+                        ec.service.sync().name('org.moqui.git.GitReviewServices.sync#MergeRequest').parameters({mergeRequestId: mr.mergeRequestId,
+                            updateId}).disableAuthz().call()
                     } catch (err) {
                         ec.logger.log('error', 'Merge request ' + mr.mergeRequestId + ' not refreshed: ' + err)
                     }

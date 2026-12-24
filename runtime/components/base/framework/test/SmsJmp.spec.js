@@ -3,7 +3,8 @@
 // sender (store#PhoneNumber, update#VoicePolicy, store#Bridge) and as a rooms' text member (store#PhoneNumber,
 // check#SmsSend); and the user's own: connect#MyJmp makes the bridge
 // of a number routed to them and gives the address to register at JMP, refused for another's number, one on another
-// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it. connect#MyJmpElsewhere (plans/JMP-Chat2.md
+// bridge, the system's sender, or with self-service off; disconnect#MyJmp ends it, and so does the number going
+// to another person or another bridge (numberPassed). connect#MyJmpElsewhere (plans/JMP-Chat2.md
 // JC1) makes an sms-jmp-client bridge for a JID on another server, its password kept and never shown; an ownerEcho item is
 // refused but from the adapter. Every refusal has its positive case.
 // The system's sender on an SMS bridge is the one check#SystemSender answers for (a sign-in code by text, offered only then).
@@ -289,10 +290,63 @@ feature("a JMP command's SIP account becomes the number's JMP trunk, the same tr
         trunk.host == "jmp2.example.auth.bandwidth.com" && Number(trunk.port) == 5008
         trunk.transportEnumId == "VtrUdp" && trunk.mediaEncryptionEnumId == "VmePlain"
         trunk.isRegister == "Y" && trunk.emergencyCapable == "N"
+        trunk.ownPhoneNumber == NUM_MINE
         notJmp.reasonCode == "notJmp"
         other.reasonCode == "notMine"
         owner.reasonCode == "federationOff"
         jmp.transportEnumId == "VtrUdp" && jmp.mediaEncryptionEnumId == "VmePlain" && jmp.isRegister == "Y" && jmp.port == 5008
+    }
+})
+
+feature("a trunk set up from a number's own account is that number's alone, and goes when the number is routed elsewhere", {
+    when() {
+        const bridgeId = xmpp(() => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})).chatBridgeId
+        const apply = () => sys(() => ec.service.sync().name(JMPS + "apply#SipAccount").parameters({chatBridgeId: bridgeId,
+            username: "15550009103", password: "golf hotel india", server: "jmp.example.auth.bandwidth.com:5008"}).call()) || {}
+        const trunkRow = (voiceTrunkId) => sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", voiceTrunkId).one())
+        // as the Numbers screen saves it, its texts' bridge with it
+        const store = (routeId, voiceTrunkId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser", routeId,
+            voiceTrunkId, messagingBridgeId: bridgeId})
+        const own = apply().voiceTrunkId
+        // its number's call goes on past the number (no SIP engine runs here)
+        const received = sys(() => ec.service.sync().name(VOICE + "receive#PhoneCall").parameters({voiceTrunkId: own, toNumber: NUM_MINE,
+            fromNumber: "+15552229109", instanceId: "sms-jmp-spec-node"}).call()) || {}
+        ec.message.clearErrors()
+        const saved = store(OWNER, own)
+        const kept = {number: numberRow(NUM_MINE).voiceTrunkId, trunk: !!trunkRow(own)}
+        const moved = store(OTHER_USER, own)
+        const after = {number: numberRow(NUM_MINE).voiceTrunkId, trunk: !!trunkRow(own)}
+        // an administrator's JMP trunk of the number, at the account's host, keeps its settings and takes the new password
+        const made = admin(VOICE + "store#VoiceTrunk", {name: "Our JMP line", host: "jmp.example.auth.bandwidth.com", port: 5008,
+            providerProfileEnumId: "VppJmp", transportEnumId: "VtrUdp", mediaEncryptionEnumId: "VmePlain", isRegister: "Y",
+            username: "15550009103", password: "an earlier one"}).voiceTrunkId
+        store(OWNER, made)
+        const again = apply().voiceTrunkId
+        ec.message.clearErrors()
+        const trunk = trunkRow(again)
+        const password = JSON.parse(String(trunk.authJson)).password
+        // routed elsewhere it stays the number's, and the administrator is told which it is
+        ec.message.clearAll()
+        const passed = store(OTHER_USER, made)
+        const told = {messages: String(ec.message.messagesString || ""), number: numberRow(NUM_MINE).voiceTrunkId}
+        ec.message.clearAll()
+        store(OWNER, made)
+        sys(() => {
+            ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", NUM_MINE).updateAll({voiceTrunkId: null})
+            ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", made).deleteAll()
+        })
+        return {own, received, saved, kept, moved, after, made, again, trunk, password, passed, told}
+    },
+    then({own, received, saved, kept, moved, after, made, again, trunk, password, passed, told}) {
+        received.reasonCode == "voiceUnavailable"
+        saved.errors == "" && saved.trunkCleared == false
+        kept.number == own && kept.trunk
+        moved.errors == "" && moved.trunkCleared == true
+        !after.number && !after.trunk
+        again == made
+        trunk.name == "Our JMP line" && !trunk.ownPhoneNumber
+        password == "golf hotel india"
+        passed.errors == "" && told.number == made && told.messages.includes("Our JMP line")
     }
 })
 
@@ -344,6 +398,102 @@ feature("a user's JMP number at a JID on another server: its password kept, neve
         federated.adapterName == "sms-jmp" && JSON.parse(federated.configJson).jid == null && JSON.parse(federated.configJson).password == null
         elsewhereAgain.chatBridgeId == connected.chatBridgeId
         done.errors == "" && forgotten.password == null && forgotten.jid == "person@example.org"
+    }
+})
+
+feature("a number that goes to another person takes no JMP bridge along: the first one's ends, the next connects their own", {
+    when() {
+        const route = (routeId, parameters) => admin(VOICE + "store#PhoneNumber", Object.assign({phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser",
+            routeId, messagingBridgeId: numberRow(NUM_MINE).messagingBridgeId, roomTextsEnabled: "N"}, parameters))
+        const botRoom = (chatBridgeId) => sys(() => ec.service.sync().name(JMPS + "ensure#BotRoom").parameters({chatBridgeId}).call())
+        const mappings = (chatBridgeId) => sys(() => ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", chatBridgeId)
+            .condition("externalRoomId", "bot").condition("thruDate", null).count())
+        const first = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_MINE, jid: "person@example.org", password: "pw-1"}).chatBridgeId
+        botRoom(first)
+        // saved again for the same person: all as it was
+        const same = route(OWNER)
+        const kept = {number: numberRow(NUM_MINE).messagingBridgeId, statusId: bridgeRow(first).statusId, mappings: mappings(first)}
+        const passed = route(OTHER_USER)
+        const ended = {number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(first), mappings: mappings(first)}
+        const next = xmpp(() => as(OTHER_USER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})).chatBridgeId
+        const nextBridge = bridgeRow(next)
+        // back to the first person, for the features after this
+        route(OWNER)
+        sys(() => {
+            ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatBridgeId", next).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", next).deleteAll()
+        })
+        return {first, same, kept, passed, ended, next, nextBridge}
+    },
+    then({first, same, kept, passed, ended, next, nextBridge}) {
+        same.errors == "" && kept.number == first && kept.statusId != "CbsDisabled" && kept.mappings == 1
+        passed.errors == ""
+        !ended.number && ended.bridge.statusId == "CbsDisabled" && ended.mappings == 0
+        JSON.parse(ended.bridge.configJson).password == null
+        next && next != first && nextBridge.ownerUserId == OTHER_USER
+    }
+})
+
+feature("a person's own JMP bridge ends when an administrator has the number text through another; an ended one runs no commands", {
+    when() {
+        const store = (messagingBridgeId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser", routeId: OWNER,
+            messagingBridgeId, roomTextsEnabled: "N"})
+        const own = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_MINE, jid: "person@example.org", password: "pw-1"}).chatBridgeId
+        const moved = store(SMS)
+        const out = {own, moved, number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(own),
+            commands: as(OWNER, JMPS + "list#Commands", {chatBridgeId: own})}
+        store("")
+        return out
+    },
+    then({own, moved, number, bridge, commands}) {
+        own && moved.errors == "" && number == SMS
+        bridge.statusId == "CbsDisabled" && JSON.parse(bridge.configJson).password == null
+        commands.reasonCode == "bridgeDisabled"
+    }
+})
+
+feature("a JMP bridge an administrator set up for no one goes on with the number's next person, in a bot room of their own", {
+    when() {
+        const route = (routeId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_JMP, messagingBridgeId: JMP, routeTypeEnumId: "PnrUser", routeId, roomTextsEnabled: "N"})
+        const botRoom = () => sys(() => ec.service.sync().name(JMPS + "ensure#BotRoom").parameters({chatBridgeId: JMP}).call())
+        const createdBy = (chatRoomId) => sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", chatRoomId).one()).createdByUserId
+        route(OWNER)
+        const before = botRoom()
+        const again = botRoom()
+        const passed = route(OTHER_USER)
+        const after = botRoom()
+        const out = {before, again, passed, after, owners: [createdBy(before.chatRoomId), createdBy(after.chatRoomId)],
+            number: numberRow(NUM_JMP).messagingBridgeId, statusId: bridgeRow(JMP).statusId}
+        route(OWNER)
+        return out
+    },
+    then({before, again, passed, after, owners, number, statusId}) {
+        again.chatRoomId == before.chatRoomId
+        passed.errors == ""
+        number == JMP && statusId != "CbsDisabled"
+        owners == [OWNER, OTHER_USER]
+    }
+})
+
+feature("a person connects their own disconnected JMP number again; one an administrator disabled waits for the administrator", {
+    when() {
+        const connect = () => xmpp(() => as(OWNER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE}))
+        const setDisabled = (disabled) => admin("org.moqui.chat.ChatBridgeServices.store#Bridge", {chatBridgeId: numberRow(NUM_MINE).messagingBridgeId, disabled})
+        connect()
+        as(OWNER, JMPS + "disconnect#MyJmp", {phoneNumber: NUM_MINE})
+        const again = connect()
+        setDisabled("Y")
+        const stopped = connect()
+        const statusStopped = bridgeRow(again.chatBridgeId).statusId
+        setDisabled("N")
+        const enabled = connect()
+        const statusEnabled = bridgeRow(again.chatBridgeId).statusId
+        return {again, stopped, statusStopped, enabled, statusEnabled}
+    },
+    then({again, stopped, statusStopped, enabled, statusEnabled}) {
+        again.errors == "" && again.chatBridgeId
+        stopped.reasonCode == "disabledByAdmin" && statusStopped == "CbsDisabled"
+        enabled.errors == "" && enabled.chatBridgeId == again.chatBridgeId && statusEnabled != "CbsDisabled"
     }
 })
 

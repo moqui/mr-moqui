@@ -89,14 +89,18 @@ impl Withheld {
 ///
 /// - Set it after the login, with nothing on the artifact stack: a frame already there keeps the authorization it was
 ///   decided with, which a frame above may inherit. With frames on the stack it is set anyway and an error logged.
-/// - It belongs to the session's authorization cache: a logout (also one followed by a login as the same user), a login
-///   as another user, a shared device's display account (`enter_device`, `leave_device`) and the end of a scoped key's
-///   hold (`release_scoped_hold`) drop it; none of these is reached from an agent step today. A login again as the
-///   same user without a logout keeps it.
+/// - It belongs to the session's user on this context. No other user is narrowed by it, and an internal login of the user
+///   later on the context, or in a scope of its own (`runAsSystem`, `runAsLogin`), is as narrow, also after a logout or
+///   another user's login ([`super::session::set_user`]). A sign-in with a credential (a password, a key, an identity
+///   provider) after either is whole.
+/// - A shared device's display account (`enter_device`, `leave_device`) and the end of a scoped key's hold
+///   (`release_scoped_hold`) drop it. A step of an agent run signs its user in again, narrowed, after a tool whose service
+///   left another user or no narrowing there.
 /// - The async and queued work of the context carries it (in its agent origin, or an origin of its own,
-///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login. A
-///   context the caller makes itself (a parallel tool call) is narrowed by setting the same origin on it, with the
-///   narrowing, after its login.
+///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login; what
+///   narrowed users the context worked for before goes with it too. A context the caller makes itself (a parallel tool
+///   call) is narrowed by setting the same origin on it, with the narrowing, after its login, and the scope of
+///   `ec.artifactExecution.runAsLogin` is so too, whoever is signed in there.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
     ExecutionContext::with_current(|ec| narrow_context(ec, withheld));
 }
@@ -179,6 +183,15 @@ pub fn floor_scope() -> Option<String> {
     with_session(|session| session.authz.floor_scope.clone())
 }
 
+/// Whether the user acts by a narrow credential here: their own sign-in of this request
+/// ([`super::session::narrow_credential`]), or one whose scope this context keeps ([`floor_scope`]: the work of that
+/// request, and an internal login of its user). For what a user has only by a credential that is whole, though no sealed
+/// permission guards it: a general administrator's view of every limited custom field.
+#[must_use]
+pub fn acts_by_narrow_credential() -> bool {
+    super::session::narrow_credential() || floor_scope().is_some()
+}
+
 /// Drop this context's credential floor: a sign-in that proved the password (and its factor) holds the user's full
 /// authority again (plans/archive/Sealed-Secrets.md §3.6). The permissions only the floor withheld are given back; what the
 /// user turned off for agents stays withheld.
@@ -202,6 +215,28 @@ pub(crate) fn drop_credential_floor() {
 /// The narrowing [`set_withheld`] put on this context's session, if any.
 pub fn withheld() -> Option<Arc<Withheld>> {
     with_session(|session| session.authz.withheld.clone())
+}
+
+/// Whose agent's work this context does: the id of the agent of its run ([`ExecutionContext::agent_origin`]), or `_NA_`
+/// where the user's session is narrowed by what they turned off for agents and no run is named (work that carries only
+/// the narrowing, [`crate::context::AgentOrigin::narrowing_only`]). None for a person's own work, which a narrow credential
+/// (an access token) alone does not change.
+#[must_use]
+pub fn agent_at_work() -> Option<String> {
+    if let Some(origin) = ExecutionContext::with_current(ExecutionContext::agent_origin).flatten() {
+        return Some(origin.agent_id);
+    }
+    let withheld = withheld()?;
+    let floor = with_session(|session| session.authz.floor.clone());
+    let by_credential = |permission: &String| {
+        floor
+            .as_ref()
+            .is_some_and(|floor| floor.permissions.contains(permission))
+    };
+    let turned_off = !withheld.artifact_groups.is_empty()
+        || !withheld.tools.is_empty()
+        || !withheld.permissions.iter().all(by_credential);
+    turned_off.then(|| "_NA_".to_string())
 }
 
 /// [`set_withheld`] until the guard drops, which puts back the narrowing the session had (on the same context, even

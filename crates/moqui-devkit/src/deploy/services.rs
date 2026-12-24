@@ -22,6 +22,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
 use moqui_core::context::{conf_reload, ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::load_feed::ConfirmedLoads;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
@@ -53,6 +54,50 @@ pub(super) fn admin(what: &str) -> Option<Arc<ExecutionContextFactory>> {
         return None;
     }
     ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+}
+
+/// Whether the entered user may load data of `data_types` from a component's directory; the error is added when not.
+/// What a component installs with (seed, seed-initial and install) `ADMIN` may load again; any other type (demo, whose
+/// accounts and grants are examples) needs the permission a deploy needs, as a load writes any record. The command
+/// line, a start and a deploy load through `load` itself.
+fn may_load_types(data_types: &[String]) -> bool {
+    let Some(other) = data_types
+        .iter()
+        .find(|kind| !crate::deploy::load::DEFAULT_DATA_TYPES.contains(&kind.as_str()))
+    else {
+        return true;
+    };
+    if moqui_core::user::has_permission("COMPONENT_DEPLOY").unwrap_or(false) {
+        return true;
+    }
+    let text = format!("Loading data of the type {other} needs the COMPONENT_DEPLOY permission");
+    ExecutionContext::with_current(|ec| {
+        ec.message()
+            .add_failure(text, moqui_core::context::ErrorKind::Unauthorized)
+    })
+    .unwrap_or_default();
+    false
+}
+
+/// Whether the demo data of `data_types` of the component `name` may load on this instance: on a production instance
+/// only with `confirmDemoData`, and the error added without it names the demo accounts. What it answers is held while
+/// the component loads.
+fn demo_data_confirmed(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+    data_types: &[String],
+    parameters: &BTreeMap<String, Value>,
+) -> Option<Option<ConfirmedLoads>> {
+    if parameter(parameters, "confirmDemoData") == "true" {
+        return Some(Some(ConfirmedLoads::enter()));
+    }
+    let Some(warning) = crate::deploy::load::demo_data_warning(factory, name, data_types) else {
+        return Some(None);
+    };
+    add_error(format!(
+        "{warning} Nothing was loaded: demo data loads here only when that is confirmed."
+    ));
+    None
 }
 
 pub(super) fn add_error(text: String) {
@@ -250,7 +295,14 @@ fn load_component(
     let Some((mode, restart)) = mode_of(parameters, "Load") else {
         return Ok(out);
     };
-    let report = crate::deploy::load::load(&factory, &name, mode, &list_parameter(parameters, "dataTypes"));
+    let data_types = list_parameter(parameters, "dataTypes");
+    if !may_load_types(&data_types) {
+        return Ok(out);
+    }
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
+    let report = crate::deploy::load::load(&factory, &name, mode, &data_types);
     if report.status == "failed" {
         add_failed(
             format!("{name} was not loaded: {}", report.problems.join("; ")),
@@ -263,7 +315,7 @@ fn load_component(
 }
 
 /// `load#ComponentData`: load the data files of `dataTypes` (seed, seed-initial and install when empty) of the loaded
-/// component `componentName` again, each file on its own. Out: `report`.
+/// component `componentName` again, each file on its own; other types need `COMPONENT_DEPLOY`. Out: `report`.
 fn load_component_data(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -273,7 +325,14 @@ fn load_component_data(
         return Ok(out);
     };
     let name = parameter(parameters, "componentName");
-    match crate::deploy::load::load_component_data(&factory, &name, &list_parameter(parameters, "dataTypes")) {
+    let data_types = list_parameter(parameters, "dataTypes");
+    if !may_load_types(&data_types) {
+        return Ok(out);
+    }
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
+    match crate::deploy::load::load_component_data(&factory, &name, &data_types) {
         Ok(report) => {
             out.insert("report".to_string(), json_value(&report));
         }
@@ -361,7 +420,11 @@ fn deploy_component(
     let Some((mode, restart)) = mode_of(parameters, "Deploy") else {
         return Ok(out);
     };
-    let report = crate::deploy::git::deploy(&factory, &name, mode, &list_parameter(parameters, "dataTypes"));
+    let data_types = list_parameter(parameters, "dataTypes");
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
+    let report = crate::deploy::git::deploy(&factory, &name, mode, &data_types);
     if report.status == "failed" {
         add_failed(
             format!("{name} was not deployed: {}", report.problems.join("; ")),
@@ -468,7 +531,11 @@ fn update_component(
     let Some((_, restart)) = mode_of(parameters, "Update") else {
         return Ok(out);
     };
-    let report = crate::deploy::git::update(&factory, &name, &list_parameter(parameters, "dataTypes"));
+    let data_types = list_parameter(parameters, "dataTypes");
+    let Some(_confirmed) = demo_data_confirmed(&factory, &name, &data_types, parameters) else {
+        return Ok(out);
+    };
+    let report = crate::deploy::git::update(&factory, &name, &data_types);
     if report.status == "failed" {
         add_failed(
             format!("{name} was not updated: {}", report.problems.join("; ")),

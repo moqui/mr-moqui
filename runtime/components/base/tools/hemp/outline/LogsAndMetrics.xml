@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Logs, metrics and compare" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Searches of the logs and metrics, built on the Explore screen of the Dashboards
+        application.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Logs.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/LogContext.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Metrics.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Split.xml"/>
+    <section id="s0l4y" title="Logs">
+        <element id="es9yu" kind="form" label="Logs">
+            <shows>the entries that fit, newest first, each with its trace, and the patterns they fall into</shows>
+            <interaction>a search and a time range given; a value chosen to filter by; the search saved</interaction>
+            <link type="designs" ref="story/WatchServers#au0yb"/>
+            <link type="designs" ref="framework:story/Telemetry#a176e"/>
+        </element>
+        <element id="esqdu" kind="table" label="Log context">
+            <shows>the entries of the same source before and after one entry</shows>
+            <link type="designs" ref="story/WatchServers#au0yb"/>
+        </element>
+    </section>
+    <section id="sorfj" title="Metrics">
+        <element id="evfct" kind="form" label="Metrics">
+            <shows>the figure over the time range</shows>
+            <interaction>a metric, a statistic and what to group by chosen</interaction>
+            <link type="designs" ref="story/WatchServers#a92no"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Metrics.xml#MetricPicker"/>
+        </element>
+    </section>
+    <section id="s2r5f" title="Compare">
+        <element id="exj6w" kind="form" label="Compare">
+            <shows>requests, server errors and times of both, side by side</shows>
+            <interaction>two time ranges or two versions chosen</interaction>
+            <link type="designs" ref="story/WatchServers#aae12"/>
+        </element>
+    </section>
+</screen-outline>

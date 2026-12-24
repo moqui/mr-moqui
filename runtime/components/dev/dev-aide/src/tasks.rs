@@ -19,6 +19,7 @@
 //! branch named for a task. Planning, boards and time are the project app's. A source that cannot be reached answers
 //! its error with no tasks, and the rest of the dev-aide goes on.
 
+// hemp: dev-aide:interface/TaskSource dev-aide:outline/Tasks
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;
@@ -198,7 +199,7 @@ fn rest_get(row: &moqui_core::entity::EntityValue, path: &str) -> Result<Json, L
     }
     // a source stored before the rule above sends its token in the clear to no other machine (SEC-DEV-87)
     crate::hosting::client::normalize_base(&base)?;
-    let token = field(row, "token");
+    let token = row.secret_text("token")?.unwrap_or_default();
     let request = moqui_core::outbound::Request {
         method: moqui_core::outbound::Method::Get,
         url: format!("{base}{path}"),

@@ -13,15 +13,19 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- SSO login, callback, and logout (the moqui-sso component's /sso screen, in the framework). The services redirect. -->
+<!-- hemp: webroot:outline/SignInPage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
 
-    <!-- a plain sign-in, which any link may start; never a re-authentication, whatever its parameters say -->
-    <transition name="login" read-only="true" require-session-token="false">
+    <!-- a plain sign-in, never a re-authentication, whatever its parameters say; one another site started asks first, on a
+        page with a button (ASVS 7.6.2). any: the sign-in page's form posts it, that button and a link of a page get it -->
+    <transition name="login" method="any" read-only="true" require-session-token="false">
         <parameter name="authFlowId"/>
         <parameter name="returnTo"/>
+        <parameter name="asked"/>
         <actions>
             <set field="reauth" value="false"/>
+            <set field="askFirst" value="true"/>
             <service-call name="org.moqui.sso.AuthServices.login#User" in-map="context"/>
         </actions>
         <default-response type="none"/>
@@ -33,11 +37,15 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="returnTo"/>
         <actions>
             <set field="reauth" value="true"/>
+            <set field="askFirst" value="false"/>
             <service-call name="org.moqui.sso.AuthServices.login#User" in-map="context"/>
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="callback" read-only="true" require-session-token="false">
+    <!-- each provider has an address of its own, /sso/callback/{authFlowId}, registered there: an answer that comes to
+        another one's than the browser was sent to is refused -->
+    <transition name="callback" method="get" read-only="true" require-session-token="false">
+        <path-parameter name="authFlowId"/>
         <actions>
             <service-call name="org.moqui.sso.AuthServices.handle#Callback" in-map="context"/>
             <set field="moquiAuthFlowReturnTo" from="ec.web.sessionAttributes.moquiAuthFlowReturnTo"/>
@@ -49,8 +57,9 @@ along with this software (see the LICENSE.md file). If not, see
         </conditional-response>
         <default-response type="screen-last"/>
     </transition>
-    <!-- not read-only (SEC-RTE-08): a GET another site started is refused, as Login/logout; the app's own link runs -->
-    <transition name="logout">
+    <!-- any, as Login/logout: a link or a post. Not read-only (SEC-RTE-08): a GET another site started is refused; the app's
+        own link runs -->
+    <transition name="logout" method="any">
         <parameter name="returnTo"/>
         <actions>
             <service-call name="org.moqui.sso.AuthServices.logout#User" in-map="context"/>
@@ -61,24 +70,26 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- An installed app's sign-in (RFC 8252; org.moqui.sso.AuthServices *#App*): the providers it may offer, the start
         in the system browser, the page that asks the user to let the app in and its confirmation (with the session's
         token), which hands the app its code, and the code taken for a device key. -->
-    <transition name="appProviders" read-only="true" require-session-token="false">
+    <transition name="appProviders" method="get" read-only="true" require-session-token="false">
         <service-call name="org.moqui.sso.AuthServices.get#AppProviders" web-send-json-response="true"/>
         <default-response type="none"/>
     </transition>
-    <transition name="appLogin" read-only="true" require-session-token="false">
+    <transition name="appLogin" method="get" read-only="true" require-session-token="false">
         <parameter name="authFlowId"/><parameter name="codeChallenge"/><parameter name="codeChallengeMethod"/>
-        <parameter name="state"/><parameter name="redirectUri"/><parameter name="deviceName"/>
+        <parameter name="state"/><parameter name="redirectUri"/><parameter name="deviceName"/><parameter name="asked"/>
         <actions>
             <service-call name="org.moqui.sso.AuthServices.start#AppLogin" in-map="context"/>
         </actions>
         <default-response type="none"/>
     </transition>
-    <transition name="appCode" read-only="true" require-session-token="false">
+    <!-- hemp: webroot:outline/ConfirmAgain#eby7g -->
+    <transition name="appCode" method="get" read-only="true" require-session-token="false">
         <actions>
             <service-call name="org.moqui.sso.AuthServices.confirm#AppLogin"/>
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- hemp: webroot:outline/ConfirmAgain#eby7g -->
     <transition name="appCodeConfirm" method="post">
         <parameter name="allow"/><parameter name="password"/><parameter name="code"/><parameter name="pendingId"/>
         <parameter name="signOut"/>

@@ -22,6 +22,8 @@ pub mod agent_tools;
 pub mod agent_words;
 pub(crate) mod aggregate;
 mod cache;
+pub(crate) mod custom_fields;
+mod custom_fields_widget;
 pub(crate) mod db_form;
 pub(crate) mod defaults;
 // the form a DbForm makes, for the Dev AIDE's "Convert to site extension" (plans/archive/design-dev-aide.md 7.2)
@@ -37,6 +39,7 @@ pub mod home_widgets;
 pub(crate) mod html_text;
 pub mod index;
 pub mod info;
+pub(crate) mod list_rows;
 pub(crate) mod menu;
 pub mod overlay;
 pub(crate) mod pdf;
@@ -81,7 +84,7 @@ use std::time::Instant;
 use moqui_lib::object::Value;
 
 use crate::context::{Error, ExecutionContextFactory};
-use crate::user::{self, login_user};
+use crate::user;
 use crate::web::{self, WebRequest, WebResponse};
 
 pub use agent_tools::{AgentSkill, AgentTool};
@@ -239,15 +242,23 @@ pub fn serve_at_to(
         );
     }
     if let Some(origin) = web::refused_origin(factory, &request) {
-        tracing::warn!(
-            "Origin not allowed: {origin} for {} {}",
-            request.method,
-            token_route::redact(factory, &request.path)
+        crate::security_events::note_refusal(
+            crate::security_events::REFUSED_ORIGIN,
+            &web::client_ip(&request),
+            &format!(
+                "origin {origin}, {} {}",
+                request.method,
+                token_route::redact(factory, &request.path)
+            ),
         );
         return web::early_error(factory, &request, 401, "Origin not allowed");
     }
     if request.method.eq_ignore_ascii_case("options") {
-        return web::finish_response(factory, &request, WebResponse::new(204, Vec::new()), true);
+        let mut answer = WebResponse::new(204, Vec::new());
+        if let Some(allowed) = options_allowed(factory, &request, root) {
+            answer.headers.push(("Allow".to_string(), allowed.join(", ")));
+        }
+        return web::finish_response(factory, &request, answer, true);
     }
     let parsed = match web::parse_body(&request) {
         Ok(parsed) => parsed,
@@ -299,6 +310,29 @@ pub fn serve_at_to(
     web::finish_response(factory, &request, response, false)
 }
 
+/// The methods of the screen, transition or file an OPTIONS asks about, found as a request for it would find it and with
+/// nothing of it run. None where the screens do not answer the path (a script's servlet, a token route, whose token only
+/// a request checks) and for one a request would be told is not there.
+fn options_allowed(factory: &Arc<ExecutionContextFactory>, request: &WebRequest, root: &str) -> Option<Vec<String>> {
+    let context = (!crate::context::ExecutionContext::is_entered()).then(|| factory.new_context());
+    let _entered = context.as_ref().map(|context| context.enter());
+    let screens = factory
+        .webapp_scripts()
+        .match_servlet(&request.path)
+        .is_some_and(|found| matches!(found.servlet.handler, crate::web::servlet::Handler::Screen));
+    if !screens
+        || token_route::find(factory, &request.path).is_some()
+        || public_site::refuses_framework_route(factory, request, false)
+    {
+        return None;
+    }
+    let site = public_site::resolve(factory, request).ok()?;
+    let (root, path) = site
+        .as_ref()
+        .map_or((root, request.path.as_str()), |site| (&site.root, &site.path));
+    render::allowed_methods(factory, root, path)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle(
     factory: &Arc<ExecutionContextFactory>,
@@ -332,12 +366,24 @@ fn handle(
     let _no_visit = user::session::NoVisitGuard::set(just_content);
     // what the request decides about its session (a screen may decline one), from before the bind
     let _request_session = user::session::RequestSessionScope::begin();
-    let guard = user::bind(
+    let Some(guard) = user::session::bind_request(
         factory,
         session_cookie.as_deref(),
         visitor_cookie.as_deref(),
         request.https,
-    )?;
+        user::session::Asked {
+            at: request.arrived_at,
+            what: &format!(
+                "{} {}?{}",
+                request.method,
+                request.path,
+                request.raw_query.as_deref().unwrap_or("")
+            ),
+        },
+    )?
+    else {
+        return Ok(sent_again(request));
+    };
     let token_before = peek_token();
     if let Err(err) = user::session::remember_client_ip(&web::client_ip(request)) {
         let mut response = web::json_error_of(&err);
@@ -369,7 +415,7 @@ fn handle(
             }
             stamp_http_log(&mut response);
             // a refused request carries no session cookie: one made for it now is never seen again
-            if presented.as_deref() != Some(guard.session_id().as_str()) {
+            if user::session::session_made_for_request() {
                 user::session::discard_bound_session();
             }
             return Ok(response);
@@ -377,7 +423,7 @@ fn handle(
         Err(err) => {
             let mut response = web::json_error_of(&err);
             stamp_http_log(&mut response);
-            if presented.as_deref() != Some(guard.session_id().as_str()) {
+            if user::session::session_made_for_request() {
                 user::session::discard_bound_session();
             }
             return Ok(response);
@@ -386,6 +432,7 @@ fn handle(
     // What the last response saved for this request sits under the request's own parameters.
     let saved = user::session::take_saved_parameters();
     let error_parameters = user::session::take_error_parameters();
+    let own = parameters;
     let merged;
     // the parameter a device's registration fixed (a wall display's playlist) is the request's, whatever was sent
     let fixed = device.as_ref().and_then(|device| device.scope().parameter.clone());
@@ -420,7 +467,7 @@ fn handle(
     // a device's request reads no key, Basic credentials or login parameters: its credential is its only authority
     let (login_error, header_authenticated) = match &device {
         Some(_) => (None, false),
-        None => authenticate(request, parameters)?,
+        None => authenticate(request, own)?,
     };
     // a presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of its web session runs in
     // the read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
@@ -453,7 +500,7 @@ fn handle(
         .is_some_and(|mark| !mark.is_empty())
         .then(|| crate::entity::fence::enter_firm("an act of Assist in the user's page"));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
-    let new_session = presented.as_deref() != Some(guard.session_id().as_str());
+    let new_session = user::session::session_is_new(presented.as_deref());
     let scripts = factory.webapp_scripts();
     // As Java's `ExecutionContextImpl.destroy`, the after-request actions run however the request ended, and before
     // the session work ends.
@@ -488,10 +535,16 @@ fn handle(
     let committed = web::stream::committed();
     let choice = match decided.get() {
         Some(choice) => choice,
-        None => session_choice(new_session, matches!(&outcome, Ok(response) if is_public(response)))?,
+        None => session_choice(
+            new_session,
+            matches!(&outcome, Ok(response) if web::is_public(response)),
+        )?,
     };
     if choice.declined {
         user::session::take_back_request_visit();
+    }
+    if !choice.declined && !choice.discard {
+        user::session::end_over_max_per_user();
     }
     if choice.discard {
         user::session::discard_bound_session();
@@ -541,7 +594,7 @@ fn handle(
     };
     // a device's daily new secret goes on a response that reaches its browser with the header (this one, not streamed,
     // not one a shared cache may keep), else it is not made: a browser that misses it is stopped as a copy (user/device.rs)
-    if let Some(device) = device.as_mut().filter(|_| !is_public(&response)) {
+    if let Some(device) = device.as_mut().filter(|_| !web::is_public(&response)) {
         match device.rotate() {
             Ok(Some(cookie)) => response.headers.push(("Set-Cookie".to_string(), cookie)),
             Ok(None) => {}
@@ -589,6 +642,9 @@ fn run_request(
     if public_site::refuses_framework_route(factory, request, servlet_route) {
         user::session::decline_session();
         return Ok(web::json_error(404, "Not found"));
+    }
+    if let Some(refused) = refused_file(factory, request, root, parameters) {
+        return Ok(refused);
     }
     scripts.run_actions("before-request", parameters)?;
     let Some(found) = scripts.match_servlet(&request.path) else {
@@ -660,6 +716,7 @@ fn serve_servlet(
     } else {
         parameters
     };
+    user::session::note_page(!matches!(found.servlet.handler, Handler::Script(_)));
     match &found.servlet.handler {
         Handler::Screen => dispatch_request(factory, request, root, parameters, json_list, login_error, flags, None),
         Handler::Fop => {
@@ -701,7 +758,8 @@ fn serve_servlet(
     }
 }
 
-/// The HTTP log's session, visitor, and username. Read before the session guard drops.
+/// The HTTP log's session, visitor, and username, and whether the answer is a static file. Read before the session guard
+/// drops.
 fn stamp_http_log(response: &mut WebResponse) {
     let user::HttpLogIdentity {
         session_id: session,
@@ -719,6 +777,7 @@ fn stamp_http_log(response: &mut WebResponse) {
     {
         attributes.insert("exception.message".into(), Value::string(error));
     }
+    response.static_file = web::static_file();
     response.http_log = web::HttpLogIdentity {
         attributes,
         user_id: user::current_user_id().ok().flatten(),
@@ -888,6 +947,7 @@ fn dispatch_request(
         body,
         stream,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -904,6 +964,7 @@ fn fop_response() -> Result<WebResponse, Error> {
             body,
             stream,
             http_log: web::HttpLogIdentity::default(),
+            static_file: false,
         });
     }
     let bytes = PdfRenderer::render(&String::from_utf8_lossy(&body))?;
@@ -924,6 +985,7 @@ fn fop_response() -> Result<WebResponse, Error> {
         body: bytes,
         stream: None,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -969,6 +1031,39 @@ fn device_page(status: u16, text: &str) -> WebResponse {
         .headers
         .push(("Cache-Control".to_string(), "private, no-store".to_string()));
     response
+}
+
+/// The answer to a request with a file the malware scan refused ([`web::multipart::UploadedFile::scan`]): nothing of the request
+/// runs, so nothing of it is kept. Each such file is logged, a finding with its record.
+fn refused_file(
+    factory: &Arc<ExecutionContextFactory>,
+    request: &WebRequest,
+    root: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<WebResponse> {
+    use crate::resource::malware;
+    let files = &request.multipart.as_ref()?.files;
+    let mut refused = None;
+    for file in files {
+        let Some(refusal) = file.refusal() else { continue };
+        let place = format!("{} {}", request.method, token_route::redact(factory, &request.path));
+        let err = malware::refuse(
+            &malware::Incoming {
+                name: &file.file_name,
+                place: &place,
+                giver: malware::Giver::Caller,
+            },
+            refusal,
+        );
+        refused.get_or_insert(err);
+    }
+    let err = refused?;
+    let status = web::status_for(&err);
+    let message = web::error_text(status, &err);
+    let mut response = error_page(factory, request, root, parameters, status, &err, &message)
+        .unwrap_or_else(|| web::json_error(status, &message));
+    web::add_retry_after(&mut response.headers, &err);
+    Some(response)
 }
 
 /// The html page for a failure, when the client takes html and the path is not an API path: the `error/*`
@@ -1068,6 +1163,7 @@ fn error_page(
         body,
         stream,
         http_log: web::HttpLogIdentity::default(),
+        static_file: false,
     })
 }
 
@@ -1096,16 +1192,6 @@ fn not_modified(request: &WebRequest, response: &mut WebResponse) {
     }
 }
 
-/// Whether the response says a shared cache may keep it: a `Cache-Control` with the `public` directive.
-fn is_public(response: &WebResponse) -> bool {
-    response.headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("cache-control")
-            && value
-                .split(',')
-                .any(|directive| directive.trim().eq_ignore_ascii_case("public"))
-    })
-}
-
 /// What the end of a request decides about its session. A page a shared cache may keep, for a visitor with no live
 /// session and nobody signed in, gets no session: no cookie or token is sent and the session made for the request is
 /// not kept (impl-shop F42). A signed cookie naming a session that is gone counts as none, so a public response never
@@ -1118,7 +1204,7 @@ struct SessionChoice {
     discard: bool,
 }
 
-/// The choice for a request whose response is `public` ([`is_public`]), as the request stands now.
+/// The choice for a request whose response is `public` ([`web::is_public`]), as the request stands now.
 fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Error> {
     let declined = user::session::session_declined();
     // a scoped key's request runs as its user, whom the session never holds: what the session itself has decides
@@ -1129,8 +1215,27 @@ fn session_choice(new_session: bool, public: bool) -> Result<SessionChoice, Erro
     };
     Ok(SessionChoice {
         declined,
-        discard: anonymous && new_session && (declined || public),
+        // nor does one made in the place of an id that was replaced: the browser has another cookie by then
+        discard: anonymous && new_session && (declined || public) || user::session::session_ends_with_request(),
     })
+}
+
+/// The answer to a request that was on its way with a session's old id when that ended ([`user::session::bind_request`]):
+/// the same request again, which the browser sends with the cookie it has by then. No cookie goes with it. The address is
+/// this server's own, whatever the path begins with.
+fn sent_again(request: &WebRequest) -> WebResponse {
+    let path = request.path.split('?').next().unwrap_or("");
+    let mut location = format!("/{}", path.trim_start_matches(['/', '\\']));
+    if let Some(query) = request.raw_query.as_deref().filter(|query| !query.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    let mut response = WebResponse::new(307, Vec::new());
+    response.headers.push(("Location".to_string(), location));
+    response
+        .headers
+        .push(("Cache-Control".to_string(), "no-store".to_string()));
+    response
 }
 
 /// What a request's head hook needs of it ([`head_hook`]).
@@ -1150,13 +1255,13 @@ struct HeadParts {
 /// request; preferences set after the head goes are not sent.
 fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
     Box::new(move |head: &mut WebResponse| {
-        let choice = session_choice(parts.new_session, is_public(head))?;
+        let choice = session_choice(parts.new_session, web::is_public(head))?;
         parts.decided.set(Some(choice));
         if !(choice.discard || choice.declined) {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool
             // behind an edge node, whose next request (a page's own files, fetched while it streams) can go to another
             // member (plans/archive/Edge-Node2.md §4.4)
-            if parts.presented.as_deref() != Some(parts.cookies.session_id().as_str()) {
+            if user::session::sends_session(parts.presented.as_deref()) {
                 user::session::write_new_first();
             }
             attach_session(
@@ -1186,7 +1291,8 @@ fn attach_session(
     visitor_cookie: Option<&str>,
     token_before: Option<&str>,
 ) -> Result<(), Error> {
-    if presented != Some(cookies.session_id().as_str()) {
+    let sends = user::session::sends_session(presented);
+    if sends {
         response
             .headers
             .push(("Set-Cookie".to_string(), cookies.session_cookie_header()?));
@@ -1197,7 +1303,7 @@ fn attach_session(
         }
     }
     let token_after = user::csrf_token()?;
-    if presented != Some(cookies.session_id().as_str()) || token_before != Some(token_after.as_str()) {
+    if sends || token_before != Some(token_after.as_str()) {
         response
             .headers
             .push(("moquiSessionToken".to_string(), token_after.clone()));
@@ -1229,6 +1335,7 @@ fn picture_narrowing(mark: &str) -> Result<user::withhold::WithheldGuard, Error>
 /// authority, so it skips the session-token check as it does in the Java `ScreenRenderImpl`.
 ///
 /// A login the database could not serve is the request's error (a 503), not a failed login answered with 401.
+/// `parameters` are the request's own, without what the last response saved for it.
 fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> Result<(Option<String>, bool), Error> {
     // A key is this request's authority even when the client also keeps a session for attributes: a rejected key
     // never falls back to a signed-in session's user, and a key for another user never takes over its session.
@@ -1261,7 +1368,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
     if let Some(header) = request.header("authorization") {
         if let Some((username, password)) = web::basic_credentials(header) {
             // A password login that still needs a second factor leaves nobody logged in.
-            match login_user(&username, &password) {
+            match user::login_request_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {
@@ -1273,10 +1380,15 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
         }
     }
     if user::current_username()?.is_none() {
-        let username = text_of(parameters.get("authUsername"));
-        let password = text_of(parameters.get("authPassword"));
+        // from the request's body alone: a link signs nobody in, and a password does not stand in a URL
+        let in_body = |name: &str| {
+            let in_query = request.query.iter().any(|(query, _)| query == name);
+            parameters.get(name).filter(|_| !in_query)
+        };
+        let username = text_of(in_body("authUsername"));
+        let password = text_of(in_body("authPassword"));
         if !username.is_empty() && !password.is_empty() {
-            match login_user(&username, &password) {
+            match user::login_request_user(&username, &password) {
                 Ok(()) => by_header = basic_signed_in(),
                 Err(err) if web::is_unavailable(&err) => return Err(err),
                 Err(err) => {

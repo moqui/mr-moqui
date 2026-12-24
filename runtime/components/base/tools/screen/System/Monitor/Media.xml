@@ -3,6 +3,7 @@
 <!-- Monitor › Media (plans/archive/Media.md §2.3, docs/tools/Monitoring.md "Media"): the media helpers' state from
     org.moqui.media.MediaServices.get#MediaStatus: whether a helper answers, its versions, codecs and hardware, the jobs
     running and waiting, and the last failures. Read only; the settings are the conf's media element. -->
+<!-- hemp: tools:outline/MonitorOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Media" default-menu-index="19" default-menu-group="Health" menu-image="sym_o_movie" menu-image-type="icon">
     <actions><script><![CDATA[
         const status = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaStatus').call()?.status || {}
@@ -40,21 +41,25 @@
         <label text="${stateText}" type="p"/>
         <section name="Reason" condition="reasonText"><widgets><label text="${reasonText}" type="p"/></widgets></section>
         <label text="Video and audio are probed, thumbnailed and transcoded by moqui-gpl-helper media, a separate program that links FFmpeg. Without it, previews and variants of media are left out and everything else works." type="p"/>
+        <!-- hemp: tools:outline/MonitorOverview#ep251 -->
         <form-list name="MediaSummary" list="summaryList" skip-form="true">
             <field name="name"><default-field title=""><display/></default-field></field>
             <field name="value"><default-field title=""><display/></default-field></field>
         </form-list>
+        <!-- hemp: tools:outline/MonitorOverview#ep251 -->
         <form-list name="MediaCodecs" list="codecList" skip-form="true">
             <field name="kind"><default-field title=""><display/></default-field></field>
             <field name="names"><default-field title=""><display/></default-field></field>
         </form-list>
         <label text="Recent failures" type="h5"/>
+        <!-- hemp: tools:outline/MonitorOverview#ep251 -->
         <form-list name="MediaFailures" list="failureList" skip-form="true">
             <field name="date"><default-field title="When"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
             <field name="kind"><default-field><display/></default-field></field>
             <field name="message"><default-field><display/></default-field></field>
         </form-list>
         <label text="Helper log" type="h5"/>
+        <!-- hemp: tools:outline/MonitorOverview#ep251 -->
         <form-list name="MediaLog" list="logList" skip-form="true">
             <field name="line"><default-field title=""><display/></default-field></field>
         </form-list>

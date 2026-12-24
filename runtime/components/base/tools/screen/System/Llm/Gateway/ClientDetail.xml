@@ -15,18 +15,19 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One API client: its scopes, aliases and limits (store#LlmApiClient), a key made for it here (make#LlmApiClientKey:
     one that opens the gateway alone, shown once after the redirect and then only by its kind) or one of its user's
     login keys, and its recent calls. The credential is shown only by its kind. -->
+<!-- hemp: tools:outline/Gateway -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Client" default-menu-index="2" default-menu-include="false">
 
     <parameter name="clientId" required="true"/>
 
-    <transition name="storeClient"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <transition name="storeClient" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
-    <transition name="setLoginKey"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
+    <transition name="setLoginKey" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
             in-map="{clientId:clientId, loginKey:loginKey}"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
     <!-- a recent sign-in first (it asks the user to confirm who they are), then the key, shown once after the redirect -->
-    <transition name="makeKey">
+    <transition name="makeKey" method="post">
         <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -36,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="." parameter-map="{clientId:clientId}"/><error-response url="." parameter-map="{clientId:clientId}"/>
     </transition>
-    <transition name="callDetail"><default-response url="../../Calls/CallDetail"/></transition>
+    <transition name="callDetail" method="get"><default-response url="../../Calls/CallDetail"/></transition>
 
     <actions>
         <!-- the key made for this client in the last request, taken from the session as it is shown -->
@@ -49,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-box><box-header title="Client ${clientId}"/><box-body>
+            <!-- hemp: tools:outline/Gateway#eljfu -->
             <form-single name="EditClient" map="client" transition="storeClient">
                 <field name="clientId" from="clientId"><default-field><display/></default-field></field>
                 <field name="userId"><default-field title="User"><display-entity entity-name="moqui.security.UserAccount"
@@ -80,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="MadeKeyShown" ai-opt-out="true"><widgets><label text="${madeKey}" type="pre" encode="true"/></widgets></section>
             </widgets></section>
             <label text="Make a key gives the client a key of its user that opens the gateway alone; a key of another user than you needs ADMIN_LOGIN_AS. Or set one of the user's login keys below." type="p" style="text-grey-8"/>
+            <!-- hemp: tools:outline/Gateway#eyym7 -->
             <form-single name="SetLoginKey" transition="setLoginKey">
                 <field name="clientId"><default-field><hidden/></default-field></field>
                 <field name="loginKey"><default-field title="Login Key" tooltip="One of the client user's login keys; kept only as its hash">
@@ -88,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Recent Calls"/><box-body>
+            <!-- hemp: tools:outline/Gateway#elw4r -->
             <form-list name="CallList" list="callList" skip-form="true">
                 <field name="callId"><header-field title="Call"/><default-field><link url="callDetail" text="${callId}" link-type="anchor"/></default-field></field>
                 <field name="startDate"><header-field title="Started"/><default-field><display/></default-field></field>

@@ -62,6 +62,7 @@ const EVENT_ID = /^[sm]:[0-9]{1,19}:[0-9]{1,15}(:[0-9]{1,2})?$/
 const find = entity => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const {blank, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {disabledByAdmin} = ec.resource.script("component://framework/service/org/moqui/chat/PersonalBridge.js")
 const L = text => ec.l10n.localize(text)
 
 /** A refusal of the phone's post: no error (the transition's transaction stays), its reason in the answer. */
@@ -212,6 +213,8 @@ function storeBridge(p) {
     let bridge = Array.from(
         find(BRIDGE).condition("typeEnumId", TYPE).condition("ownerUserId", me).condition("deviceInstallId", install).list()
     )[0]
+    // one an administrator disabled is not turned on again by its phone
+    const stopped = disabledByAdmin(bridge)
     const now = ec.user.nowTimestamp
     if (p.sync === false) {
         if (!bridge) return {chatBridgeId: null}
@@ -220,7 +223,7 @@ function storeBridge(p) {
                 statusId: "CbsDisabled",
                 lastStatusDate: now,
                 deviceLoginKey: String(ec.user.loginKeyId),
-                lastError: L("Texts on the server turned off on the phone")
+                lastError: stopped ? bridge.lastError : "disconnected: " + L("Texts on the server turned off on the phone")
             },
             true,
             null,
@@ -231,7 +234,7 @@ function storeBridge(p) {
         ec.service.sync().name("org.moqui.chat.ChatServices.wake#BridgeDelivery").disableAuthz().call()
         return {chatBridgeId: bridge.chatBridgeId, importDone: !!configOf(bridge).importDone}
     }
-    if (!syncAllowed())
+    if (!syncAllowed() || stopped)
         return Object.assign(deny("syncOff", "Texts on the server are turned off on this server"), {httpStatus: 200})
     const lines = linesOf(p.lines)
     if (lines === null)

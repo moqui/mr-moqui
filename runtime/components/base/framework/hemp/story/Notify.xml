@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User hears of what concerns them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="ae6m3" actors="Administrator">
+        <action>records what is told to whom by default, and how</action>
+    </activity>
+    <activity id="a92f3" actors="User">
+        <action>chooses for each topic whether they hear of it here, on their devices or by mail</action>
+    </activity>
+    <activity id="aoepi" actors="User">
+        <action>receives a notification, and opens what it is about</action>
+    </activity>
+    <activity id="a3t7f" actors="User">
+        <condition>If it asks for a decision</condition>
+        <action>approves or refuses in the notification</action>
+    </activity>
+    <activity id="apnyq" actors="User">
+        <action>receives a day's unseen notifications in one mail</action>
+    </activity>
+    <activity id="a68np" actors="User">
+        <action>records a browser or phone to be told on</action>
+    </activity>
+</process-story>

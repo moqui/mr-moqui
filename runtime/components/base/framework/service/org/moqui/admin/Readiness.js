@@ -270,6 +270,23 @@ const instanceChecks = {
                   )
         ]
     },
+    // the mails of a lost second factor's recovery (FactorRecovery.js canMail): a server does nothing by mail that it cannot send
+    "admin.recoveryMail": () => {
+        const recovery = ec.resource.script("component://framework/service/org/moqui/impl/FactorRecovery.js")
+        const title = "Second factor recovery mail"
+        const warning = (code, message, more) => [check("admin.recoveryMail", title, "warning", code, message, more)]
+        if (!recovery.canMail())
+            return warning(
+                "RECOVERY_MAIL",
+                ec.l10n.localize("Each FACTOR_RECOVERY email template needs a From address and a mail server with an SMTP host. Until then customers cannot replace a lost second factor themselves, and nobody is told that an administrator recovers theirs.")
+            )
+        if (!recovery.ownPageUrl())
+            return warning(
+                "RECOVERY_LINK",
+                ec.l10n.localize("The mail that tells a user of a recovery has no link to cancel it, since this server knows no public address of its own. Set the FACTOR_RECOVERY_NOTICE template's web host name, or the webapp's host.")
+            )
+        return [ready("admin.recoveryMail", title, ec.l10n.localize("The mails of a second factor's recovery can be sent"))]
+    },
     "admin.reportAlertTopic": () => {
         const topic = one("moqui.security.user.NotificationTopic", {topic: "ReportAlert"})
         if (!topic)
@@ -288,7 +305,8 @@ const instanceChecks = {
                 : ready("admin.reportAlertTopic", "Report alerts", ec.l10n.localize("Report alerts are sent to their recipients"))
         ]
     },
-    // a member of ADMIN or of a *_ADMIN group, enabled and not ended, with no authentication factor in date: counted
+    // a member of ADMIN or of a *_ADMIN group, enabled and not ended, with no second factor of their own that a sign-in asks
+    // for (crates/moqui-core/src/user/factor.rs sign_in_factors): counted
     "admin.adminFactors": () => {
         const now = nowMs()
         const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
@@ -309,22 +327,7 @@ const instanceChecks = {
                   row => row.disabled !== "Y" && (ms(row.terminateDate) ?? Infinity) > now
               )
             : []
-        const withFactor = new Set(
-            accounts.length
-                ? Array.from(
-                      find("moqui.security.UserAuthcFactor")
-                          .condition(
-                              "userId",
-                              "in",
-                              accounts.map(row => row.userId)
-                          )
-                          .list()
-                  )
-                      .filter(inDate)
-                      .map(row => row.userId)
-                : []
-        )
-        const missing = accounts.filter(row => !withFactor.has(row.userId)).length
+        const missing = accounts.filter(row => !ec.user.signInFactors(row.userId).factorIds.length).length
         return [
             missing
                 ? check(

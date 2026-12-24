@@ -568,13 +568,43 @@ pub fn end_leftovers(job_seconds: u64, step_user: Option<&StepUser>) -> usize {
     }
 }
 
+/// The longest piece of a step's output held as one line, in bytes: a longer line is logged in pieces.
+const MAX_LINE: usize = 64 * 1024;
+
+/// How many lines of a step's output wait to be sent.
+const LINES_WAITING: usize = 256;
+
+/// The next line of a step's output, or its next [`MAX_LINE`] bytes when it is longer (SEC-GIT-201: output with no
+/// newline was held whole), `None` at its end. `rest` keeps the start of a character a piece would have cut.
+fn read_piece(reader: &mut impl BufRead, rest: &mut Vec<u8>) -> std::io::Result<Option<String>> {
+    let mut line = std::mem::take(rest);
+    let room = MAX_LINE - line.len();
+    reader.by_ref().take(room as u64).read_until(b'\n', &mut line)?;
+    if line.is_empty() {
+        return Ok(None);
+    }
+    if line.len() == MAX_LINE {
+        if let Err(cut) = std::str::from_utf8(&line) {
+            if cut.error_len().is_none() {
+                *rest = line.split_off(cut.valid_up_to());
+            }
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+}
+
+/// How long the output of a step that was ended (its time, a cancelled job) is still read. A process it started in a group
+/// of its own may hold the output open; it is ended after the job's steps ([`end_leftovers`]).
+const OUTPUT_AFTER_END: Duration = Duration::from_secs(5);
+
 /// How a step ended.
 struct StepEnd {
     exit: Option<i64>,
     timed_out: bool,
 }
 
-/// Run one step's command with the shell in the workspace, its output sent as log lines, until it ends or `deadline`.
+/// Run one step's command with the shell in the workspace, its output sent as log lines, until it and everything that
+/// holds its output end, or until shortly after `deadline` or a stop.
 fn run_step(
     options: &Options,
     command: &str,
@@ -614,7 +644,8 @@ fn run_step(
     let mut child = spawn
         .spawn()
         .map_err(|err| Stop::Error(format!("the shell {} did not start: {err}", options.shell)))?;
-    let (tx, rx) = mpsc::channel::<String>();
+    // bounded, so a step that prints faster than the log is sent waits on its pipe (SEC-GIT-201)
+    let (tx, rx) = mpsc::sync_channel::<String>(LINES_WAITING);
     let mut readers = Vec::new();
     let streams: [Option<Box<dyn Read + Send>>; 2] = [
         child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>),
@@ -624,16 +655,10 @@ fn run_step(
         let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
-            let mut line = Vec::new();
-            loop {
-                line.clear();
-                match reader.read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
-                            break;
-                        }
-                    }
+            let mut rest = Vec::new();
+            while let Ok(Some(piece)) = read_piece(&mut reader, &mut rest) {
+                if tx.send(piece).is_err() {
+                    break;
                 }
             }
         }));
@@ -642,6 +667,8 @@ fn run_step(
     let mut last_flush = Instant::now();
     let mut timed_out = false;
     let mut stopped: Option<Stop> = None;
+    let mut ended_at: Option<Instant> = None;
+    let mut output_open = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => {
@@ -667,9 +694,20 @@ fn run_step(
             timed_out = true;
             kill(&mut child);
         }
+        if timed_out || stopped.is_some() {
+            let ended_at = *ended_at.get_or_insert_with(Instant::now);
+            if ended_at.elapsed() >= OUTPUT_AFTER_END {
+                output_open = true;
+                break;
+            }
+        }
     }
-    for reader in readers {
-        let _ = reader.join();
+    // a reader whose output is still held goes on alone until it closes, and what it reads goes nowhere
+    drop(rx);
+    if !output_open {
+        for reader in readers {
+            let _ = reader.join();
+        }
     }
     // what the step left in its group goes with it: before the step's process is waited for, while its id (the
     // group's) cannot be another's, so no group that took a reused id is killed
@@ -1043,7 +1081,13 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
         let scratch = Scratch::new(&options.workspace, "cache.tar.gz");
         match transport.download(&format!("caches?{}", query(&[("key", &key)])), &scratch.0) {
             Ok(200) => {
-                match archive::unpack_within(&scratch.0, &options.workspace, max_unpack, archive::MAX_UNPACK_ENTRIES) {
+                match archive::unpack_within(
+                    &scratch.0,
+                    &options.workspace,
+                    Path::new(path),
+                    max_unpack,
+                    archive::MAX_UNPACK_ENTRIES,
+                ) {
                     Ok(count) => log.line(None, &format!("Cache {key} restored to {path} ({count} entries)"))?,
                     Err(err) => log.line(None, &format!("Cache {key} was not restored: {err}"))?,
                 }

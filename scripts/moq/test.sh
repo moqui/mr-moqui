@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# moq's ./moq test, test-client, test-load, test-framework, test-apps, test-all, test-clients, accept, accept-all and autodoc. Sourced by moq, which holds the task table; bash 3.2, as moq is.
+# moq's ./moq test, test-client, test-load, test-framework, test-apps, test-all, test-limits, test-clients, accept, accept-all and autodoc. Sourced by moq, which holds the task table; bash 3.2, as moq is.
 
 # ========== test and accept tasks ==========
 
@@ -778,6 +778,74 @@ task_test_all() {
     suite_summary test-all
 }
 
+# This machine's own IPv4 address that is not loopback, for test-limits: the one of the default route's interface, else
+# the first there is. Fails when there is none.
+own_address() {
+    local found=
+    if [ "$(uname -s)" = Darwin ]; then
+        found=$(ipconfig getifaddr "$(route -n get default 2>/dev/null | sed -n 's/^ *interface: //p')" 2>/dev/null)
+        [ -n "$found" ] || found=$(ifconfig 2>/dev/null | awk '$1 == "inet" && $2 !~ /^127\./ { print $2; exit }')
+    else
+        # the source address of a route out, which sends nothing; a container's image may have hostname alone
+        found=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+        [ -n "$found" ] || found=$(hostname -I 2>/dev/null | tr ' ' '\n' | awk '/^[0-9.]+$/ && !/^127\./ { print; exit }')
+    fi
+    [ -n "$found" ] && printf '%s\n' "$found"
+}
+
+# The address test-limits serves on in a network namespace of its own, on that namespace's loopback interface but not a
+# loopback address, so web protection counts its clients and nothing outside the namespace reaches it.
+LIMITS_PRIVATE_ADDRESS=10.99.0.1
+LIMITS_PRIVATE_SETUP="ip link set lo up && ip addr add $LIMITS_PRIVATE_ADDRESS/32 dev lo"
+
+# The unshare command for that namespace into LIMITS_UNSHARE; fails where it is not permitted (or not Linux). The user
+# stays who they are in it, as Postgres refuses to run as root, and keeps the capability to set the address.
+limits_namespace() {
+    [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 || return 1
+    LIMITS_UNSHARE=(unshare --user --map-current-user --keep-caps --net)
+    "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP" >/dev/null 2>&1
+}
+
+# The limits on one client from outside (docs/Build-Test.md, The limits on one client): picks the address, and
+# scripts/test-limits.sh does the rest.
+task_test_limits() {
+    local bin address
+    local -a report opts
+    report=()
+    opts=()
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --lite | --debug | --release | --nobuild) opts+=("$1") ;;
+            --junit | --out)
+                [ $# -ge 2 ] || die "$1 needs a directory"
+                report+=("$1" "$(abs_path "$2")")
+                shift
+                ;;
+            *) die "unknown argument $1 (test-limits takes --junit, --out, --lite, --debug, --release and --nobuild)" ;;
+        esac
+        shift
+    done
+    ! moq_on_windows || die "test-limits runs on Linux and macOS"
+    parse_run_opts test ${opts[@]+"${opts[@]}"}
+    # found before a build, which takes minutes
+    if ! limits_namespace; then
+        LIMITS_UNSHARE=()
+        address=$(own_address) || die "test-limits needs an IPv4 address of this machine that is not loopback, and there is none (IPv6 is not used): connect it to a network"
+    fi
+    release_stale_shm
+    ensure_js
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    if [ ${#LIMITS_UNSHARE[@]} -gt 0 ]; then
+        info "The test server runs in a network namespace of its own: nothing else reaches it."
+        # shellcheck disable=SC2016 # the inner shell expands "$@"
+        exec_cmd "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP && exec \"\$@\"" sh \
+            bash scripts/test-limits.sh "$bin" "$LIMITS_PRIVATE_ADDRESS" ${report[@]+"${report[@]}"}
+    fi
+    # in place of this process, so that a signal to it reaches the script, which stops the server
+    info "The test server listens at $address, which other machines may reach, and closes every connection that does not come from that address."
+    exec_cmd bash scripts/test-limits.sh "$bin" "$address" ${report[@]+"${report[@]}"}
+}
+
 # The client crates test-clients runs, in its order: name|directory. moqui-client is a workspace member; the others are
 # workspaces of their own (Tauri and CEF stay out of the server builds), which cargo test --workspace does not reach.
 CLIENT_CRATES='client|crates/moqui-client
@@ -878,13 +946,56 @@ repository's Cargo.lock changes, then commit the app locks. The desktop app's lo
 EOF
 }
 
-# The app crates outside the workspace and the targets each builds for: directory|target, one a word. deny-apps and
-# release-audit check each.
-DENY_APP_TARGETS='crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
-crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu'
+# The GPL helper's crates as cargo deny reads them, in a generated directory (write_deny_helper_crate).
+DENY_HELPER=target/mr-gpl-helper
 
-# The apps' dependencies checked against the RustSec advisory database (cargo deny), for the targets they build for:
-# their crates are outside the workspace, whose deny.toml covers it for one Linux target (SEC-CLI-104).
+# The app crates outside the workspace, and the GPL helper's, and the targets each builds for: directory|target, one a
+# word. deny-apps, advisories and release-audit check each.
+DENY_APP_TARGETS="crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
+crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu
+$DENY_HELPER|x86_64-unknown-linux-gnu $DENY_HELPER|aarch64-apple-darwin"
+
+# What cargo deny needs to read the crate in $1, a directory of DENY_APP_TARGETS: its lock, or the generated crate.
+deny_app_ready() {
+    if [ "$1" = "$DENY_HELPER" ]; then
+        [ -n "${DENY_HELPER_WRITTEN:-}" ] || write_deny_helper_crate
+        DENY_HELPER_WRITTEN=1
+        return 0
+    fi
+    seed_app_lock "$1"
+    [ "$1" != crates/moqui-desktop ] || write_desktop_app_crate
+}
+
+# Write the GPL helper's crates to DENY_HELPER from its clone (cloned first when it is not there): its manifest and
+# lock with its media feature on, as ./moq build builds it, and its mr-moqui crates this checkout's, so nothing is taken
+# from mr-moqui's git and the clone stays as it is. With no clone nothing is there, and the check reports it as not run.
+write_deny_helper_crate() {
+    local dir=$ROOT/$DENY_HELPER helper part arg patches=''
+    helper=$(gpl_helper_dir)
+    run_cmd rm -rf "$dir" || die "could not remove $DENY_HELPER"
+    [ "${MOQ_GPL_HELPER:-}" = 0 ] || gpl_helper_clone '' || true
+    if dry_run; then
+        show_cmd cp "$helper/Cargo.toml" "$helper/Cargo.lock" "$dir/"
+        return 0
+    fi
+    if [ ! -f "$helper/Cargo.toml" ]; then
+        warn "no $(rel "$helper"): the GPL helper's crates are not checked"
+        return 0
+    fi
+    mkdir -p "$dir" || die "could not make $DENY_HELPER"
+    for part in Cargo.lock build.rs src; do
+        [ ! -e "$helper/$part" ] || cp -R "$helper/$part" "$dir/" || die "could not copy $(rel "$helper/$part")"
+    done
+    while IFS= read -r arg; do [ "$arg" = --config ] || patches=$patches$arg$'\n'; done < <(gpl_helper_patches "$helper" "$ROOT/crates")
+    {
+        printf '%s' "$patches"
+        awk '{ print } /^\[features\]/ { print "default = [\"media\"]" }' "$helper/Cargo.toml"
+    } >"$dir/Cargo.toml" || die "could not write $DENY_HELPER/Cargo.toml"
+    gpl_helper_lock_crates "$dir" "$ROOT/crates" || die "could not write $DENY_HELPER/Cargo.lock"
+}
+
+# The apps' and the GPL helper's dependencies checked against the RustSec advisory database (cargo deny), for the targets
+# they build for: their crates are outside the workspace, whose own check has the server archives' targets (SEC-CLI-104).
 task_deny_apps() {
     [ $# -eq 0 ] || die "deny-apps takes no arguments"
     need_cargo
@@ -893,8 +1004,7 @@ task_deny_apps() {
     for line in $DENY_APP_TARGETS; do
         dir=${line%%|*}
         target=${line#*|}
-        seed_app_lock "$dir"
-        [ "$dir" != crates/moqui-desktop ] || write_desktop_app_crate
+        deny_app_ready "$dir"
         info "cargo deny: $dir for $target" >&2
         run_cmd cargo deny --manifest-path "$ROOT/$dir/Cargo.toml" --target "$target" check advisories sources \
             || failed="$failed $dir ($target)"
@@ -904,8 +1014,8 @@ task_deny_apps() {
 
 help_deny_apps() {
     cat <<EOF
-Checks the dependencies of the mobile app, the desktop app and the Tauri glue against the RustSec
-advisory database and the allowed sources (cargo deny check advisories sources, with the repository's
+Checks the dependencies of the mobile app, the desktop app, the Tauri glue and the GPL helper (cloned
+when it is not there; without it the check fails) against the RustSec advisory database and the allowed sources (cargo deny check advisories sources, with the repository's
 deny.toml), each for the targets it builds for: their crates are outside the workspace, whose own
 check covers the repository's crates. Needs cargo-deny (cargo install --locked cargo-deny) and the
 network. Not the bans or licenses checks: the apps' Tauri stack brings ring and MPL-2.0 crates that
@@ -1156,6 +1266,31 @@ Options:
       --single-build   Require the default shared test build at opt-level 1. Use alone.
                        Extra Rust component crates select the release package by default.
       --nobuild        Skip the build before moqui test and test-client
+EOF
+}
+
+help_test_limits() {
+    cat <<EOF
+Runs the tests of web protection's limits on one client, about a minute: the security proofs of the
+request and sign-in limits, the client's address and the status pages (ASVS 2.4.1, 6.3.1, 13.4.5,
+15.3.4), and the client specs of the connection, upload and anonymous git limits, the methods
+refused, the ban for failed sign-ins and the tarpits. Not part of test-framework: a client on
+loopback, as the suites' is, is exempt from the limits. The nightly pipeline and release-test run it.
+It starts a scratch server with the test users under conf/MoquiLimitTestConf.xml, at an address that
+is not loopback, and stops it however the run ends:
+  Linux    in a network namespace of its own (unshare), which nothing outside reaches; where that is
+           not permitted, as on macOS
+  macOS    at this machine's own network address (IPv4), on a free port. The server has users with
+           known passwords, so it closes every connection that does not come from that address, and
+           nothing runs until that has been seen to hold
+The output goes to target/test-limits, replaced by each run (docs/Build-Test.md, The limits on one client).
+
+Options:
+      --junit dir      JUnit XML into <dir>/<run>/
+      --out dir        The runs' output and the server's log here instead
+      --lite, --debug, --release
+                       The package to build and run (./moq help build); release by default
+      --nobuild        Skip the build
 EOF
 }
 

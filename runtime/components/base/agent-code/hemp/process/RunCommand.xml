@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="A command changes a thread" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The only way a thread is changed. crates/moqui-code has the code.</description>
+    <link type="designs" ref="story/CodeWithAgents#acmzc"/>
+    <link type="designs" ref="story/CodeWithAgents#aiw3o"/>
+    <link type="designs" ref="story/CodeWithAgents#acjqq"/>
+    <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
+    <link type="designs" ref="story/CodeWithAgents#amz9x"/>
+    <link type="designs" ref="story/CodeWithAgents#agivm"/>
+    <link type="implements" artifact="service:org.moqui.code.CommandServices.dispatch#Command"/>
+    <link type="implements" artifact="service:org.moqui.code.EffectServices.run#Effects"/>
+    <link type="code" file="crate://moqui-code/src/command/mod.rs"/>
+    <link type="code" file="crate://moqui-code/src/effect.rs"/>
+    <trigger>A client sends a command with an id of its own making.</trigger>
+    <step id="tlgyx"><text>Check that Agent Code is on, that the user may use it, and that the command and its
+        fields are known.</text></step>
+    <step id="t2cfc"><text>If a receipt has this id, answer what it says and stop.</text></step>
+    <step id="t30on"><text>Write the changed records, the change for the clients' lists, the effects still to do and
+        the receipt, all in one transaction.</text></step>
+    <step id="ts6tx"><text>Send the change to the user's open clients.</text></step>
+    <step id="tv6y7"><text>Run each effect after the transaction, such as a title from a model; try a failed one
+        again later each time, up to eight times.</text></step>
+</process-outline>

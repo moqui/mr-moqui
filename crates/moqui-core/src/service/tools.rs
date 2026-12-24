@@ -807,7 +807,7 @@ fn send_document_notifications(
                 .and_then(|row| row.get("documentTitle"))
                 .filter(|title| !is_empty(title))
             {
-                message.title(to_plain_string(title));
+                message.title_template(to_plain_string(title));
             }
             let links = facade
                 .find("moqui.entity.document.DataDocumentLink")?

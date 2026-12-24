@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Chat" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Rooms and direct conversations, as a page and as a panel beside any other page, with the page an
+        invite link opens. A room's settings are in outline/ChatRoom, encryption in outline/EncryptedRooms. The
+        terminal's twin reads and writes; an encrypted room opens only in the browser and the apps.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Chat.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/ChatTui.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Panel.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Panel/Chat.xml"/>
+    <section id="s74on" title="Conversations">
+        <element id="ezo3c" kind="table" label="All, Unread, Mentions, Direct, Rooms, Phone, Spam and blocked, Archived">
+            <shows>the conversations with their last message and what is unread; those kept apart as unwanted in a
+                list of their own</shows>
+            <interaction>a list or a conversation chosen; Mark all read</interaction>
+            <link type="designs" ref="story/TalkInRooms#ai4xv"/>
+            <link type="designs" ref="story/TalkInRooms#ar9be"/>
+            <link type="designs" ref="framework:story/Chat#azs1q"/>
+            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiRoomList"/>
+        </element>
+        <element id="el5s2" kind="table" label="Activity, Threads">
+            <shows>where the user was named, answered or reacted to, in all rooms</shows>
+            <link type="designs" ref="story/TalkInRooms#ai4xv"/>
+            <link type="designs" ref="framework:story/Chat#azs1q"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiActivityList"/>
+        </element>
+        <element id="egxws" kind="form" label="New direct message, New room">
+            <interaction>people or a phone number chosen; for a room its name, topic, members, and whether it is
+                private and encrypted</interaction>
+            <response>the conversation opens; the one that exists for the same people is used again</response>
+            <link type="designs" ref="story/TalkInRooms#amj04"/>
+            <link type="designs" ref="story/TalkInRooms#ay3n4"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ak0h7"/>
+            <link type="designs" ref="story/EncryptedChat#ago0z"/>
+            <link type="designs" ref="framework:story/Chat#agztq"/>
+            <link type="designs" ref="framework:story/Chat#a37tp"/>
+        </element>
+        <element id="euf2b" kind="table" label="Browse rooms">
+            <shows>public rooms, and private ones whose owner lists them</shows>
+            <interaction>Join or Ask to join</interaction>
+            <link type="designs" ref="story/TalkInRooms#a97di"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+        </element>
+        <element id="ehggc" kind="link" label="Server commands">
+            <shows>only for users who may give the server commands</shows>
+            <response>a conversation with the server opens; each line is a command and its answer comes back
+                there</response>
+            <link type="designs" ref="framework:story/Chat#aja9j"/>
+        </element>
+    </section>
+    <section id="swdxd" title="Messages">
+        <element id="ev5mo" kind="table" label="Messages">
+            <shows>the messages in order with who read them; for another network, whether each arrived</shows>
+            <interaction>Reply, Reply in thread, React, Edit, Forward, Pin, Delete message; Send again on one that
+                failed</interaction>
+            <response>every member sees the change</response>
+            <link type="designs" ref="story/TalkInRooms#ai4xv"/>
+            <link type="designs" ref="story/TalkInRooms#ah5t1"/>
+            <link type="designs" ref="story/TalkInRooms#azvzk"/>
+            <link type="designs" ref="story/TalkInRooms#aa477"/>
+            <link type="designs" ref="framework:story/Chat#a5yvq"/>
+            <link type="designs" ref="framework:story/Chat#azs1q"/>
+            <link type="designs" ref="framework:story/Chat#a4w0d"/>
+            <link type="designs" ref="framework:story/Chat#ax73n"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiEvents"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiInfoLines"/>
+        </element>
+        <element id="e4v4z" kind="form" label="Message">
+            <interaction>text written; files, a picture, a voice note, a sticker, a poll, a card or an event
+                added</interaction>
+            <response>the message is sent; one written without a connection waits and is sent later</response>
+            <link type="designs" ref="story/TalkInRooms#ah5t1"/>
+            <link type="designs" ref="story/TalkInRooms#aaa2c"/>
+            <link type="designs" ref="story/TalkInRooms#aa477"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ak0h7"/>
+            <link type="designs" ref="framework:story/Chat#a5yvq"/>
+            <link type="designs" ref="framework:story/Chat#ax73n"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiMessage"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiRich"/>
+        </element>
+        <element id="ed7rx" kind="form" label="Send later, Remind me">
+            <shows>the messages that wait, each with its time</shows>
+            <interaction>a time chosen, for a message to be sent or one to be reminded of; a waiting message
+                changed, sent now or canceled</interaction>
+            <link type="designs" ref="story/TalkInRooms#athfp"/>
+            <link type="designs" ref="framework:story/Chat#aqzq1"/>
+        </element>
+        <element id="e1n7b" kind="form" label="Share a location">
+            <interaction>a place sent once, or the user's own place for a time; Stop</interaction>
+            <response>the members see it on a map until the time is over or it is stopped</response>
+            <link type="designs" ref="story/TalkInRooms#almv2"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#an3dj"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#adsvo"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#azpsa"/>
+        </element>
+    </section>
+</screen-outline>

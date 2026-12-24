@@ -38,7 +38,7 @@
         "container-row", "row-col", "container-panel", "panel-header", "panel-left", "panel-center",
         "panel-right", "panel-footer", "container-dialog", "dynamic-container", "dynamic-dialog", "button-menu",
         "tree", "tree-node", "tree-sub-node", "label", "link", "image", "parameter", "dialog",
-        "render-dynamic-form", "dynamic-form", "form-list-user-columns", "context", "dashboard", "number-card", "nav-card", "status-chip",
+        "render-dynamic-form", "dynamic-form", "form-for-user", "context", "dashboard", "number-card", "nav-card", "status-chip",
         "chatter", "record-files", "container-split", "split-side", "split-main", "html-view", "status-bar", "markdown-view",
         "code-view", "map-view", "report-panel", "report-dashboard", "report-embed"
     ];
@@ -49,7 +49,7 @@
         "lookup", "password", "radio", "range-find", "reset", "submit", "text-area", "text-find", "text-line", "scan-input",
         "entity-options", "list-options", "option", "depends-on", "field-layout", "field-group", "field-accordion",
         "field-row", "field-row-big", "field-col-row", "field-col", "field-ref", "fields-not-referenced",
-        "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-widget-entity",
+        "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom", "auto-widget-entity",
         "auto-widget-service", "exclude", "entity-find", "set", "hidden-parameters", "row-selection",
         "visible-when", "require-when", "editable-load", "action", "first-row", "second-row", "last-row", "entity-find-one", "view-board", "view-calendar", "view-tree"
     ];
@@ -59,7 +59,7 @@
     const opaqueElements = [
         "section", "section-iterate", "section-include", "entity-find", "row-actions", "entity-options",
         "list-options", "dynamic-options", "option", "depends-on", "set", "hidden-parameters", "field-layout",
-        "columns", "form-list-column", "row-selection", "auto-fields-entity", "auto-fields-service",
+        "columns", "form-list-column", "row-selection", "auto-fields-entity", "auto-fields-service", "auto-fields-custom",
         "auto-widget-entity", "auto-widget-service", "visible-when", "require-when", "editable-load", "action", "tree",
         "dynamic-container", "dynamic-dialog", "button-menu", "include-content", "parameter"
     ];
@@ -362,7 +362,7 @@
                 const match = override.match || {};
                 let matches = match.name ? field.name === match.name : match.type ? field.type === match.type : false;
                 if (match.regex && String(match.regex).length <= 256) {
-                    try { matches = new RegExp(match.regex).test(field.name); } catch (_) { matches = false; }
+                    try { matches = StringUtilities.regexTest(String(match.regex), field.name, false); } catch (_) { matches = false; }
                 }
                 if (matches) result = Object.assign(result, override.config || {});
             }
@@ -766,10 +766,10 @@
             // A dynamic form is assembled when it renders: the call runs it, and its code is made then with the
             // dynamic-form element around the assembled form.
             "render-dynamic-form": stmt((node) => `sri.renderDynamicForm(${jsString(attr(node, "name"))});`),
-            // A form-list whose columns the user may choose: with a saved choice the render assembles it with those
-            // columns, and the code inside is the form as defined.
-            "form-list-user-columns": stmt((node, children) =>
-                `if (!sri.renderUserColumnsForm(${jsString(attr(node, "name"))})) {\n${children}}\n`),
+            // A form with custom fields, or a form-list whose columns the user may choose: for a user who has either the
+            // render assembles it with them, and the code inside is the form as defined.
+            "form-for-user": stmt((node, children) =>
+                `if (!sri.renderFormForUser(${jsString(attr(node, "name"))})) {\n${children}}\n`),
             "subscreens-menu": noop,
             "subscreens-active": stmt(() => "sri.renderSubscreen();"),
             "subscreens-panel": stmt(() => "sri.renderSubscreen();"),

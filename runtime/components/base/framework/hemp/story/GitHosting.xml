@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Developer and Reviewer develop in the repositories the instance hosts"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Git-Hosting.md, docs/interfaces/Pipelines.md. Screens for this are an
+        application's; Dev AIDE uses it as a group server.</description>
+    <activity id="axwo1" actors="Developer">
+        <action>creates a repository, copies one or takes over one from elsewhere</action>
+    </activity>
+    <activity id="al5wk" actors="Developer">
+        <action>pushes commits</action>
+    </activity>
+    <activity id="a3gqi" actors="Administrator">
+        <action>records for a branch who may push and what a merge needs</action>
+    </activity>
+    <activity id="ah6ro" actors="Developer">
+        <action>asks for a change to be merged, also one from a copy of their own</action>
+    </activity>
+    <activity id="ai69z" actors="Reviewer">
+        <action>comments on it and approves it or asks for changes</action>
+    </activity>
+    <activity id="ae8yh" actors="Developer">
+        <action>merges it once its rules are met</action>
+    </activity>
+    <break/>
+    <activity id="a75tb" actors="Developer">
+        <action>reviews the checks that ran on a commit</action>
+    </activity>
+    <activity id="ag8ft" actors="Reviewer">
+        <condition>If the change is an outsider's</condition>
+        <action>allows its checks to run</action>
+    </activity>
+    <activity id="aq58a" actors="Administrator">
+        <action>records where jobs run and which secrets they may use</action>
+    </activity>
+    <activity id="atig8" actors="Developer Reviewer">
+        <action>ask for a commit to be deployed to an environment, and approve it</action>
+    </activity>
+    <activity id="apxkp" actors="PartnerSystem">
+        <action>hears of pushes, merge requests and results</action>
+    </activity>
+    <activity id="a0tn4" actors="Administrator">
+        <action>keeps a copy of a repository on another server</action>
+    </activity>
+</process-story>

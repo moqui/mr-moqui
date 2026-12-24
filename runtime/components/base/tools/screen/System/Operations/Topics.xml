@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     push, digest) and how many users have a setting for it and receive every message of it; a topic opens TopicDetail. No title
     or link template, approval service or email template is shown. Reading needs ADMIN_OPERATION_VIEW or ADMIN_SETTINGS_VIEW,
     checked by the service. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Notification topics" default-menu-index="3" menu-image="sym_o_notifications" menu-image-type="icon">
     <parameter name="term"/>
@@ -55,12 +56,14 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="Notification topics are not available to you."/>
         <section name="TopicsSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/JobsAndTopics#e4rq6 -->
                 <form-single name="TopicFind" transition="." map="findValues">
                     <field name="term"><default-field title="Topic"><text-line size="30"/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout><field-row-big><field-ref name="term"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
                 <label type="p" style="m-muted" condition="!topics.length" text="No topic matches."/>
+                <!-- hemp: tools:outline/JobsAndTopics#e4rq6 -->
                 <form-list name="TopicList" list="topics" skip-form="true" paginate="true">
                     <field name="description">
                         <default-field title="Topic">

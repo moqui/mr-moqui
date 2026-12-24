@@ -26,12 +26,13 @@ along with this software (see the LICENSE.md file). If not, see
     restarts the server right after. Load Data loads a loaded component's data files again (load#ComponentData). A
     working clone with changes asks again before Remove sets it aside. Deploying needs the sealed COMPONENT_DEPLOY
     permission, and on a production instance moqui_conf__component_deploy__enabled=true. -->
+<!-- hemp: tools:outline/Components -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Components" default-menu-index="20" default-menu-group="Server" menu-image="sym_o_extension" menu-image-type="icon">
 
-    <transition name="loadComponent" authz-action="update">
+    <transition name="loadComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.load#Component"
-                in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes}" out-map="loadOut"/>
+                in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes, confirmDemoData:confirmDemoData}" out-map="loadOut"/>
         <actions><if condition="!ec.message.hasError()">
             <if condition="loadOut.restarting"><then>
                 <message type="success">${componentName} is loaded at the start the server is restarting into, with its data</message>
@@ -44,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="previewDeploy" authz-action="update">
+    <transition name="previewDeploy" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.preview#ComponentDeploy" out-map="deployOut"
                 in-map="{url:url, branch:branch, storage:storage, directory:directory, username:username, accessToken:accessToken}"/>
         <actions><if condition="!ec.message.hasError()">
@@ -53,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deployComponent" authz-action="update">
+    <transition name="deployComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.deploy#Component"
                 in-map="{componentName:componentName, mode:mode, dataTypes:dataTypes}" out-map="deployOut"/>
         <actions><if condition="!ec.message.hasError()">
@@ -62,12 +63,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="discardDeploy" authz-action="update">
+    <transition name="discardDeploy" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.discard#ComponentDeploy" in-map="{componentName:componentName}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="checkUpdate" authz-action="update">
+    <transition name="checkUpdate" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.preview#ComponentUpdate" in-map="{componentName:componentName}" out-map="updateOut"/>
         <actions><script><![CDATA[
             const preview = updateOut.preview || {}
@@ -81,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateComponent" authz-action="update">
+    <transition name="updateComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.update#Component" in-map="{componentName:componentName, mode:mode}" out-map="updateOut"/>
         <actions><if condition="!ec.message.hasError()">
             <message type="success">${componentName} updated${updateOut.restarting ? ', the server is restarting' : ''}: ${(updateOut.report?.problems || []).join('; ') || 'no problems'}</message>
@@ -89,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeComponent" authz-action="update">
+    <transition name="removeComponent" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.remove#Component" in-map="{componentName:componentName, confirmDirty:confirmDirty}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()">
             <if condition="(removeOut.dirty || []).length"><then>
@@ -103,9 +104,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="dirtyChanges" from="(removeOut?.dirty || []).slice(0, 20).join('\n') || null"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="loadData" authz-action="update">
+    <transition name="loadData" method="post" authz-action="update">
         <service-call name="org.moqui.dev.ComponentServices.load#ComponentData"
-                in-map="{componentName:componentName, dataTypes:dataTypes}" out-map="dataOut"/>
+                in-map="{componentName:componentName, dataTypes:dataTypes, confirmDemoData:confirmDemoData}" out-map="dataOut"/>
         <actions><if condition="!ec.message.hasError()">
             <message type="${(dataOut.report?.problems || []).length ? 'warning' : 'success'}">${componentName}: ${dataOut.report?.records ?? 0} records loaded, ${(dataOut.report?.problems || []).length} problems</message>
         </if></actions>
@@ -166,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Found in a Component Directory"/><box-body>
             <section name="FoundSection" condition="foundList.length > 0"><widgets>
+                <!-- hemp: tools:outline/Components#ej3l3 -->
                 <form-list name="FoundList" list="foundList" skip-form="true">
                     <field name="name"><default-field title="Component"><display/></default-field></field>
                     <field name="version"><default-field><display/></default-field></field>
@@ -184,6 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="${preview.location}" type="p"/>
                 <section name="RefusalSection" condition="refusalList.length > 0"><widgets>
                     <label text="It cannot be loaded now:" type="strong"/>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-list name="RefusalList" list="refusalList" skip-form="true">
                         <field name="text"><default-field title="Reason"><display/></default-field></field>
                     </form-list>
@@ -193,6 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Some of its conf changes need a restart; Load applies the rest now, or load it at the next start."
                         type="p" condition="preview.restartNeeded"/>
                 <section name="ConfSection" condition="confChangeList.length > 0"><widgets>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-list name="ConfChangeList" list="confChangeList" skip-form="true">
                         <field name="unit"><default-field title="Conf"><display/></default-field></field>
                         <field name="attribute"><default-field><display/></default-field></field>
@@ -203,12 +207,15 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-list>
                 </widgets></section>
                 <section name="LoadSection" condition="refusalList.length == 0"><widgets>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-single name="LoadForm" transition="loadComponent">
                         <field name="componentName"><default-field><hidden default-value="${preview.component}"/></default-field></field>
                         <field name="dataTypes"><default-field title="Data to load"
-                                tooltip="Data files that declare no type load with any choice">
+                                tooltip="Data files that declare no type load with any choice; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                             <drop-down allow-multiple="true"><list-options list="dataTypeOptions" key="${type}" text="${label}"/></drop-down>
                         </default-field></field>
+                        <field name="confirmDemoData" hide="ec.factory.getConfValue('instance@purpose') !== 'production'"><default-field title="">
+                            <check><option key="true" text="Load demo data into this production instance, with its published passwords"/></check></default-field></field>
                         <field name="mode"><default-field title="When"><radio no-current-selected-key="now">
                             <list-options list="modeOptions" key="${key}" text="${text}"/></radio></default-field></field>
                         <field name="submitButton"><default-field title="Load"><submit/></default-field></field>
@@ -218,6 +225,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box><box-header title="Deploy from Git"/><box-body>
+            <!-- hemp: tools:outline/Components#exb6u -->
             <form-single name="DeployForm" transition="previewDeploy">
                 <field name="url"><default-field title="URL" tooltip="https:// or ssh:// (or user@host:path)"><text-line size="60"/></default-field></field>
                 <field name="branch"><default-field><text-line size="20" default-value="main"/></default-field></field>
@@ -231,6 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
             <section name="StagedSection" condition="stagedList.length > 0"><widgets>
                 <label text="Staged" type="h6"/>
+                <!-- hemp: tools:outline/Components#esaya -->
                 <form-list name="StagedList" list="stagedList" skip-form="true">
                     <field name="componentName"><default-field title="Component"><display/></default-field></field>
                     <field name="commit"><default-field><display/></default-field></field>
@@ -259,6 +268,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="DirtySection" condition="dirtyName"><widgets>
             <container-box><box-header title="${dirtyName} Has Changes"/><box-body>
                 <label type="p" text="This working clone has changes that are not committed or not pushed. Remove moves the directory to .removed/ beside it, with the changes."/>
+                <!-- hemp: tools:outline/Components#erizk -->
                 <form-list name="DirtyList" list="dirtyList" skip-form="true">
                     <field name="text"><default-field title="Change"><display/></default-field></field>
                 </form-list>
@@ -270,10 +280,13 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="DataSection" condition="dataComponent"><widgets>
             <container-box><box-header title="Load Data of ${dataComponent}"/><box-body>
+                <!-- hemp: tools:outline/Components#emlhu -->
                 <form-single name="LoadDataForm" transition="loadData">
                     <field name="componentName"><default-field><hidden default-value="${dataComponent}"/></default-field></field>
-                    <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any">
+                    <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any; a type other than seed, seed-initial and install needs the COMPONENT_DEPLOY permission">
                         <text-line size="40" default-value="seed"/></default-field></field>
+                    <field name="confirmDemoData" hide="ec.factory.getConfValue('instance@purpose') !== 'production'"><default-field title="">
+                        <check><option key="true" text="Load demo data into this production instance, with its published passwords"/></check></default-field></field>
                     <field name="submitButton"><default-field title="Load Data"><submit/></default-field></field>
                 </form-single>
             </box-body></container-box>
@@ -281,6 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Deployed"/><box-body>
             <section name="DeployedSection" condition="deployedRows.length > 0"><widgets>
+                <!-- hemp: tools:outline/Components#erizk -->
                 <form-list name="DeployedList" list="deployedRows" skip-form="true">
                     <field name="componentName"><default-field title="Component"><display/></default-field></field>
                     <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
@@ -312,6 +326,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="PendingSection" condition="pendingList.length > 0"><widgets>
             <container-box><box-header title="Conf Waiting for a Restart"/><box-body-nopad>
+                <!-- hemp: tools:outline/Components#erhiu -->
                 <form-list name="PendingList" list="pendingList" skip-form="true">
                     <field name="unit"><default-field title="Conf"><display/></default-field></field>
                     <field name="attribute"><default-field><display/></default-field></field>
@@ -321,6 +336,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box><box-header title="Loaded"/><box-body-nopad>
+            <!-- hemp: tools:outline/Components#emlhu -->
             <form-list name="LoadedList" list="loadedList" skip-form="true">
                 <field name="name"><default-field title="Component"><display/></default-field></field>
                 <field name="version"><default-field><display/></default-field></field>

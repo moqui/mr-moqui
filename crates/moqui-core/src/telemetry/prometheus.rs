@@ -97,7 +97,7 @@ pub(super) fn render_received(received: &super::received::Received, local: &str)
         .collect();
     let mut families: std::collections::BTreeMap<String, (Kind, Vec<&super::received::Series>)> = Default::default();
     let mut skipped = received.overflow;
-    for series in received.series.values() {
+    for series in received.series() {
         let base = metric_name(&series.name, &series.unit);
         let name = match series.kind {
             Kind::Counter => format!("{}_total", base.trim_end_matches("_total")),
@@ -184,7 +184,7 @@ pub(super) fn render_received(received: &super::received::Received, local: &str)
             }
         }
     }
-    if skipped > 0 || !received.series.is_empty() {
+    if skipped > 0 || !received.is_empty() {
         let _ = writeln!(out, "# TYPE moqui_telemetry_received_series_dropped_total counter");
         let _ = writeln!(out, "moqui_telemetry_received_series_dropped_total {skipped}");
     }

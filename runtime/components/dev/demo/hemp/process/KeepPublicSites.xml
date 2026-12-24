@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Keep visitors' text off the public sites" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Commits to a repository the community shows are refused by the git rule DemoPublicRepository
+        (service/Demo.gitecas.xml).</description>
+    <link type="designs" ref="story/TryDemo#avxfm"/>
+    <link type="designs" ref="story/TryDemo#awc2s"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedForumText"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedIssueText"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedReviewComment"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoGeneratedReviewReply"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedForum"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedTopicTitle"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedSite"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedShop"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedSmithy"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedMergeRequest"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProduct"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductContent"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductFeatureAppl"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductFeature"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductCategory"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductCategoryContent"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductCategoryRollup"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductStoreProduct"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductStoreCategory"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductStore"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductReview"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSite"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSiteHost"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicWorkEffort"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicCommunicationEvent"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicContactList"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSiteProfile"/>
+    <link type="code" file="service/demo/PublicText.js"/>
+    <trigger>A signed-in user calls a service that writes for a public site, or a record such a site shows is
+        written.</trigger>
+    <step id="tluwm"><text>Leave the demo data's own services as they are; they write real text.</text></step>
+    <step id="tn6vm"><text>For a post, an issue, a review or a comment, put in place of the text given a sentence
+        made from a seed, the same in the preview as when it is published, and leave out attachments, tags and
+        polls.</text></step>
+    <step id="tzdfk"><text>Refuse what no sentence stands in for: sites, themes, a store's products and categories,
+        decisions on reviews, forum places and tags, and changes of a repository the community shows.</text></step>
+    <step id="twp4q"><text>Refuse the same at the record, whichever screen, service or import writes it.</text></step>
+</process-outline>

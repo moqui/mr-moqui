@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Managed instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dsbp9">
+        <text>Environment has instances, a vault, who approves in it and the pipeline a version must pass.</text>
+        <link type="designs" ref="story/Operate#a2c8h"/>
+        <link type="designs" ref="story/Secrets#akb4b"/>
+        <link type="implements" artifact="entity:moqui.server.instance.InstanceEnvironment"/>
+    </statement>
+    <statement id="divf7">
+        <text>Instance is of a kind and an image, on a host, and has the state wanted and the state seen.</text>
+        <link type="designs" ref="story/Operate#aei8g"/>
+        <link type="implements" artifact="entity:moqui.server.instance.AppInstance"/>
+        <link type="implements" artifact="entity:moqui.server.instance.AppInstanceObserved"/>
+        <link type="implements" artifact="entity:moqui.server.instance.InstanceHost"/>
+    </statement>
+    <statement id="dnm7i">
+        <text>Instance is paired with the one that manages it.</text>
+        <link type="designs" ref="story/Operate#akobn"/>
+        <link type="implements" artifact="entity:moqui.server.instance.AppInstancePairing"/>
+    </statement>
+    <statement id="d2umw">
+        <text>Each thing done to an instance has who asked, who approved and its outcome.</text>
+        <link type="designs" ref="story/Operate#a2c8h"/>
+        <link type="designs" ref="story/Operate#aei8g"/>
+        <link type="implements" artifact="entity:moqui.server.instance.InstanceAction"/>
+    </statement>
+    <statement id="dathy">
+        <text>Component deployed to an instance has its commit and its earlier ones.</text>
+        <link type="designs" ref="story/Operate#ak2ks"/>
+        <link type="designs" ref="story/Operate#a2c8h"/>
+        <link type="implements" artifact="entity:moqui.server.DeployedComponent"/>
+        <link type="implements" artifact="entity:moqui.server.DeployedComponentHistory"/>
+    </statement>
+</data-concept>

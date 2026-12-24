@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Compose" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Writing a message: in a card over any page, in a window of its own or as a page. The terminal's
+        twin writes plain text without files, and sends at once.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Inbox/Compose.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Inbox/ComposeTui.xml"/>
+    <section id="sxqu3" title="To whom">
+        <element id="eau7j" kind="form" label="From, To, Cc, Bcc, Subject, Message">
+            <shows>for an answer, the people and the message answered, which can be taken out</shows>
+            <interaction>an identity and the people chosen, the text written</interaction>
+            <response>the draft saves itself; one changed elsewhere meanwhile is not overwritten, and the user's
+                text is kept as a copy</response>
+            <link type="designs" ref="story/HandleMail#aqy2a"/>
+            <link type="designs" ref="story/HandleMail#axpst"/>
+            <link type="designs" ref="story/HandleMail#a5qki"/>
+            <link type="designs" ref="framework:story/Mail#a6tor"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Inbox/ComposeTui.xml#ComposeTui"/>
+            <field id="f0ho5" label="From"/>
+        </element>
+        <element id="eohcq" kind="link" label="Mail accounts">
+            <shows>shown when the user has no account to send from</shows>
+            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="target" ref="outline/MailAccountList"/>
+        </element>
+    </section>
+    <section id="sesmn" title="What goes with it">
+        <element id="e224m" kind="link" label="Text blocks">
+            <interaction>a block found by its name or shortcut</interaction>
+            <response>its text is put where the cursor is</response>
+            <link type="designs" ref="story/HandleMail#amop2"/>
+        </element>
+        <element id="eowji" kind="button" label="Attach files, Attach from Files">
+            <shows>each file with its size</shows>
+            <response>the file goes with the message; a folder or a file over 25 MB from Files goes as a link</response>
+            <link type="designs" ref="story/HandleMail#a3qbw"/>
+        </element>
+    </section>
+    <section id="s5bm8" title="Send">
+        <element id="e344u" kind="button" label="Send, Send and archive">
+            <shows>an address that is not one is named, and nothing is sent</shows>
+            <response>the message is held some seconds; Undo brings it back as a draft</response>
+            <link type="designs" ref="story/HandleMail#azm1q"/>
+            <link type="designs" ref="story/HandleMail#a2p64"/>
+            <link type="designs" ref="framework:story/Mail#a9yll"/>
+        </element>
+        <element id="evosz" kind="form" label="Schedule send">
+            <interaction>tomorrow, Monday morning, or a date and time chosen</interaction>
+            <response>the message waits under Scheduled until then</response>
+            <link type="designs" ref="story/HandleMail#azm1q"/>
+            <link type="designs" ref="framework:story/Mail#a9yll"/>
+        </element>
+        <element id="euafx" kind="button" label="Discard">
+            <response>the draft is gone</response>
+            <link type="designs" ref="story/HandleMail#a5qki"/>
+        </element>
+    </section>
+</screen-outline>

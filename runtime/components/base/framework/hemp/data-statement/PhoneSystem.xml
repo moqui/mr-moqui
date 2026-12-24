@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Phone numbers and handling" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dkq56">
+        <text>Trunk is a provider's line and has Phone Numbers.</text>
+        <link type="designs" ref="story/CallRouting#amkuz"/>
+        <link type="implements" artifact="entity:moqui.call.VoiceTrunk"/>
+        <link type="implements" artifact="entity:moqui.call.PhoneNumber"/>
+    </statement>
+    <statement id="d8lo5">
+        <text>Phone Number leads to a user, a ring group, a menu, a queue or the voicemail access.</text>
+        <link type="designs" ref="story/CallRouting#a2eee"/>
+        <link type="designs" ref="story/CallRouting#amkuz"/>
+        <link type="implements" artifact="field:moqui.call.PhoneNumber.routeTypeEnumId"/>
+    </statement>
+    <statement id="d3t9q">
+        <text>User can show the Phone Numbers they were given.</text>
+        <link type="designs" ref="story/CallRouting#a7845"/>
+        <link type="implements" artifact="entity:moqui.call.PhoneNumberUser"/>
+    </statement>
+    <statement id="dis3d">
+        <text>User, or else the Phone Number, has the validated place that emergency services are told.</text>
+        <link type="designs" ref="story/CallRouting#au6gx"/>
+        <link type="implements" artifact="entity:moqui.call.EmergencyLocation"/>
+    </statement>
+    <statement id="dvzmb">
+        <text>Call Handling Rule says for a caller, a list of callers or a schedule where the call goes.</text>
+        <link type="designs" ref="story/CallRouting#a8fgx"/>
+        <link type="implements" artifact="entity:moqui.call.CallHandlingRule"/>
+        <link type="implements" artifact="entity:moqui.call.CallerList"/>
+        <link type="implements" artifact="entity:moqui.call.CommsSchedule"/>
+    </statement>
+    <statement id="dfhw0">
+        <text>Menu has a prompt and an option for each key, which can lead to another menu.</text>
+        <link type="designs" ref="story/CallRouting#ahlml"/>
+        <link type="implements" artifact="entity:moqui.call.IvrMenu"/>
+        <link type="implements" artifact="entity:moqui.call.IvrOption"/>
+    </statement>
+    <statement id="d74e9">
+        <text>Queue has agents, a way of ringing them, a longest wait and where the call goes then.</text>
+        <link type="designs" ref="story/CallRouting#ayhv0"/>
+        <link type="implements" artifact="entity:moqui.call.CallQueue"/>
+        <link type="implements" artifact="entity:moqui.call.CallQueueAgent"/>
+    </statement>
+    <statement id="d6va2">
+        <text>Ring Group has members and a way of ringing them.</text>
+        <link type="designs" ref="story/CallRouting#a2eee"/>
+        <link type="implements" artifact="entity:moqui.call.RingGroup"/>
+        <link type="implements" artifact="entity:moqui.call.RingGroupMember"/>
+    </statement>
+    <statement id="dpuh5">
+        <text>Voicemail Box is a user's or a group's and has its messages.</text>
+        <link type="designs" ref="story/CallRouting#azzt0"/>
+        <link type="designs" ref="story/CallRouting#athil"/>
+        <link type="implements" artifact="entity:moqui.call.VoicemailBox"/>
+        <link type="implements" artifact="entity:moqui.call.Voicemail"/>
+    </statement>
+    <statement id="dh5nh">
+        <text>Desk Phone is one user's, and signs in with a credential that can be replaced or ended.</text>
+        <link type="designs" ref="story/CallRouting#amkuz"/>
+        <link type="implements" artifact="entity:moqui.call.SipDevice"/>
+    </statement>
+</data-concept>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Change grants" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/AccessControl#a3ajb"/>
+    <link type="designs" ref="story/AccessControl#ai2cl"/>
+    <link type="designs" ref="story/AccessControl#a8uzh"/>
+    <link type="designs" ref="story/AccessControl#aeg0e"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.preview#Grants"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#Grants"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#MatrixChanges"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.apply#GrantProposal"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.create#Group"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.store#Group"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.store#Membership"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.end#Membership"/>
+    <link type="implements" artifact="service:org.moqui.admin.AccessServices.get#GrantReview"/>
+    <trigger>A security administrator changes what a group may do.</trigger>
+    <step id="t7xs7"><text>Answer what each change would add or end, for how many members, and which the
+        administrator may not make and why.</text></step>
+    <step id="toyhr"><text>Refuse to add a permission to a group the administrator is in, unless they are in ADMIN;
+        another one adds it.</text></step>
+    <step id="tkarv"><text>Refuse when the group's grants changed since the preview.</text></step>
+    <step id="tzl1o"><text>Apply each group's changes in a transaction of its own; name a group refused or failed
+        and go on.</text></step>
+    <step id="t1f40"><text>Keep the grants before and after, so a review can be made as of any date.</text></step>
+</process-outline>

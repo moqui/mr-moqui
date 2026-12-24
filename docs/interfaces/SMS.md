@@ -44,7 +44,7 @@ with a messaging bridge and no trunk texts.
    | `maxMediaCount`, `maxMediaBytes` | 10 files and 1 MiB in all for an MMS that goes out |
    | `maxInboundMediaBytes` | 5 MiB (at most 20 MiB), the largest file taken from a text that comes in: each fetch reads no further |
    | `webhookToleranceSeconds` | 300, at most half the replay cache's live time (150 under its default 300 s), as a timestamp ahead of now is taken until the window past it |
-   | `sendsPerMinute` | 60 (the bridge's own field wins); Telnyx's long-code rate is lower per number, so set it to what the account allows |
+   | `sendsPerMinute` | 60 (the bridge's own field wins); Telnyx's long-code rate is lower per number, so set it to what the account allows. It counts for one bridge on one node: bridges on one account share the provider's limit, so divide it among them |
    | `allowInternalAddresses` | false; only a test's fake provider needs it |
 
 4. **The numbers.** System, Voice, Numbers: Texts through the bridge. A number's users (the user it rings, a ring group's
@@ -571,7 +571,8 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
 2. **The bridge**: the person connects it in Settings, Chat, JMP (`JmpServices.connect#MyJmp`, unless
    `chat@jmp-self-service` is `false`), or an administrator makes it: network SMS, adapter `sms-jmp`, `ownerUserId` the
    person, configuration `number` (E.164, the bridge's one number), `gateway` (`cheogram.com` by default) and the common
-   limits above; then the number's "Texts through" names it.
+   limits above; then the number's "Texts through" names it. A bridge an administrator disabled, or set up for somebody
+   else, is not its person's to connect again (`disabledByAdmin`, `numberTaken`).
 3. **At JMP**: text JMP's bot (the gateway itself, which the bot room here reaches once a first message comes, or from
    any XMPP app) `change jabber id`, and give it the number's address shown in Settings, Chat.
 
@@ -579,29 +580,41 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   (`update#VoicePolicy`, `store#PhoneNumber`, `store#Bridge` refuse `jmpNoAutomation`) and carries no rooms' text members
   ([Text members of a room](#text-members-of-a-room); `store#PhoneNumber` and `check#SmsSend` refuse it, and the add
   dialog leaves it out).
+- **A number that goes to another person.** The account at JMP is the person's who connected it. When an administrator
+  routes the number to somebody else, has it text through another bridge, or deletes it, that person's own bridge ends
+  with it (`Jmp.js` `numberPassed`): it
+  is disabled, its kept password is forgotten, the number texts and calls through it no more, and its bot room is no
+  longer JMP's. The next person connects their own account. A bridge an administrator made with no `ownerUserId` goes
+  on, and the next person gets a bot room of their own; the earlier texts of such a bridge stay with the number, as any
+  deployment number's do. A JMP trunk an administrator gave the number is theirs to change, and the answer to the save
+  names it. The bot hears only the number's person, while the number texts through the bridge, and a disabled bridge runs
+  no account commands.
 - **In.** The host's federation router hands a message to the number's address to `SmsServices.receive#JmpStanza`,
   which takes it only from the bridge's gateway domain: from `+outside@gateway` it is a text (the pair room, keywords,
   the spam filter, as any text in); its XEP-0066 links are its files (fetched over https from public addresses), and a
   body that is only its file's link is no words. A receipt (XEP-0184 `received`) marks the delivery it answers, and an
   error answering a sent text (`type='error'`, its id the delivery's) fails the delivery with its condition. A
   message from the gateway itself is JMP's bot's, kept in the number's bot room (its owner's private room, mapped
-  `bot`), whose messages go back to the gateway: commands by hand until J7.
+  `bot`), whose messages go back to the gateway, the owner's only (`notBridgeOwner`): commands by hand until J7.
 - **Out.** After `check#SmsSend` (grants, limits, opt-out), a `chat` message from the number's address asking for a
   receipt, then each file as its own message with its link (the XMPP upload URL a file of a federated chat has). The
   delivery's id is the first message's id; a lost stream answers nothing back, so a send is accepted once queued.
   Federation off is not connected, and the texts wait.
 - **The account's commands** (J7; moqui-xmpp `commands.rs`, moqui-channels `jmp_commands.rs`, Settings, Chat, JMP,
   Account): `JmpServices.list#Commands` and `run#Command` ask the gateway over federation from the number's address,
-  for the bridge's owner (or a ChatBridgeAdmin); a SIP account in a completed command's result becomes the number's
-  JMP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose JID is on another server asks on its account's
-  session, on the node holding it (`notConnected` while none is signed in).
+  for the bridge's owner while the number is routed to them (or a ChatBridgeAdmin), and a command starts only after a
+  [recent sign-in](../security/Recent-Auth.md); a SIP account in a completed command's result becomes the number's
+  own JMP trunk, or the person is told to ask an administrator ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose
+  JID is on another server asks on its account's session, on the node holding it (`notConnected` while none is signed
+  in), and its SIP account's host must be one of `chat@jmp-sip-hosts`.
 - **With the JID on another server** (adapter `sms-jmp-client`, J6; `crates/moqui-channels/src/jmp_client.rs` on
   moqui-xmpp's client): a person who keeps the JID JMP knows on another XMPP server (and its apps there) gives the
   bridge that account, configuration `jid`, `password` (an app password where the server has one), `number`, `gateway`,
   and optionally `host`, `port` and `directTls` (else the domain's `_xmpps-client._tcp` and `_xmpp-client._tcp` records)
   and `caPem`. The person does it in Settings, Chat, JMP, "My JID is on another server" (`JmpServices.connect#MyJmpElsewhere`,
-  refused as `connect#MyJmp` and `badJid`, `badHost`, `passwordRequired`): the password is kept only in the bridge's
-  encrypted configuration, never shown again, and forgotten on disconnect. The node holding the bridge's lease (`NamedLock`, scope `EdgeSender`, key `jmp-client:<bridge>`, at most
+  refused as `connect#MyJmp` and `badJid`, `badHost`, `passwordRequired`, and without a recent sign-in): the password is
+  kept only in the bridge's encrypted configuration, never shown again, and forgotten on disconnect. A changed account
+  is signed in to within half a minute, the session with the one before ended. The node holding the bridge's lease (`NamedLock`, scope `EdgeSender`, key `jmp-client:<bridge>`, at most
   `chat@jmp-client-node-max` a node) signs in as an app does (TLS, SCRAM-SHA-256-PLUS, SCRAM-SHA-256, SCRAM-SHA-1 or
   PLAIN over TLS; presence at a negative priority, so the person's own apps come first), with message carbons; the
   gateway's messages, and copies of them the person's other apps were sent, are taken as above. A text the person

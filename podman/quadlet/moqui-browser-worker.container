@@ -1,7 +1,12 @@
 # The Assist presenter's browser worker in a container (plans/archive/Assist-Presenter.md §2.2): Chromium's sandbox under the
 # recipe of scripts/test-source-archive.sh (all capabilities dropped but SYS_CHROOT, no new privileges, Chromium's
-# seccomp profile), and nothing of the server's. The image needs the moqui binary and a Chromium (podman/build.sh
-# --chromium). The node dials it at ws://<host>:9480 with the token of the secret moqui-browser-worker-token:
+# seccomp profile), and nothing of the server's. The image needs the moqui binary and a Chromium, which localhost/moqui
+# has not: make one from it that installs Debian's, and name it at Image=:
+#   printf 'FROM localhost/moqui:latest\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends chromium\n' |
+#     podman build -t localhost/moqui-browser-worker -
+# The node dials it with the token of the secret moqui-browser-worker-token, over plain ws, which carries that token and
+# the page: at ws://127.0.0.1:9480 from this machine, as PublishPort has it. For a node on another machine publish it on
+# an address of a private network between the two (PublishPort=10.0.0.5:9480:9480), never on every address:
 #   printf '%s' "$TOKEN" | podman secret create moqui-browser-worker-token -
 # Copy to ~/.config/containers/systemd/ (rootless) or /etc/containers/systemd/ and start moqui-browser-worker.service.
 
@@ -11,11 +16,11 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=localhost/moqui:latest
+Image=localhost/moqui-browser-worker:latest
 Pull=never
 User=1000:1000
 Exec=browser-worker --listen 0.0.0.0:9480 --token-file /run/secrets/moqui-browser-worker-token --max-sessions 2 --temp /tmp
-PublishPort=9480:9480
+PublishPort=127.0.0.1:9480:9480
 Secret=moqui-browser-worker-token
 DropCapability=ALL
 AddCapability=SYS_CHROOT

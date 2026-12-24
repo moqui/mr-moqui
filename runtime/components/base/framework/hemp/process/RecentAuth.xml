@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Confirm who is signed in" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The rule for actions that make or end a credential or sign-in factor, change another's account, or
+        open a vault (docs/security/Recent-Auth.md).</description>
+    <link type="designs" ref="story/SignIn#aqbd3"/>
+    <link type="designs" ref="story/SignIn#ax6sv"/>
+    <link type="designs" ref="story/SignIn#aph84"/>
+    <link type="designs" ref="story/SignIn#a3ehx"/>
+    <link type="implements" artifact="service:org.moqui.sso.RecentAuthServices.require#RecentAuth"/>
+    <link type="implements" artifact="service:org.moqui.sso.RecentAuthServices.check#RecentAuth"/>
+    <link type="implements" artifact="service:org.moqui.sso.RecentAuthServices.reauthenticate#User"/>
+    <trigger>An action that needs a recent sign-in is asked for.</trigger>
+    <step id="tfnb1"><text>Go on when the session's user signed in or confirmed within the last five
+        minutes.</text></step>
+    <step id="tec5t"><text>Otherwise answer that a confirmation is needed, so the page asks and sends the action
+        again.</text></step>
+    <step id="t0c6n"><text>Check the password and the second factor's code, or have the user sign in again at their
+        identity provider; a wrong one counts as a failed sign-in.</text></step>
+    <step id="thc0e"><text>Set the session's last sign-in to now; change nothing else of it.</text></step>
+</process-outline>

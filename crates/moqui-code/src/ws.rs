@@ -34,6 +34,7 @@
 //! sockets; a frame over the rate is answered [`rate_limited`]. T3's per-device socket limit and its 8 MiB send queue
 //! wait for devices (phase P6); a send that stalls closes the socket meanwhile.
 
+// hemp: agent-code:interface/AgentSocket
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -50,6 +51,10 @@ use crate::{environment, settings, shell};
 pub const MAX_STREAMS: usize = 64;
 /// The largest request frame; uploads go over HTTP.
 pub const MAX_FRAME: usize = 1024 * 1024;
+/// The most changes, and about the most bytes of them, that a stream reads before it sends them; it goes on at the next wake
+/// or ping.
+const PASS_CHANGES: usize = 5000;
+const PASS_BYTES: usize = 4 * 1024 * 1024;
 /// The interval of the server's ping, in seconds.
 pub const PING_SECONDS: u64 = 25;
 /// A socket silent for this long is closed, in seconds.
@@ -356,13 +361,15 @@ impl Session {
             return Vec::new();
         };
         let mut frames = Vec::new();
+        let mut bytes = 0;
         loop {
             match cursor.read(env.facade, &user_id) {
                 Ok((changes, more)) => {
                     for change in changes {
-                        frames.push(
-                            json!({"id": stream_id, "i": {"kind": "change", "change": change.to_json()}}).to_string(),
-                        );
+                        let frame =
+                            json!({"id": stream_id, "i": {"kind": "change", "change": change.to_json()}}).to_string();
+                        bytes += frame.len();
+                        frames.push(frame);
                     }
                     if !more {
                         break;
@@ -373,7 +380,7 @@ impl Session {
                     break;
                 }
             }
-            if frames.len() > 5000 {
+            if frames.len() > PASS_CHANGES || bytes > PASS_BYTES {
                 break;
             }
         }

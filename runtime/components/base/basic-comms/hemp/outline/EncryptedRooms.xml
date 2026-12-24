@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Encrypted rooms and my devices" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The devices that can read the user's encrypted messages. An encrypted room itself is made and read
+        on the Chat screen (outline/Chat). The terminal lists, renames and removes devices.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/Devices.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml"/>
+    <section id="sv0e6" title="In a room">
+        <element id="ey1ip" kind="label" label="Encrypted">
+            <shows>that only the members' devices can read it, and which messages this device has no key for</shows>
+            <response>encryption is chosen when the room is made and stays for good</response>
+            <link type="designs" ref="story/EncryptedChat#ago0z"/>
+            <link type="designs" ref="story/EncryptedChat#arh28"/>
+            <link type="designs" ref="framework:story/Chat#a37tp"/>
+        </element>
+        <element id="ew5ct" kind="button" label="Verify">
+            <interaction>both people compare the same signs on their devices</interaction>
+            <response>the device shows as verified</response>
+            <link type="designs" ref="story/EncryptedChat#ae749"/>
+            <link type="designs" ref="framework:story/Chat#a1vvc"/>
+        </element>
+        <element id="eq9or" kind="button" label="View once">
+            <response>the picture can be opened one time</response>
+            <link type="designs" ref="story/EncryptedChat#aip1t"/>
+        </element>
+    </section>
+    <section id="s4x8a" title="My devices">
+        <element id="e8l7t" kind="table" label="My devices">
+            <shows>each browser and app with keys, when it was last seen, and whether it is verified</shows>
+            <interaction>Verify, Rename or Remove</interaction>
+            <response>a removed device gets no new messages or keys; it asks for a recent sign-in first</response>
+            <link type="designs" ref="story/EncryptedChat#ae749"/>
+            <link type="designs" ref="story/EncryptedChat#a0apm"/>
+            <link type="designs" ref="framework:story/Chat#a1vvc"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml#DeviceList"/>
+        </element>
+        <element id="eo2aw" kind="form" label="Rename">
+            <link type="designs" ref="story/EncryptedChat#ae749"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml#RenameDevice"/>
+        </element>
+        <element id="ek457" kind="form" label="Confirm it is you">
+            <interaction>the user signs in again</interaction>
+            <link type="designs" ref="story/EncryptedChat#a0apm"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/DevicesTui.xml#ConfirmItIsYou"/>
+        </element>
+        <element id="e8yl1" kind="field" label="Send my room keys only to verified devices">
+            <link type="designs" ref="story/EncryptedChat#amuqb"/>
+            <link type="designs" ref="framework:story/Chat#a1vvc"/>
+        </element>
+    </section>
+    <section id="snztp" title="Key backup">
+        <element id="em8o8" kind="form" label="Key backup">
+            <shows>whether a backup is kept, and how many keys are in it</shows>
+            <interaction>Set up, Restore with the recovery key, or New recovery key</interaction>
+            <response>the recovery key is shown once; with it another device reads the earlier messages</response>
+            <link type="designs" ref="story/EncryptedChat#as59t"/>
+            <link type="designs" ref="story/EncryptedChat#a68ja"/>
+            <link type="designs" ref="framework:story/Chat#afj4z"/>
+        </element>
+        <element id="egwho" kind="button" label="Start over">
+            <shows>shown when this browser can no longer open its keys</shows>
+            <response>it gets a new device, and reads the earlier messages again from the backup</response>
+            <link type="designs" ref="story/EncryptedChat#a68ja"/>
+        </element>
+    </section>
+</screen-outline>

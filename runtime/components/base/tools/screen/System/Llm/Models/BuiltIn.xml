@@ -21,31 +21,32 @@ along with this software (see the LICENSE.md file). If not, see
     Download, Remove, Add from disk, Confirm and a catalog model's files location (where its files are read from, in
     place of the store). A catalog model's Set up opens BuiltInModel: the settings its entry offers, where it would load
     at them, the GPU helper it wants, and a model for agents. -->
+<!-- hemp: tools:outline/LocalModels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Built-in" default-menu-index="2">
 
-    <transition name="builtInModel"><default-response url="../BuiltInModel"/></transition>
-    <transition name="download">
+    <transition name="builtInModel" method="get"><default-response url="../BuiltInModel"/></transition>
+    <transition name="download" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId, vision: vision}" out-map="downloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${downloadOut.stateText}. Refresh to see its progress.</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="remove">
+    <transition name="remove" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.remove#LocalModel" in-map="{localModelId: localModelId}" out-map="removeOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${removeOut.removedText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="load">
+    <transition name="load" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.load#LocalModel" in-map="{localModelId: localModelId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Loaded ${localModelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="unload">
+    <transition name="unload" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.unload#LocalModel" in-map="{localModelId: localModelId}" out-map="unloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Unloaded ${localModelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="addModel">
+    <transition name="addModel" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.add#LocalModel" out-map="addOut"
                 in-map="{localModelId: localModelId, location: location, mode: mode, description: description,
                     scriptLocation: ownScript || scriptLocation}"/>
@@ -56,42 +57,52 @@ along with this software (see the LICENSE.md file). If not, see
         </then></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="confirmScript">
+    <transition name="confirmScript" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.confirm#LocalModelScript" in-map="{localModelId: localModelId, scriptHash: scriptHash}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Confirmed the script of ${localModelId}: it runs until the file changes</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="storeSettings">
+    <transition name="storeSettings" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelSettings"
                 in-map="{localModelId: localModelId, contextLength: contextLength, device: device, dtype: dtype,
                     idleUnloadMinutes: idleUnloadMinutes, settingsJson: settingsJson}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved the settings of ${localModelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="storeFilesLocation">
+    <transition name="storeFilesLocation" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelFilesLocation" out-map="filesOut"
                 in-map="{localModelId: localModelId, filesLocation: filesLocation, filesInPlace: filesInPlace}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The files of ${localModelId} are read from ${filesOut.filesText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="tryModel">
+    <transition name="tryModel" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.try#LocalModel" out-map="tryOut"
                 in-map="{localModelId: localModelId, text: text, labels: labels, audioFile: audioFile}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${tryOut.summary}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="bind">
+    <transition name="bind" method="post">
         <service-call name="org.moqui.agent.LocalModelServices.bind#LocalModel" in-map="{localModelId: localModelId, featureId: featureId}" out-map="bindOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Feature ${featureId} is bound to ${bindOut.modelId}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
     <!-- what the caller's last Try of a text to speech model said: try#LocalModel keeps one file per user, named by the
-        first 32 hex digits of the SHA-256 of the user id (crates/moqui-llm/src/local/admin.rs try_audio_path) -->
-    <transition name="tryAudio" read-only="true" begin-transaction="false">
+        first 32 hex digits of the SHA-256 of the user id (crates/moqui-llm/src/local/admin.rs try_file_path) -->
+    <transition name="tryAudio" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             const location = 'runtime://tmp/ml-try/' + user + '.wav'
             if (!user || !ec.resource.getLocationReference(location).exists) ec.web.sendJsonError(404, 'Nothing spoken yet')
+            else ec.web.sendResourceResponse(location)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- and what the caller's last Try of an image model made, kept the same way -->
+    <transition name="tryImage" method="get" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
+            const location = 'runtime://tmp/ml-try/' + user + '.png'
+            if (!user || !ec.resource.getLocationReference(location).exists) ec.web.sendJsonError(404, 'No image made yet')
             else ec.web.sendResourceResponse(location)
         ]]></script></actions>
         <default-response type="none"/>
@@ -130,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
             deviceOptions = Array.from(deviceList || [])
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             lastSpoken = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.wav').exists
+            lastMade = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.png').exists
         ]]></script>
     </actions>
     <widgets>
@@ -145,12 +157,15 @@ along with this software (see the LICENSE.md file). If not, see
                     type="primary" condition="builtIn" disable-condition="!mayManage"
                     disable-message="Adding a model from disk needs the ML_MODEL_ADMIN permission">
                 <label type="p" text="A directory or a safetensors or GGUF file under ${modelsLocation}${modelRootsText ? ' or ' + modelRootsText : ''}, and the script that runs it: a component's model script, or a .js file in the model's own directory, which runs only once you confirm its SHA-256."/>
+                <!-- hemp: tools:outline/LocalModels#em2gw -->
                 <form-single name="AddFromDisk" transition="addModel">
                     <field name="localModelId"><default-field title="ID" tooltip="Lower case letters, digits, '.', '_' and '-'; the model on the local endpoint gets the same id"><text-line size="30"/></default-field></field>
                     <field name="location"><default-field title="Directory or file" tooltip="Its full path on the server"><text-line size="60"/></default-field></field>
                     <field name="mode"><default-field><drop-down>
                         <option key="embed" text="Embeddings"/><option key="classify" text="Classification"/><option key="stt" text="Speech to text"/>
                         <option key="tts" text="Text to speech"/><option key="vad" text="Voice activity"/><option key="chat" text="Chat"/>
+                        <option key="image" text="Images"/>
+                        <option key="video" text="Videos"/>
                     </drop-down></default-field></field>
                     <field name="scriptLocation"><default-field title="Component script"><drop-down allow-empty="true">
                         <list-options list="scriptOptions" key="${scriptLocation}" text="${scriptLocation}"/>
@@ -165,11 +180,13 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="HardwareSection" condition="hardware"><widgets>
         <container-box id="HardwareBox"><box-header title="Hardware"/><box-body>
+            <!-- hemp: tools:outline/LocalModels#esv1l -->
             <form-list name="HardwareList" list="hardwareRows" skip-form="true" paginate="false">
                 <field name="item"><default-field title=""><display style="text-weight-medium"/></default-field></field>
                 <field name="value"><default-field title=""><display/></default-field></field>
             </form-list>
             <section name="GpuSection" condition="gpuRows.length"><widgets>
+                <!-- hemp: tools:outline/LocalModels#esv1l -->
                 <form-list name="GpuList" list="gpuRows" skip-form="true" paginate="false">
                     <field name="name"><default-field title="GPU"><display/></default-field></field>
                     <field name="totalText"><default-field title="Memory"><display/></default-field></field>
@@ -192,6 +209,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The last Try of a text to speech model plays in the browser")})}]]></text>
                 </render-mode>
             </widgets></section>
+            <section name="MadeSection" condition="lastMade"><widgets>
+                <link url="tryImage" text="Last image made" icon="sym_o_image" link-type="anchor-button" style="m-btn-flat" target-window="_blank"/>
+            </widgets></section>
             <section name="SpeakSection"><widgets>
                 <render-mode>
                     <text type="qvt"><![CDATA[<form class="row items-center q-gutter-sm q-mb-sm" method="post" action="speakStream" target="_blank"><input type="hidden" name="moquiSessionToken" value="${ec.web.sessionToken || ''}"><span class="m-muted">${ec.l10n.localize('Hear the speak binding')}</span><input name="text" maxlength="500" size="40" class="q-pa-xs" placeholder="${ec.l10n.localize('A sentence to speak')}"><input name="voice" maxlength="64" size="10" class="q-pa-xs" placeholder="${ec.l10n.localize('Voice')}"><button type="submit" class="q-btn q-btn--flat q-px-sm">${ec.l10n.localize('Speak')}</button></form>]]></text>
@@ -199,6 +219,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </render-mode>
             </widgets></section>
             <section name="InstalledSection" condition="installedRows.length"><widgets>
+            <!-- hemp: tools:outline/LocalModels#ephpp -->
             <form-list name="InstalledList" list="installedRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display text="${localModelId}"/></default-field></field>
                 <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
@@ -225,9 +246,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="TryModel_${localModelId}" type="default" button-text="Try it" icon="sym_o_science" width="600"
                             title="Try ${localModelId}" condition="running &amp;&amp; canTry">
                         <section name="TryForm"><widgets>
+                        <!-- hemp: tools:outline/LocalModels#ephpp -->
                         <form-single name="TryModel_${localModelId}" transition="tryModel">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
-                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : 'Text'}">
+                            <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : mode === 'image' ? 'What the image shows' : mode === 'video' ? 'What the video shows' : 'Text'}">
                                 <text-area rows="3" cols="60"/></conditional-field><default-field><ignored/></default-field></field>
                             <field name="labels"><conditional-field condition="mode === 'classify'" title="Labels" tooltip="Separated by commas">
                                 <text-line size="50"/></conditional-field><default-field><ignored/></default-field></field>
@@ -239,6 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                     <container-dialog id="BindModel_${localModelId}" type="default" button-text="Bind" icon="sym_o_link" width="480" title="Bind a feature to ${localModelId}">
                         <label type="p" text="The feature uses this model from now on, as a binding on the Models page does."/>
+                        <!-- hemp: tools:outline/LocalModels#ephpp -->
                         <form-single name="BindModel_${localModelId}" transition="bind">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="featureId"><default-field title="Feature"><drop-down>
@@ -249,6 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                     <container-dialog id="ModelSettings_${localModelId}" type="default" button-text="Settings" icon="sym_o_tune" width="600" title="Settings of ${localModelId}">
                         <label type="p" style="m-muted" text="They apply at the model's next load: unload it to have its next use load it with them.${isHand ? '' : ' Set up lists the settings its catalog entry offers, one at a time.'}"/>
+                        <!-- hemp: tools:outline/LocalModels#e2wnw -->
                         <form-single name="ModelSettings_${localModelId}" transition="storeSettings">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
@@ -271,6 +295,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="SHA-256 ${scriptHash}"/>
                         <label type="p" style="text-warning" condition="scriptTruncated" text="Only its first 64 KiB are shown here; the whole file is what is confirmed. Read the rest on the server before confirming."/>
                         <label type="pre" style="text-mono text-caption" text="${scriptSource ?? ''}"/>
+                        <!-- hemp: tools:outline/LocalModels#ekww9 -->
                         <form-single name="ConfirmScript_${localModelId}" transition="confirmScript">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="scriptHash" from="scriptHash"><default-field title=""><hidden/></default-field></field>
@@ -291,6 +316,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box id="CatalogBox"><box-header title="Catalog"/><box-body>
             <label type="p" style="m-muted" text="The models the components' catalogs list, each its publisher's files at a pinned revision. Its licence and attribution show before it is downloaded (ml@download ${downloadPolicy})."/>
+            <!-- hemp: tools:outline/LocalModels#elmqd -->
             <form-list name="CatalogList" list="catalogRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display/></default-field></field>
                 <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
@@ -333,6 +359,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Attribution: ${attribution}"/>
                         <label type="p" style="text-warning" condition="notice" text="${notice}"/>
                         <label type="p" style="m-muted" text="${sizeText} from ${repository ?? 'its publisher'}, into ${modelsLocation}. It downloads in the background; refresh to see its progress."/>
+                        <!-- hemp: tools:outline/LocalModels#elmqd -->
                         <form-single name="Download_${localModelId}" transition="download">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="submitButton"><default-field title="Download ${sizeText}"><submit/></default-field></field>

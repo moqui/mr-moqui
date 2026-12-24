@@ -13,13 +13,16 @@
 //! - **Statements** (`slow-statement-ms`): in a kept trace that was not head-sampled, a statement span that succeeded
 //!   faster than this is left out.
 //! - **Roots** (`root-sample-ratio`, `visit-root-sample-ratio`): a fast, successful request or job root, or a slow one
-//!   past its full trace, is stored at this ratio, decided from the trace id. A failed root is always stored. A request
-//!   root of a visit uses the visit ratio, as the Visit screens list a visit's requests. A request root that joins a
-//!   caller's trace (it has a parent span) is stored, as it links that trace across services.
+//!   past its full trace, is stored at this ratio, decided from the trace id and this server's key ([`samples`]). A
+//!   failed root is always stored. A request root of a visit uses the visit ratio, as the Visit screens list a visit's
+//!   requests. A request root that joins a caller's trace (it has a parent span) is stored, as it links that trace
+//!   across services: always for a signed-in user, else a bounded number a minute ([`JoinedRoots`]).
 //!
 //! What a kept root's trace left out is counted on it as `moqui.trace.omitted_spans`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use moqui_lib::object::Value;
@@ -176,21 +179,82 @@ pub(super) fn keep_with_parents(
     (kept, omitted)
 }
 
-/// Whether `ratio` samples the trace of hex id `trace`, decided from the id as head sampling is, so every service with
-/// the same ratio keeps the same roots. A ratio of 1 keeps all, 0 none; an id that does not read is kept.
-pub(super) fn trace_sampled(trace: &str, ratio: f64) -> bool {
+/// Request roots that join the trace of a caller nobody signed in for, stored in a minute; past them the root ratio
+/// decides, as for a request that names no trace. Any caller can name one.
+const JOINED_ROOTS_PER_MINUTE: u32 = 120;
+
+/// The joined roots stored in the present minute.
+#[derive(Default)]
+pub(super) struct JoinedRoots {
+    minute: Option<(Instant, u32)>,
+}
+
+impl JoinedRoots {
+    /// Whether one more is stored now; a yes is counted.
+    pub(super) fn take(&mut self, now: Instant) -> bool {
+        let (since, count) = self
+            .minute
+            .filter(|(since, _)| now.duration_since(*since) < Duration::from_secs(60))
+            .unwrap_or((now, 0));
+        let room = count < JOINED_ROOTS_PER_MINUTE;
+        self.minute = Some((since, count + u32::from(room)));
+        room
+    }
+}
+
+/// The key of [`samples`]: this process's own until the server shares one ([`share_sampling_key`]).
+static SAMPLING_KEY: LazyLock<[AtomicU64; 2]> = LazyLock::new(|| {
+    let mut key = [0u8; 16];
+    if getrandom::fill(&mut key).is_err() {
+        // a guessable key: the server still decides which traces it keeps
+        let started = std::time::UNIX_EPOCH.elapsed().map_or(0, |elapsed| elapsed.as_nanos());
+        key = (started ^ (u128::from(std::process::id()) << 96)).to_be_bytes();
+    }
+    let [first, second] = halves(&key);
+    [AtomicU64::new(first), AtomicU64::new(second)]
+});
+
+fn halves(bytes: &[u8; 16]) -> [u64; 2] {
+    let value = u128::from_be_bytes(*bytes);
+    [(value >> 64) as u64, value as u64]
+}
+
+/// Use the first 16 bytes of `key`, a secret that the servers of one system have in common, to decide which traces are
+/// sampled, so with the same ratio they keep the same ones. A shorter key is ignored.
+pub fn share_sampling_key(key: &[u8]) {
+    if let Some(key) = key.first_chunk::<16>() {
+        for (slot, half) in SAMPLING_KEY.iter().zip(halves(key)) {
+            slot.store(half, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Whether `ratio` samples `trace`. It is decided from the trace id, so every span of a trace decides alike, and from a
+/// key nobody outside knows: a caller names the trace of its request, and neither the id nor the sampled flag it sends
+/// chooses how much of the request is kept. A ratio of 1 keeps all, 0 none.
+pub(super) fn samples(trace: &super::HexId<16>, ratio: f64) -> bool {
     if ratio >= 1.0 {
         return true;
     }
     if ratio <= 0.0 {
         return false;
     }
-    let Some(id) = super::HexId::<16>::from_hex(trace) else {
-        return true;
-    };
-    let mut high = [0u8; 8];
-    high.copy_from_slice(&id.0[..8]);
-    (u64::from_be_bytes(high) as f64 / u64::MAX as f64) < ratio
+    let [first, second] = halves(&trace.0);
+    let [first_key, second_key] = [&SAMPLING_KEY[0], &SAMPLING_KEY[1]].map(|key| key.load(Ordering::Relaxed));
+    let value = mixed(mixed(first ^ first_key) ^ second ^ second_key);
+    (value as f64 / u64::MAX as f64) < ratio
+}
+
+/// Each bit of the answer depends on every bit of `value` (splitmix64's last step).
+fn mixed(value: u64) -> u64 {
+    let value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+/// [`samples`] for the trace of hex id `trace`, as head sampling decides; an id that does not read is kept.
+pub(super) fn trace_sampled(trace: &str, ratio: f64) -> bool {
+    super::HexId::<16>::from_hex(trace).is_none_or(|id| samples(&id, ratio))
 }
 
 /// Add `count` to the whole-number attribute `key` of a span document.

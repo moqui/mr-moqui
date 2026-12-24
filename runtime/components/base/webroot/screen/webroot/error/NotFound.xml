@@ -12,13 +12,14 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: webroot:outline/Shell -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false">
     <widgets>
         <render-mode><text type="html"><![CDATA[
             <main class="error-page">
-                <h1><i class="fa fa-link text-danger"></i> Page Not Found (${errorCode})</h1>
+                <h1><i class="fa fa-link text-danger"></i> Page Not Found (${html(errorCode)})</h1>
                 <#if errorThrowable && errorThrowable.pathFromLastScreen>
                     <p class="text-danger">Could not find <code>${html(errorThrowable.pathFromLastScreen)}</code>.</p>
                     <p class="text-danger">The full path was: <#list errorThrowable.fullPathNameList as pathName><code>${html(pathName)}</code><#if pathName_has_next>/</#if></#list></p>

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Add a mail account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Five steps, each a page; the account stays paused until the last, and can be gone on with later
+        from the list.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Address.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Connect.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Test.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Options.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Finish.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/SignIn.xml"/>
+    <section id="sp1sf" title="Steps">
+        <element id="epwtc" kind="form" label="Address">
+            <interaction>the address, the user's name, and whether the mail is theirs or shared</interaction>
+            <response>the provider's servers are looked up from the address</response>
+            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="designs" ref="framework:story/Mail#axrtw"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Address.xml#AccountAddress"/>
+            <field id="f8pg2" label="Whose mail is it?"/>
+        </element>
+        <element id="e3sjo" kind="button" label="Sign in with Google, Sign in with Microsoft">
+            <shows>shown for an address of a provider this server is set up for</shows>
+            <interaction>the provider's own page used in a small window</interaction>
+            <response>the account is connected; when another address signed in, the user is asked which it is to
+                be</response>
+            <link type="designs" ref="story/MailAccounts#acvp6"/>
+            <link type="designs" ref="framework:story/Mail#art3m"/>
+        </element>
+        <element id="e3i7r" kind="form" label="Connect">
+            <shows>the servers that were found and where they came from, with the provider's help for an app
+                password</shows>
+            <interaction>the password given, the servers corrected</interaction>
+            <link type="designs" ref="story/MailAccounts#acvp6"/>
+            <link type="designs" ref="framework:story/Mail#axrtw"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Connect.xml#AccountConnect"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Connect.xml#AccountGatewayConnect"/>
+        </element>
+        <element id="e6q2p" kind="form" label="Test">
+            <shows>whether sending, receiving and the folders work, and for a failure what it most likely means</shows>
+            <interaction>Send a test message, Test again, or Continue anyway</interaction>
+            <link type="designs" ref="story/MailAccounts#a5exf"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Test.xml#AccountTestConfirm"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Test.xml#AccountGatewayConfirm"/>
+        </element>
+        <element id="erg95" kind="table" label="Folders">
+            <shows>which folder is used for sent mail, drafts, spam and trash</shows>
+            <link type="designs" ref="story/MailAccounts#ajwpc"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Test.xml#TestFolderMap"/>
+        </element>
+        <element id="eo3vj" kind="form" label="Options">
+            <interaction>the account's name, how far back mail is taken in, and for a shared account its members and
+                their rights</interaction>
+            <link type="designs" ref="story/MailAccounts#ajwpc"/>
+            <link type="designs" ref="story/MailAccounts#ai4bb"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Options.xml#AccountOptions"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Options.xml#WizardMembers"/>
+        </element>
+        <element id="exy3b" kind="form" label="Activate account">
+            <shows>what was chosen</shows>
+            <response>the account becomes active and its first sync starts</response>
+            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="designs" ref="framework:story/Mail#aldfr"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Finish.xml#AccountReview"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Add/Finish.xml#AccountFinish"/>
+        </element>
+    </section>
+</screen-outline>

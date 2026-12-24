@@ -283,6 +283,50 @@ pub(crate) struct State {
     pub(crate) jobs: VecDeque<JobWork>,
     /// Job workers running a job now.
     pub(crate) jobs_active: usize,
+    /// The names of the jobs those run, once for each run ([`Shared::runs_of_a_job`]).
+    jobs_running: Vec<String>,
+}
+
+impl State {
+    fn runs_of(&self, job_name: &str) -> usize {
+        self.jobs_running.iter().filter(|running| *running == job_name).count()
+    }
+
+    /// Whether `job_name` has its `most` runs going or waiting for a worker: another would be held back for them.
+    pub(crate) fn at_its_share(&self, job_name: &str, most: usize) -> bool {
+        let waiting = self.jobs.iter().filter(|work| match work {
+            JobWork::Run(run) => run.job_name() == job_name,
+            JobWork::Rules(_) => false,
+        });
+        self.runs_of(job_name) + waiting.count() >= most
+    }
+
+    /// The first waiting work whose job has fewer than `most` runs going: a run past that keeps its place.
+    fn next_job(&mut self, most: usize) -> Option<JobWork> {
+        let at = self.jobs.iter().position(|work| match work {
+            JobWork::Run(run) => self.runs_of(run.job_name()) < most,
+            JobWork::Rules(_) => true,
+        })?;
+        self.jobs.remove(at)
+    }
+
+    /// The waiting work that job workers would take now, at most `most` runs of each job.
+    pub(crate) fn startable_jobs(&self, most: usize) -> usize {
+        let mut started: BTreeMap<&str, usize> = BTreeMap::new();
+        self.jobs
+            .iter()
+            .filter(|work| match work {
+                JobWork::Run(run) => {
+                    let runs = started
+                        .entry(run.job_name())
+                        .or_insert_with(|| self.runs_of(run.job_name()));
+                    *runs += 1;
+                    *runs <= most
+                }
+                JobWork::Rules(_) => true,
+            })
+            .count()
+    }
 }
 
 /// What a job worker runs.
@@ -1069,6 +1113,29 @@ fn spawn_job_worker(shared: &Arc<Shared>, index: usize) -> Result<JoinHandle<()>
         .map_err(|err| Error::new(format!("service job worker did not start: {err}")))
 }
 
+impl Shared {
+    /// The runs of one job that go at once: all the job workers but one, so a job many people start leaves a worker for
+    /// the others.
+    pub(crate) fn runs_of_a_job(&self) -> usize {
+        self.job_workers.saturating_sub(1).max(1)
+    }
+
+    /// Whether the job queue takes one more: a run of `job_name`, or tx rules with none. What a worker will take
+    /// (as [`Shared::job_slots`] counts it) and the runs held back for others of their own job have as many places each,
+    /// so a job started many times takes no place of a job that a worker would take. The places of the runs held back are
+    /// one number for all jobs.
+    pub(crate) fn job_room(&self, state: &State, job_name: Option<&str>) -> bool {
+        let most = self.runs_of_a_job();
+        let startable = state.startable_jobs(most);
+        let ahead = if job_name.is_some_and(|name| state.at_its_share(name, most)) {
+            state.jobs.len() - startable
+        } else {
+            startable
+        };
+        ahead < self.job_queue_max.max(self.job_pool_max)
+    }
+}
+
 /// A job worker: scheduled job runs only, so a long job never holds a service worker, as Java's `jobWorkerPool`.
 fn job_loop(shared: Arc<Shared>) {
     loop {
@@ -1078,18 +1145,36 @@ fn job_loop(shared: Arc<Shared>) {
                 if state.stop {
                     return;
                 }
-                if let Some(run) = state.jobs.pop_front() {
+                if let Some(work) = state.next_job(shared.runs_of_a_job()) {
                     state.jobs_active += 1;
-                    break run;
+                    if let JobWork::Run(run) = &work {
+                        state.jobs_running.push(run.job_name().to_string());
+                    }
+                    break work;
                 }
                 state = wait(&shared.job_wake, state);
             }
         };
-        match run {
-            JobWork::Run(run) => run_job_work(run),
-            JobWork::Rules(job) => run_rules(*job, true),
+        let name = match run {
+            JobWork::Run(run) => {
+                let name = run.job_name().to_string();
+                run_job_work(run);
+                Some(name)
+            }
+            JobWork::Rules(job) => {
+                run_rules(*job, true);
+                None
+            }
+        };
+        let mut state = lock(&shared.state);
+        state.jobs_active -= 1;
+        if let Some(at) = name.and_then(|name| state.jobs_running.iter().position(|running| *running == name)) {
+            state.jobs_running.swap_remove(at);
+            // a run of the job that kept its place may go now, beside the work this worker takes
+            if !state.jobs.is_empty() {
+                shared.job_wake.notify_all();
+            }
         }
-        lock(&shared.state).jobs_active -= 1;
     }
 }
 
@@ -1232,18 +1317,44 @@ fn run_call(job: CallJob) {
     }
 }
 
+/// Run `call` on this thread as a worker would, in a context and a transaction of its own, after the transaction it was
+/// registered in committed ([`super::call::OnEnd::CommitHere`]). The messages it leaves go to the context in place, whose
+/// user the change was made for. What it was to do is not part of the change any more, so a failure, thrown or left as an
+/// error message, is logged and is no error of the caller's.
+pub(super) fn run_here(factory: &Arc<ExecutionContextFactory>, call: &CheckedCall) {
+    let ctx = factory.new_context();
+    let outcome = unwind_result(catch_unwind(AssertUnwindSafe(|| {
+        invoke_in(&ctx, call, super::call::CallOptions::default())
+    })));
+    let mut held = std::mem::take(&mut *ctx.message());
+    if let Err(err) = outcome {
+        tracing::error!(service = %call.name, error = %err, "service call after the commit failed");
+    } else if !held.errors_string().is_empty() {
+        tracing::error!(service = %call.name, errors = %held.errors_string(), "service call after the commit left errors");
+    }
+    held.clear_errors();
+    ExecutionContext::with_current(|ec| ec.message().absorb(held));
+}
+
 fn invoke(
     factory: &Arc<ExecutionContextFactory>,
     call: &CheckedCall,
     inline_future: bool,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    let ctx = factory.new_context();
-    let _entered = ctx.enter();
     let options = super::call::CallOptions {
         require_new_transaction: inline_future.then_some(true),
         ..super::call::CallOptions::default()
     };
-    call.caller.invoke(&ctx, &call.name, &call.parameters, options)
+    invoke_in(&factory.new_context(), call, options)
+}
+
+fn invoke_in(
+    ctx: &ExecutionContext,
+    call: &CheckedCall,
+    options: super::call::CallOptions,
+) -> Result<BTreeMap<String, Value>, Error> {
+    let _entered = ctx.enter();
+    call.caller.invoke(ctx, &call.name, &call.parameters, options)
 }
 
 /// An inline future runs at once in a fresh context under a new transaction so it does not join the caller's.
@@ -1566,7 +1677,7 @@ impl Shared {
     pub(crate) fn submit_rules_job(&self, job: RulesJob) -> bool {
         {
             let mut state = lock(&self.state);
-            if state.stop || state.jobs.len() >= self.job_queue_max.max(self.job_pool_max) {
+            if state.stop || !self.job_room(&state, None) {
                 return false;
             }
             state.jobs.push_back(JobWork::Rules(Box::new(job)));

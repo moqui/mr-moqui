@@ -66,7 +66,47 @@ feature("a record export refuses a restricted entity, and a snapshot name with a
     },
 })
 
-// SEC-DAT-89: a snapshot import restores any record and runs its service elements, so it needs the sealed
+// what a snapshot holds is its maker's: a holder of ADMIN_BACKUP_DOWNLOAD (john.doe) makes, downloads and deletes full ones, and
+// one without it partial ones, named so
+feature("a snapshot is named by what it holds, and a full one is its holders'", {
+    when() {
+        const snapshots = ec.resource.script("component://framework/service/org/moqui/impl/Snapshots.js")
+        const file = (name) => ec.resource.getLocationReference("runtime://db/snapshot/" + name)
+        const made = ["SpecSnapPart.zip", "SpecSnapPart-partial.zip", "SpecSnapFull.zip", "SpecSnapFull-partial.zip"]
+        const exportAs = (username, baseFilename) => {
+            ec.user.internalLoginUser(username)
+            const was = ec.artifactExecution.disableAuthz()
+            try {
+                ec.service.sync().name("org.moqui.impl.EntityServices.export#EntityDataSnapshot")
+                    .parameters({ entitiesToInclude: ["moqui.basic.Uom"], baseFilename }).call()
+                return { errors: ec.message.getErrorsString(), files: made.filter((name) => file(name)?.getExists()),
+                    partialOnly: [snapshots.allowed("SpecSnapPart-partial.zip"), snapshots.allowed("SpecSnapFull.zip")] }
+            } finally {
+                ec.message.clearErrors()
+                if (!was) ec.artifactExecution.enableAuthz()
+                ec.user.internalLoginUser("john.doe")
+            }
+        }
+        const without = exportAs("joe@public.com", "SpecSnapPart")
+        const holder = exportAs("john.doe", "SpecSnapFull")
+        const misnamed = exportAs("john.doe", "SpecSnapFull-partial")
+        for (const name of made) if (file(name)?.getExists()) file(name).delete()
+        return { without, holder, misnamed, upload: [snapshots.uploadable("Other.zip"), snapshots.uploadable("Other-partial.zip")] }
+    },
+    then({ without, holder, misnamed, upload }) {
+        without.errors == ""
+        without.files == ["SpecSnapPart-partial.zip"]
+        without.partialOnly == [true, false]
+        holder.errors == ""
+        holder.files == ["SpecSnapPart-partial.zip", "SpecSnapFull.zip"]
+        holder.partialOnly == [true, true]
+        misnamed.errors.includes("-partial")
+        misnamed.files.includes("SpecSnapFull-partial.zip") === false
+        upload == [true, false]
+    },
+})
+
+// SEC-DAT-89: a snapshot import restores any record, so it needs the sealed
 // ADMIN_BACKUP_DOWNLOAD (an ADMIN without it is refused before anything is read); john.doe holds it
 feature("a snapshot import needs ADMIN_BACKUP_DOWNLOAD", {
     when() {

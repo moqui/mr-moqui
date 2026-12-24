@@ -24,8 +24,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   health, the helper's report, a test send) is its `MeshRadioState`, so the driver never writes the radio's own row.
 - **TCP on the local network** is reached at the addresses it was checked at: each connect resolves the host, checks
   every address, and connects to those, so a name that answers otherwise in between is never reached.
-- **TCP is local only.** A TCP companion has no password or encryption, and a new client takes the radio from the one
-  connected (CM0): anyone on its network can use it. Its host is a loopback or private address, or a name on the local
+- **TCP is local only.** A TCP companion has no password or encryption (CM0), so it is only as safe as the network it is
+  on. Its host is a loopback or private address, or a name on the local
   network (`.local`, `.lan`, `.home.arpa`, `.internal`, or one with no dot), checked when it is saved and, resolved,
   at each connect; `chat/mesh@tcp-public-hosts="true"` allows any ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
 - **What the section shows**, as the radio last said: its status, last error, last frame and battery; its name and key
@@ -58,7 +58,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   external room `ch:<name>`: `ch:Public` the radio's public channel (slot 0), `ch:#name` a hashtag channel (its secret
   from its name: anyone who guesses the name reads it), `ch:Name` a private channel whose 16-byte secret is in the
   bridge's encrypted configuration, `{"channels": {"Name": "<32 hex digits>"}}`. The adapter sets them on the radio's
-  slots at connect and when the mappings change.
+  slots at connect and when the mappings change; each channel keeps its slot while it is mapped, also over a restart, and
+  nothing is sent on a channel while they are set.
 - **In:** a channel's text is `name: text`, written by the sender's radio; the room gets the text from the name before
   the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified.
 - **Out:** `Sender: text`. The radio puts its own name first (`HQ: Ann: running late`), so the limit counts it: 160
@@ -73,7 +74,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
 
 ## A person's radio
 
-- **Linking.** Settings › Chat › Mesh, Get a code: an 8-digit code, good once for 15 minutes, shown that once. The
+- **Linking.** Settings › Chat › Mesh, Get a code (asks to confirm who you are when you did not sign in within five
+  minutes, as for an app password): an 8-digit code, good once for 15 minutes, shown that once. The
   server keeps only its SHA-256, which keeps the code from being shown again, nothing more: 8 digits are found from
   their hash within the 15 minutes by anyone who reads the database. The person sends it from
   their radio as a direct message to the server's radio (`12345678`, or `link 12345678`); the key becomes a registered
@@ -87,7 +89,11 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   account's lines are refused, and nothing more goes out to its radio: before each send the follow's address must still
   be linked to an open account, and its user still in the room, or the follow ends.
 - **Unlinking** (Settings › Chat › Mesh, Unlink; or an administrator) is at once: the key's next message is a
-  stranger's, and its follows end.
+  stranger's, and its follows and its command key end. A link has no end date, so it ends too with the account's other
+  lasting credentials: at "Sign out everywhere and end my keys and app passwords" (`revoke#OwnAccess`), at an
+  administrator's `revoke#AccountAccess` or `revoke#AllAccess`, and at a password change that ends the keys and app
+  passwords (chosen there; always after a mailed reset password or an administrator's change). An ordinary sign-out or
+  password change leaves the radio linked.
 - **A radio linked to no one** may be put into a room by an administrator (the Mesh section, Put a radio it hears into
   a room: `add#ExternalMember`): it is then an external member of that room, unverified, and has the line for the
   rooms it was added to (no `to` and no `!`).
@@ -101,7 +107,7 @@ A direct message to the server's radio is a line:
 | `rooms` | The rooms followed on the mesh, each with its tag: `1 Ops, 2 Family` |
 | `follow ops` | Follow a room you are in, by its name (exact, a word's start, or within the name; several: which one?). It gets the lowest free tag. Not an end-to-end encrypted room, nor one whose messages disappear |
 | `1 running late` | Post to room 1. A line that starts with a number of up to 3 digits is read so |
-| `running late` | A line that is none of these posts to the room used last |
+| `running late` | A line that is none of these posts to the room used last. To an agent it is no question: the agent answers that it does not act on it, and `!assist` asks one ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)) |
 | `to maria the gate is open` | Write to a person (a username, a full name, or a first name only one has), among the people you could find in the people search: no system account, no external user, no one an app refuses you, no one who blocked you. Their direct room with you, found or made and followed. A name that is several people's answers with at most 3 of them |
 | `unfollow 2` | Stop room 2 |
 | `quiet 2h`, `quiet 2 30m`, `quiet off` | A quiet period: what comes in it is not sent to the radio (all rooms, or room 2); at most a week |
@@ -109,7 +115,7 @@ A direct message to the server's radio is a line:
 | `help` | The lines, in one message |
 | `!status` | A chat command ([Chat-Commands](../tools/Chat-Commands.md)): it goes to your room with the node, tag 0 (as `0 status`), and the node's answer comes back as `0 <answer>` |
 | `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give |
-| `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
+| `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted (not from a radio running Meshtastic without a command key: its messages carry no time) ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
 | `lock`, `lock all` | End this radio's admin session; or every session of yours, with admin turned off for all your radios until you turn it on again in Settings |
 | `4821`, `no 4821` | Confirm or decline the command the node asked about (`confirm 4821: ...`), while one waits for this radio |
 | `where` | The server's local addresses and port (§4.8), for an app to reach it on the network when the internet is down |
@@ -118,15 +124,27 @@ A direct message to the server's radio is a line:
 for `0 <command>`) reaches CM5's command dispatch as a bridged sender. It is a verified one only where the link to the
 radio is trusted, as the adapter's `sender_verified` says for each bridge: a radio on USB, or on TCP at a loopback
 address (`127.0.0.1`, `::1`, written as such); a TCP radio on another host only when an administrator turns on Trust
-this network for it (`MeshRadio.trustNetwork`, off by default), since anyone on that network can take the radio over
-(CM0) and post as any of its registered users. Otherwise a command is refused, as from SMS. Only a registered
+this network for it (`MeshRadio.trustNetwork`, off by default; turning it on takes the sealed `MESH_ADMIN_TRUST` and a
+sign-in within 5 minutes), since such a radio is only as safe as its network (CM0). Otherwise a command is refused,
+as from SMS. Only a registered
 address's direct message posts as a local user; a channel's sender is never one. A user without
 `CHAT_COMMAND` or `SSH_SHELL` gets the vague refusal. Every command over the mesh waits on `chat/mesh@admin-commands`
 (`off` by default; `registered` for the registered commands), and the command line's commands and `assist` on an
 unlocked admin session of the radio (`admin`; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)).
-Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, its
-hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
+Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, or its
+packet's id where the network's messages carry no time, its hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
 event id it was accepted with, by which the node finds it.
+
+**One message, once.** A message is known by its sender's key and what its own packet carries, never by when it was
+heard: the sender's timestamp (MeshCore), or the packet's id (Meshtastic, whose messages carry no time; it shows as sent
+when it was heard). The same packet heard again later is the message already posted, though the radio used another room
+since, for as long as the event is kept; the same words sent again are another packet, so another message, and a radio
+that begins its ids anew says other words under one. A channel's packet that two of the server's radios hear, both
+carrying that channel to one room, is posted once. A message whose packet has no id goes by when it was heard.
+
+**What the switch does not cover.** It is about commands and positions only. The other lines of a radio on TCP are taken
+as its users' whether or not its network is trusted, so such a radio is only as safe as the network it is on. Keep it on a
+network of its own, or attach it by USB.
 
 A person without a registered address reaches only what an external user may: the rooms they were added to.
 
@@ -334,8 +352,8 @@ otherwise means a new address to all of them.
 ## Positions
 
 - **In.** A MeshCore advert can carry its radio's position. Over a trusted link only (as a verified sender's command:
-  a serial radio, a loopback TCP address, or Trust this network): elsewhere anyone could take the radio over and send a
-  position for any registered address. An advert from a registered address goes to
+  a serial radio, a loopback TCP address, or Trust this network), since a radio on TCP is only as safe as its network.
+  An advert from a registered address goes to
   `LocationServices.report#MeshPosition` as its user, and is filed only by a share of theirs that takes it ("Also use my
   mesh radio's position", `LocationShare.takeMeshLocation`, off by default), under the same rules as any position, to
   the share's whole audience, marked as from the mesh with the advert's age
@@ -403,7 +421,9 @@ in forms a person does not type.
   tag names its room), the people of the user's direct rooms whose registered keys allow radio to radio (`allowPeer`) (`peers`: `chatRoomId`,
   `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms), `directMax` (160) and `refLength` (10). A
   command key is `/qapps/meshCommandKey` (`create#CommandKey`, with a strong sign-in in the last hour, else
-  `reasonCode` `reauthRequired`).
+  `reasonCode` `reauthRequired`), and a link code `/qapps/meshLinkCode` (a sign-in in the last five minutes, else the
+  same). The command key ends with the device whose app made it: when the app signs out or the device is revoked, the
+  key goes and admin commands are off for the radio until its user turns them on again.
 - **Two apps and no server.** With no IP and no answer from the server's radio, an app writes a direct room's message
   to the other person's key, radio to radio (`~<ref> text`, the ref of its `clientRef`), and both keep it. Only to a
   radio whose owner allowed it: the client config gives a peer's keys only for the addresses whose user turned on
@@ -463,7 +483,8 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   written by a thread of its own through a bounded queue, so a helper that does not read never holds up a caller. It
   is stopped by closing its standard input, then its process group killed after 3 seconds. At most 1,024 nodes are
   kept, the least recently heard going first; a key the node list puts on two nodes is refused until a PKC message
-  from one settles it (a PKC message's key always wins); events before the hello are dropped.
+  from one settles it (a PKC message's key always wins); a node reported with a new key is no longer found by the one
+  before, so a person whose radio has a new key links it again; events before the hello are dropped.
 - **Who a sender is (trust).** A registered address is a node's public key (`ChatAddress.externalKey`, its 32 bytes
   in hex), never its node number. A direct message names its sender by that key only when it came encrypted to our
   radio's key by the sender's (Meshtastic's PKC, firmware 2.5 and later): the helper marks it `pkc` with the key the
@@ -480,7 +501,8 @@ licenses, see GitHub for details. No warranty is provided - use at your own risk
   acknowledgement did not come) is accepted too, logged as relayed, since sending it again would most likely double a
   message the recipient has; not delivered is tried again on the mesh's schedule, unless its reason will not change
   (`TOO_LARGE`, `BAD_REQUEST`, `NOT_AUTHORIZED`: failed); a radio with its queue full is a wait, not an attempt. A
-  direct message to a node whose key the radio does not hold is refused by the radio and tried again.
+  direct message names the public key it is for ([Mesh-Helper](Mesh-Helper.md#answers-and-events)); one to a node whose
+  key is another, or not known, is refused and tried again.
 - **Channels** are the radio's, set up in its own app: mr-moqui never sets one or handles its key. A mapping's
   `ch:<name>` is the radio's channel of that name, `ch:<index>` by its index, and `ch:Public` the primary (index 0)
   unless one is named so; one not on the radio is logged and left out. A channel message names its sending node, shown

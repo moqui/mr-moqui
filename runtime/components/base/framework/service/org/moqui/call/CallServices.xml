@@ -57,6 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Calls ========== -->
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="start" noun="Call" transaction="cache">
         <description>Start a call: to the users of calleeUserIdList (a direct call to one, through their direct room;
             a group call of several, through the direct room of the set), or the call of chatRoomId (a member of it; a direct
@@ -89,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('start', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="answer" noun="Call">
         <description>Answer a call ringing for the current user. The first answer wins; a second (another tab)
             answers the leg already in the call (repeated). An end-to-end encrypted call is answered only by a browser that
@@ -124,9 +126,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('decline', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="Call">
         <description>Join a call: one ringing for the user is answered; a group call of a room the user is a member of
-            is joined with a new leg. A removed participant cannot come back. An end-to-end encrypted call is joined only
+            is joined with a new leg. A removed user cannot come back. An end-to-end encrypted call is joined only
             by a browser that can take part, as for answer#Call.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
@@ -159,6 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leave', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="end" noun="Call">
         <description>End a call for everyone: its host, or either side of a direct call.</description>
         <in-parameters>
@@ -235,6 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('holdOwn', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="set" noun="CallShareMode">
         <in-parameters><parameter name="callSessionId" required="true"/><parameter name="shareModeEnumId" required="true"/></in-parameters>
         <out-parameters><parameter name="call" type="Map"/><parameter name="reasonCode"/></out-parameters>
@@ -451,7 +456,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="check" noun="CallLinkToken" authenticate="anonymous-all">
         <description>The token check of the /call/&lt;token&gt; route (the token-route in basic-comms MoquiConf): valid when the
-            token names a link that is not revoked or expired. routeContext is what the guest page may show: the link's
+            token names a link that is not revoked or expired and whose owner's account is open (not disabled for good or
+            past its end date). routeContext is what the guest page may show: the link's
             name, its owner's name, the policy, whether it has video, and whether its meeting is being recorded (recording:
             state and ackRequired, the notice before joining). Nothing else is read for a bad token.</description>
         <in-parameters>
@@ -465,10 +471,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('checkToken', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="AsGuest" authenticate="anonymous-all">
         <description>A guest opens a call link with their name: the link's meeting (started when none is going) gets them as a
             participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
-            people in the call and the link's owner hear of it). credential is for the guest's page only: it sends it in the
+            people in the call and the link's owner hear of it). Once a guest was removed from the meeting or not let in,
+            every guest who joins it later waits in the lobby, whatever the policy. credential is for the guest's page only: it sends it in the
             first frame of its call socket (/callws), never in a URL; it lasts 4 hours. Refused with callFull while 50 guests
             are waiting or in the call (an open leg), and with tooManyJoins past calls@guest-joins-per-minute joins by the link
             in the last minute.</description>
@@ -537,6 +545,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('guestBind', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="admit" noun="Guest">
         <description>Let a waiting guest (callParticipantId) into the call: someone in the call, or the link's owner.</description>
         <in-parameters>
@@ -566,8 +575,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="remove" noun="Participant">
-        <description>The host (or the link's owner) removes someone from the call: their legs close and they cannot come
-            back (a guest's credential ends).</description>
+        <description>The host (or the link's owner) removes someone from the call: their legs close, and a user cannot come
+            back. A guest's credential ends, and the call's later guests wait to be let in (join#AsGuest).</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callParticipantId" required="true"/>
@@ -578,6 +587,18 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repeated" type="Boolean"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('removeParticipant', context))</script></actions>
+    </service>
+
+    <service verb="leave" noun="RoomCalls" authenticate="anonymous-all" allow-remote="false">
+        <description>Internal: a user no longer in a room is out of its group calls and meetings that go on: their legs close and
+            they may join again only as a member of the room again. Not from a direct or phone call, nor a meeting of their own call
+            link. Registered by ChatServices.remove#Member to run once the removal has committed.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="removed" type="Boolean"><description>Taken out by another (the end reason they see)</description></parameter>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leaveRoom', context))</script></actions>
     </service>
 
     <!-- ========== The signaling socket and the media node (internal, called by the host) ========== -->
@@ -666,6 +687,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('registerNode', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="get" noun="IceServers">
         <description>The ICE servers for the current user's leg in the call, for its RTCPeerConnection: the TURN servers of
             the call's media node and any external ones (media-server/turn-server@external-urls), with a short-lived credential for this leg
@@ -736,6 +758,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Cleanup and counts ========== -->
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="expire" noun="Calls" authenticate="anonymous-all" transaction="ignore">
         <description>The job every minute: a ringing call past its ring time ends (CerNoAnswer), a leg ringing past it
             times out (the callee missed it), an answered leg whose socket closed and did not come back within 30 seconds,

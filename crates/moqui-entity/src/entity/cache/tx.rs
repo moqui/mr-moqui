@@ -25,13 +25,15 @@ use std::sync::Arc;
 use moqui_db::sql::{select, Condition, FieldRef, LimitOffset, OrderBy, TableShadow};
 use moqui_lib::error::Error;
 
+use super::super::value::put_update;
 use super::batch::{flush_writes, Flushed};
 use super::hold::{FrameHold, Held, KeptList, Overlay};
+use super::parents::{meets, of_the_row_alone};
 use super::stats::{self, FlushCause};
 use super::{
     entity_columns, load_by_pk, load_plain, may_match, owned_lookup_key, pk_condition, pk_of, query_tx, row_key,
-    row_matches, rows_plain, sim_session_open, sim_view, sort_rows, with_lookup_key, write_pk, EntityFacade,
-    EntityValue, FieldMap, FindLookup, MemRow, Op, ReadMeta, RowLock, SelectPlan, SimView,
+    rows_plain, sim_session_open, sim_view, sort_rows, with_lookup_key, write_pk, EntityFacade, EntityValue, FieldMap,
+    FindLookup, MemRow, Op, PlainSource, ReadMeta, RowLock, SelectPlan, SimView,
 };
 use crate::driver::DbConnection;
 use crate::transaction::{CacheMode, TransactionManager};
@@ -101,7 +103,7 @@ pub(super) fn flush_early(
         return Ok(());
     }
     stats::note_early_flush(tx, token, cause, entity);
-    tx.with_connection(|conn| flush_held(facade, token, conn, true))
+    tx.with_own_connection(|conn| flush_held(facade, token, conn, true))
         .map(|_| ())
 }
 
@@ -161,8 +163,29 @@ pub(super) fn flush_through(facade: &EntityFacade, entity: &str) -> Result<(), E
         return Ok(());
     };
     stats::note_early_flush(&tx, token, FlushCause::SelectiveFind, entity);
-    tx.with_connection(|conn| flush_writes(facade, prefix.into_iter(), &HashMap::new(), conn, true))
+    tx.with_own_connection(|conn| flush_writes(facade, prefix.into_iter(), &HashMap::new(), conn, true))
         .map(|_| ())
+}
+
+/// Write what the active frame holds of `entity`, or of a view's members ([`flush_through`]), before a read of the rows
+/// as the database has them ([`crate::entity::EntityFind::stored`]).
+pub(crate) fn flush_held_of(facade: &EntityFacade, entity: &str) -> Result<(), Error> {
+    if TX_HOLD.with(|slot| slot.borrow().is_empty()) {
+        return Ok(());
+    }
+    let names = facade.with_entity(entity, |entity, _, model| {
+        Ok(if entity.is_view {
+            base_entities(model, entity, 0)
+        } else {
+            vec![entity.full_name.clone()]
+        })
+    })?;
+    for name in names {
+        if holds_entity(facade, &name) {
+            flush_through(facade, &name)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn push_hold(token: u64, held: Held) -> Result<(), Error> {
@@ -251,7 +274,7 @@ pub(super) fn projected_rows(
     let name: Arc<str> = Arc::from(meta.full_name.as_str());
     Some(EntityList::new(
         rows.iter()
-            .map(|row| EntityValue::from_shared(Arc::clone(&name), Arc::clone(row)))
+            .map(|row| EntityValue::from_shared(Arc::clone(&name), Arc::clone(row)).with_json(&meta.json))
             .collect(),
     ))
 }
@@ -333,7 +356,7 @@ pub(super) fn overlay_rows(
 ) -> Result<Option<Vec<EntityValue>>, Error> {
     if sim_session_open() {
         let sim = sim_view(&meta.full_name);
-        if sim.affects() {
+        if sim.affects() || sim_changed_parent(condition) {
             return sim_overlay_rows(facade, meta, condition, order, page, lock, sim);
         }
     }
@@ -360,17 +383,23 @@ pub(super) fn overlay_rows(
     if let Some((pk, keys)) = pinned {
         return pinned_row(facade, meta, token, &pk, &keys).map(Some);
     }
+    // A list is dropped when its entity is written: one that depends on another entity's rows is not kept.
+    let names_parent = condition.is_some_and(|condition| !condition.exists_entities().is_empty());
+    let list = list.filter(|_| !names_parent);
     if lock.is_none() && page.limit.is_none() && page.offset.is_none() {
         if let Some(rows) = known_in_rows(meta, token, condition, order)? {
             return Ok(Some(rows));
         }
     }
-    let holds = TX_HOLD.with(|slot| {
-        slot.borrow()
-            .get(&token)
-            .map(|frame| frame.holds(entity))
-            .unwrap_or_default()
-    });
+    let held_now = || {
+        TX_HOLD.with(|slot| {
+            slot.borrow()
+                .get(&token)
+                .map(|frame| frame.holds(entity))
+                .unwrap_or_default()
+        })
+    };
+    let mut holds = held_now();
     let cacheable = lock.is_none() && page.limit.is_none() && page.offset.is_none();
     let relevant = holds
         .iter()
@@ -381,6 +410,12 @@ pub(super) fn overlay_rows(
         // Nothing the frame holds or kept can change the answer: the database gives it, with its limit and offset. A
         // locking find is read here all the same, so the frame keeps the rows it locked and knows them locked.
         return Ok(None);
+    }
+    let mut parents = Vec::new();
+    if names_parent {
+        parents = parent_shadows(facade, condition)?;
+        // which may have written some of them
+        holds = held_now();
     }
     // The kept list is looked up by the key written into a thread buffer; an owned key is made only to keep one.
     let kept = list.and_then(|lookup| {
@@ -403,10 +438,18 @@ pub(super) fn overlay_rows(
                 .saturating_add(limit.max(0))
                 .saturating_add(held)
         });
-        let loaded: Vec<Arc<FieldMap>> = load_plain(facade, meta, condition, order, window, None, lock)?
-            .into_iter()
-            .map(Arc::new)
-            .collect();
+        let loaded: Vec<Arc<FieldMap>> = load_plain(
+            facade,
+            meta,
+            condition,
+            order,
+            window,
+            PlainSource::Database(&parents),
+            lock,
+        )?
+        .into_iter()
+        .map(Arc::new)
+        .collect();
         TX_HOLD.with(|slot| {
             let mut map = slot.borrow_mut();
             let frame = map.entry(token).or_default();
@@ -443,17 +486,37 @@ pub(super) fn overlay_rows(
     // matched as the database would match them: text values of the condition at their fields' types
     let typed = super::typed_condition(facade, &meta.full_name, condition);
     let condition = typed.as_ref().or(condition);
-    rows.retain(|row| row.trusted || row_matches(condition, &row.fields));
+    retain_meeting(facade, condition, &mut rows)?;
     if !order.is_empty() {
         sort_rows(&mut rows, order);
     }
     Ok(Some(values_of(meta, rows)))
 }
 
+/// Leave the rows the database gave for `condition`, and of the others those that meet it.
+fn retain_meeting(facade: &EntityFacade, condition: Option<&Condition>, rows: &mut Vec<MemRow>) -> Result<(), Error> {
+    let Some(condition) = condition else {
+        return Ok(());
+    };
+    let mut kept = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        if row.trusted || meets(facade, condition, &row.fields)? {
+            kept.push(row);
+        }
+    }
+    *rows = kept;
+    Ok(())
+}
+
+/// Whether the open simulation changed a record of an entity `condition` asks of beside the find's own.
+fn sim_changed_parent(condition: Option<&Condition>) -> bool {
+    condition.is_some_and(|condition| condition.exists_entities().iter().any(|name| sim_view(name).affects()))
+}
+
 fn values_of(meta: &ReadMeta, rows: Vec<MemRow>) -> Vec<EntityValue> {
     let name: Arc<str> = Arc::from(meta.full_name.as_str());
     rows.into_iter()
-        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields))
+        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields).with_json(&meta.json))
         .collect()
 }
 
@@ -705,7 +768,13 @@ fn sim_overlay_rows(
         }),
         None => Vec::new(),
     };
-    if !sim.affects() {
+    // The simulation's tables have not every record a condition may name, and the database not those it changed: the
+    // rows are then read by the rest of the condition, and each is judged on the records it names.
+    let whole = condition;
+    let judged = whole.is_some_and(|condition| !condition.exists_entities().is_empty());
+    let own = whole.filter(|_| judged).and_then(of_the_row_alone);
+    let condition = if judged { own.as_ref() } else { whole };
+    if !sim.affects() && !judged {
         // With no held row that can be in the result, the database answers alone, with its limit and offset.
         if holds
             .iter()
@@ -715,7 +784,7 @@ fn sim_overlay_rows(
         }
     }
     let window = match page.limit {
-        Some(limit) if !sim.affects() => {
+        Some(limit) if !sim.affects() && !judged => {
             let held = i64::try_from(holds.len()).unwrap_or(i64::MAX);
             Some(
                 page.offset
@@ -727,7 +796,7 @@ fn sim_overlay_rows(
         }
         _ => None,
     };
-    let loaded = load_plain(facade, meta, condition, order, window, None, lock)?;
+    let loaded = load_plain(facade, meta, condition, order, window, PlainSource::Database(&[]), lock)?;
     if let Some(token) = token {
         stats::note_read_of(token, false);
     }
@@ -735,7 +804,7 @@ fn sim_overlay_rows(
         .into_iter()
         .map(|fields| MemRow {
             fields: Arc::new(fields),
-            trusted: true,
+            trusted: !judged,
         })
         .collect();
     let overlay = Overlay::new(rows, &holds, &meta.pk_fields);
@@ -743,17 +812,28 @@ fn sim_overlay_rows(
     let (stored, _) = stored_rows(facade, meta, token, &overlay)?;
     let mut rows = overlay.apply(&stored)?;
     // matched as the database would match them: text values of the condition at their fields' types
-    let typed = super::typed_condition(facade, &meta.full_name, condition);
-    let condition = typed.as_ref().or(condition);
-    rows.retain(|row| row.trusted || row_matches(condition, &row.fields));
+    let typed = super::typed_condition(facade, &meta.full_name, whole);
+    let whole = typed.as_ref().or(whole);
+    retain_meeting(facade, whole, &mut rows)?;
     if sim.affects() {
         rows.retain(|row| match pk_of(&row.fields, &meta.pk_fields) {
             Some(pk) => !sim.hide.contains(&row_key(&meta.full_name, &pk)),
             None => true,
         });
         if sim.table {
-            let extra = load_plain(facade, meta, condition, order, None, Some(&sim.schema), None)?;
+            let extra = load_plain(
+                facade,
+                meta,
+                condition,
+                order,
+                None,
+                PlainSource::Sim(&sim.schema),
+                None,
+            )?;
             for fields in extra {
+                if judged && !meets(facade, whole.unwrap_or(&Condition::And(Vec::new())), &fields)? {
+                    continue;
+                }
                 if let Some(pk) = pk_of(&fields, &meta.pk_fields) {
                     rows.retain(|row| pk_of(&row.fields, &meta.pk_fields).as_deref() != Some(pk.as_str()));
                 }
@@ -770,7 +850,7 @@ fn sim_overlay_rows(
     let name: Arc<str> = Arc::from(meta.full_name.as_str());
     let values = rows
         .into_iter()
-        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields))
+        .map(|row| EntityValue::from_shared(Arc::clone(&name), row.fields).with_json(&meta.json))
         .collect();
     Ok(Some(values))
 }
@@ -954,8 +1034,8 @@ fn view_shadows(facade: &EntityFacade, view: &str, condition: Option<&Condition>
 }
 
 /// The shadows a find or count of `entity_name` reads through: a view's ([`view_shadows`]), or with `aggregate` (a
-/// `distinct` or `having` read) a plain entity's ([`entity_shadows`]). Empty, with no lookup, when this thread holds
-/// no row.
+/// `distinct` or `having` read) a plain entity's ([`entity_shadows`]), and those of the records `condition` names
+/// ([`parent_shadows`]). Empty, with no lookup, when this thread holds no row.
 pub(crate) fn read_shadows(
     facade: &EntityFacade,
     entity_name: &str,
@@ -965,13 +1045,57 @@ pub(crate) fn read_shadows(
     if TX_HOLD.with(|slot| slot.borrow().is_empty()) {
         return Ok(Vec::new());
     }
-    if super::read_meta(facade, entity_name)?.is_view {
-        view_shadows(facade, entity_name, condition)
+    let parents = parent_shadows(facade, condition)?;
+    let mut shadows = if super::read_meta(facade, entity_name)?.is_view {
+        view_shadows(facade, entity_name, condition)?
     } else if aggregate {
-        entity_shadows(facade, entity_name)
+        entity_shadows(facade, entity_name)?
     } else {
-        Ok(Vec::new())
+        Vec::new()
+    };
+    for parent in parents {
+        if !shadows.iter().any(|shadow| shadow.entity_name == parent.entity_name) {
+            shadows.push(parent);
+        }
     }
+    Ok(shadows)
+}
+
+/// The entities whose records `condition` names (`Condition::Exists`) that the active frame holds rows of.
+fn held_parents(facade: &EntityFacade, condition: Option<&Condition>) -> Vec<String> {
+    let Some(condition) = condition.filter(|_| TX_HOLD.with(|slot| !slot.borrow().is_empty())) else {
+        return Vec::new();
+    };
+    let mut names = condition.exists_entities();
+    names.retain(|name| holds_entity(facade, name));
+    names
+}
+
+/// The shadows of the records `condition` names, for the entities the frame holds rows of. Where one cannot be made (as
+/// for [`view_shadows`]) their held writes are written first.
+fn parent_shadows(facade: &EntityFacade, condition: Option<&Condition>) -> Result<Vec<TableShadow>, Error> {
+    let held = held_parents(facade, condition);
+    let Some(first) = held.first() else {
+        return Ok(Vec::new());
+    };
+    let Some(token) = facade.transactions_for(first)?.frame_token() else {
+        return Ok(Vec::new());
+    };
+    if let Some(shadows) = shadows_of(facade, first, token, &held)? {
+        stats::note_shadowed(token);
+        return Ok(shadows);
+    }
+    flush_held_parents(facade, condition)?;
+    Ok(Vec::new())
+}
+
+/// Write what the active frame holds of the entities whose records `condition` names, before a read that takes no
+/// shadows.
+pub(crate) fn flush_held_parents(facade: &EntityFacade, condition: Option<&Condition>) -> Result<(), Error> {
+    for name in held_parents(facade, condition) {
+        flush_through(facade, &name)?;
+    }
+    Ok(())
 }
 
 /// Before a `distinct` or `having` find or count of `entity`, which the frame cannot answer from its rows: when the
@@ -1084,7 +1208,11 @@ fn shadows_of(
             stored_rows.push(
                 fields
                     .iter()
-                    .map(|field| sealed.get(field.as_str()).cloned().unwrap_or(Value::Null))
+                    .map(|field| {
+                        sealed
+                            .get(field.as_str())
+                            .map_or(Value::Null, moqui_db::json_field::bind)
+                    })
                     .collect(),
             );
         }
@@ -1157,7 +1285,7 @@ type ViewMember = (String, Option<Vec<(String, String)>>);
 
 /// The entities under a view, through the views among its members, by full name; past a few levels (a view of
 /// views of views) what is left is not looked into.
-fn base_entities(
+pub(super) fn base_entities(
     model: &moqui_db::model::EntityModel,
     view: &moqui_db::model::EntityDefinition,
     depth: usize,
@@ -1185,7 +1313,7 @@ fn held_may_show(frame: &FrameHold, held: &Held, aliases: &[(String, String)], c
         (Op::Create, _) => vec![held.plain.clone()],
         (Op::Update | Op::Upsert, Some(Some(row))) => {
             let mut after = FieldMap::clone(&row);
-            after.extend(held.plain.iter().map(|(name, value)| (name.clone(), value.clone())));
+            put_update(&mut after, &held.plain);
             vec![FieldMap::clone(&row), after]
         }
         (Op::Update | Op::Upsert, Some(None)) => vec![held.plain.clone()],
@@ -1196,7 +1324,12 @@ fn held_may_show(frame: &FrameHold, held: &Held, aliases: &[(String, String)], c
     states.iter().any(|fields| {
         let mapped: FieldMap = aliases
             .iter()
-            .filter_map(|(alias, field)| Some((Arc::from(alias.as_str()), fields.get(field.as_str())?.clone())))
+            .filter_map(|(alias, field)| {
+                let value = fields.get(field.as_str()).cloned();
+                // an alias of a json key
+                let value = value.or_else(|| super::json_match::read(fields, field))?;
+                Some((Arc::from(alias.as_str()), value))
+            })
             .collect();
         may_match(Some(condition), &mapped)
     })

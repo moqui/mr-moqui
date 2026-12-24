@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User, Host and Guest meet in calls"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity call of Communicate. Calls to and from phone numbers are in
+        story/CallsAndVoicemail. docs/tools/Comms.md, docs/interfaces/WebRTC.md.</description>
+    <activity id="a9ebh" actors="framework:User">
+        <action>chooses the microphone, camera and speaker, and tries them</action>
+    </activity>
+    <activity id="aylnq" actors="framework:User">
+        <action>calls a person, several people or a room</action>
+    </activity>
+    <activity id="af8o0" actors="framework:User">
+        <action>answers a call, or declines it with a word</action>
+    </activity>
+    <activity id="a5fvs" actors="framework:User framework:Guest">
+        <condition>If someone without an account takes part</condition>
+        <action>meet by a link, someone in the call letting the guest in</action>
+    </activity>
+    <activity id="aubxh" actors="framework:User framework:Guest">
+        <action>speak, and see each other</action>
+    </activity>
+    <activity id="a2rt7" actors="framework:User">
+        <action>shows the others a screen or window, and draws on what is shown</action>
+    </activity>
+    <activity id="azemj" actors="framework:User">
+        <condition>If they cannot hear well or came late</condition>
+        <action>reads what is said</action>
+    </activity>
+    <activity id="ahm5d" actors="framework:Host">
+        <action>decides who presents and who stays</action>
+    </activity>
+    <activity id="aujc4" actors="framework:Host">
+        <condition>If the call is to be kept</condition>
+        <action>records it, or has it written down, with everyone told</action>
+    </activity>
+    <activity id="azgfg" actors="framework:User framework:Guest">
+        <condition>If the call is recorded or written down</condition>
+        <action>agree to it, or take their consent back</action>
+    </activity>
+    <activity id="abd2u" actors="framework:User">
+        <condition>If only the people in the call may hear it</condition>
+        <action>calls with encryption from end to end</action>
+    </activity>
+    <activity id="acgdr" actors="framework:Host">
+        <action>has an agent present in the call, and decides who directs it</action>
+    </activity>
+    <activity id="at8z0" actors="framework:Host">
+        <action>has an agent listen and answer in the call, with everyone told</action>
+    </activity>
+    <activity id="a5cpt" actors="framework:User">
+        <action>goes on with the call on another device</action>
+    </activity>
+    <activity id="ap3pt" actors="framework:User framework:Guest">
+        <action>leave the call</action>
+    </activity>
+    <activity id="a1k72" actors="framework:Host">
+        <action>ends it for everyone</action>
+    </activity>
+    <activity id="amf16" actors="framework:User">
+        <action>plays a recording or reads its text</action>
+    </activity>
+    <activity id="ae4ky" actors="framework:User">
+        <action>keeps a copy of it</action>
+    </activity>
+    <activity id="avudx" actors="framework:User">
+        <condition>If they recorded it</condition>
+        <action>deletes it</action>
+    </activity>
+</process-story>

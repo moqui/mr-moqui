@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
          test#EmailServer is moqui_mail::test_server.
          deliver#EdgeMail, deliver#EdgeOutboundMail, note#EdgeMailStatus, fail#EdgeOutboundMail and fail#EdgeMail are
          moqui_mail::edge_mail. get#DkimRecord is moqui_mail::auth. -->
+    <!-- hemp: framework:interface/MailServers -->
     <service verb="send" noun="Email" type="rust" location="moqui_mail::send_template" allow-remote="false">
         <implements service="org.moqui.EmailServices.send#EmailTemplate"/>
         <in-parameters>
@@ -28,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bodyText" allow-html="any"/>
         </in-parameters>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="send" noun="EmailTemplate" type="rust" location="moqui_mail::send_template"
             authenticate="anonymous-view" allow-remote="false">
         <description>NOTE: this service is meant for internal use and authentication is not required. Do not export or
@@ -38,6 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bodyText" allow-html="any"/>
         </in-parameters>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="send" noun="EmailMessage" type="rust" location="moqui_mail::send_message">
         <description>Send a stored EmailMessage that is not a draft. The server is the message's emailServerId, else the
             EmailServer of its mail client account (emailAccountId). A message of the mail client also brings its
@@ -63,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
                 rejection, uncertain when acceptance is unknown.</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="read" noun="DeliveryReport" type="rust" location="moqui_mail::read_delivery_report" allow-remote="false">
         <description>What a stored message says as a delivery report (mr-boss impl-marketing P6, F18): a delivery status
             notification (RFC 3464, reportType dsn: each recipient's address, action, status and diagnostic) or an abuse
@@ -89,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="deliveredToList" type="List"><description>The addresses the report came to</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/MailServers -->
     <service verb="test" noun="EmailServer" type="rust" location="moqui_mail::test_server"
             transaction="ignore" allow-remote="false">
         <description>Whether a server's settings work, for the mail account wizard; nothing is changed. SMTP connects,
@@ -133,6 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="retryLater"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/HandleMail -->
     <service verb="deliver" noun="EdgeMail" type="rust" location="moqui_mail::deliver_edge_mail" allow-remote="false">
         <description>On a local node, the queue kind mail: a message the edge node's listener took (the payload has its
             envelope and recipient addresses with their DSN parameters, the content is the message), delivered as the
@@ -155,6 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
             connection answers retryLater. Refused on a local node.</description>
         <implements service="org.moqui.mail.EmailServices.apply#EdgeQueueItem"/>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="note" noun="EdgeMailStatus" type="rust" location="moqui_mail::note_edge_mail_status"
             allow-remote="false">
         <description>On a local node, the queue kind mailStatus: the edge node's answer (from its relay, or a later
@@ -192,6 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
 
+    <!-- hemp: framework:process/SendMail -->
     <service verb="get" noun="DkimRecord" type="rust" location="moqui_mail::get_dkim_record" allow-remote="false">
         <description>The DNS TXT record of this node's DKIM key (mail-delivery/dkim@key, generated into runtime/.env the first
             time it is needed), to publish at (selector)._domainkey.(domain): v=DKIM1; k=rsa; p=(public key). The
@@ -358,6 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:interface/MailServers framework:process/HandleMail -->
     <service verb="poll" noun="EmailServer" type="rust" location="moqui_mail::poll_server"
             authenticate="anonymous-all" transaction-timeout="600"
             semaphore="fail" semaphore-parameter="emailServerId">
@@ -377,6 +386,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     
+    <!-- hemp: framework:process/HandleMail -->
     <service verb="save" noun="EcaEmailMessage">
         <!-- org.moqui.mail.EmailServices.save#EcaEmailMessage -->
         <implements service="org.moqui.EmailServices.process#EmailEca"/>

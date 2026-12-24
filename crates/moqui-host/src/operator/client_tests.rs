@@ -14,7 +14,9 @@
 
 use serde_json::json;
 
-use super::{answer_lines, listener_lines, listener_request, surface_lines};
+use super::{
+    answer_lines, end_links_lines, end_links_request, listener_lines, listener_request, recovery_lines, surface_lines,
+};
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
@@ -139,6 +141,30 @@ fn the_listeners_and_an_answer_print_a_line_each_and_what_else_they_say() {
     );
 }
 
+/// `moqui operator factor-recovery` prints who may approve each recovery, and a note's control characters as no command to
+/// the terminal.
+#[test]
+fn the_recoveries_print_with_who_approves_them() {
+    assert_eq!(recovery_lines(&json!([])), ["No recovery waits for an approval"]);
+    let rows = json!([
+        {"factorRecoveryId": "100", "username": "kim", "requestedBy": "lee", "verified": "In person",
+            "note": "at the desk\u{1b}[2J", "approvers": []},
+        {"factorRecoveryId": "101", "username": "sam", "requestedBy": "lee", "verified": "In person", "note": "n",
+            "approvers": ["ana", "bo"]},
+    ]);
+    assert_eq!(
+        recovery_lines(&rows),
+        [
+            "100: kim, asked for by lee",
+            "    verified: In person: at the desk?[2J",
+            "    no second administrator can approve it: factor-recovery approve ID does",
+            "101: sam, asked for by lee",
+            "    verified: In person: n",
+            "    a second administrator approves it in Admin: ana, bo",
+        ]
+    );
+}
+
 /// `moqui operator surface` prints each section of the role report (plans/archive/Sealed-Secrets.md §3.9 item 6), "none" for an
 /// empty one, and a part the server could not read.
 #[test]
@@ -178,4 +204,88 @@ fn the_surface_report_prints_every_section() {
             "Not read: privileged accounts: no database",
         ]
     );
+}
+
+/// `end-links` asks for the links by default and adds a kind of key by its option; the reason is required.
+#[test]
+fn an_end_links_command_names_its_kinds_and_its_reason() {
+    let links = [
+        "sessions",
+        "passDelegations",
+        "shareLinks",
+        "callLinks",
+        "factorRecoveries",
+        "issuedAccess",
+        "portalLinks",
+        "otherLinks",
+        "mcpTokens",
+    ];
+    assert_eq!(
+        end_links_request(&["--reason", "restored a backup"]).unwrap(),
+        json!({"command": "end-links", "kinds": links, "dry_run": false, "reason": "restored a backup"})
+    );
+    let more = end_links_request(&["--dry-run", "--apps", "--jobs", "--jobs", "--reason", "copy"]).unwrap();
+    let kinds: Vec<&str> = links
+        .into_iter()
+        .chain(["appPasswords", "fastTokens", "jobs"])
+        .collect();
+    assert_eq!(
+        more,
+        json!({"command": "end-links", "kinds": kinds, "dry_run": true, "reason": "copy"})
+    );
+    assert!(end_links_request(&["--dry-run"]).is_err(), "a reason");
+    assert!(
+        end_links_request(&["--reason", " "]).is_err(),
+        "a reason that says something"
+    );
+    assert!(end_links_request(&["--reason"]).is_err(), "a value missing");
+    assert!(
+        end_links_request(&["--all", "--reason", "x"]).is_err(),
+        "a known option"
+    );
+}
+
+#[test]
+fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
+    let answer = json!({"ok": true, "dryRun": false, "ended": {
+        "revokedCounts": {"issuedAccess": 2, "sessions": 5, "jobs": 1},
+        "failedKinds": ["issuedAccess", "portalLinks"],
+        "pausedJobNames": ["clean_ArtifactData_daily"],
+    }});
+    let (lines, failed) = end_links_lines(&answer);
+    assert_eq!(
+        lines[..6],
+        [
+            "Ended:",
+            "  Sessions: 5",
+            "  Mailed passwords, codes and invitations: 2 (not all)",
+            "  Service jobs (paused): 1",
+            "Paused jobs, to resume after: clean_ArtifactData_daily",
+            "Not ended by this command:",
+        ]
+    );
+    // the options that were not given, each with its kinds; --jobs was
+    assert_eq!(
+        lines[6..10],
+        [
+            "  not asked for, add --keys: Login and device keys, and MCP grants; SSH keys; Monitor ingest keys; CI runner \
+             and deployment tokens",
+            "  not asked for, add --apps: App passwords; Fast sign-in tokens",
+            "  not asked for, add --phones: Phones; Mesh radios; Shared devices",
+            "  not asked for, add --agents: Agent triggers and runs",
+        ]
+    );
+    assert!(lines[10].contains("passwords, second factors"));
+    assert_eq!(
+        failed,
+        [
+            "Mailed passwords, codes and invitations",
+            "Links to one record (orders, invoices, quotes, cases)"
+        ]
+    );
+    let counted = json!({"ok": true, "dryRun": true, "ended": {"revokedCounts": {"sessions": 0}, "failedKinds": []}});
+    let (lines, failed) = end_links_lines(&counted);
+    assert_eq!(lines[..2], ["Would end (nothing was changed):", "  Sessions: 0"]);
+    assert_eq!(lines[7], "  not asked for, add --jobs: Service jobs");
+    assert!(failed.is_empty());
 }

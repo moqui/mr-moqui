@@ -36,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sessions" type="List"><parameter name="session" type="Map"/></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="open" noun="TerminalSession" type="rust" location="moqui_host::term::services::open_terminal_session"
             allow-remote="false" transaction="ignore">
         <description>Open a session at cols by rows (20 by 10 to 1000 by 500) and answer its sessionId and the session
@@ -108,15 +109,16 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="sessionId" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="confirm" noun="TerminalUser" type="rust" location="moqui_host::term::services::confirm_terminal_user"
             allow-remote="false" transaction="ignore" outside-effect="process">
         <description>The signed-in user's password, and the code of their second factor, checked in this request as
             reauthenticate#User checks them; then a ticket (five minutes) that open#TerminalSession and the terminal's
-            socket (/termws?ticket=) take for a recent sign-in. For the Desktop and Mobile apps, whose requests sign in by
+            socket, in its attach message, take for a recent sign-in. For the Desktop and Mobile apps, whose requests sign in by
             the device's key and keep no session to hold a sign-in in (plans/archive/Terminal-Fancy.md §12). codeNeeded,
             with codeText, while the code is still to come. A wrong password or code counts as a failed login.</description>
         <in-parameters>
-            <parameter name="password" required="true"/>
+            <parameter name="password" required="true" allow-html="any"/>
             <parameter name="code"/>
         </in-parameters>
         <out-parameters>
@@ -136,6 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="end" noun="TerminalSessionOf" type="rust" location="moqui_host::term::services::end_terminal_session_of"
             allow-remote="false" transaction="ignore" outside-effect="process">
         <description>End any user's terminal session: its program is asked to end, and killed when it has not after five
@@ -149,8 +152,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- Sessions driven by a program (plans/archive/Terminal-Fancy2.md §4.3): a command line or a host session, never an apps
         session. The caller is the signed-in user, with an attach's checks for the kind and the place (from another
-        machine a sign-in within remote-reauth-minutes, or a ticket of confirm#TerminalUser for a program signed in by a
-        login key), or a program in one of the user's command lines or shells with that session's MOQUI_TERMINAL_TOKEN in
+        machine a sign-in within remote-reauth-minutes, or a ticket of confirm#TerminalUser in the x-moqui-terminal-ticket
+        header for a program signed in by a login key), or a program in one of the user's command lines or shells with that session's MOQUI_TERMINAL_TOKEN in
         the x-moqui-terminal-token header and its id in x-moqui-terminal-session, from this machine only, reaching the
         user's command lines and shells. So they authenticate no one themselves (anonymous-all) and are reached over
         REST (the terminal resource of moqui.rest.xml, key-scope terminal) as well as the Terminal screen. -->
@@ -175,7 +178,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="scope" default-value="visible"/>
             <parameter name="lines" type="Integer" default-value="24"/>
             <parameter name="format" default-value="text"/>
-            <parameter name="ticket"/>
         </in-parameters>
         <out-parameters>
             <parameter name="lines" type="List"/><parameter name="cursor" type="Map"/>
@@ -197,7 +199,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sessionId" required="true"/>
             <parameter name="text" allow-html="any"/>
             <parameter name="keys"/>
-            <parameter name="ticket"/>
         </in-parameters>
         <out-parameters><parameter name="count" type="Long"/><parameter name="reasonCode"/></out-parameters>
     </service>
@@ -221,7 +222,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="ended" type="Boolean"/>
             <parameter name="fromCount" type="Long"/>
             <parameter name="timeoutSeconds" type="Integer" default-value="300"/>
-            <parameter name="ticket"/>
         </in-parameters>
         <out-parameters>
             <parameter name="matched"/><parameter name="timedOut" type="Boolean"/><parameter name="lines" type="List"/>
@@ -249,7 +249,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fromCount" type="Long"/>
             <parameter name="timeoutSeconds" type="Integer" default-value="300"/>
             <parameter name="maxChars" type="Integer" default-value="20000"/>
-            <parameter name="ticket"/>
         </in-parameters>
         <out-parameters>
             <parameter name="finished" type="Boolean"/><parameter name="timedOut" type="Boolean"/><parameter name="started" type="Boolean"/>
@@ -269,7 +268,6 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="sessionId" required="true"/>
             <parameter name="after" type="Long" default-value="0"/>
-            <parameter name="ticket"/>
         </in-parameters>
         <out-parameters>
             <parameter name="events" type="List"/><parameter name="sessionId"/><parameter name="kind"/><parameter name="title"/>
@@ -339,6 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="username" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="share" noun="TerminalSession" type="rust" location="moqui_host::term::share::share_terminal_session"
             allow-remote="false" transaction="ignore">
         <description>Share one of the caller's own command lines or shells with username: to watch it, or with write Y
@@ -361,6 +360,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="session" type="Map"/><parameter name="reasonCode"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="clean" noun="TerminalSessions" authenticate="anonymous-all">
         <description>The job clean_TerminalSessions_daily: deletes the audit rows (moqui.terminal.TerminalSession) of
             sessions opened more than daysToKeep days ago, and the shares (moqui.terminal.TerminalSessionShare) made as long

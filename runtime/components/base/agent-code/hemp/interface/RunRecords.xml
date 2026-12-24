@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Recorded runs" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/CodeWithAgents#apgzw"/>
+    <link type="designs" ref="story/CodeWithAgents#aeuju"/>
+    <link type="implements" artifact="service:org.moqui.code.RunDatasetServices.record#AgentRun"/>
+    <link type="implements" artifact="service:org.moqui.code.RunDatasetServices.list#AgentRuns"/>
+    <link type="implements" artifact="service:org.moqui.code.RunDatasetServices.get#AgentRun"/>
+    <link type="code" file="crate://moqui-code/src/run_dataset.rs"/>
+    <format>One run with up to 256 outputs, 4 MiB together; an output already there is known by its digest.</format>
+    <transport>Service calls, also as REST or a tool where one is made of them.</transport>
+</system-interface>

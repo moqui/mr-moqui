@@ -27,6 +27,7 @@
 //! The worker runs from the `run#AgentCodeEffects` service: the `agent_code_effects` ServiceJob each minute and a
 //! wake after each commit that queued an effect. A lease that ran out (a node stopped) is claimed again.
 
+// hemp: agent-code:process/RunCommand
 use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_core::entity::{EntityFacade, EntityValue};

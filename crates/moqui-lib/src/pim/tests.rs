@@ -206,6 +206,66 @@ fn a_vcard_keeps_its_uid() {
     assert_eq!(text(&cards[0], "uid"), "card-77");
 }
 
+/// A group card names its members by UID; each contact has each of its groups once, a long name cut.
+#[test]
+fn a_contact_has_the_groups_whose_cards_name_it() {
+    let card = |uid: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{uid}\r\nEND:VCARD\r\n");
+    let group = |name: &str, members: &[&str]| {
+        let members: String = members
+            .iter()
+            .map(|uid| format!("X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:{uid}\r\n"))
+            .collect();
+        format!("BEGIN:VCARD\r\nVERSION:3.0\r\nX-ADDRESSBOOKSERVER-KIND:group\r\nFN:{name}\r\n{members}END:VCARD\r\n")
+    };
+    let long = "n".repeat(400);
+    let file = [
+        card("ann"),
+        card("bob"),
+        card("cid"),
+        group("Friends", &["ann", "bob", "ann"]),
+        group("Work", &["ann"]),
+        group("friends", &["ann"]),
+        group(&long, &["bob"]),
+    ]
+    .concat();
+    let cards = vcard::parse(&file);
+    assert_eq!(cards.len(), 3);
+    assert_eq!(text(&cards[0], "groups"), "Friends, Work");
+    assert_eq!(text(&cards[1], "groups"), format!("Friends, {}", &long[..255]));
+    assert_eq!(text(&cards[2], "groups"), "");
+}
+
+/// A value over many physical lines is one value: a folded photo, a 2.1 quoted-printable note with soft line breaks, and
+/// a head folded within a quoted parameter.
+#[test]
+fn a_value_over_many_lines_is_read_whole() {
+    let photo = "QUJD".repeat(20_000);
+    let folded: Vec<&str> = photo
+        .as_bytes()
+        .chunks(75)
+        .map(|line| std::str::from_utf8(line).unwrap())
+        .collect();
+    let note = "caf=C3=A9 =\r\n".repeat(2_000);
+    let cards = vcard::parse(&format!(
+        "BEGIN:VCARD\r\nVERSION:2.1\r\nN:Old;Otto\r\nPHOTO;JPEG;ENCODING=BASE64:{}\r\n\r\n\
+         NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=UTF-8:{note}end\r\nTEL;CELL:555-0100\r\nEND:VCARD\r\n",
+        folded.join("\r\n ")
+    ));
+    assert_eq!(text(&cards[0], "photo"), photo);
+    assert_eq!(text(&cards[0], "notes"), format!("{}end", "caf\u{e9} ".repeat(2_000)));
+    assert_eq!(text(&cards[0], "phone1"), "555-0100");
+    let lines =
+        line::unfold("ADR;LABEL=\"One: \r\n Main St\";ENCODING=QUOTED-PRINTABLE:a=\r\nb\r\nURL:x?a=\r\nNOTE:y\r\n");
+    assert_eq!(
+        lines,
+        [
+            "ADR;LABEL=\"One: Main St\";ENCODING=QUOTED-PRINTABLE:ab",
+            "URL:x?a=",
+            "NOTE:y"
+        ]
+    );
+}
+
 /// A PNG of one pixel, as base64.
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 

@@ -108,6 +108,7 @@ fn bed(name: &str, model: &str) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade>
             <endpoint id="{endpoint}" protocol="fake"/>
+            <endpoint id="local" protocol="local" url="" local="true"/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="65536" {model}/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
         </llm-facade></moqui-conf>"#
@@ -148,10 +149,15 @@ fn bed(name: &str, model: &str) -> Bed {
 /// One turn of `conversation_id` (or of a new one) whose model calls the camera and then answers. Out: the
 /// conversation.
 fn turn(bed: &Bed, conversation_id: Option<&str>, camera: &Json) -> String {
+    turn_of(bed, conversation_id, "camera", camera)
+}
+
+/// [`turn`] whose model calls `tool`.
+fn turn_of(bed: &Bed, conversation_id: Option<&str>, tool: &str, arguments: &Json) -> String {
     let call = Step::Tool {
         id: format!("shot-{}", fake::requests(&bed.endpoint).len()),
-        name: "camera".to_string(),
-        arguments: camera.to_string(),
+        name: tool.to_string(),
+        arguments: arguments.to_string(),
         pieces: 1,
     };
     // each reply gives reasoning back, named by how many requests came before it
@@ -348,6 +354,7 @@ fn a_tools_picture_is_stored_with_its_result_and_goes_with_the_conversation() {
         crate::retention::Retention {
             run_days: 90,
             conversation_days: 30,
+            private_days: 7,
         },
         jiff::Timestamp::now().as_millisecond() + 40 * 86_400_000,
         Instant::now() + WAIT,
@@ -738,4 +745,56 @@ fn document_read_reaches_the_model_once_and_only_the_receipt_is_replayed() {
         history.contains("documentRef") && !history.contains("test-value-852"),
         "{history}"
     );
+}
+
+/// `make_image` is refused to a user without the permission, and with it gives an image of the bound model, kept with the
+/// conversation as a file that says a model made it.
+#[test]
+fn an_image_a_model_made_is_kept_with_its_conversation_and_says_so() {
+    let bed = bed("make", "");
+    let _entered = bed.ctx.enter();
+    let model: &[(&str, &str)] = &[
+        ("modelId", "make-image"),
+        ("llmEndpointId", "local"),
+        ("providerModel", "fake:image"),
+    ];
+    row(&bed.facade, "moqui.llm.LlmModel", model);
+    let binding: &[(&str, &str)] = &[("featureId", "image"), ("modelId", "make-image")];
+    row(&bed.facade, "moqui.llm.LlmFeatureBinding", binding);
+    let ask = json!({"name": "make_image", "parameters": {"prompt": "A fox", "width": 512, "height": 256, "seed": 7}});
+    let conversation_id = turn_of(&bed, None, "run_tool", &ask);
+    let refused = results(&bed)[0]["text"].as_str().unwrap().to_string();
+    assert!(refused.contains("not_permitted"), "{refused}");
+    assert!(image_ids(&bed, &conversation_id).is_empty());
+
+    let mut permission = bed.facade.make_value("moqui.security.UserGroup").unwrap();
+    permission.set("userGroupId", Value::string("IMAGE_MAKERS"));
+    permission.create(&bed.facade).unwrap();
+    for (entity, field, id) in [
+        ("moqui.security.UserGroupMember", "userId", USER),
+        (
+            "moqui.security.UserGroupPermission",
+            "userPermissionId",
+            crate::imagine::PERMISSION,
+        ),
+    ] {
+        let mut value = bed.facade.make_value(entity).unwrap();
+        value.set("userGroupId", Value::string("IMAGE_MAKERS"));
+        value.set(field, Value::string(id));
+        value.set("fromDate", moqui_core::user::now_value());
+        value.create(&bed.facade).unwrap();
+    }
+    turn_of(&bed, Some(&conversation_id), "run_tool", &ask);
+    let made = results(&bed)[1]["text"].as_str().unwrap().to_string();
+    assert!(
+        made.contains("Made, 512 by 256 pixels, seed 7, by fake:image"),
+        "{made}"
+    );
+    let ids = image_ids(&bed, &conversation_id);
+    assert_eq!(ids.len(), 1, "{made}");
+    let history = crate::window::load(&bed.facade, &conversation_id).unwrap();
+    let image = history.images().next().unwrap().clone();
+    assert_eq!((image.width, image.height, image.name.as_str()), (512, 256, "A fox"));
+    let (_, file) = store::rendition(bed.factory.resource(), &bed.facade, &image, 2576).unwrap();
+    assert!(String::from_utf8_lossy(&file).contains("trainedAlgorithmicMedia"));
 }

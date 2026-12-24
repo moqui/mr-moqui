@@ -28,7 +28,8 @@
 //!   ([`crate::guard`]): at the limit everything from that address is dropped unanswered, before a transaction is made.
 //!   No account is locked. An `inbound` range wider than /8 (IPv4) or /32 (IPv6) is ignored.
 //! - **Floods.** New requests are held to a rate per source, and dropped while the endpoint runs its most
-//!   transactions; stream connections past their cap are closed ([`crate::guard::RequestGate`]). A TLS client is
+//!   transactions; those of sources it does not know to a rate for all of them too, with a quarter of the transactions
+//!   kept for the known (`strangers`); stream connections past their cap are closed ([`crate::guard::RequestGate`]). A TLS client is
 //!   counted from its accept: at most [`MAX_TLS_HANDSHAKES`] handshakes at once, [`TLS_HANDSHAKES_PER_SOURCE`] from one
 //!   source, each within [`TLS_HANDSHAKE`] or closed (plans/archive/High-Level-Review.md HL-031); this UA accepts TLS itself
 //!   and hands the stream to rsipstack, whose own TLS listener has no handshake deadline.
@@ -76,6 +77,7 @@ use crate::guard::{Admit, Failure, GuardPolicy, RequestGate, RequestLimits, Sour
 use crate::race::{self, Race};
 use crate::registrar::{Binding, Registrar};
 use crate::resolve::{self, Resolver, SystemResolver};
+use crate::strangers::{room_for_strangers, Strangers};
 
 #[path = "ua_phones.rs"]
 mod phones;
@@ -175,6 +177,10 @@ pub struct TrunkConfig {
     pub inbound_digest: bool,
     /// Its media must be SRTP.
     pub srtp: bool,
+    /// The number whose person set the trunk up from the number's account at the provider (a JMP number); `None` for an
+    /// administrator's trunk. It carries that number alone (a call in on it is to that number), and its host is reached
+    /// at public addresses only.
+    pub own_number: Option<String>,
 }
 
 impl TrunkConfig {
@@ -206,6 +212,17 @@ impl TrunkConfig {
         self.domain.as_deref().filter(|d| !d.is_empty()).unwrap_or(&self.host)
     }
 
+    /// Whether this is a number's own trunk and `called` (a Request-URI's user) is that number, as the provider writes
+    /// it (with or without its country code), or the account's username, which the trunk's registration gives as its
+    /// contact.
+    fn carries(&self, called: &str) -> bool {
+        let Some(own) = &self.own_number else { return false };
+        let digits = |number: &str| number.chars().filter(char::is_ascii_digit).collect::<String>();
+        let number = digits(called);
+        (!called.is_empty() && called == self.credentials.username)
+            || (number.len() >= 10 && digits(own).ends_with(&number))
+    }
+
     fn has_credentials(&self) -> bool {
         !self.credentials.username.is_empty() && !self.credentials.password.is_empty()
     }
@@ -226,6 +243,9 @@ pub struct UaConfig {
     pub realm: String,
     pub guard: GuardPolicy,
     pub limits: RequestLimits,
+    /// Take and give no MD5 digest: a challenge offers SHA-256 alone, an MD5 answer is as none, and a trunk's MD5
+    /// challenge is not answered.
+    pub refuse_md5: bool,
     pub user_agent: String,
     /// The registrar for desk and soft phones (V4); `None` keeps it off, and a REGISTER is refused.
     pub registrar: Option<RegistrarConfig>,
@@ -402,6 +422,13 @@ struct TrunkEntry {
     ended: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
+impl TrunkEntry {
+    /// Whether the trunk's calls come from `ip`: one of its targets, or in its inbound addresses.
+    fn is_at(&self, ip: IpAddr) -> bool {
+        self.targets.iter().any(|a| a.ip() == ip) || self.config.inbound.iter().any(|e| matches_address(ip, e))
+    }
+}
+
 struct Inner {
     endpoint: Arc<EndpointInner>,
     dialogs: Arc<DialogLayer>,
@@ -415,6 +442,8 @@ struct Inner {
     /// The registrar's other realms (lower case), each with its own nonces: device domains besides the configured
     /// realm ([`Ua::set_device_realms`]).
     device_realms: Mutex<HashMap<String, NonceBook>>,
+    /// [`UaConfig::refuse_md5`].
+    refuse_md5: bool,
     /// The listeners open now, each as it opened: at the start or later ([`Ua::open_missing`]).
     bound: Mutex<Bound>,
     /// The UDP and TCP listeners [`UaConfig`] set, which [`Ua::open_missing`] opens while they are not open.
@@ -466,6 +495,8 @@ pub struct Ua {
 struct BlockInspector {
     guard: Arc<Mutex<SourceGuard>>,
     gate: Arc<Mutex<RequestGate>>,
+    /// The new requests of unknown sources, all together; none while the rate per source is off.
+    strangers: Option<Mutex<Strangers>>,
     /// The endpoint, once built, for its running transactions.
     endpoint: Arc<std::sync::OnceLock<std::sync::Weak<EndpointInner>>>,
     /// The dialogs, once made, which say whether a request with a To tag is in one.
@@ -559,6 +590,18 @@ struct Known<'a> {
 }
 
 impl BlockInspector {
+    /// Whether a new request from `ip` still has room beside what all unknown sources sent ([`Strangers`]) and the
+    /// `running` transactions; a known source always has. The source is looked up only when there is no room for a
+    /// stranger.
+    fn room_for(&self, message: &SipMessage, ip: IpAddr, running: usize, now: Instant) -> bool {
+        let Some(strangers) = &self.strangers else {
+            return true;
+        };
+        let invite = matches!(message, SipMessage::Request(request) if request.method == Method::Invite);
+        let most = lock(&self.gate).limits().max_transactions;
+        (room_for_strangers(running, most) && lock(strangers).admit(invite, now)) || self.source_known(ip)
+    }
+
     /// Whether `ip` is known (SEC-COM-26): a trunk's address, a phone's binding from it, or a connection from it that
     /// authenticated.
     fn source_known(&self, ip: IpAddr) -> bool {
@@ -620,6 +663,13 @@ impl TransportEventInspector for BlockInspector {
                             tracing::warn!("SIP: {running} transactions running, a new request from {addr} dropped");
                             return None;
                         }
+                    }
+                    if !self.room_for(message, addr.ip(), running, now) {
+                        tracing::debug!(
+                            "SIP: {} is not known and strangers have their share, dropped",
+                            addr.ip()
+                        );
+                        return None;
                     }
                 }
                 // an INVITE let through: its CANCEL and non-2xx ACK will name it
@@ -712,7 +762,7 @@ fn known_source(
         || inner
             .get()
             .and_then(std::sync::Weak::upgrade)
-            .is_some_and(|inner| inner.trunk_by_address(ip).is_some())
+            .is_some_and(|inner| inner.trunk_address(ip))
 }
 
 impl BlockInspector {
@@ -739,7 +789,7 @@ impl BlockInspector {
             let trunk = inner
                 .get()
                 .and_then(std::sync::Weak::upgrade)
-                .is_some_and(|inner| inner.trunk_by_address(remote.ip()).is_some());
+                .is_some_and(|inner| inner.trunk_address(remote.ip()));
             if trunk || lock(&authenticated).contains(&remote) {
                 return;
             }
@@ -903,6 +953,7 @@ impl Ua {
             .with_transport_inspector(Box::new(BlockInspector {
                 guard: Arc::clone(&guard),
                 gate: Arc::new(Mutex::new(RequestGate::new(config.limits))),
+                strangers: (config.limits.rate > 0.0).then(|| Mutex::new(Strangers::new(Instant::now()))),
                 endpoint: Arc::clone(&endpoint_slot),
                 dialogs: Arc::clone(&dialogs_slot),
                 phones: phones.as_ref().map(|p| (Arc::clone(&p.registrar), events.clone())),
@@ -935,6 +986,7 @@ impl Ua {
                 NONCE_SECONDS,
             )),
             device_realms: Mutex::new(HashMap::new()),
+            refuse_md5: config.refuse_md5,
             bound: Mutex::default(),
             udp_set: config.udp,
             tcp_set: config.tcp,
@@ -1054,8 +1106,11 @@ impl Ua {
     /// host does not resolve is logged and kept: its registration or pings say it failed, and the others load.
     pub async fn set_trunks(&self, trunks: Vec<TrunkConfig>) {
         let mut entries = HashMap::new();
-        for trunk in trunks {
-            let targets = resolve::targets(&*self.inner.resolver, &trunk.host, trunk.port, trunk.transport).await;
+        for mut trunk in trunks {
+            if self.inner.refuse_md5 {
+                trunk.credentials.refuse_md5();
+            }
+            let targets = self.inner.resolve(&trunk).await;
             if targets.is_empty() {
                 tracing::warn!("SIP trunk {} ({}) did not resolve", trunk.id, trunk.host);
             }
@@ -1475,10 +1530,19 @@ impl Inner {
         }
     }
 
+    /// The addresses `trunk`'s host resolves to ([`resolve::targets`]); of a number's own trunk the public ones only.
+    async fn resolve(&self, trunk: &TrunkConfig) -> Vec<SocketAddr> {
+        let mut targets = resolve::targets(&*self.resolver, &trunk.host, trunk.port, trunk.transport).await;
+        if trunk.own_number.is_some() {
+            targets.retain(|target| !moqui_lib::net::internal_address(target.ip()));
+        }
+        targets
+    }
+
     /// A trunk's targets, looked up again (its registration and pings do, so they follow its DNS). They replace the
     /// ones kept for its calls and the calls it sends in, while the trunk kept is still this host.
     async fn targets(&self, trunk: &TrunkConfig) -> Vec<SocketAddr> {
-        let targets = resolve::targets(&*self.resolver, &trunk.host, trunk.port, trunk.transport).await;
+        let targets = self.resolve(trunk).await;
         if !targets.is_empty() {
             if let Some(entry) = lock(&self.trunks).get_mut(&trunk.id) {
                 let kept = &entry.config;
@@ -2141,7 +2205,7 @@ impl Inner {
             return;
         }
         let source = source_of(&tx);
-        let trunk = source.and_then(|s| self.trunk_by_address(s.ip()));
+        let trunk = source.and_then(|s| self.trunk_by_address(s.ip(), &user_of(&tx.original.uri)));
         match method {
             Method::Invite | Method::Register => {}
             Method::Options if trunk.is_some() => {
@@ -2177,11 +2241,22 @@ impl Inner {
         self.new_call(tx, caller, source).await;
     }
 
-    fn trunk_by_address(&self, ip: IpAddr) -> Option<TrunkConfig> {
+    /// The trunk a request from `ip` to `called` (its Request-URI's user) came on. Several trunks may be at one address
+    /// (a carrier's): it is the called number's own ([`TrunkConfig::carries`]), else an administrator's, the first by id.
+    fn trunk_by_address(&self, ip: IpAddr, called: &str) -> Option<TrunkConfig> {
         lock(&self.trunks)
             .values()
-            .find(|t| t.targets.iter().any(|a| a.ip() == ip) || t.config.inbound.iter().any(|e| matches_address(ip, e)))
+            .filter(|t| t.is_at(ip) && (t.config.own_number.is_none() || t.config.carries(called)))
+            .min_by_key(|t| (t.config.own_number.is_none(), t.config.id.clone()))
             .map(|t| t.config.clone())
+    }
+
+    /// Whether `ip` is an address of a trunk an administrator set up: one never blocked, and known before it
+    /// authenticates. A number's own trunk is at a host its person named, so its address gets neither.
+    fn trunk_address(&self, ip: IpAddr) -> bool {
+        lock(&self.trunks)
+            .values()
+            .any(|t| t.config.own_number.is_none() && t.is_at(ip))
     }
 
     /// A request from an address that is not a trunk's: its digest answer must name a PBX trunk's username (`trunks`),
@@ -2193,7 +2268,8 @@ impl Inner {
         let header_name = if proxy { "Proxy-Authorization" } else { "Authorization" };
         let given = header_values(&tx.original.headers, header_name)
             .into_iter()
-            .find_map(|v| Authorization::parse(&v));
+            .find_map(|v| Authorization::parse(&v))
+            .filter(|auth| !self.refuse_md5 || auth.algorithm != Some(Algorithm::Md5));
         let method = tx.original.method.to_string();
         let ip = source.map(|source| source.ip());
         // the answer's response covers its own uri: one for another Request-URI may be a valid answer moved onto this
@@ -2258,13 +2334,17 @@ impl Inner {
             // challenge to the source, and no failed attempt
             None | Some((Verdict::Stale | Verdict::Foreign, _)) => {
                 let stale = matches!(verdict, Some((Verdict::Stale, _)));
-                let algorithms = [Algorithm::Sha256, Algorithm::Md5];
+                let algorithms: &[Algorithm] = if self.refuse_md5 {
+                    &[Algorithm::Sha256]
+                } else {
+                    &[Algorithm::Sha256, Algorithm::Md5]
+                };
                 let challenges = match realm.as_deref() {
                     Some(realm) => lock(&self.device_realms)
                         .get(realm)
-                        .map(|book| book.challenges(now_secs(), &algorithms, stale, ip))
+                        .map(|book| book.challenges(now_secs(), algorithms, stale, ip))
                         .unwrap_or_default(),
-                    None => lock(&self.nonces).challenges(now_secs(), &algorithms, stale, ip),
+                    None => lock(&self.nonces).challenges(now_secs(), algorithms, stale, ip),
                 };
                 let headers = challenges
                     .into_iter()
@@ -2292,7 +2372,7 @@ impl Inner {
             Some(_) => {
                 let username = given.map(|a| a.username).unwrap_or_default();
                 // a trunk's address is never blocked: its calls are taken by address, and a block would drop them
-                let blocked = match source.filter(|source| self.trunk_by_address(source.ip()).is_none()) {
+                let blocked = match source.filter(|source| !self.trunk_address(source.ip())) {
                     Some(source) => {
                         let failure = lock(&self.guard).failure(source.ip(), Instant::now());
                         self.emit(UaEvent::AuthFailure {
@@ -2321,12 +2401,13 @@ impl Inner {
             let _ = tx.reply(StatusCode::BadRequest).await;
             return;
         }
-        // a trunk's call, or a registered phone's over the transport it came by
-        let (trunk_id, device, transport) = match caller {
-            Caller::Trunk(trunk) => (trunk.id, None, trunk.transport),
-            Caller::Device(device, _) => (String::new(), Some(device.id), phones::transport_in(&tx)),
+        // a trunk's call, or a registered phone's over the transport it came by; a number's own trunk brings that
+        // number's calls alone
+        let (trunk_id, own_number, device, transport) = match caller {
+            Caller::Trunk(trunk) => (trunk.id, trunk.own_number, None, trunk.transport),
+            Caller::Device(device, _) => (String::new(), None, Some(device.id), phones::transport_in(&tx)),
         };
-        let to = user_of(&request.uri);
+        let to = own_number.unwrap_or_else(|| user_of(&request.uri));
         let (from, from_name) = match request.from_header().ok().and_then(|h| h.typed().ok()) {
             Some(from) => (user_of(&from.uri), from.display_name.clone()),
             None => (String::new(), None),

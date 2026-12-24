@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     (its page comes back to serverSignedIn here), through the identity provider the user picks of those the server
     offers or its own login, or takes a pasted token, then sets what the user confirms. The services
     check the tier; the page shows what the user may change. -->
+<!-- hemp: dev-aide:outline/DevSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Settings" default-menu-index="13" menu-image="sym_o_settings" menu-image-type="icon">
 
@@ -138,6 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box id="DevAideServersBox"><box-header title="Group servers"/><box-body>
             <label type="p" text="A group server hosts the team's repositories, work items and LLM gateway. Connect signs you in there in the browser, as the desktop app does, and this instance keeps the key it gets, sent only to that server. Then confirm what to set from it: the addons repository, the task source, the gateway and git's credential."/>
+            <!-- hemp: dev-aide:outline/DevSettings#ex6qo -->
             <form-list name="ServerList" list="servers" skip-form="true">
                 <field name="label"><default-field title="Server"><display text="${label} (${baseUrl})"/></default-field></field>
                 <field name="statusText"><default-field title="State"><display text="${statusText || ''}${username ? ' as ' + username : ''}${lastError ? ': ' + lastError : ''}"/></default-field></field>
@@ -150,6 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
                             btn-type="danger" confirmation="Remove the connection to ${label}, and what Connect set from it?"/>
                 </default-field></field>
             </form-list>
+            <!-- hemp: dev-aide:outline/DevSettings#ex6qo -->
             <form-single name="ConnectForm" transition="startConnect">
                 <field name="baseUrl"><default-field title="Server address (https://team.example.com)"><text-line size="40"/></default-field></field>
                 <field name="label"><default-field title="Label"><text-line size="20"/></default-field></field>
@@ -157,6 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
             <container-dialog id="ServerTokenDialog" button-text="Paste an access token">
                 <label type="p" text="An access token made on the server's Git access page works too, as a team's server without the app sign-in needs."/>
+                <!-- hemp: dev-aide:outline/DevSettings#ex6qo -->
                 <form-single name="ServerTokenForm" transition="storeServerToken">
                     <field name="baseUrl"><default-field title="Server address"><text-line size="40"/></default-field></field>
                     <field name="label"><default-field title="Label"><text-line size="20"/></default-field></field>
@@ -183,6 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="ServerPlanSection" condition="plan"><widgets>
             <container-box id="DevAideServerPlanBox"><box-header title="Set up from ${planServer.label}"/><box-body>
                 <label type="p" text="Each is set only when checked."/>
+                <!-- hemp: dev-aide:outline/DevSettings#ex6qo -->
                 <form-single name="ServerSetupForm" transition="applyServerSetup">
                     <field name="serverId"><default-field><hidden default-value="${planServer.serverId}"/></default-field></field>
                     <field name="addons"><default-field title="Addons repository" tooltip="A repository entry in ${plan.addons.file} for ${plan.addons.url}, so ./moq component-get takes components from the server">
@@ -233,6 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </default-field></field>
             </form-list>
             <section name="AddTaskAppSection" condition="mayAddTaskApp"><widgets>
+                <!-- hemp: dev-aide:outline/DevSettings#evgvo -->
                 <form-single name="AddTaskAppForm" transition="storeTaskApp">
                     <field name="title"><default-field title="Title"><text-line size="24"/></default-field></field>
                     <field name="projectPath"><default-field title="A project's path (/qapps/My/Project?id={projectId})"><text-line size="50"/></default-field></field>
@@ -244,6 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box id="DevAideEditorBox"><box-header title="Editor"/><box-body>
             <label type="p" text="How the code editor shows your files in the Workspace and the guided tools, for you only."/>
+            <!-- hemp: dev-aide:outline/DevSettings#e79p7 -->
             <form-single name="EditorSettingsForm" transition="setEditorSettings" map="editorSettings">
                 <!-- the services' ranges: a font size of 8 to 32, a tab size of 1 to 8 -->
                 <field name="fontSize"><default-field title="Font size (px)"><drop-down>
@@ -262,6 +269,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="The code editor's keys, over the keymap: modifiers (Mod is Ctrl, or Cmd on a Mac; Ctrl, Alt, Shift) and a key joined by -, such as Mod-Shift-f. Empty sets the default back. The Workspace's own keys (Go to file, Go to artifact, Search in files, Save) are the shell's: its ? lists them, and the KEYMAP preference rebinds them by their action ({&quot;dev-aide&quot;: {&quot;devGotoFile&quot;: &quot;Mod+E&quot;}})."/>
         </box-body></container-box>
         <container-box id="DevAideEditorKeysBox"><box-header title="Editor keys"/><box-body-nopad>
+            <!-- hemp: dev-aide:outline/DevSettings#e79p7 -->
             <form-list name="EditorKeys" list="editorCommands" transition="setEditorKey" paginate="false">
                 <field name="command"><default-field><hidden/></default-field></field>
                 <field name="label"><default-field title="Command"><display/></default-field></field>
@@ -273,6 +281,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box id="DevAideSiteBox"><box-header title="Site components"/><box-body>
             <label type="p" text="The components this site owns, comma separated, the first the default target of an extension. A component in a root not developed here (Roots, below) is upstream: read only, and extended from the site component instead of edited."/>
+            <!-- hemp: dev-aide:outline/DevSettings#e8zm5 -->
             <form-single name="SiteComponentsForm" transition="setSiteComponents">
                 <field name="siteComponents"><default-field title="Site components"><text-line size="50"/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
@@ -282,6 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="UpstreamSection" condition="full"><widgets>
             <container-box id="DevAideUpstreamBox"><box-header title="Upstream components"/><box-body>
                 <label type="p" text="Editing an upstream component in place is a fork: every upgrade of it has to merge your change. Roots developed here are not upstream and need no switch."/>
+                <!-- hemp: dev-aide:outline/DevSettings#e8zm5 -->
                 <form-single name="UpstreamForm" transition="setUpstreamEdits">
                     <field name="upstreamEdits"><default-field title="Allow editing upstream components">
                         <radio><option key="false" text="No"/><option key="true" text="Yes"/></radio></default-field></field>
@@ -292,6 +302,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box id="DevAideRootsBox"><box-header title="Roots"/><box-body-nopad>
             <label type="p" text="AGENTS.md Followed: its AGENTS.md is followed as the repository owner's instructions by the agents of Dev Assist; an administrator sets it."/>
+            <!-- hemp: dev-aide:outline/DevSettings#espdh -->
             <form-list name="RootSettings" list="roots" transition="storeRoot">
                 <field name="location"><default-field><hidden default-value="${path}"/></default-field></field>
                 <!-- the row's boxes are all here: a box left unticked is not sent, and is off -->
@@ -316,6 +327,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="AddRootSection" condition="full"><widgets>
             <container-box id="DevAideAddRootBox"><box-header title="Add a directory"/><box-body>
+                <!-- hemp: dev-aide:outline/DevSettings#espdh -->
                 <form-single name="AddRootForm" transition="storeRoot">
                     <field name="location"><default-field title="Directory (full path)"><text-line size="50"/></default-field></field>
                     <field name="label"><default-field title="Label"><text-line size="20"/></default-field></field>
@@ -327,6 +339,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="SharedSection" condition="info.shared"><widgets>
             <container-box id="DevAideSharedBox"><box-header title="Shared dev server"/><box-body>
                 <label type="p" text="On a shared dev server fetch, pull and push are off until an admin enables them; the server's git then uses its own credentials."/>
+                <!-- hemp: dev-aide:outline/DevSettings#ec19d -->
                 <form-single name="NetworkGitForm" transition="setNetworkGit">
                     <field name="networkGit"><default-field title="Network git commands">
                         <radio><option key="N" text="Off"/><option key="Y" text="On"/></radio></default-field></field>
@@ -347,6 +360,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="deleteCredential" text="Remove" parameter-map="{credentialId: credentialId}" link-type="hidden-form" confirmation="Remove this token?"/>
                     </default-field></field>
                 </form-list>
+                <!-- hemp: dev-aide:outline/DevSettings#ec19d -->
                 <form-single name="StoreCredentialForm" transition="storeCredential">
                     <field name="rootId"><default-field title="Root"><drop-down><list-options list="rootOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="userId"><default-field title="For user (empty: the root's deploy token)"><text-line size="20"/></default-field></field>

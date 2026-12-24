@@ -109,7 +109,7 @@ pub struct Change {
     pub label: String,
     pub current: String,
     pub proposed: String,
-    /// A value a screen's tool is given, not a change of one.
+    /// A value a screen's tool is given or a screen write posts, not a change of one.
     pub given: bool,
     /// Where such a value comes from when the call does not give it.
     pub origin: String,
@@ -292,6 +292,9 @@ pub struct Thread {
     pub mode_told: String,
     /// The modes there are, once the server said it; empty for none.
     pub modes: Option<Vec<String>>,
+    /// Whether it is private, as the server says; and chosen for the conversation that the first message makes.
+    pub private: Option<super::private::Private>,
+    pub private_new: bool,
     pub plan: Option<Plan>,
     /// The call Auto-approve denied last: its approval's id, and the call's line with the reason, until it is allowed once.
     pub denied: Option<(String, String)>,
@@ -387,7 +390,7 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
                     .unwrap_or_else(|| text(change, "field")),
                 current: text(change, "current"),
                 proposed: text(change, "proposed"),
-                given: text(card, "targetKind") == "screen-tool",
+                given: text(card, "targetKind") == "screen-tool" || !text(change, "origin").is_empty(),
                 origin: text(change, "origin"),
                 folded: change["folded"] == true,
                 more: change["more"] == true,
@@ -489,6 +492,10 @@ impl Thread {
                     .collect(),
             );
             self.mode_is(&text(&conversation, "mode"));
+        }
+        if let Some(private) = conversation.get("private").filter(|private| private.is_object()) {
+            self.private = Some(super::private::Private::of(private));
+            self.private_new = false;
         }
         if let Some(plan) = json.get("plan") {
             self.plan = plan.is_object().then(|| Plan::over(self.plan.as_ref(), plan, ""));

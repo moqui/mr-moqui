@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Comms Administrator connects phone, text and chat networks"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity networks of Communicate. docs/interfaces/SIP.md,
+        docs/interfaces/Chat-Bridges.md, docs/interfaces/Chat-Mesh.md.</description>
+    <activity id="agc42" actors="CommsAdministrator">
+        <action>connects a phone provider and confirms that it is reached</action>
+    </activity>
+    <activity id="at9c3" actors="CommsAdministrator">
+        <action>records each number and whom it reaches</action>
+    </activity>
+    <activity id="aiqfl" actors="CommsAdministrator">
+        <action>gives people the right to call from a number</action>
+    </activity>
+    <activity id="aq6lj" actors="CommsAdministrator">
+        <action>records groups, menus and queues, and the hours they answer</action>
+    </activity>
+    <activity id="akoca" actors="CommsAdministrator">
+        <action>records the places people call from in an emergency, and confirms that such a call would go
+            through</action>
+    </activity>
+    <activity id="anb5w" actors="CommsAdministrator">
+        <action>limits calls and texts, so that a stolen sign-in costs little</action>
+    </activity>
+    <activity id="a1dws" actors="CommsAdministrator">
+        <action>records what counts as an unwanted text</action>
+    </activity>
+    <break/>
+    <activity id="a6qsg" actors="CommsAdministrator">
+        <condition>If people carry mesh radios</condition>
+        <action>connects a radio to the instance and to rooms</action>
+    </activity>
+    <activity id="alq8q" actors="CommsAdministrator">
+        <condition>If only a radio will reach the instance</condition>
+        <action>records who may give commands over it</action>
+    </activity>
+    <activity id="a4ivn" actors="CommsAdministrator">
+        <action>sees which connections fail, and sends again what did not go out</action>
+    </activity>
+    <activity id="a2cdw" actors="CommsAdministrator">
+        <condition>If someone is not told of messages</condition>
+        <action>sees whether their devices are reached</action>
+    </activity>
+    <activity id="aawf7" actors="CommsAdministrator">
+        <action>offers stickers to everyone</action>
+    </activity>
+    <break/>
+    <activity id="a2v59" actors="framework:User">
+        <condition>If they have an account at another network</condition>
+        <action>connects it for themselves</action>
+    </activity>
+    <activity id="aioen" actors="framework:User">
+        <condition>If they prefer another chat program</condition>
+        <action>uses it with their rooms here</action>
+    </activity>
+</process-story>

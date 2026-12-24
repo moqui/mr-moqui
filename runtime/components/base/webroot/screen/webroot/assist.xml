@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     canvasAdjust, canvasProblems) and read, the one read proxy of the canvases, are llm/assist/canvas.rs; the calls of
     phase 13.14 (queued, attachments, attachment, transcribe, speak, textAction, memories, memory, skills, skill, events) are
     llm/assist/extras.rs and files.rs; settings, a GET and a POST, is llm/assist/settings.rs. -->
+<!-- hemp: webroot:outline/AssistDrawer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-include="false">
 
@@ -93,6 +94,10 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="mode" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'mode').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="private" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'private').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="summarize" method="post" begin-transaction="false">

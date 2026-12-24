@@ -36,6 +36,7 @@
 //! - [`resolve`]: where a trunk's requests go: its host's SRV records (RFC 3263, RFC 2782), else its addresses.
 //! - [`stun`]: the STUN Binding answer to a UDP phone's keepalive on the SIP socket (RFC 5626).
 
+// hemp: framework:interface/PhoneTrunks
 pub mod dial;
 pub mod digest;
 pub mod dtmf;
@@ -48,6 +49,7 @@ pub mod resolve;
 pub mod rtp;
 pub mod sdp;
 pub mod srtp;
+mod strangers;
 pub mod stun;
 pub mod ua;
 

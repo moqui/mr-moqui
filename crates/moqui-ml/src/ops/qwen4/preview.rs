@@ -133,17 +133,17 @@ impl PlacementConfig {
         }
         config.cpu_expert_layers = whole("cpu_expert_layers").map(|n| n as usize);
         if let Some(n) = whole("engram_cache_mb") {
-            config.engram_cache = n * MIB;
+            config.engram_cache = n.saturating_mul(MIB);
         }
         if let Some(n) = whole("reserve_mb") {
-            config.reserve = n * MIB;
+            config.reserve = n.saturating_mul(MIB);
         }
         if let Some(n) = whole("reserve_others_mb") {
-            config.reserve_others = n * MIB;
+            config.reserve_others = n.saturating_mul(MIB);
         }
         config.cpu_decode_threads = whole("decode_threads").map(|n| n as usize);
         config.set_second_device(settings.get("second_device").and_then(Value::as_str));
-        Ok(config)
+        Ok(config.bounded())
     }
 }
 

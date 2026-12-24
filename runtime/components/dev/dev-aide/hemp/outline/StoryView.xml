@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Story view" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Process Story › View (plans/Dev-HEMP.md §5): a story read as the book writes one, as prose
-        or as a numbered outline, with its detailed stories, and printed.</description>
+    <description>Requirements › Process Story › View: a story read as the book writes one, as prose or as a numbered
+        outline, with its detailed stories, and printed.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/View.xml"/>
     <link type="code" file="src/hemp/read/mod.rs"/>
     <section id="s7lpa" title="Head">
@@ -36,12 +36,16 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/GatherRequirements#abpg4"/>
             <link type="designs" ref="story/GatherRequirements#aweol"/>
             <link type="designs" ref="story/GatherRequirements#a7boy"/>
+            <link type="designs" ref="story/DesignUserInterface#a7h09"/>
         </element>
         <element id="e6dnk" kind="label" label="Numbered outline">
             <shows>each activity numbered in order, an alternate flow's after it (2a), a detailed story's under its
                 high-level activity (2.1, 2.1.3), a period as a heading</shows>
             <link type="designs" ref="story/GatherRequirements#abpg4"/>
             <link type="designs" ref="story/GatherRequirements#aweol"/>
+            <link type="designs" ref="story/DesignUserInterface#a7h09"/>
+            <link type="designs" ref="story/DesignUserInterface#adesb"/>
+            <link type="designs" ref="story/DesignUserInterface#abhb7"/>
         </element>
     </section>
 </screen-outline>

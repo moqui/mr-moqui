@@ -287,6 +287,10 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     getter(context, ml, &p, "vision", |s, _| {
         Ok(Value::Bool(model(s)?.vision.is_some()))
     })?;
+    func(context, ml, &p, "image_tokens", 1, |s, _| {
+        let bytes = super::qwen4::bytes_at(s, 0, "Glimmer.image_tokens")?;
+        Ok(Value::from(crate::ops::glimmer::vision::Vision::tokens(&bytes)? as f64))
+    })?;
     func(context, ml, &p, "encode", 1, |s, ml| {
         let bytes = super::qwen4::bytes_at(s, 0, "Glimmer.encode")?;
         let m = model(s)?;

@@ -358,12 +358,21 @@ complete_task() {
             ;;
         android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
         test-all | test-framework | test-apps) filter_prefix "$cur" --single-build --lite --debug --release --enterprise --nobuild ;;
+        test-limits)
+            case $prev in --junit | --out) echo @dirs; return ;; esac
+            filter_prefix "$cur" --junit --out --lite --debug --release --nobuild
+            ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
         test-baseline) filter_prefix "$cur" --record ;;
         accept) filter_prefix "$cur" $(spec_components test/acceptance "${COMPONENT_SETS[@]}") --spec --junit \
             --lite --debug --release --enterprise --nobuild ;;
         accept-all) filter_prefix "$cur" --junit --lite --debug --release --enterprise --nobuild ;;
         release-audit) filter_prefix "$cur" --version ;;
+        sbom)
+            case $prev in --version) return ;; esac
+            filter_prefix "$cur" --version
+            ;;
+        advisories) filter_prefix "$cur" --release ;;
         release-test)
             case $prev in
                 --dir) echo @dirs; return ;;
@@ -468,7 +477,7 @@ complete_task() {
             case $cur in
                 -*)
                     filter_prefix "$cur" --lite --debug --release --enterprise --nobuild -c --conf --tgz --with-save --with-tests --with-dev \
-                        --no-data --no-downloads --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
+                        --no-data --with-dir --no-downloads --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
                     ;;
                 *) echo @files ;;
             esac

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Administrator work with places"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Maps.md. Screens: Maps (tools).</description>
+    <activity id="a4gkv" actors="Administrator">
+        <action>records which maps are used, and where they come from</action>
+    </activity>
+    <activity id="a1vfn" actors="Administrator">
+        <action>takes in countries, postal codes, addresses and places</action>
+    </activity>
+    <activity id="ax12u" actors="Administrator">
+        <condition>If data has a license</condition>
+        <action>confirms it before it is used</action>
+    </activity>
+    <activity id="adznq" actors="User">
+        <action>finds an address or place</action>
+    </activity>
+    <activity id="aqlej" actors="User">
+        <action>records where a record is</action>
+    </activity>
+    <activity id="asf93" actors="User">
+        <action>sees records and overlays on a map, and draws an overlay</action>
+    </activity>
+    <activity id="aua25" actors="User">
+        <condition>Before going where there is no connection</condition>
+        <action>takes a part of a map along</action>
+    </activity>
+    <activity id="an3dj" actors="User">
+        <action>shares where they are with chosen people for a time</action>
+    </activity>
+    <activity id="adsvo" actors="User">
+        <action>follows where someone who shares it is</action>
+    </activity>
+    <activity id="azpsa" actors="User">
+        <action>ends sharing</action>
+    </activity>
+</process-story>

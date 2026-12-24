@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Pipeline" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dt2w2">
+        <text>Pipeline Run is of one commit and has jobs with steps, logs, files and failed tests.</text>
+        <link type="designs" ref="story/GitHosting#a75tb"/>
+        <link type="implements" artifact="entity:moqui.resource.GitPipelineRun"/>
+        <link type="implements" artifact="entity:moqui.resource.GitJobRun"/>
+        <link type="implements" artifact="entity:moqui.resource.GitRunArtifact"/>
+    </statement>
+    <statement id="d8d61">
+        <text>Pipeline Run is trusted or waits for approval.</text>
+        <link type="designs" ref="story/GitHosting#ag8ft"/>
+        <link type="implements" artifact="field:moqui.resource.GitPipelineRun.trusted"/>
+    </statement>
+    <statement id="d0j6o">
+        <text>Runner Pool has where its jobs run, which images it allows and how many at once.</text>
+        <link type="designs" ref="story/GitHosting#aq58a"/>
+        <link type="implements" artifact="entity:moqui.resource.GitRunnerPool"/>
+        <link type="implements" artifact="entity:moqui.resource.GitRunner"/>
+    </statement>
+    <statement id="d3sga">
+        <text>Secret is of a repository or an owner, and is for protected branches, for tags or for one
+            environment.</text>
+        <link type="designs" ref="story/GitHosting#aq58a"/>
+        <link type="implements" artifact="entity:moqui.resource.GitCiSecret"/>
+    </statement>
+    <statement id="dwrbh">
+        <text>Deployment is of one commit to one environment, and has who asked and who approved.</text>
+        <link type="designs" ref="story/GitHosting#atig8"/>
+        <link type="implements" artifact="entity:moqui.resource.GitDeployment"/>
+        <link type="implements" artifact="entity:moqui.resource.GitCiEnvironment"/>
+    </statement>
+</data-concept>

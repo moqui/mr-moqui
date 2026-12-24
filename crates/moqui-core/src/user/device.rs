@@ -15,7 +15,7 @@
 //! Shared devices (docs/security/Shared-Devices.md; mr-boss plan/design-crosscut.md CX-DEVICE): a browser registered
 //! to open one route group as a display account, with no person signed in. No Java counterpart.
 //!
-//! - **The credential** is the `moqui.device` cookie, `<deviceId>.<secret>`: HttpOnly, SameSite=Strict, Secure on
+//! - **The credential** is the `moqui.device` cookie (`__Host-moqui.device` on https), `<deviceId>.<secret>`: HttpOnly, SameSite=Strict, Secure on
 //!   https. Only the secret's hash is kept (`DeviceCredential.credentialHash`). It is made when the registration code is
 //!   redeemed ([`redeem`]): the code is shown once to the registrar, kept only as its hash, short-lived and good once.
 //! - **A device's request** ([`begin_request`]) is checked against the stored row every time, on whichever server takes
@@ -49,6 +49,9 @@ use crate::web::WebRequest;
 
 /// The cookie of a registered device.
 pub const DEVICE_COOKIE_NAME: &str = "moqui.device";
+/// The device cookie's name over https, the only one read there, for the reason of
+/// [`session::SECURE_SESSION_COOKIE_NAME`].
+pub const SECURE_DEVICE_COOKIE_NAME: &str = "__Host-moqui.device";
 /// The public page a device's browser enters its registration code on, the one screen outside its route group a
 /// device's request may open (it says what the browser is registered as).
 pub const DEVICE_SCREEN: &str = "component://webroot/screen/webroot/Device.xml";
@@ -231,18 +234,26 @@ pub fn current_scope() -> Option<Arc<DeviceScope>> {
     session::device_scope()
 }
 
-/// The device cookie of a request, when it sends one.
-pub fn cookie_of(request: &WebRequest) -> Option<String> {
-    request
-        .header("cookie")
-        .and_then(|header| crate::web::cookie_value(header, DEVICE_COOKIE_NAME))
-        .filter(|value| !value.is_empty())
+/// The device cookie of a request, when it sends one under the name of its scheme.
+fn cookie_of(request: &WebRequest) -> Option<String> {
+    let header = request.header("cookie")?;
+    crate::web::cookie_value(header, cookie_name(request.https)).filter(|value| !value.is_empty())
 }
 
-/// `moqui.device=<deviceId>.<secret>; HttpOnly; SameSite=Strict; Path=/; Max-Age=...` and `; Secure` on https.
+fn cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_DEVICE_COOKIE_NAME
+    } else {
+        DEVICE_COOKIE_NAME
+    }
+}
+
+/// `moqui.device=<deviceId>.<secret>; HttpOnly; SameSite=Strict; Path=/; Max-Age=...`, and on https
+/// `__Host-moqui.device=...` with `; Secure`.
 pub fn format_cookie(device_id: &str, secret: &str, max_age_seconds: i64, https: bool) -> String {
     let mut out = format!(
-        "{DEVICE_COOKIE_NAME}={device_id}.{secret}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
+        "{}={device_id}.{secret}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
+        cookie_name(https),
         max_age_seconds.max(0)
     );
     if https {
@@ -263,7 +274,7 @@ pub fn expired_cookie(https: bool) -> String {
 ///
 /// Returns an error when the system random source fails.
 pub fn new_registration_code() -> Result<(String, String), Error> {
-    let code = super::login::new_app_password()?;
+    let code = super::login::readable_secret(20)?;
     let hash = code_hash(&code)?;
     Ok((code, hash))
 }

@@ -590,9 +590,10 @@ function componentPath(component, rootId) {
 // Where a built-for link's target opens (template/HempTechnical.xml): an entity, a field, a relationship or an
 // extend-entity in the entity modeler on its entity, a service in the service writer, another artifact in the Artifact
 // Browser; a code file in the Workspace at its path in the component (componentPath, the component's directory in
-// rootId), "" when that is not known.
+// rootId), "" when that is not known, and one of the framework's crates in the Artifact Browser.
 function builtUrl(attribute, target, rootId, componentPath) {
     const value = String(target || "")
+    if (attribute === "file" && value.startsWith("crate://")) return DEV + "Artifacts/Browse?artifactId=" + encodeURIComponent("file:" + value)
     if (attribute === "file") return componentPath ? workspaceUrl(rootId, componentPath + "/" + value) : ""
     const cut = value.indexOf(":")
     const kind = cut > 0 ? value.slice(0, cut) : ""

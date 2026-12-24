@@ -165,9 +165,9 @@ impl UrlInstance {
             if !out.is_empty() {
                 out.push('&');
             }
-            out.push_str(&moqui_lib::string::url_encode_if_needed(key));
+            out.push_str(&moqui_lib::string::url_encode(key));
             out.push('=');
-            out.push_str(&moqui_lib::string::url_encode_if_needed(value));
+            out.push_str(&moqui_lib::string::url_encode(value));
         }
         out
     }
@@ -344,6 +344,7 @@ impl UrlInstance {
         let mut map = self.parameters.clone();
         for name in [
             "moquiFormName",
+            super::list_rows::PARAMETER,
             "moquiSessionToken",
             "lastStandalone",
             "formListFindId",
@@ -434,11 +435,6 @@ fn join_query(mut base: String, query: &str) -> String {
     base
 }
 
-/// `sri.buildUrl(subscreenPath)`: a path from the active screen.
-///
-/// # Errors
-///
-/// Returns an error when an expression in the path does not expand.
 /// `sri.assetVersion(path)`: the `?v=` of a static file of this site at `path` (`/js/WebrootVue.qvt.js`, from the render's
 /// root screen), its [`content_version`](super::static_files::content_version), or empty for a path that is not one (another
 /// site's, one with a query, a screen, nothing there), so a page's links change with the files' content.
@@ -468,21 +464,21 @@ pub fn asset_version(state: &RenderState, path: &str) -> Result<String, Error> {
     }
 }
 
+/// `sri.buildUrl(subscreenPath)`: a path from the active screen, a text as it is: a script writes its own template literals.
+///
+/// # Errors
+///
+/// Returns an error when the path cannot be resolved for a reason other than a missing screen.
 pub fn build_url(state: &RenderState, subscreen_path: &str) -> Result<UrlInstance, Error> {
     build_url_inline(state, subscreen_path).map(|(url, _)| url)
 }
 
 /// [`build_url`] and the inline `?` and `~` parameters of the path, which a transition alias carries to its target.
 fn build_url_inline(state: &RenderState, subscreen_path: &str) -> Result<(UrlInstance, Vec<(String, String)>), Error> {
-    let expanded = if subscreen_path.contains("${") {
-        script::expand_localized(subscreen_path)?
-    } else {
-        subscreen_path.to_string()
-    };
-    if is_external(&expanded) {
-        return Ok((plain_url(expanded), Vec::new()));
+    if is_external(subscreen_path) {
+        return Ok((plain_url(subscreen_path.to_string()), Vec::new()));
     }
-    let prepared = match resolve_path(state, &active_screen_path(state), &expanded) {
+    let prepared = match resolve_path(state, &active_screen_path(state), subscreen_path) {
         Ok(prepared) => prepared,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok((missing_url(), Vec::new())),
         Err(err) => return Err(err),
@@ -508,17 +504,16 @@ pub fn build_url_names(state: &RenderState, names: Vec<String>) -> Result<UrlIns
     resolve_names_at(state, names, 0, true)
 }
 
-/// `sri.buildUrlFromTarget`: a path from the target screen of the request.
+/// `sri.buildUrlFromTarget`: a path from the target screen of the request, a text as it is ([`build_url`]).
 ///
 /// # Errors
 ///
 /// Same as [`build_url`].
 pub fn build_url_from_target(state: &RenderState, subscreen_path: &str) -> Result<UrlInstance, Error> {
-    let expanded = script::expand_localized(subscreen_path)?;
-    if is_external(&expanded) {
-        return Ok(plain_url(expanded));
+    if is_external(subscreen_path) {
+        return Ok(plain_url(subscreen_path.to_string()));
     }
-    let prepared = match resolve_path(state, &state.url_info.pre_transition_path, &expanded) {
+    let prepared = match resolve_path(state, &state.url_info.pre_transition_path, subscreen_path) {
         Ok(prepared) => prepared,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(missing_url()),
         Err(err) => return Err(err),
@@ -878,7 +873,21 @@ fn link_parameters<'a>(
     out.into_values().collect()
 }
 
-/// `sri.makeUrlByType(url, urlType, parameterParent, expandTransitionUrl)`.
+/// A url or transition attribute as its screen writes it, its expressions expanded.
+///
+/// # Errors
+///
+/// Returns an error when an expression does not expand.
+pub fn url_attribute(text: &str) -> Result<String, Error> {
+    if text.contains("${") {
+        script::expand_localized(text)
+    } else {
+        Ok(text.to_string())
+    }
+}
+
+/// `sri.makeUrlByType(url, urlType, parameterParent, expandTransitionUrl)`: `orig_url` is an attribute of a screen, so its
+/// expressions are expanded ([`url_attribute`]). A path made from anything else goes to [`build_url`].
 ///
 /// # Errors
 ///
@@ -894,19 +903,18 @@ pub fn make_url_by_type(
     let mut inline = Vec::new();
     let mut url = match kind.as_str() {
         "transition" | "screen" => {
-            let (url, parameters) = build_url_inline(state, orig_url)?;
+            let (url, parameters) = build_url_inline(state, &url_attribute(orig_url)?)?;
             inline = parameters;
             url
         }
         "content" => return Err(Error::new("The url-type of content is not yet supported")),
         _ => {
             let plain = script::expand_localized(orig_url)?;
-            UrlInstance {
-                plain: Some(plain),
-                base: web::base_url(),
-                exists: true,
-                read_only: true,
-                ..UrlInstance::default()
+            if runs_script(&plain) {
+                tracing::warn!("A link with url-type {kind} runs script or carries a document, so it goes nowhere");
+                missing_url()
+            } else {
+                plain_url(plain)
             }
         }
     };
@@ -1056,6 +1064,22 @@ pub(super) fn info_is_screen_url(info: &ScreenUrlInfo) -> bool {
 
 fn is_external(url: &str) -> bool {
     url.starts_with("http:") || url.starts_with("https:")
+}
+
+/// Whether a plain URL is one that runs script or carries a document of its own (`javascript:`, `vbscript:`, `data:`),
+/// read as a browser reads it: tabs and line breaks dropped, leading controls and spaces cut, in any case (ASVS 1.2.2).
+/// A `data:image/` one is an image's source, and no browser opens it as a page.
+fn runs_script(url: &str) -> bool {
+    let read: String = url
+        .chars()
+        .skip_while(|ch| *ch <= ' ')
+        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
+        .take("data:image/".len())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    read.starts_with("javascript:")
+        || read.starts_with("vbscript:")
+        || (read.starts_with("data:") && !read.starts_with("data:image/"))
 }
 
 fn plain_url(text: String) -> UrlInstance {

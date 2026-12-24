@@ -358,8 +358,27 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
     }
 }
 
-/// A deployment as the services answer it; `errorText` only to a maintainer (`maintainer`).
-fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) -> Value {
+/// Whether the caller is given a deployment's lease: a maintainer, or who may approve it, by opening the lease.
+fn sees_lease(facade: &EntityFacade, row: &EntityValue, maintainer: bool) -> bool {
+    maintainer || (field(row, "leaseId").is_some() && may_decide(facade, row).is_ok())
+}
+
+/// What a `deployResult` tells whoever views the repository: whether it went through, of which component and commit. The
+/// rest (the problems the target reports, the instances and what was done on each) is about the target.
+fn public_result(result: &str) -> Value {
+    let Ok(result) = serde_json::from_str::<serde_json::Value>(result) else {
+        return Value::Null;
+    };
+    let kept: serde_json::Map<String, serde_json::Value> = ["status", "component", "commitId"]
+        .into_iter()
+        .filter_map(|name| Some((name.to_string(), result.get(name)?.clone())))
+        .collect();
+    Value::string(serde_json::Value::Object(kept).to_string())
+}
+
+/// A deployment as the services answer it: `errorText`, `decisionNote` and all of `deployResult` only to a maintainer
+/// (`maintainer`), `leaseId` only with `lease` ([`sees_lease`]).
+fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool, lease: bool) -> Value {
     let copy = |name: &'static str| (name, field_value(row, name));
     let maintainers = |name: &str| {
         if maintainer {
@@ -393,8 +412,21 @@ fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) 
         ("refusedByUserId", decided("decidedByUserId", refused)),
         copy("decidedDate"),
         ("decisionNote", maintainers("decisionNote")),
-        copy("leaseId"),
-        copy("deployResult"),
+        (
+            "leaseId",
+            if lease {
+                field_value(row, "leaseId")
+            } else {
+                Value::Null
+            },
+        ),
+        (
+            "deployResult",
+            match field(row, "deployResult") {
+                Some(result) if !maintainer => public_result(&result),
+                _ => field_value(row, "deployResult"),
+            },
+        ),
         ("errorText", maintainers("errorText")),
         copy("createdDate"),
         copy("startedDate"),
@@ -415,7 +447,7 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     }
     let maintainer = may(&repository, "delete");
-    let _rows = crate::rows_guard();
+    let rows = crate::rows_guard();
     let filtered = || -> Result<_, moqui_lib::error::Error> {
         let mut find = facade.find(DEPLOYMENT)?.eq("repositoryId", Value::string(&repository));
         for (parameter, field_name) in [
@@ -435,14 +467,19 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let count = filtered()?.count()?;
     let size = number(parameters, "pageSize", 20).clamp(1, 100);
     let index = number(parameters, "pageIndex", 0).clamp(0, i64::from(u32::MAX));
-    let page: Vec<Value> = filtered()?
+    let page = filtered()?
         .order_by("createdDate", true)
         .order_by("deploymentId", true)
-        .offset(index * size)
+        .offset(index.saturating_mul(size))
         .limit(size)
-        .list()?
+        .list()?;
+    drop(rows);
+    let leases: Vec<bool> = page.iter().map(|row| sees_lease(facade, row, maintainer)).collect();
+    let _rows = crate::rows_guard();
+    let page: Vec<Value> = page
         .iter()
-        .map(|row| deployment_value(facade, row, maintainer))
+        .zip(leases)
+        .map(|(row, lease)| deployment_value(facade, row, maintainer, lease))
         .collect();
     Ok(out([
         ("deploymentList", Value::List(page)),
@@ -467,8 +504,9 @@ fn get_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ) || (state == deploy::DEPLOYING && field(&deployment, "startedDate").is_none()));
     let value = {
         let maintainer = may(&repository, "delete");
+        let lease = sees_lease(facade, &deployment, maintainer);
         let _rows = crate::rows_guard();
-        deployment_value(facade, &deployment, maintainer)
+        deployment_value(facade, &deployment, maintainer, lease)
     };
     Ok(out([
         ("deployment", value),

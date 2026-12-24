@@ -123,6 +123,7 @@ fn config() -> PoolConfig {
         thread: "moqui-media-test".to_string(),
         answer_slack: Duration::from_secs(30),
         root_base: None,
+        require_sandbox: false,
     }
 }
 
@@ -199,6 +200,22 @@ fn transcodes(fake: &FakeMedia) -> usize {
         .count()
 }
 
+/// A helper from before `tags` would leave them out without a word: it is not given a transcode that has them.
+#[test]
+fn an_older_helper_is_given_no_tags() {
+    let fake = fake(|config| config.protocol = 1);
+    let pool = start(&fake, config());
+    ready(&pool);
+    let mut params = moqui_media::proto::TranscodeParams::default();
+    assert!(super::offered(&pool, &Preset::WebVideo, &params).is_ok());
+    params.tags.insert("comment".to_string(), "Made by a model".to_string());
+    let refused = super::offered(&pool, &Preset::WebVideo, &params);
+    assert!(matches!(refused, Err(JobError::NotAvailable(_))), "{refused:?}");
+    let current = start(&self::fake(|_| {}), config());
+    ready(&current);
+    assert!(super::offered(&current, &Preset::WebVideo, &params).is_ok());
+}
+
 #[test]
 fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_presets() {
     let scratch = Scratch::new("probe");
@@ -210,8 +227,9 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
         r#"<moqui-conf><media><preset name="small-webm" container="webm" video-codec="libvpx-vp9"
             audio-codec="libopus" options="crf=40 b:v=0"/><preset name="../bad" container="webm"/></media></moqui-conf>"#,
     );
-    // two workers, each held to a root of its own under the base
+    // two workers, each held to a root of its own under the base, and told to require the sandbox
     config.workers = 2;
+    config.require_sandbox = true;
     config.root_base = Some(base(&scratch));
     let spawn = Arc::new(Recording {
         fake: fake.clone(),
@@ -233,7 +251,7 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
         .lock()
         .unwrap()
         .iter()
-        .all(|args| args[..2] == ["media", "--root"]));
+        .all(|args| args[..2] == ["media", "--root"] && args[3..] == ["--require-sandbox"]));
     let source = scratch.source("clip.webm");
     let info = jobs(&pool, &base(&scratch))
         .probe(SourceInput::File(source.clone()))
@@ -1024,6 +1042,7 @@ fn a_variants_name_is_keyed_and_a_callers_message_carries_no_detail() {
 fn the_settings_take_their_defaults_and_bounds() {
     let defaults = MediaSettings::read(|_| String::new());
     assert!(defaults.enabled);
+    assert!(!defaults.require_sandbox);
     assert_eq!((defaults.workers, defaults.queue, defaults.threads), (2, 32, 0));
     assert_eq!(defaults.job_timeout, Duration::from_secs(1800));
     assert_eq!((defaults.memory_limit_mb, defaults.max_input_mb), (4096, 4096));
@@ -1033,6 +1052,7 @@ fn the_settings_take_their_defaults_and_bounds() {
     let set = |name: &str| {
         match name {
             "enabled" => "false",
+            "require-sandbox" => "true",
             "workers" => "0",
             "hwaccel" => "VAAPI, cuda",
             "web-format" => "mp4",
@@ -1043,7 +1063,7 @@ fn the_settings_take_their_defaults_and_bounds() {
         .to_string()
     };
     let read = MediaSettings::read(set);
-    assert!(!read.enabled);
+    assert!(!read.enabled && read.require_sandbox);
     assert_eq!(read.workers, 1);
     assert_eq!(read.hwaccel, vec!["vaapi".to_string(), "cuda".to_string()]);
     assert_eq!(read.web_format, moqui_media::proto::WebFormat::Mp4);

@@ -119,7 +119,8 @@ null is kept. A reference that does not resolve is null with a warning, or a fai
   `twitter:` one), an Open Graph `property` or an `itemprop` (never `name="referrer"`); no expression in a tag or
   attribute name. The check is a tokenizer's, not a tree
   builder's, so what a browser would parse as markup inside an SVG is refused everywhere: no `<` in a `<style>` (CSS
-  writes it `\3c`) and no tag in a `<title>` or `<textarea>`. Links (`<a href>`) take http, https, mailto, tel and
+  writes it `\3c`) and only text in a `<title>` or `<textarea>`, an SVG's `<title>` too (no tag or comment, and an end tag, not
+  `<title/>`), and no CDATA section. Links (`<a href>`) take http, https, mailto, tel and
   relative URLs. What the page loads (`src`, `srcset`, `<link href>`, CSS `url()`, an SVG `fill`, `filter`, `mask`…
   `url()`) is the page's own origin, an `allowedOrigins` origin, or a raster `data:` image; a `\` in a URL is read as
   `/`, as a browser reads it. CSS has no `@import`, `expression()`, `image-set()` or binding, read after its comments

@@ -550,6 +550,42 @@ fn message_errors_roll_back_but_return_the_results() {
     assert_eq!(rows.len(), 0, "the create was rolled back with the message error");
 }
 
+/// A call beside work that goes on: what the service left as an error message is the call's error, and the messages that
+/// were there stay as they were.
+#[test]
+fn a_call_apart_answers_its_errors_and_leaves_none_behind() {
+    let path = write_fixture(
+        "apart",
+        r#"<services>
+                <service verb="say" noun="Apart">
+                    <in-parameters><parameter name="how"/></in-parameters>
+                    <out-parameters><parameter name="note"/></out-parameters>
+                    <actions><script>
+                        if (how === "throw") throw new Error("late boom")
+                        if (how === "message") ec.message.addError("boom")
+                        note = "said"
+                    </script></actions>
+                </service>
+            </services>"#,
+    );
+    let (_facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let _authz = ctx.disable_authz();
+    ctx.message().add_error("from before");
+    let say = |how: &str| {
+        let parameters = BTreeMap::from([("how".to_string(), Value::string(how))]);
+        super::sync_apart("say#Apart", parameters, &super::CallOptions::default())
+    };
+    let thrown = say("throw").unwrap_err().to_string();
+    assert!(thrown.contains("late boom"), "{thrown}");
+    let left = say("message").unwrap_err().to_string();
+    assert!(left.contains("boom") && !left.contains("from before"), "{left}");
+    let said = say("well").unwrap();
+    assert_eq!(said.get("note").and_then(Value::as_str), Some("said"));
+    assert_eq!(ctx.message().errors(), ["from before"]);
+}
+
 /// Java's `ServiceCallback`, recording what it hears.
 struct Heard(Mutex<Vec<String>>);
 
@@ -979,6 +1015,50 @@ fn an_interface_service_is_an_error_before_it_runs() {
     assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
 }
 
+/// An internal service runs for another service and for nothing else: a call of a request, of a screen, of a job and of an
+/// agent's tool are all the outermost call.
+#[test]
+fn an_internal_service_runs_for_another_service_alone() {
+    let path = write_fixture(
+        "internal",
+        r#"<services>
+                <service verb="read" noun="Unchecked" internal="true">
+                    <out-parameters><parameter name="found"/></out-parameters>
+                    <actions><set field="found" value="yes"/></actions>
+                </service>
+                <service verb="read" noun="Checked">
+                    <out-parameters><parameter name="found"/></out-parameters>
+                    <actions><service-call name="read#Unchecked" out-map="context"/></actions>
+                </service>
+                <service verb="read" noun="Scripted">
+                    <out-parameters><parameter name="found"/></out-parameters>
+                    <actions><script>found = ec.service.sync().name("read#Unchecked").requireNewTransaction(true).call().found</script></actions>
+                </service>
+            </services>"#,
+    );
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let _authz = ctx.disable_authz();
+    let refused = [
+        sync("read#Unchecked", &BTreeMap::new()).unwrap_err(),
+        super::ToolService::of("read#Unchecked").err().unwrap(),
+    ];
+    for err in refused {
+        assert!(err.message().contains("is internal"), "{err}");
+    }
+    // a script's call says so in the messages
+    let out = crate::script::eval_value("ec.service.sync().name('read#Unchecked').call()").unwrap();
+    assert!(out.is_null(), "{out:?}");
+    assert!(ctx.message().errors().concat().contains("is internal"));
+    ctx.message().clear_errors();
+    for name in ["read#Checked", "read#Scripted"] {
+        let out = sync(name, &BTreeMap::new()).unwrap();
+        assert_eq!(out.get("found").and_then(Value::as_str), Some("yes"), "{name}");
+    }
+}
+
 #[test]
 fn parameters_are_converted_then_checked_and_defaults_apply() {
     let path = write_fixture(
@@ -1132,6 +1212,155 @@ fn an_entity_auto_update_writes_the_fields_passed_and_checks_the_stored_status()
     let err = super::sync_checked(&format!("update#{entity}"), &back, &super::CallOptions::default()).unwrap_err();
     assert!(err.to_string().contains("Status change not allowed"), "{err}");
     assert_eq!(read().get("statusId"), Some(&Value::string("SmsgConfirmed")));
+    // a row the user does not find has no status to change
+    ctx.message().clear_errors();
+    let absent = BTreeMap::from([
+        ("systemMessageId".to_string(), Value::string("M2")),
+        ("statusId".to_string(), Value::string("SmsgConfirmed")),
+    ]);
+    let err = super::sync_checked(&format!("update#{entity}"), &absent, &super::CallOptions::default()).unwrap_err();
+    assert!(
+        err.to_string().contains("Tried to update a value that does not exist"),
+        "{err}"
+    );
+}
+
+/// From a request a status that a flow has is not cleared, by an update or a store, and stays; a blank for a record that
+/// has none, a status in no flow and a call outside a request are written as given.
+#[test]
+fn a_request_does_not_clear_a_status_of_a_flow() {
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let entity = "moqui.service.message.SystemMessage";
+    let mut transition = facade.make_value("moqui.basic.StatusFlowTransition").unwrap();
+    for (name, value) in [
+        ("statusFlowId", "Default"),
+        ("statusId", "SmsgConsuming"),
+        ("toStatusId", "SmsgConsumed"),
+    ] {
+        transition.set(name, Value::string(value));
+    }
+    transition.create(&facade).unwrap();
+    let write = |verb: &str, id: &str, status: Value| {
+        let params = BTreeMap::from([
+            ("systemMessageId".to_string(), Value::string(id)),
+            ("statusId".to_string(), status),
+        ]);
+        super::sync_checked(&format!("{verb}#{entity}"), &params, &super::CallOptions::default())
+    };
+    let status_of = |id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("systemMessageId", Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+            .get("statusId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Message")),
+            bytes::Bytes::new(),
+        );
+        for (id, status) in [("DONE", "SmsgConsumed"), ("LOOSE", "SmsgLoose"), ("NONE", "")] {
+            write("create", id, Value::string(status)).unwrap();
+        }
+        for verb in ["update", "store"] {
+            let refused = write(verb, "DONE", Value::string("")).expect_err("the status stays");
+            assert!(refused.to_string().contains("not cleared"), "{refused}");
+            ctx.message().clear_errors();
+            assert_eq!(status_of("DONE").as_deref(), Some("SmsgConsumed"));
+            write(verb, "DONE", Value::string("SmsgConsumed")).unwrap();
+            write(verb, "NONE", Value::string("")).unwrap();
+        }
+        write("update", "LOOSE", Value::string("")).unwrap();
+        assert_eq!(status_of("LOOSE"), None);
+    }
+    write("update", "DONE", Value::Null).unwrap();
+    assert_eq!(status_of("DONE"), None);
+}
+
+/// A parameter for a record takes one that was found, alone, in a list or as an entry of a map, from a screen or a
+/// request; what else is given for it is as if it were not given, and the service finds the record. A service passes
+/// another what it has.
+#[test]
+fn a_parameter_for_a_record_takes_one_that_was_found() {
+    let (facade, ctx) = seeded_context(&[("R1", "one"), ("R2", "two")]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let path = write_fixture(
+        "record-parameters",
+        r#"<services><service verb="check" noun="Records"><in-parameters>
+                <parameter name="testId"/><parameter name="record" type="EntityValue"/>
+                <parameter name="records" type="EntityList"/>
+                <parameter name="listed" type="List"><parameter name="one" type="org.moqui.entity.EntityValue"/></parameter>
+                <parameter name="given" type="Map"><parameter name="record" type="EntityValue"/><parameter name="note"/></parameter>
+            </in-parameters></service></services>"#,
+    );
+    let (defs, failures) = super::super::define::definitions_in(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let clean = |fields: &[(&str, Value)], outside: bool| {
+        let params: BTreeMap<String, Value> = fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        super::validate::clean(&defs[0], std::borrow::Cow::Owned(params), Some(&facade), outside).unwrap()
+    };
+    let found = facade.find("moqui.test.TestEntity").unwrap().list().unwrap();
+    let object = |value| Value::Object(moqui_lib::object::HostObject(value));
+    let record = object(Arc::new(Mutex::new(found.values()[0].clone())));
+    let list = object(Arc::new(found.clone()));
+    let entry = |record: Value| {
+        let entries = [
+            ("record".to_string(), record),
+            ("note".to_string(), Value::string("kept")),
+        ];
+        Value::Map(entries.into_iter().collect())
+    };
+    let kept = clean(
+        &[
+            ("testId", Value::string("R1")),
+            ("record", record.clone()),
+            ("records", list),
+            ("listed", Value::List(vec![record.clone(), record.clone()])),
+            ("given", entry(record.clone())),
+        ],
+        true,
+    );
+    assert_eq!(kept.len(), 5, "{kept:?}");
+    let Some(Value::Map(given)) = kept.get("given") else {
+        panic!("{kept:?}")
+    };
+    assert!(matches!(given.get("record"), Some(Value::Object(_))), "{given:?}");
+    for other in [
+        Value::string("R1"),
+        Value::Bool(true),
+        entry(Value::Null),
+        Value::List(vec![Value::string("R1")]),
+        Value::List(vec![record.clone(), Value::string("R1")]),
+    ] {
+        let fields = [
+            ("testId", Value::string("R1")),
+            ("record", other.clone()),
+            ("records", other.clone()),
+            ("listed", other.clone()),
+            ("given", entry(other.clone())),
+        ];
+        let taken = clean(&fields, true);
+        assert_eq!(taken.keys().collect::<Vec<_>>(), ["given", "testId"], "{other:?}");
+        let Some(Value::Map(given)) = taken.get("given") else {
+            panic!("{taken:?}")
+        };
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["note"], "{other:?}");
+    }
+    let within = clean(&[("record", entry(Value::Null))], false);
+    assert!(matches!(within.get("record"), Some(Value::Map(_))), "{within:?}");
 }
 
 /// The framework's staged SystemMessage status (`SmsgStaged`, ServiceEntities.xml): a staged message goes to Consuming
@@ -1447,6 +1676,132 @@ fn remote_rest_in_sim_mode_errors_before_a_socket() {
     assert!(sync("ping#Remote", &BTreeMap::new()).unwrap().is_empty());
     let text = ctx.message().errors().join("\n");
     assert!(text.contains("sim mode is active"), "{text}");
+}
+
+/// A service checks what it takes: an entity's custom fields are no parameter unless it declares them, another json field
+/// is one. An implicit entity-auto service takes them.
+#[test]
+fn auto_parameters_leave_out_the_custom_fields() {
+    let path = write_fixture(
+        "auto-custom",
+        r#"<services><service verb="take" noun="Custom">
+                <in-parameters><auto-parameters entity-name="moqui.test.TestCustom"/></in-parameters>
+            </service></services>"#,
+    );
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let def = crate::service::define::find("take#Custom").expect("registered");
+    let params = super::validate::declared_in(&def, Some(&facade)).unwrap();
+    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    assert_eq!(names, ["testId", "testMedium", "extraMap", "lastUpdatedStamp"]);
+    assert_eq!(params[2].java_type, "Map");
+}
+
+/// A write whose parameters came from outside takes the custom fields the user may change and no other: one made on behalf
+/// of someone, a request's own and one it queues, in a nested record too; a delete picks no record by one the user does
+/// not see. A service's own call writes what the service decided.
+#[test]
+fn a_write_from_outside_takes_the_custom_fields_the_user_may_change() {
+    use crate::testing::json_fields::{limited_record, SHUT_VALUE, VIEWERS};
+    let (facade, ctx) = seeded_context(&[]);
+    facade.assume_db_tables();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    limited_record(&facade);
+    let map = |key: &str, value: Value| Value::Map([(key.to_string(), value)].into_iter().collect());
+    let given = |id: &str, fields: Value| {
+        BTreeMap::from([
+            ("testId".to_string(), Value::string(id)),
+            ("customFields".to_string(), fields),
+        ])
+    };
+    let text = || Value::string("x");
+    let there = |id: &str| {
+        let find = facade.find("moqui.test.TestCustom").unwrap();
+        find.eq("testId", Value::string(id)).count().unwrap() == 1
+    };
+    const CREATE: &str = "create#moqui.test.TestCustom";
+    let behalf = super::CallOptions {
+        on_behalf: true,
+        ..super::CallOptions::default()
+    };
+    let refused = |ran: Result<BTreeMap<String, Value>, crate::context::Error>, what: &str| {
+        let error = ran.expect_err(what).message().to_string();
+        assert!(
+            error.contains("has no custom field shut that you may change"),
+            "{what}: {error}"
+        );
+        ctx.message().clear_errors();
+    };
+    let nested = BTreeMap::from([
+        ("testId".to_string(), Value::string("PARENT")),
+        (
+            "likes".to_string(),
+            Value::List(vec![Value::Map(
+                given("NESTED", map("shut", text())).into_iter().collect(),
+            )]),
+        ),
+    ]);
+    refused(
+        super::sync_checked(CREATE, &given("A", map("shut", text())), &behalf),
+        "for an agent",
+    );
+    refused(super::sync_checked(CREATE, &nested, &behalf), "a nested record");
+    assert!(!there("A") && !there("NESTED"));
+    let generic = super::CallOptions {
+        generic: true,
+        ..super::CallOptions::default()
+    };
+    refused(
+        super::sync_checked(CREATE, &given("A", map("shut", text())), &generic),
+        "for a generic tool",
+    );
+    super::sync_checked(CREATE, &given("B", map("open", text())), &behalf).unwrap();
+    super::sync_checked(CREATE, &given("C", map("shut", text())), &super::CallOptions::default()).unwrap();
+    assert!(there("B") && there("C"));
+
+    let by_value = BTreeMap::from([
+        ("testId".to_string(), Value::string("*")),
+        ("customFields.shut".to_string(), Value::string(SHUT_VALUE)),
+    ]);
+    let guessed = super::sync_checked("delete#moqui.test.TestCustom", &by_value, &behalf).unwrap_err();
+    assert!(
+        guessed.message().contains("has no customFields.shut"),
+        "{}",
+        guessed.message()
+    );
+    assert!(there("LIMITED"));
+    ctx.message().clear_errors();
+    // an administrator of the custom fields sees the field, and changes it only as a member of its group
+    for (user, _, changes) in VIEWERS {
+        crate::user::session::set_user(user, user);
+        let ran = super::sync_checked(CREATE, &given(user, map("shut", text())), &behalf);
+        if changes {
+            ran.unwrap();
+        } else {
+            refused(ran, user);
+        }
+        assert_eq!(there(user), changes, "{user}");
+    }
+    crate::user::session::reset_session();
+
+    let _web = crate::web::install(BTreeMap::new());
+    crate::web::set_request(
+        Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Access")),
+        bytes::Bytes::new(),
+    );
+    let own = super::CallOptions::default();
+    refused(
+        super::sync_checked(CREATE, &given("D", map("shut", text())), &own),
+        "a request",
+    );
+    let queue = |service: &str, parameters: &BTreeMap<String, Value>| {
+        super::prepare_async(service, parameters).map(|_| BTreeMap::new())
+    };
+    refused(queue(CREATE, &given("D", map("shut", text()))), "one it queues");
+    refused(queue(CREATE, &nested), "a nested record it queues");
+    queue(CREATE, &given("D", map("open", text()))).unwrap();
 }
 
 #[test]
@@ -1876,7 +2231,7 @@ fn entity_auto_parameters_are_the_declared_ones_or_all_for_an_implicit_call() {
     let implicit =
         super::super::define::ServiceDef::implicit("store#moqui.test.TestEntity", "store", "moqui.test.TestEntity");
     params.insert("notAField".to_string(), Value::string("x"));
-    let cleaned = super::validate::clean(&implicit, std::borrow::Cow::Borrowed(&params), Some(&facade)).unwrap();
+    let cleaned = super::validate::clean(&implicit, std::borrow::Cow::Borrowed(&params), Some(&facade), true).unwrap();
     assert_eq!(cleaned, params);
     sync("store#moqui.test.TestEntity", &params).unwrap();
     let row = facade
@@ -1947,7 +2302,7 @@ fn an_entity_auto_write_records_the_change_reason_passed_to_it() {
         ("emailAddress_changeReason".to_string(), Value::string("not declared")),
         ("other".to_string(), Value::string("dropped")),
     ]);
-    let cleaned = super::validate::clean(&defs[0], std::borrow::Cow::Borrowed(&params), Some(&facade)).unwrap();
+    let cleaned = super::validate::clean(&defs[0], std::borrow::Cow::Borrowed(&params), Some(&facade), true).unwrap();
     assert_eq!(cleaned.get("username_changeReason"), Some(&Value::string("kept")));
     assert!(
         !cleaned.contains_key("emailAddress_changeReason") && !cleaned.contains_key("other"),
@@ -2039,6 +2394,7 @@ fn stamp_fixture(tag: &str) -> PathBuf {
         </entity><entity entity-name="StampPlain" package="moqui.test">
             <field name="plainId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
             <relationship type="many" related="moqui.test.StampLine" short-alias="lines"><key-map field-name="plainId"/></relationship>
+            <relationship type="many" related="moqui.test.StampNote" short-alias="notes"><key-map field-name="plainId"/></relationship>
         </entity><entity entity-name="StampLine" package="moqui.test" optimistic-lock="true">
             <field name="plainId" type="id" is-pk="true"/><field name="lineId" type="id" is-pk="true"/>
         </entity><entity entity-name="StampNote" package="moqui.test" optimistic-lock="true">
@@ -2221,8 +2577,8 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         &[("plainId", Value::string("QUEUED")), ("noteId", Value::string("1"))],
     )
     .unwrap();
-    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new; and two notes
-    // nested by their entity's name, with no relationship, whose key takes the parent's primary key
+    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new; and two notes,
+    // the same, under a relationship of their own
     let child = |field: &str, id: &str| {
         Value::Map(
             [
@@ -2237,10 +2593,7 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
         ("plainId", Value::string("QUEUED")),
         ("lastUpdatedStamp", old.clone()),
         ("lines", Value::List(vec![child("lineId", "1"), child("lineId", "2")])),
-        (
-            "moqui.test.StampNote",
-            Value::List(vec![child("noteId", "1"), child("noteId", "2")]),
-        ),
+        ("notes", Value::List(vec![child("noteId", "1"), child("noteId", "2")])),
     ];
     assert!(queued(&given).contains_key("lastUpdatedStamp"));
     {
@@ -2274,7 +2627,7 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
                 .collect()
         };
         assert_eq!(stamped("lines"), [true, false], "{parameters:?}");
-        assert_eq!(stamped("moqui.test.StampNote"), [true, false], "{parameters:?}");
+        assert_eq!(stamped("notes"), [true, false], "{parameters:?}");
         // a store of an optimistic-lock entity's row checks the stamp; a new row's is dropped
         let stale = call(
             "store#moqui.test.StampLocked",

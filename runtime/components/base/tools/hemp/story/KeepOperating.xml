@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator and Operator keep the instance's work going"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's Home, Operations, server and print screens, with the messages and mail that did not go
+        through. Charts, logs and incidents are in the story of Monitor (story/WatchServers).</description>
+    <activity id="aavvn" actors="framework:Administrator framework:Operator">
+        <action>review how the instance is doing and what needs attention</action>
+    </activity>
+    <activity id="a4cik" actors="framework:Administrator framework:Operator">
+        <condition>If something is not ready</condition>
+        <action>review what is missing and go to where it is put right</action>
+    </activity>
+    <activity id="auj8z" actors="framework:Administrator">
+        <condition>When someone else is to help</condition>
+        <action>hands them a summary of the instance</action>
+    </activity>
+    <break/>
+    <activity id="ajy1y" actors="framework:Administrator">
+        <action>reviews the jobs, when each runs next and how its runs went</action>
+    </activity>
+    <activity id="ag5sw" actors="framework:Administrator">
+        <action>changes when a job runs and with what values, or pauses it</action>
+    </activity>
+    <activity id="alela" actors="framework:Administrator">
+        <action>runs a job now</action>
+    </activity>
+    <activity id="a7yty" actors="framework:Administrator">
+        <action>records who hears of a failed job, and how each topic is delivered to those who chose nothing</action>
+    </activity>
+    <break/>
+    <activity id="aiiql" actors="framework:Administrator framework:Operator">
+        <action>review the messages to and from other systems, and why one failed</action>
+    </activity>
+    <activity id="a8q30" actors="framework:Administrator framework:Operator">
+        <condition>If a message failed or its outcome is unknown</condition>
+        <action>have it handled again, settle it or cancel it, and record why</action>
+    </activity>
+    <activity id="a1b7k" actors="framework:Administrator">
+        <condition>If mail was not sent or may not have been</condition>
+        <action>reviews it, sends it again or settles it</action>
+    </activity>
+    <break/>
+    <activity id="av9tt" actors="framework:Operator">
+        <condition>If the server is slow or shows old data</condition>
+        <action>reviews what it is working on and what it keeps in memory, and clears a cache</action>
+    </activity>
+    <activity id="aaj5y" actors="framework:Operator">
+        <action>reviews the terminal sessions, and ends one</action>
+    </activity>
+    <activity id="ats6b" actors="framework:Operator">
+        <action>records the account of the machine each user works as</action>
+    </activity>
+    <activity id="aw5pj" actors="framework:Administrator">
+        <action>records the printers of a print server</action>
+    </activity>
+    <activity id="a6sq7" actors="framework:Operator">
+        <condition>If a print job waits or failed</condition>
+        <action>holds, releases, sends or cancels it</action>
+    </activity>
+</process-story>

@@ -56,7 +56,7 @@ Wait for the server's `Serving` line. Use `--db existing` only with the disposab
 3. Open the debug app. Sign in to `http://localhost:18120` as `calls.client.b` in personal device mode.
 4. Keep the main Android shell open. Forward its DevTools socket.
 5. Launch a dedicated Chromium profile. Sign in as `calls.client.c`.
-6. Open `/qapps/BasicComms/Calls` in that profile. Both fixture users use `CallsClient1!!`.
+6. Open `/qapps/BasicComms/Calls` in that profile. Both fixture users use `Meadow-quartz-43!`.
 
 ```bash
 adb -s "$ANDROID_SERIAL" reverse "tcp:$MOQUI_WALK_PORT" "tcp:$MOQUI_WALK_PORT"

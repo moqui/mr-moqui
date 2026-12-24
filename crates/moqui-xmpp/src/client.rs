@@ -628,8 +628,20 @@ pub fn mam_query(after: Option<&str>, start: Option<&str>, max: u32) -> (Element
     (iq, query_id)
 }
 
-/// An archived message of query `query_id` in `message`: the message and its archive id.
-pub fn mam_result(message: &Element, query_id: &str) -> Option<(Element, String)> {
+/// Whether the server of the account `account` (a bare JID) sent `message` for the account itself, as it sends carbons
+/// and archive results: from no one or from that bare JID. What anyone else wraps in one is theirs, not the account's
+/// (XEP-0280, Security Considerations).
+fn from_account(message: &Element, account: &str) -> bool {
+    let from = attr(message, "from");
+    from.is_empty() || from.eq_ignore_ascii_case(account)
+}
+
+/// An archived message of query `query_id` in `message`, from the archive of `account` (a bare JID): the message and
+/// its archive id.
+pub fn mam_result(message: &Element, query_id: &str, account: &str) -> Option<(Element, String)> {
+    if !from_account(message, account) {
+        return None;
+    }
     let result = message.get_child("result", ns::MAM)?;
     if attr(result, "queryid") != query_id {
         return None;
@@ -642,8 +654,11 @@ pub fn mam_result(message: &Element, query_id: &str) -> Option<(Element, String)
 }
 
 /// The message a carbon (XEP-0280) carries: `received` (sent to another of the account's resources) or `sent` (one of
-/// them sent it), and the message; `None` for no carbon.
-pub fn carbon(message: &Element) -> Option<(&'static str, Element)> {
+/// them sent it), and the message; `None` for no carbon, and for one that is not from `account` (a bare JID) itself.
+pub fn carbon(message: &Element, account: &str) -> Option<(&'static str, Element)> {
+    if !from_account(message, account) {
+        return None;
+    }
     for kind in ["received", "sent"] {
         if let Some(wrapper) = message.get_child(kind, CARBONS) {
             let inner = wrapper

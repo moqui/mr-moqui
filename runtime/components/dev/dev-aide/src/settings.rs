@@ -16,6 +16,7 @@
 //! instance preferences (plans/archive/Data-Model-Review.md M4, #23): the `moqui.server.InstancePreference` rows
 //! `devaide.siteComponents` and `devaide.networkGit`, registered by the component's `data/DevAideSettingsData.xml`.
 
+// hemp: dev-aide:outline/DevSettings
 use std::path::PathBuf;
 use std::time::Duration;
 

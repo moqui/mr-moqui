@@ -153,6 +153,47 @@ fn conditions_on_one_field_are_anded_and_only_a_second_field_value_replaces() {
     holds(r#"mapped?.enumId === "E2""#);
 }
 
+/// What a script gives as a condition is one, or an error, and never left out: a map, a record or a script `Map`, alone,
+/// in a list or as the right side. A null is skipped.
+#[test]
+fn a_map_a_record_and_a_script_map_are_conditions_wherever_one_is_given() {
+    let context = enumerations();
+    let _entered = context.enter();
+    seed();
+    holds(
+        r#"(() => { const cf = ec.entity.conditionFactory; const find = () => ec.entity.find("moqui.basic.Enumeration");
+            const E1 = {enumId: "E1"}, byMap = new Map([["enumId", "E1"], ["notAField", 1]]), a = cf.makeCondition(E1);
+            const record = find().condition(E1).selectField("enumId").one();
+            const only = {
+                map: find().condition(byMap), record: find().condition(record),
+                "a list of records": find().condition(cf.makeCondition([record, null, undefined], "and")),
+                "a list with a Map": find().condition(cf.makeCondition([new Map([["enumId", "E1"]])], "or")),
+                "a Map": find().condition(cf.makeCondition(new Map([["enumId", "E1"]]))),
+                "a right side": find().condition(cf.makeCondition(cf.makeCondition("enumId", "in", "E1,E2"), "and", E1)),
+                "a Map as the right side": find().condition(cf.makeCondition(cf.makeCondition("enumId", "in", "E1,E2"), "and", new Map([["enumId", "E1"]]))),
+                "no right side": find().condition(cf.makeCondition(a, "and", null))
+            };
+            for (const [what, found] of Object.entries(only)) {
+                const ids = found.list().map((row) => row.enumId).join();
+                if (ids !== "E1") throw new Error(`${what}: ${ids}`);
+            }
+            return cf.makeCondition([null, undefined], "and") === null && cf.makeCondition([], "or") === null; })()"#,
+    );
+    for (call, named) in [
+        (r#"makeCondition([a, "enumId = 'E1'"], "and")"#, "item 1 of the list"),
+        (r#"makeCondition([[a], a], "or")"#, "item 0 of the list"),
+        (r#"makeCondition([a, false])"#, "item 1 of the list"),
+        (r#"makeCondition(a, "and", "E1")"#, "right side"),
+        (r#"makeCondition([new Map([[{}, "E1"]])])"#, "not a field's name"),
+    ] {
+        let script = format!(
+            r#"(() => {{ const cf = ec.entity.conditionFactory; const a = cf.makeCondition("enumId", "equals", "E1"); cf.{call}; }})()"#
+        );
+        let err = run_script(&script).unwrap_err().to_string();
+        assert!(err.contains(named), "{call}: {err}");
+    }
+}
+
 /// A join operator is `and`, `or` (in any case) or empty: any other is an error, in each form that takes one, where it
 /// was taken as AND and a typo narrowed a find without a word (Big-Reviews1 4.5, Framework B1-3).
 #[test]
@@ -667,10 +708,10 @@ fn the_entity_members_keep_their_names_and_lengths() {
     })()"#;
     let got = crate::script::eval_value(probe).unwrap();
     let expected = [
-        "checkTables/1 clearEntityDefinitionFromCache/0 clearQueryStats/0 createAllAutoReverseManyRelationships/0 \
-         createBulk/1 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
+        "addJsonKeyIndex/2 checkTables/1 clearEntityDefinitionFromCache/0 clearQueryStats/0 createAllAutoReverseManyRelationships/0 \
+         createBulk/1 customFieldAuditCondition/1 dropJsonKeyIndex/2 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
          getAllEntitiesInfo/0 getAllEntityInfo/0 \
-         getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 \
+         getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 getCustomFieldEntityNames/0 getCustomFields/1 \
          getDataDocuments/1 getDatabaseConfName/1 getDatabaseTimeZone/0 getDatasourceGroupNames/0 getEecaRuleCount/0 \
          getEecaRulesByEntityName/0 getEntityDataDocument/0 getEntityDefinition/1 getEntityGroupName/1 \
          getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 lockGrantPeriods/3 \
@@ -696,7 +737,7 @@ fn the_entity_members_keep_their_names_and_lengths() {
          get/1 getBigDecimal/1 getBoolean/1 getBytes/1 getDate/1 getDouble/1 getEntityName/0 getEntityNamePretty/0 \
          getLong/1 getMap/0 getMasterValueMap/0 getNoCheckSimple/1 getOriginalDbValue/1 getPlainValueMap/1 \
          getPrimaryKeys/0 getPrimaryKeysString/0 getString/1 getTime/1 getTimestamp/1 isField/1 isFieldGiven/1 isFieldModified/1 \
-         isFieldSet/1 isModified/0 isMutable/0 mapMatches/1 refresh/0 resolveEntityName/0 resolveEntityNamePretty/0 \
+         isFieldSet/1 isModified/0 isMutable/0 isUnreadable/1 mapMatches/1 refresh/0 resolveEntityName/0 resolveEntityNamePretty/0 \
          set/2 setAll/1 setBytes/2 setFields/3 setSequencedIdPrimary/0 setSequencedIdSecondary/0 setString/2 store/0 \
          update/0",
     ]

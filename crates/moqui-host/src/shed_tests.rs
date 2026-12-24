@@ -84,6 +84,32 @@ fn surging_tenant_is_shed_while_steady_large_tenant_passes() {
     assert_eq!(shedder.snapshot().active_actors, 0);
 }
 
+/// All of a new actor's traffic is growth: the one that brought most of the load is shed first, and actors known from
+/// the minute before, one of them a little up, and a small new one pass.
+#[test]
+fn a_new_big_sender_is_shed_before_known_actors() {
+    let start = Instant::now();
+    let shedder = LoadShedder::with_start("test", config(ShedMode::Enforce), start);
+    let send = |actor: &'static str, count: usize| {
+        for _ in 0..count {
+            shedder.check(&actor, 1_000);
+        }
+    };
+    send("steady", 500);
+    send("regular", 100);
+    let m2 = start + Duration::from_secs(61);
+    shedder.tick(m2, Some(0.40), Some(0.0));
+    send("steady", 500);
+    send("regular", 110);
+    send("visitor", 5);
+    send("newcomer", 900);
+    shedder.tick(m2 + Duration::from_secs(1), Some(0.92), Some(0.0));
+    assert!(matches!(shedder.check(&"newcomer", 1_000), Decision::Shed { .. }));
+    for actor in ["steady", "regular", "visitor"] {
+        assert_eq!(shedder.check(&actor, 1_000), Decision::Allow, "{actor}");
+    }
+}
+
 #[test]
 fn oversized_payload_flood_is_targeted_even_at_low_request_count() {
     let start = Instant::now();

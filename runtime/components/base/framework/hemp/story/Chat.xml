@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Correspondent message each other"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Rooms, bridges to other networks and encryption (docs/interfaces/Chat-Bridges.md, Chat-Keys.md,
+        SMS.md, XMPP.md, Chat-Mesh.md). Screens: basic-comms.</description>
+    <activity id="agztq" actors="User">
+        <action>creates a room or writes to someone directly</action>
+    </activity>
+    <activity id="aq6g2" actors="User">
+        <action>invites people by name or by a link</action>
+    </activity>
+    <activity id="a5yvq" actors="User">
+        <action>writes, corrects, deletes and reacts to messages, and sends files, polls, events and voice
+            notes</action>
+    </activity>
+    <activity id="azs1q" actors="User">
+        <action>reads what is new and sees who read what</action>
+    </activity>
+    <activity id="aja9j" actors="User">
+        <action>gives a command in a room and reads its answer</action>
+    </activity>
+    <activity id="aqzq1" actors="User">
+        <action>writes a message to be sent at a later time, or asks to be reminded of one</action>
+    </activity>
+    <activity id="a1863" actors="User">
+        <condition>If a conversation is not to be kept</condition>
+        <action>records how long its messages last</action>
+    </activity>
+    <break/>
+    <activity id="a4w0d" actors="Correspondent">
+        <action>writes from the network they use, by text message or from another service</action>
+    </activity>
+    <activity id="ax73n" actors="User">
+        <action>answers them from the same room as any other</action>
+    </activity>
+    <activity id="akcij" actors="Correspondent">
+        <condition>If they want no more texts</condition>
+        <action>answers with the word for it</action>
+    </activity>
+    <activity id="ady7s" actors="User">
+        <action>keeps unwanted texts apart and corrects a wrong judgement</action>
+    </activity>
+    <activity id="avwwg" actors="User">
+        <condition>If they want to hear nothing from someone</condition>
+        <action>blocks them, and lets them reach them again</action>
+    </activity>
+    <activity id="al4um" actors="User">
+        <condition>If they carry a radio</condition>
+        <action>reads and writes in a room without the internet</action>
+    </activity>
+    <activity id="apg8i" actors="User">
+        <action>proves that a radio or an account elsewhere is theirs</action>
+    </activity>
+    <activity id="a1ryj" actors="Administrator">
+        <condition>If only a radio reaches the instance</condition>
+        <action>gives an administrator's command over it, after proving who they are</action>
+    </activity>
+    <break/>
+    <activity id="a37tp" actors="User">
+        <condition>If only the people in a room may read it</condition>
+        <action>creates it as an encrypted room</action>
+    </activity>
+    <activity id="a1vvc" actors="User">
+        <action>confirms that a device in the room is its owner's</action>
+    </activity>
+    <activity id="afj4z" actors="User">
+        <action>keeps the keys of encrypted messages so another device of theirs can read them</action>
+    </activity>
+    <activity id="acgbx" actors="Administrator">
+        <action>records each network the instance is connected to</action>
+    </activity>
+</process-story>

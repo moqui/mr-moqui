@@ -44,12 +44,13 @@ along with this software (see the LICENSE.md file). If not, see
     with a strong sign-in in the last hour, disable#AddressAdmin, lock#AllAddresses; plans/archive/Chat-Mesh.md §4.6): Turn on (a
     dialog with the radio's key, what it opens and an end date), Turn off, Lock all, and the trusted mark when an
     administrator set one. -->
+<!-- hemp: basic-comms:outline/ChatSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
     <!-- screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21) -->
     <transition-include name="savePrivacy" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
-    <transition name="savePreferences">
+    <transition name="savePreferences" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, rcsReadReceipts:rcsReadReceipts, typing:typing,
                 linkPreviews:linkPreviews, notifyPreview:notifyPreview, notifyDefault:(notifyDefault ?? ''), autoAwayMinutes:autoAwayMinutes,
                 xmppRemote:xmppRemote, saveFlags:true}"/>
@@ -57,41 +58,41 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="saveDndHours">
+    <transition name="saveDndHours" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{dndFrom:dndFrom, dndTo:dndTo, saveDnd:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Do not disturb hours saved</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="clearDndHours">
+    <transition name="clearDndHours" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{dndFrom:'', dndTo:'', saveDnd:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">No do not disturb hours</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addDndAllowed">
+    <transition name="addDndAllowed" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#DndAllowed" in-map="{action:'add', userId:allowedUserId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeDndAllowed">
+    <transition name="removeDndAllowed" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#DndAllowed" in-map="{action:'remove', userId:userId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="blockPerson">
+    <transition name="blockPerson" method="post">
         <service-call name="org.moqui.chat.ChatBlockServices.block#ChatUser" in-map="{blockedUserId:blockUserId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Blocked</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="unblockPerson">
+    <transition name="unblockPerson" method="post">
         <service-call name="org.moqui.chat.ChatBlockServices.unblock#ChatUser" in-map="{blockedUserId:userId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <transition-include name="searchUsers" location="component://basic-comms/template/VoiceTransitions.xml"/>
-    <transition name="applyNotifyDefault">
+    <transition name="applyNotifyDefault" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.apply#NotifyDefault" out-map="applyOut"/>
         <actions><if condition="!ec.message.hasError()"><script><![CDATA[
             ec.message.addMessage(ec.resource.expand(applyOut.failedCount ? '${updatedCount} rooms set, ${failedCount} could not be' : '${updatedCount} rooms set', '',
@@ -100,31 +101,31 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="connectGroupMe">
+    <transition name="connectGroupMe" method="post">
         <service-call name="org.moqui.chat.GroupMeServices.connect#MyGroupMe" in-map="{accessToken:accessToken}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">GroupMe is connecting: your groups appear in Chat as they sync</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="disconnectGroupMe">
+    <transition name="disconnectGroupMe" method="post">
         <service-call name="org.moqui.chat.GroupMeServices.disconnect#MyGroupMe"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">GroupMe disconnected: its rooms keep their history</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="connectIMessage">
+    <transition name="connectIMessage" method="post">
         <service-call name="org.moqui.chat.IMessageServices.connect#MyIMessage" in-map="{serverUrl:serverUrl, password:password}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">iMessage is connecting: your chats appear in Chat as they sync</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="disconnectIMessage">
+    <transition name="disconnectIMessage" method="post">
         <service-call name="org.moqui.chat.IMessageServices.disconnect#MyIMessage"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">iMessage disconnected: its rooms keep their history</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="connectJmp">
+    <transition name="connectJmp" method="post">
         <service-call name="org.moqui.chat.JmpServices.connect#MyJmp" in-map="{phoneNumber:phoneNumber}" out-map="jmpOut"/>
         <actions><if condition="!ec.message.hasError()"><script><![CDATA[
             ec.message.addMessage(ec.resource.expand('Connected. Now text JMP\'s bot "change jabber id" and give it ${jid}', '', {jid: jmpOut.jid}), 'success')
@@ -132,33 +133,33 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="connectJmpElsewhere">
+    <transition name="connectJmpElsewhere" method="post">
         <service-call name="org.moqui.chat.JmpServices.connect#MyJmpElsewhere" in-map="{phoneNumber:phoneNumber, jid:jid, password:password, host:host}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Signing in to your XMPP account: your JMP texts come here once it is connected</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="disconnectJmp">
+    <transition name="disconnectJmp" method="post">
         <service-call name="org.moqui.chat.JmpServices.disconnect#MyJmp" in-map="{phoneNumber:phoneNumber}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">JMP disconnected: the number's rooms keep their history</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="newMeshCode">
+    <transition name="newMeshCode" method="post">
         <service-call name="org.moqui.chat.MeshServices.create#LinkCode" out-map="codeOut"/>
         <!-- the code is shown this once, after the redirect: the server keeps only its hash -->
         <actions><if condition="!ec.message.hasError()"><script>ec.web.sessionAttributes.newMeshLinkCode = codeOut.linkCode</script></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="unlinkMeshAddress">
+    <transition name="unlinkMeshAddress" method="post">
         <service-call name="org.moqui.chat.MeshServices.unlink#Address" in-map="{chatAddressId:chatAddressId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Radio unlinked</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <!-- whether a place the user posts goes out on the mesh with its coordinates (CM8; off by default) -->
-    <transition name="storeMeshPosition">
+    <transition name="storeMeshPosition" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.store#AddressPosition" in-map="{chatAddressId:chatAddressId, sendPosition:(sendPosition == 'true')}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: places you post go on the mesh as it says from now</message></if></actions>
         <default-response url="."/>
@@ -166,54 +167,54 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- whether the people of the user's direct rooms may write to a radio radio to radio when the server cannot be
         reached (plans/archive/Chat-Mesh.md §4.7, CM9; off by default): the client config gives them its key -->
-    <transition name="storeMeshPeer">
+    <transition name="storeMeshPeer" method="post">
         <service-call name="org.moqui.chat.MeshServices.store#AddressPeer" in-map="{chatAddressId:chatAddressId, allowPeer:(allowPeer == 'true')}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: who may write to this radio radio to radio</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <!-- admin over the mesh (plans/archive/Chat-Mesh.md §4.6, org.moqui.chat.MeshAdminServices): set only here, over IP -->
-    <transition name="enableMeshAdmin">
+    <transition name="enableMeshAdmin" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.enable#AddressAdmin" in-map="{chatAddressId:chatAddressId, thruDate:thruDate}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are on for this radio</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="disableMeshAdmin">
+    <transition name="disableMeshAdmin" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.disable#AddressAdmin" in-map="{chatAddressId:chatAddressId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are off for this radio</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="lockAllMesh">
+    <transition name="lockAllMesh" method="post">
         <service-call name="org.moqui.chat.MeshAdminServices.lock#AllAddresses"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Locked: admin commands are off for all your radios</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeMeshFollowPolicy">
+    <transition name="storeMeshFollowPolicy" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.store#RoomBridgePolicy" in-map="{chatRoomBridgeId:chatRoomBridgeId,
                 filterEnumId:filterEnumId || 'CrfAll', digestMinutes:digestMinutes || 0}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: what goes to your radio changes from now</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="endMeshFollow">
+    <transition name="endMeshFollow" method="post">
         <service-call name="org.moqui.chat.MeshServices.end#MyFollow" in-map="{meshFollowId:meshFollowId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addPreset">
+    <transition name="addPreset" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#StatusPreset" in-map="{action:'add', emoji:emoji, text:text, clearAfter:clearAfter}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removePreset">
+    <transition name="removePreset" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.store#StatusPreset" in-map="{action:'remove', index:index}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="usePreset">
+    <transition name="usePreset" method="post">
         <service-call name="org.moqui.comms.ChatScreenServices.use#StatusPreset" in-map="{index:index}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Status set</message></if></actions>
         <default-response url="."/>
@@ -328,7 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
             showMeshAdmin = !!(meshAdmin.mayAdmin && Array.from(meshAdmin.addressList || []).length)
             meshAdminLevelText = meshAdmin.level === 'admin' ? ''
                 : L('This server does not take admin commands over the mesh now (chat/mesh@admin-commands is not admin): what you turn on here waits for it.')
-            meshTrustText = meshAdmin.trust ? ec.resource.expand('${by} marked you trusted: your radios unlock with unlock alone, without a code${until}. Reason: ${reason}', '',
+            meshTrustText = meshAdmin.trust ? ec.resource.expand('${by} marked you trusted: your radios unlock with unlock alone, without a code${until} (one running Meshtastic needs a code or a command key). Reason: ${reason}', '',
                 {by: meshAdmin.trust.grantedByName, reason: meshAdmin.trust.reason || '',
                  until: meshAdmin.trust.thruDate ? ec.resource.expand(', until ${time}', '', {time: meshWhen(meshAdmin.trust.thruDate)}) : ''}) : ''
             meshAdminList = Array.from(meshAdmin.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
@@ -348,6 +349,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-row>
             <row-col lg="6" md="6">
                 <container-box><box-header title="Notifications and composing"/><box-body>
+                    <!-- hemp: basic-comms:outline/ChatSettings#e7wnj -->
                     <form-single name="ChatPreferences" transition="savePreferences" map="chatPrefs">
                         <field name="notifyDefault"><default-field title="Rooms I make or join notify me of">
                             <radio><option key="" text="The room's default: all messages, mentions in a public room"/><option key="all" text="All messages"/>
@@ -378,6 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
             </row-col>
             <row-col lg="6" md="6">
                 <container-box><box-header title="Privacy"/><box-body>
+                    <!-- hemp: basic-comms:outline/ChatSettings#eva3a -->
                     <form-single name="ChatPrivacy" transition="savePrivacy" map="privacyPrefs">
                         <field name="screenSecurity"><default-field title="Screen security" tooltip="Only the Android app can stop screenshots and screen recording; a camera still can">
                             <radio><option key="off" text="Off"/><option key="encrypted" text="Block screenshots in encrypted rooms"/>
@@ -394,6 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="${groupMeError}" style="text-caption m-muted"/>
                         </widgets></section>
                         <section name="GroupMeConnect" condition="groupMe.enabled"><widgets>
+                            <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="GroupMeToken" transition="connectGroupMe" map="groupMeForm">
                                 <field name="accessToken"><default-field title="Access token" tooltip="Empty keeps the token kept"><password size="40" maxlength="200"/></default-field></field>
                                 <field name="submitButton"><default-field title="${groupMeButton}"><submit/></default-field></field>
@@ -418,6 +422,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="${iMessageError}" style="text-caption m-muted"/>
                         </widgets></section>
                         <section name="IMessageConnect" condition="iMessageConnect"><widgets>
+                            <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="IMessageServer" transition="connectIMessage" map="iMessageForm">
                                 <field name="serverUrl"><default-field title="Server address" tooltip="BlueBubbles Server's https address, as it shows it"><text-line size="40" maxlength="255"/></default-field></field>
                                 <field name="password"><default-field title="Password" tooltip="Empty keeps the password kept"><password size="24" maxlength="200"/></default-field></field>
@@ -436,6 +441,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="JmpSection" condition="showJmp"><widgets>
                     <container-box><box-header title="JMP"/><box-body>
                         <label type="p" text="${jmpText}" style="text-body2"/>
+                        <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                         <form-list name="JmpNumberList" list="jmpNumberList" skip-form="true" paginate="false">
                             <field name="phoneNumber"><default-field title="Number"><display style="text-weight-medium"/></default-field></field>
                             <field name="stateText"><default-field title="Texts"><display style="text-caption"/></default-field></field>
@@ -456,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                         <section name="JmpElsewhere" condition="jmpElsewhereNumbers.length"><widgets>
                             <label type="h6" text="My JID is on another server" style="q-mt-md q-mb-none"/>
+                            <!-- hemp: basic-comms:outline/ChatSettings#epup2 -->
                             <form-single name="JmpElsewhereForm" transition="connectJmpElsewhere" map="jmpElsewhereForm">
                                 <field name="phoneNumber"><default-field title="Number">
                                     <drop-down allow-empty="false"><list-options list="jmpElsewhereNumbers" key="${phoneNumber}" text="${phoneNumber}"/></drop-down></default-field></field>
@@ -481,6 +488,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets></section>
                         <section name="MeshAddresses" condition="meshAddressList.length"><widgets>
                             <label type="h6" text="Your radios" style="q-mt-md q-mb-none"/>
+                            <!-- hemp: basic-comms:outline/ChatSettings#edkf1 -->
                             <form-list name="MeshAddressList" list="meshAddressList" skip-form="true" paginate="false">
                                 <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
                                 <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
@@ -505,6 +513,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets></section>
                         <section name="MeshFollows" condition="meshFollowList.length"><widgets>
                             <label type="h6" text="Rooms on your radio" style="q-mt-md q-mb-none"/>
+                            <!-- hemp: basic-comms:outline/ChatSettings#edkf1 -->
                             <form-list name="MeshFollowList" list="meshFollowList" skip-form="true" paginate="false">
                                 <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
                                 <field name="roomText"><default-field title="Room"><display/></default-field></field>
@@ -515,6 +524,7 @@ along with this software (see the LICENSE.md file). If not, see
                                             parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
                             </form-list>
                             <section name="MeshFollowPolicies" condition="meshPolicyList.length"><widgets>
+                            <!-- hemp: basic-comms:outline/ChatSettings#edkf1 -->
                             <form-list name="MeshFollowPolicyList" list="meshPolicyList" transition="storeMeshFollowPolicy" paginate="false">
                                 <field name="chatRoomBridgeId"><default-field><hidden/></default-field></field>
                                 <field name="roomText"><default-field title="Room"><display/></default-field></field>
@@ -539,6 +549,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 style="text-caption m-muted"/>
                         <label type="p" text="${meshAdminLevelText}" style="text-caption text-warning" condition="meshAdminLevelText"/>
                         <label type="p" text="${meshTrustText}" style="text-body2" condition="meshTrustText"/>
+                        <!-- hemp: basic-comms:outline/ChatSettings#exju1 -->
                         <form-list name="MeshAdminList" list="meshAdminList" skip-form="true" paginate="false">
                             <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
                             <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
@@ -553,6 +564,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" text="${meshOpensText}" style="text-body2"/>
                                 <label type="p" text="Only a radio you hold should have this: anyone with the radio and your code could run commands as you. Turn it off, or send lock all from any of your radios, when it is not needed."
                                         style="text-caption m-muted"/>
+                                <!-- hemp: basic-comms:outline/ChatSettings#exju1 -->
                                 <form-single name="EnableMeshAdmin" transition="enableMeshAdmin" map="meshAdminForm">
                                     <field name="chatAddressId"><default-field title="Radio">
                                         <drop-down><list-options list="meshAdminOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
@@ -567,6 +579,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
                 <container-box><box-header title="Do not disturb hours"/><box-body>
                     <label type="p" text="${dndText}" style="text-body2"/>
+                    <!-- hemp: basic-comms:outline/ChatSettings#e7ged -->
                     <form-single name="DndHours" transition="saveDndHours" map="dndPrefs">
                         <field name="dndFrom"><default-field title="From"><date-time type="time" format="HH:mm"/></default-field></field>
                         <field name="dndTo"><default-field title="To"><date-time type="time" format="HH:mm"/></default-field></field>
@@ -589,6 +602,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Nobody yet" style="text-body2"/>
                     </widgets></section>
                     <section name="AllowedSection" condition="allowedList.length"><widgets>
+                        <!-- hemp: basic-comms:outline/ChatSettings#e7ged -->
                         <form-list name="AllowedList" list="allowedList" paginate="false" skip-form="true">
                             <field name="name"><default-field title="Person"><display/></default-field></field>
                             <field name="removeLink"><default-field title="">
@@ -596,6 +610,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         parameter-map="{userId:userId}" confirmation="Take ${name} off the list?"/></default-field></field>
                         </form-list>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/ChatSettings#e7ged -->
                     <form-single name="AddAllowed" transition="addDndAllowed" map="addAllowed">
                         <field name="allowedUserId"><default-field title="Person">
                             <drop-down allow-empty="true"><dynamic-options transition="searchUsers" server-search="true" min-length="1"/></drop-down>
@@ -611,6 +626,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Nobody blocked" style="text-body2"/>
                     </widgets></section>
                     <section name="BlockedSection" condition="blockedList.length"><widgets>
+                        <!-- hemp: basic-comms:outline/ChatSettings#eyz0v -->
                         <form-list name="BlockedList" list="blockedList" paginate="false" skip-form="true">
                             <field name="name"><default-field title="Person"><display/></default-field></field>
                             <field name="sinceText"><default-field title="Since"><display/></default-field></field>
@@ -619,6 +635,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         parameter-map="{userId:userId}" confirmation="Unblock ${name}?"/></default-field></field>
                         </form-list>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/ChatSettings#eyz0v -->
                     <form-single name="AddBlocked" transition="blockPerson" map="addBlocked">
                         <field name="blockUserId"><default-field title="Person">
                             <drop-down allow-empty="true"><dynamic-options transition="searchUsers" server-search="true" min-length="1"/></drop-down>
@@ -629,6 +646,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
                 <container-box><box-header title="Status presets"/><box-body-nopad>
                     <label type="p" text="The statuses the Chat status menu offers, with when each clears." style="text-caption m-muted q-pa-sm q-mb-none"/>
+                    <!-- hemp: basic-comms:outline/ChatSettings#ek50m -->
                     <form-list name="StatusPresets" list="presetList" paginate="false" skip-form="true">
                         <field name="emoji"><default-field title=""><display/></default-field></field>
                         <field name="text"><default-field title="Status"><display/></default-field></field>
@@ -641,6 +659,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-list>
                     <section name="AddPresetSection" condition="canAddPreset"><widgets>
                         <container style="q-pa-sm">
+                            <!-- hemp: basic-comms:outline/ChatSettings#ek50m -->
                             <form-single name="AddPreset" transition="addPreset" map="addPreset">
                                 <field name="emoji"><default-field title="Emoji"><text-line size="4" maxlength="16"/></default-field></field>
                                 <field name="text"><default-field title="Status"><text-line size="30" maxlength="100"/></default-field></field>

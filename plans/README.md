@@ -24,6 +24,10 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   records the [foreign key decisions](archive/Relationship-Changes.tsv) and the
   [rules for new references](../docs/dev/Practices-App-Dev.md#relationships-and-foreign-keys).
 
+**Under way for 0.1.0**
+- [Order-Task-Screens.md](Order-Task-Screens.md): the Order and Task screens of BOSS (gaps against Marble and Redmine, layouts for wide
+  windows) and custom fields on the main entities, approved 2026-12-23.
+
 **Three reviews of December 14 and 15**
 - [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the
   [redundancy](proposals/Redundancy-Review.md), [gotcha](proposals/Gotcha-Review.md) and
@@ -31,6 +35,14 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   access, one answer to one question, what the framework settles before 0.1.0, consolidations, and built capabilities no
   app uses. The evidence is in [big-reviews1/](big-reviews1/). Decided 2026-12-16, all for 0.1.0 and before
   [Security-Review2](Security-Review2.md).
+- [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs and its reading
+  are done, every finding above Low is fixed and the organization filter rules are built (2026-12-24); pass P7, the open
+  Low findings and the final pin are left.
+- [Proofs-Complete.md](Proofs-Complete.md) completes the security proofs (OWASP ASVS levels 1 to 3 and the clients), approved
+  2026-12-23 and under way, after [Proofs-Initial](Proofs-Initial.md); [Factor-Recovery](Factor-Recovery.md) is its design for a
+  lost second factor, approved and built 2026-12-23.
+- [HEMP-Code-Findings.md](HEMP-Code-Findings.md) lists the code faults, open decisions and outdated texts of Mantle, Marble,
+  BOSS and PASS found by reading while their HEMP sets were written (2026-12-22); none is fixed or run yet.
 
 **UI review plans**
 
@@ -56,9 +68,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [Document Reading](archive/Document-Reading.md) and the [legacy format review](archive/Document-Legacy-Review.md)
   are archived. See [Assist](../docs/ai/Assist.md#reading-documents) for selecting files and checking citations,
   and the [service reference](../docs/dev/JS-Framework-Services.md#documentservices) for sources and formats.
-- [Self-Audit.md](Self-Audit.md): the owner of an instance has it reviewed by a model of their choice, from what people ask
-  Assist and take back: an internal report, and as an option one to file upstream, with security problems apart. For 0.1.0;
-  plan of 2026-12-16, nothing built.
+- [Self-Audit](archive/Self-Audit.md), built and archived 2026-12-23: the owner of an instance has it reviewed by a model of
+  their choice, from what people ask Assist and take back, and a conversation can be private. The guide is
+  [Self-Audit](../docs/ai/Self-Audit.md); its live checks are in [Testing-Needed](Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway).
 - The MCP server's prompts (procedure skills as Claude Code slash commands), resources (`moqui://` skills, the
   Constitution, wiki pages, drive files and report panels) and MCP Apps (the `ui://` report chart and record card) are
   built: [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md) (MP1 to MA2, Dec 11, 2026) is archived,
@@ -87,7 +99,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 
 **Dev tools**
 - [Dev-HEMP.md](Dev-HEMP.md): Dev AIDE structured by HEMP (design of 2026-11-18, reviewed for implementation
-  2026-12-05; P0 to P7 built 2026-12-05): the book's terms, the menu by its process (Requirements,
+  2026-12-05; P0 to P7 built 2026-12-05; HEMP sets written for Dev AIDE and the framework's components 2026-12-22): the book's terms, the menu by its process (Requirements,
   Existing System, User Interface Design, Technical Design, Implementation, Review), HEMP artifacts as XML files in a
   component's `hemp/` directory and in the artifact index, Coarchy's process story, actor, value and gap and overlap
   screens adapted, an overview of a site drawn as the HEMP artifact diagram with an item's trace in the Artifact
@@ -119,6 +131,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 - [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is a skeleton. Plan; nothing built.
 
 **Media and machine learning**
+- [Image-Generation.md](Image-Generation.md): images on the built-in engine (Z-Image-Turbo, then FLUX.2 klein 4B) through a
+  service, a script API, Assist, the gateway and a page, and short videos (FastWan2.2 5B) as a job, from Assist and a
+  page.
 - [Candle-Vulkan.md](Candle-Vulkan.md): Vulkan on candle for AMD, Intel and NVIDIA GPUs, in the default helper (plan,
   2026-12-12; V0 to V7): our own backend in the fork on llama.cpp's Vulkan shaders, until level with llama.cpp's Vulkan;
   Burn out of the packages and the default checks, then out of the code; `glslc` at build time, skipped with a warning;
@@ -138,6 +153,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones (Burn since
   removed), the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live turn and the
   gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+- [Mistral 5 Nano on the built-in engine](NemoChonk.md#where-to-resume) covers the Vulkan and CPU split, matched llama.cpp benchmarks, MTP and seeded Assist comparisons.
 - [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
   [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Datasets" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The business datasets and their stewards, and the datasets a user may read.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Datasets.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/DatasetDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/DatasetFields.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/DatasetView.xml"/>
+    <section id="svojn" title="Datasets">
+        <element id="e6tdi" kind="table" label="Datasets">
+            <shows>each dataset with its state, source, scope and last build, and for a steward what waits for
+                review</shows>
+            <interaction>Preview or Explore; a steward opens one</interaction>
+            <link type="designs" ref="story/GovernDatasets#acfvp"/>
+            <link type="designs" ref="story/AnalyseFigures#aqvjl"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#DatasetList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#DatasetFind"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#OtherDatasetList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#DatasetFieldList"/>
+        </element>
+        <element id="ell0q" kind="form" label="New dataset">
+            <interaction>a name, a source, the time field and the rule for its rows chosen</interaction>
+            <response>the dataset is there, and cannot be used until it is admitted</response>
+            <link type="designs" ref="story/GovernDatasets#aaxxy"/>
+            <link type="designs" ref="framework:story/Reporting#aax68"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Datasets.xml#CreateDatasetForm"/>
+        </element>
+    </section>
+    <section id="supcz" title="Dataset">
+        <element id="edm6k" kind="table" label="Admission checks">
+            <shows>whether its document is in a feed, its index is built and up to date, and the rule for its rows
+                is known</shows>
+            <interaction>Admit, Rebuild index or Retire</interaction>
+            <response>Admit is refused while a check fails; a retired dataset can no longer be read</response>
+            <link type="designs" ref="story/GovernDatasets#afb4q"/>
+            <link type="designs" ref="story/GovernDatasets#azdnn"/>
+            <link type="designs" ref="story/GovernDatasets#agygx"/>
+            <link type="designs" ref="story/GovernDatasets#az1h1"/>
+            <link type="designs" ref="framework:story/Reporting#apfwp"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetDetail.xml#DatasetValidation"/>
+        </element>
+        <element id="ev5z0" kind="form" label="Identity and scope">
+            <interaction>its title, steward, time field and the rule for its rows changed</interaction>
+            <response>a change of the time field or the rule takes it back to review</response>
+            <link type="designs" ref="story/GovernDatasets#aihnq"/>
+            <link type="designs" ref="framework:story/Reporting#aax68"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetDetail.xml#EditDataDocument"/>
+            <field id="fr9ce" label="Steward">
+                <link type="maps" artifact="field:moqui.report.BusinessDataset.stewardUserId"/>
+            </field>
+        </element>
+        <element id="ee2un" kind="table" label="Used in">
+            <shows>the definitions that read it</shows>
+            <link type="designs" ref="story/GovernDatasets#a72kr"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetDetail.xml#DatasetUses"/>
+        </element>
+        <element id="eqns4" kind="table" label="Fields and conditions">
+            <interaction>one added, changed or removed; a field in use cannot be removed</interaction>
+            <response>the index is to be built again</response>
+            <link type="designs" ref="story/GovernDatasets#azu4w"/>
+            <link type="designs" ref="framework:story/Reporting#aax68"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#FieldList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#AddFieldForm"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#ConditionList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetFields.xml#AddConditionForm"/>
+        </element>
+    </section>
+    <section id="s7dpc" title="Rows">
+        <element id="e59al" kind="table" label="Preview rows">
+            <shows>the rows the user may read</shows>
+            <interaction>taken out as CSV or JSON, up to a limit</interaction>
+            <response>the export is on record</response>
+            <link type="designs" ref="story/GovernDatasets#a7u8q"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetView.xml#DataViewList"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetView.xml#DatasetOptions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/DatasetView.xml#ExportDocumentsForm"/>
+        </element>
+    </section>
+</screen-outline>

@@ -70,8 +70,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Connect the texts of the current user's number phoneNumber (routed to them) through JMP: makes its sms-jmp
             bridge, owned by them, and texts the number through it. Out: jid, the address to give JMP by "change jabber id".
             Refused (reasonCode) when chat@jmp-self-service is false (selfServiceOff), XMPP is off (xmppOff), the number is
-            not the user's (notMine), texts through another connector (numberTaken), or is the system's text sender or a
-            rooms' text member (jmpNoAutomation).</description>
+            not the user's (notMine), texts through another connector (numberTaken) or a JMP bridge an administrator disabled
+            (disabledByAdmin), or is the system's text sender or a rooms' text member (jmpNoAutomation).</description>
         <in-parameters><parameter name="phoneNumber" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="chatBridgeId"/>
@@ -86,8 +86,9 @@ along with this software (see the LICENSE.md file). If not, see
             on another XMPP server: makes or changes its sms-jmp-client bridge, owned by them, which signs in to jid with
             password (an app password where the server has them; empty keeps the one kept for the same JID), and host, port
             and directTls when given (else the JID's SRV records). The password is kept only in the bridge's encrypted
-            configJson. Refused (reasonCode) as connect#MyJmp (selfServiceOff, notMine, numberTaken, jmpNoAutomation), and
-            badJid, badHost, passwordRequired.</description>
+            configJson. Needs a sign-in in the last five minutes (reauthRequired). Refused (reasonCode) as connect#MyJmp
+            (selfServiceOff, notMine, numberTaken, disabledByAdmin, jmpNoAutomation), and badJid, badHost,
+            passwordRequired.</description>
         <in-parameters>
             <parameter name="phoneNumber" required="true"/>
             <parameter name="jid" required="true"/>
@@ -105,7 +106,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="disconnect" noun="MyJmp">
         <description>Disconnect the JMP texts of the current user's number phoneNumber: its bridge is disabled, and the number
-            texts through no connector. Its rooms keep their history.</description>
+            texts through no connector (one an administrator disabled stays, its kept password forgotten). Its rooms keep
+            their history.</description>
         <in-parameters><parameter name="phoneNumber" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="chatBridgeId"/>
@@ -117,9 +119,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="list" noun="Commands" type="rust" location="moqui_channels::jmp_commands::list_jmp_commands" allow-remote="false">
         <description>JMP's account commands (plans/archive/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) the gateway offers the
             number of JMP bridge chatBridgeId, asked over the server's federation from the number's JID, or on the account's
-            session for a JID elsewhere (sms-jmp-client, on the node that holds it). The bridge's owner's (or a
-            ChatBridgeAdmin's). commandList [{node, name}]; reasonCode notMine, notJmp, federationOff, notConnected or
-            noAnswer.</description>
+            session for a JID elsewhere (sms-jmp-client, on the node that holds it). The bridge's owner's while the number is
+            routed to them (or a ChatBridgeAdmin's). commandList [{node, name}]; reasonCode notMine, notJmp, bridgeDisabled,
+            federationOff, notConnected or noAnswer.</description>
         <in-parameters><parameter name="chatBridgeId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="commandList" type="List"/>
@@ -133,9 +135,11 @@ along with this software (see the LICENSE.md file). If not, see
             value, or a list of values). Its answer: status (executing, completed, canceled), sessionId, actionList, noteList
             [{type, text}], the form's title, instructionList and fieldList [{var, kind, label, description, required,
             optionList [{label, value}], valueList, value}]. A completed command whose result names a SIP account (a username,
-            a password and a server) sets the number's JMP trunk from it (apply#SipAccount): voiceTrunkId. The bridge's
-            owner's (or a ChatBridgeAdmin's); reasonCode notMine, notJmp, federationOff, notConnected, noAnswer, or the command's
-            refusal.</description>
+            a password and a server) sets the number's JMP trunk from it (apply#SipAccount): voiceTrunkId, or
+            trunkRefused true when it was not taken (a voice administrator may add the trunk). The bridge's
+            owner's while the number is routed to them (or a ChatBridgeAdmin's), and starting a command needs a sign-in in
+            the last five minutes (reauthRequired); reasonCode notMine, notJmp, bridgeDisabled, federationOff, notConnected,
+            noAnswer, or the command's refusal.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="node" required="true"/>
@@ -152,6 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="instructionList" type="List"/>
             <parameter name="fieldList" type="List"/>
             <parameter name="voiceTrunkId"/>
+            <parameter name="trunkRefused" type="Boolean"/>
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
@@ -159,7 +164,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="apply" noun="SipAccount" allow-remote="false">
         <description>Internal (run#Command): a JMP SIP account a command's result names (username, password, server as
             host:port) as the trunk of the number of JMP bridge chatBridgeId: its JMP trunk made or changed (profile JMP, UDP,
-            plain RTP, registering, not emergency-capable), and the number's voiceTrunkId set to it. Out: voiceTrunkId.</description>
+            plain RTP, registering, not emergency-capable), and the number's voiceTrunkId set to it. The trunk is the number's
+            own (VoiceTrunk.ownPhoneNumber): it carries that number alone, at public addresses. Refused (reasonCode) when the
+            number is no longer the bridge's owner's (notMine), goes by another provider's trunk (otherTrunk), or, over a JID on
+            another server, the account's host is not one of chat@jmp-sip-hosts (badServer). Out: voiceTrunkId.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="username" required="true"/>

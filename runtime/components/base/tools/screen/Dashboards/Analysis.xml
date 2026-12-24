@@ -14,6 +14,7 @@
     request. An app with business parts of its own (which datasets are offered, who may build one, a scope choice with
     its own calendar) shows these sections in a screen of its own with the page from its own service and its own
     saveAnalysis (BOSS Insights › Report builder › Analysis). -->
+<!-- hemp: tools:outline/ExploreAndAnalyse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Analysis" default-menu-index="3" menu-image="sym_o_query_stats" menu-image-type="icon">
 
@@ -51,6 +52,7 @@
                     <label type="p" style="text-warning" text="${analysisView.optionsError}" condition="analysisView.optionsError"/>
                     <label type="p" style="m-muted" condition="analysisView.noDataset"
                             text="${analysisView.noDatasetText || 'No dataset is available to you yet.'}"/>
+                    <!-- hemp: tools:outline/ExploreAndAnalyse#epqmk -->
                     <form-single name="AnalysisSource" transition="." map="analysisView.choices">
                         <field name="datasetId"><default-field title="Dataset" tooltip="A dataset you may read">
                             <drop-down allow-empty="true"><list-options list="analysisView.options.datasets" key="${value}" text="${label}"/></drop-down>
@@ -103,6 +105,7 @@
                     <box-toolbar>
                         <section name="SaveAnalysis" condition="analysisView.canSave"><widgets>
                             <container-dialog id="SaveAnalysis" button-text="Save analysis" type="primary">
+                                <!-- hemp: tools:outline/ExploreAndAnalyse#eqbm4 -->
                                 <form-single name="SaveAnalysisForm" transition="saveAnalysis" map="analysisView.saveValues">
                                     <field name="datasetId"><default-field><hidden/></default-field></field>
                                     <field name="aggregate"><default-field><hidden/></default-field></field>
@@ -136,6 +139,7 @@
                         <label type="p" style="m-muted" text="${analysisView.analysis.notices.join(' ')}" condition="analysisView.analysis.notices.length"/>
                     </box-body>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/ExploreAndAnalyse#epqmk -->
                         <form-list name="AnalysisRows" list="analysisView.analysis.rows" skip-form="true" paginate="false">
                             <field name="label"><default-field title="Group"><display text="${label || 'All'}"/></default-field></field>
                             <field name="valuesText"><default-field title="Value"><display/></default-field></field>

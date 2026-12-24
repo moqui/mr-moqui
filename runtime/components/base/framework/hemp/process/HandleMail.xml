@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Handle mail for an application" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Mail#adv50"/>
+    <link type="designs" ref="story/Mail#abdb5"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.poll#EmailServer"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.save#EcaEmailMessage"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.deliver#EdgeMail"/>
+    <link type="implements" artifact="service:org.moqui.EmailServices.process#EmailEca"/>
+    <trigger>Mail comes for an address of the instance: read from a server, or received by its own or by its edge
+        node.</trigger>
+    <step id="trgp9"><text>Store the message, or give it to the account of its address.</text></step>
+    <step id="tp9zv"><text>Run the mail rules (EMECA) whose conditions it meets.</text></step>
+    <step id="tndx8"><text>Mark or delete it at the server as set.</text></step>
+</process-outline>

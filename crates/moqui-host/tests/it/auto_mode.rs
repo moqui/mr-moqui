@@ -57,6 +57,13 @@ fn table() -> Vec<(&'static str, Does)> {
         ("ask", reads()),
         ("browser", reads()),
         ("call_screen", reads()),
+        ("make_image", reads()),
+        (
+            "make_video",
+            Does::None(
+                "no video model is bound here, which it says before it asks; judged by moqui-llm's approval/auto/tests.rs",
+            ),
+        ),
         ("page", reads()),
         ("preview", reads()),
         ("check", reads()),
@@ -72,6 +79,7 @@ fn table() -> Vec<(&'static str, Does)> {
             "container",
             Does::None("it reads, and its files come back as propose_edit's: spec_runs.rs"),
         ),
+        ("test_held", Does::None("a test's, a call that lasts: dev_implement.rs")),
         ("test_keeps", Does::None("a test's, for container: spec_runs.rs")),
         (
             "run_specs",

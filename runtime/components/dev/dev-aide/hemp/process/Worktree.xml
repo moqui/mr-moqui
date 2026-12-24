@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Keep a conversation's work in a worktree" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/DelegateToAgents#a7lfj"/>
+    <link type="designs" ref="story/DelegateToAgents#aau9x"/>
+    <link type="implements" artifact="service:org.moqui.devaide.WorktreeServices.create#Worktree"/>
+    <link type="implements" artifact="service:org.moqui.devaide.WorktreeServices.end#ConversationWorktrees"/>
+    <link type="implements" artifact="service:org.moqui.devaide.WorktreeServices.sweep#ConversationWorktrees"/>
+    <link type="code" file="src/worktree.rs"/>
+    <trigger>A conversation's work is to be kept apart, or the conversation ends.</trigger>
+    <step id="twn7c"><text>Make a git worktree of the root on a new branch, under the runtime's directory, and
+        record the conversation it belongs to.</text></step>
+    <step id="tupux"><text>Point the conversation's file, git and spec tools at it; its files are checked and
+        committed, never loaded.</text></step>
+    <step id="tij6y"><text>When the conversation is archived or deleted, remove a worktree with nothing uncommitted
+        and keep its branch; keep one with changes and tell its user once.</text></step>
+    <step id="trfkg"><text>Sweep what an ended conversation left, going on past a failure of one.</text></step>
+</process-outline>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Lease vault items for an operation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/security/Vaults.md. The items are opened by an approver's client; the server never holds a key
+        that opens the vault.</description>
+    <link type="designs" ref="story/Secrets#appvg"/>
+    <link type="designs" ref="story/Secrets#avl8o"/>
+    <link type="designs" ref="story/Secrets#akb4b"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.ask#VaultLease"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.approve#VaultLease"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.revoke#VaultLease"/>
+    <link type="implements" artifact="service:org.moqui.security.VaultServices.ask#VaultMachineAccess"/>
+    <trigger>An operation needs items of an operational vault.</trigger>
+    <step id="t63nv"><text>Make a key pair for the lease, its private half in this server's memory only, and sign
+        what is asked: each item, the operation, the server and the time limit.</text></step>
+    <step id="tknue"><text>Tell the vault's approvers.</text></step>
+    <step id="txyfa"><text>Take an approval only from a member with that role after a recent sign-in, with each item
+        sealed to the lease's key and their signature over it.</text></step>
+    <step id="tos6b"><text>Run the operation with the items, and end the lease.</text></step>
+    <step id="tf0go"><text>For an environment's standing access, seal the approved items under the machine's key and
+        end the lease.</text></step>
+    <step id="tue13"><text>Record each step as an event of the vault.</text></step>
+</process-outline>

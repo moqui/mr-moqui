@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Approve what an agent proposes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/AgentWork#a642u"/>
+    <link type="designs" ref="story/AgentWork#azhyl"/>
+    <link type="designs" ref="story/Notify#a3t7f"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.preview#AgentApproval"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.decide#AgentApproval"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.get#AgentApproval"/>
+    <trigger>An agent's tool call changes something and its policy says to ask.</trigger>
+    <step id="ts6kr"><text>Show the user what would be done, in their terms, with the values.</text></step>
+    <step id="tkhpu"><text>Take the decision from the user who asked, or for a card in a chat room from anyone who
+        may write in the room; it comes from a signed-in page or terminal or from the user's own mesh radio, never from
+        a program's key.</text></step>
+    <step id="tpjnf"><text>Let the user change the values, or make the change on its screen themself.</text></step>
+    <step id="tfsk1"><text>Run what was approved, exactly, once; give a refusal's reason to the agent.</text></step>
+</process-outline>

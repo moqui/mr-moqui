@@ -34,27 +34,28 @@ along with this software (see the LICENSE.md file). If not, see
     healthJson: BlueBubbles' version, macOS, the Private API, the Apple ID, the webhook and when it was checked, in the
     warning colour when the Private API is off, there is no webhook, or the check is three rounds old.
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
+<!-- hemp: basic-comms:outline/ChatNetworks -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat Bridges" default-menu-index="21" menu-image="sym_o_hub" menu-image-type="icon">
 
-    <transition name="setDisabled">
+    <transition name="setDisabled" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.store#Bridge" in-map="{chatBridgeId:chatBridgeId, disabled:disabled}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Bridge changed</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="replayRefused">
+    <transition name="replayRefused" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.replay#RefusedWebhooks" in-map="{chatBridgeId:chatBridgeId}"
                 out-map="replayed"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${replayed.appliedCount} applied, ${replayed.refusedCount} still refused</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="retryDelivery">
+    <transition name="retryDelivery" method="post">
         <service-call name="org.moqui.chat.ChatBridgeServices.retry#Delivery" in-map="{chatBridgeDeliveryId:chatBridgeDeliveryId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Sending again</message></if></actions>
         <default-response url="."/>
     </transition>
 
-    <transition name="storeRadio">
+    <transition name="storeRadio" method="post">
         <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, networkEnumId:networkEnumId, name:name,
                 connectionKind:connectionKind, serialPath:serialPath, tcpHost:tcpHost, tcpPort:tcpPort, strangersEnabled:strangersEnabled,
                 trustNetwork:trustNetwork}"/>
@@ -62,21 +63,21 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="storeRadioBudget">
+    <transition name="storeRadioBudget" method="post">
         <service-call name="org.moqui.chat.MeshServices.store#Radio" in-map="{meshRadioId:meshRadioId, airtimeBudgetPct:airtimeBudgetPct || '',
                 airtimeWindowMinutes:airtimeWindowMinutes || '', queueCap:queueCap || ''}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Airtime budget saved: the radio takes it within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="sendRadioTest">
+    <transition name="sendRadioTest" method="post">
         <service-call name="org.moqui.chat.MeshServices.send#RadioTest" in-map="{meshRadioId:meshRadioId, toKey:toKey, text:text}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio sends it within a few seconds</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
     <!-- a radio's clock set from this server's even while that is not synchronized (CM15, org.moqui.chat.MeshClockServices) -->
-    <transition name="storeRadioClock">
+    <transition name="storeRadioClock" method="post">
         <service-call name="org.moqui.chat.MeshClockServices.store#RadioClock" in-map="{meshRadioId:meshRadioId, clockAnyway:clockAnyway}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Saved: the radio takes it within a minute</message></if></actions>
         <default-response url="."/>
@@ -84,32 +85,32 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a radio's custody (CM8, org.moqui.chat.MeshRadioServices): its key kept sealed, given to a replacement, deleted;
         the position its advert carries -->
-    <transition name="keepRadioKey">
+    <transition name="keepRadioKey" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.keep#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio's key is read within a few seconds</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="giveRadioKey">
+    <transition name="giveRadioKey" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.give#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The kept key goes to the radio within a few seconds</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="forgetRadioKey">
+    <transition name="forgetRadioKey" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.forget#RadioKey" in-map="{meshRadioId:meshRadioId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The kept key was deleted</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="setRadioPosition">
+    <transition name="setRadioPosition" method="post">
         <service-call name="org.moqui.chat.MeshRadioServices.set#RadioPosition" in-map="{meshRadioId:meshRadioId, latitude:latitude,
                 longitude:longitude, clear:(clear == 'true')}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio's advert carries it within a minute</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addRadioToRoom">
+    <transition name="addRadioToRoom" method="post">
         <service-call name="org.moqui.chat.MeshServices.add#ExternalMember" in-map="{chatBridgeId:chatBridgeId, externalKey:externalKey,
                 displayName:displayName, chatRoomId:chatRoomId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The radio follows the room</message></if></actions>
@@ -174,13 +175,15 @@ along with this software (see the LICENSE.md file). If not, see
                 channel: r.channelUtilPct ?? '?', sent: r.airUtilTxPct ?? '?'}),
             presetLine: r.presetText ? L('Region preset') + ': ' + r.presetText + ' ' + L('(set on the radio; never changed from here)') : '',
             errorLine: r.lastError ? r.lastError + (r.lastErrorDate ? ' (' + when(r.lastErrorDate) + ')' : '') : '',
-            tcpWarning: r.connectionKind === 'tcp',
+            tcpWarning: r.connectionKind === 'tcp', takeoverWarning: r.connectionKind === 'tcp' && (!r.linkTrusted || r.trustNetwork),
             strangerText: r.strangersEnabled ? L('Answers strangers once a day') : L('Silent to strangers'),
             strangerFlag: r.strangersEnabled ? 'N' : 'Y', strangerToggle: r.strangersEnabled ? L('Stay silent to strangers') : L('Answer strangers'),
             // a TCP radio on another host: its linked radios' lines count as verified senders (commands) only on a trusted network
             trustShown: r.connectionKind === 'tcp' && (!r.linkTrusted || r.trustNetwork),
             trustText: r.linkTrusted ? L('Its linked radios may send server commands: this network is trusted') : L('Its linked radios may not send server commands: this network is not trusted'),
             trustFlag: r.trustNetwork ? 'N' : 'Y', trustToggle: r.trustNetwork ? L('Stop trusting this network') : L('Trust this network'),
+            // the services' rule: turning it on takes the sealed permission, and a recent sign-in they ask for
+            trustAllowed: r.trustNetwork || ec.user.hasPermission('MESH_ADMIN_TRUST'),
             contactRows: Array.from(r.contactList || []).map((c) => ({name: c.name || '', fingerprint: c.fingerprint || '', kind: c.kind || '',
                 hopsText: c.hops == null ? L('flood') : String(c.hops), heardText: when(c.lastHeard), key: c.key || ''})),
             messageRows: Array.from(r.messageList || []).map((m) => ({whenText: when(m.at), kind: m.kind || '', from: m.from || '', text: m.text || ''})),
@@ -274,6 +277,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="m-muted" text="No bridges yet. A network's bridge is set up with its adapter."/>
             </widgets></section>
             <section name="BridgeBox" condition="bridgeList.length"><widgets><container-box><box-body-nopad>
+                <!-- hemp: basic-comms:outline/ChatNetworks#em47k -->
                 <form-list name="BridgeList" list="bridgeList" skip-form="true" paginate="false">
                     <field name="name"><default-field title="Bridge"><display style="text-weight-medium"/></default-field></field>
                     <field name="networkText"><default-field title="Network"><display/></default-field></field>
@@ -305,6 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label type="p" text="${radio.utilLine}" style="text-caption q-mb-xs" condition="radio.utilLine"/>
                     <label type="p" text="${radio.errorLine}" style="text-caption text-negative q-mb-xs" condition="radio.errorLine"/>
                     <label type="p" text="Anyone on this radio's network can use it: a TCP radio has no password." style="text-caption text-warning q-mb-xs" condition="radio.tcpWarning"/>
+                    <label type="p" text="What comes from this radio is taken as its users', whether or not this network is trusted: keep it on a network of its own, or attach it by USB." style="text-caption text-warning q-mb-xs" condition="radio.takeoverWarning"/>
                     <container style="row items-center q-gutter-x-sm q-mb-sm">
                         <label type="span" text="${radio.strangerText}" style="text-caption"/>
                         <link url="storeRadio" link-type="hidden-form-link" text="${radio.strangerToggle}" parameter-map="{meshRadioId:radio.meshRadioId, strangersEnabled:radio.strangerFlag}"/>
@@ -312,8 +317,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <section name="RadioTrust" condition="radio.trustShown"><widgets>
                         <container style="row items-center q-gutter-x-sm q-mb-sm">
                             <label type="span" text="${radio.trustText}" style="text-caption"/>
-                            <link url="storeRadio" link-type="hidden-form-link" text="${radio.trustToggle}" parameter-map="{meshRadioId:radio.meshRadioId, trustNetwork:radio.trustFlag}"
-                                    confirmation="Anyone on this radio's network can take the radio over and post as any of its linked users. Change whether their lines count as verified (server commands)?"/>
+                            <link url="storeRadio" link-type="hidden-form-link" text="${radio.trustToggle}" condition="radio.trustAllowed" parameter-map="{meshRadioId:radio.meshRadioId, trustNetwork:radio.trustFlag}"
+                                    confirmation="With this network trusted, what comes from this radio counts as verified and may be a server command: trust only a network of its own. Change it?"/>
                         </container>
                     </widgets></section>
                     <section name="RadioClock" condition="radio.clockShown"><widgets>
@@ -326,6 +331,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label type="p" text="${radio.airtimeLine}" style="text-caption q-mb-xs" condition="radio.airtimeLine"/>
                     <label type="p" text="Its airtime is short: room messages wait or come as a digest; commands and direct messages go first." style="text-caption text-warning q-mb-xs" condition="radio.limitedNow"/>
                     <label type="p" text="Its channel touches an alarm band, where it may not send: nothing goes until its region preset is changed on the radio." style="text-caption text-negative q-mb-xs" condition="radio.channelBlocked"/>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#ed63l -->
                     <form-single name="RadioBudget" transition="storeRadioBudget" map="radio.budgetForm">
                         <field name="meshRadioId"><default-field><hidden/></default-field></field>
                         <field name="airtimeBudgetPct"><default-field title="Airtime budget (%)" tooltip="The share of time it may send, never above the region's limit for its channel; empty for half that limit and at most 1% (1% where none is known)"><text-line size="6" maxlength="8"/></default-field></field>
@@ -350,6 +356,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                     <label type="p" text="${radio.keyResult}" style="text-caption q-mb-xs" condition="radio.keyResult"/>
                     <label type="p" text="${radio.positionLine}" style="text-caption q-mb-xs"/>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#ed63l -->
                     <form-single name="RadioPosition" transition="setRadioPosition" map="radio.positionForm">
                         <field name="meshRadioId"><default-field><hidden/></default-field></field>
                         <field name="latitude"><default-field title="Latitude" tooltip="Degrees, north positive"><text-line size="10" maxlength="12"/></default-field></field>
@@ -362,6 +369,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </widgets></section>
                     <section name="RadioContacts" condition="radio.contactRows.length"><widgets>
                         <label type="p" text="What it hears" style="text-weight-medium q-mb-none"/>
+                        <!-- hemp: basic-comms:outline/ChatNetworks#e6sv8 -->
                         <form-list name="RadioContactList" list="radio.contactRows" skip-form="true" paginate="false">
                             <field name="name"><default-field title="Radio"><display/></default-field></field>
                             <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
@@ -371,6 +379,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                     </widgets></section>
                     <section name="RadioMessages" condition="radio.messageRows.length"><widgets>
+                        <!-- hemp: basic-comms:outline/ChatNetworks#e6sv8 -->
                         <form-list name="RadioMessageList" list="radio.messageRows" skip-form="true" paginate="false">
                             <field name="whenText"><default-field title="When"><display style="text-caption"/></default-field></field>
                             <field name="kind"><default-field title="Kind"><display style="text-caption"/></default-field></field>
@@ -378,6 +387,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="text"><default-field title="Message"><display style="text-caption"/></default-field></field>
                         </form-list>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#e6sv8 -->
                     <form-single name="RadioTest" transition="sendRadioTest" map="radio.testForm">
                         <field name="meshRadioId"><default-field><hidden/></default-field></field>
                         <field name="toKey"><default-field title="Send a test to">
@@ -387,6 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-layout><field-row><field-ref name="toKey"/><field-ref name="text"/><field-ref name="submitButton"/></field-row></field-layout>
                     </form-single>
                     <label type="p" text="${radio.testText}" style="text-caption q-mb-xs" condition="radio.testText"/>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#eh3ga -->
                     <form-single name="RadioToRoom" transition="addRadioToRoom" map="radio.memberForm">
                         <field name="chatBridgeId"><default-field><hidden/></default-field></field>
                         <field name="externalKey"><default-field title="Put a radio it hears">
@@ -402,6 +413,9 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="AddRadioDialog" button-text="Add a radio" icon="sym_o_add" width="560" title="Add a mesh radio">
                 <label type="p" text="A MeshCore companion radio on this server's USB port, or a Wi-Fi companion on the local network (port 5000); or a radio running Meshtastic on USB or its network port (4403), which needs moqui-gpl-helper on this server (GPL-3.0, beside moqui in the packages; otherwise cargo install --git https://github.com/moqui/mr-gpl-helper). Mesh is for the unlicensed bands the radio's firmware uses."
                         style="text-caption m-muted"/>
+                <label type="p" text="A radio on the network has no password, and what comes from it is taken as its users'. Keep it on a network of its own, or attach it by USB."
+                        style="text-caption text-warning"/>
+                <!-- hemp: basic-comms:outline/ChatNetworks#eaapz -->
                 <form-single name="AddRadio" transition="storeRadio" map="newRadio">
                     <field name="name"><default-field title="Name"><text-line size="30" maxlength="100"/></default-field></field>
                     <field name="networkEnumId"><default-field title="It runs">
@@ -422,6 +436,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="Problems" condition="problemList.length"><widgets>
                 <label type="h6" text="Deliveries that did not go" style="q-mt-md"/>
                 <container-box><box-body-nopad>
+                    <!-- hemp: basic-comms:outline/ChatNetworks#eqg9y -->
                     <form-list name="ProblemList" list="problemList" skip-form="true" paginate="false">
                         <field name="messageText"><default-field title="Message"><display style="text-weight-medium"/></default-field></field>
                         <field name="bridgeName"><default-field title="Bridge"><display/></default-field></field>

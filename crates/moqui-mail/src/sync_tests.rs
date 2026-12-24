@@ -1419,7 +1419,7 @@ fn pop3_fetches_by_uidl_and_deletes_only_when_told() {
 /// POP3 within the account's sync window: each new message's arrival by `TOP n 0`, newest first, its topmost Received
 /// else its Date, one with neither taken as inside the window. A message that arrived before the window is skipped, not
 /// an end: one whose sender dated it long ago but that arrived now is fetched, and one dated old above the window's mail
-/// does not hide it; ten older in a row end the scan. A message over the largest size is skipped with no TOP. A message
+/// does not hide it; ten that arrived before it in a row end the scan, those only their sender dated old not counted. A message over the largest size is skipped with no TOP. A message
 /// already synced is not read again, and one before the window is never retrieved.
 #[test]
 fn pop3_fetches_only_the_mail_in_the_sync_window() {
@@ -1460,7 +1460,7 @@ fn pop3_fetches_only_the_mail_in_the_sync_window() {
     for index in 2..=11 {
         pop.add(
             &format!("before{index}"),
-            &dated(&format!("before{index}"), 40 + index, None, "o"),
+            &dated(&format!("before{index}"), 40 + index, Some(40 + index), "o"),
         );
     }
     pop.add("recent", &dated("recent", 5, None, "r"));
@@ -1516,7 +1516,8 @@ fn pop3_fetches_only_the_mail_in_the_sync_window() {
     assert_eq!(count("TOP 13 0"), 1, "{log:?}");
     assert_eq!(count("TOP 15 0"), 2, "{log:?}");
     assert_eq!(count("TOP 3 0"), 2, "{log:?}");
-    assert_eq!(count("TOP 2 0"), 1, "the second sync's run of ten ends at 3: {log:?}");
+    // the one above them only its sender dated old is not one of the ten
+    assert_eq!(count("TOP 2 0"), 2, "{log:?}");
     assert_eq!(count("TOP 1 0"), 0, "{log:?}");
     for number in [1, 2, 15] {
         assert_eq!(count(&format!("RETR {number}")), 0, "{log:?}");
@@ -2684,6 +2685,28 @@ fn an_idle_worker_syncs_new_inbox_mail_and_stops() {
     assert!(super::idle::worker_accounts(ctx.factory()).is_empty());
 }
 
+/// The sender of a message is its one address, with the name beside it: a comma in the name, an address in quotes and an
+/// address literal are read as they are written.
+#[test]
+fn the_sender_is_an_address_and_a_name() {
+    for (from, address, name) in [
+        ("Carol <carol@example.com>", "carol@example.com", "Carol"),
+        (
+            "\"Doe, Jane\" <jane.doe+list@example.com>",
+            "jane.doe+list@example.com",
+            "Doe, Jane",
+        ),
+        ("Dave <dave@[IPv6:2001:db8::1]>", "dave@[IPv6:2001:db8::1]", "Dave"),
+    ] {
+        let raw = format!("From: {from}\r\nTo: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n");
+        let parsed = super::store::parse_message(raw.as_bytes()).unwrap();
+        assert_eq!(
+            (parsed.from_address.as_str(), parsed.from_name.as_str()),
+            (address, name)
+        );
+    }
+}
+
 /// The parse of a message: Message-ID, threading headers, addresses, the bodies and the snippet.
 #[test]
 fn parse_message_reads_headers_bodies_and_files() {
@@ -2711,6 +2734,24 @@ fn parse_message_reads_headers_bodies_and_files() {
     assert_eq!(reply.references, "<o@x> <p@x>");
     assert_eq!(reply.snippet, "Hello there friend");
     assert_eq!(reply.header("list-id"), "<l.x>");
+    // of a long References field the nearest 20 are looked up, after In-Reply-To
+    let ids: Vec<String> = (1..=30).map(|at| format!("<{at}@x>")).collect();
+    let long = super::store::parse_message(
+        mail(
+            "<r@x>",
+            "a@x",
+            "b@x",
+            "Re",
+            &format!("In-Reply-To: <p@x>\nReferences: {}\n", ids.join("\n ")),
+            "Hello",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let candidates = long.parent_candidates();
+    assert_eq!(candidates.len(), 21);
+    assert_eq!(candidates[..2], ["<p@x>", "<30@x>"]);
+    assert_eq!(candidates[20], "<11@x>");
     assert!(super::store::parse_message(b"\x00\x01 not mail").is_err());
     assert!(super::store::parse_message(b"   \r\n").is_err());
 }

@@ -80,7 +80,12 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
         "max-age=86400, must-revalidate, public",
         false,
     ),
-    ("screen-secure", "Strict-Transport-Security", "max-age=31536000", false),
+    (
+        "screen-secure",
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+        false,
+    ),
     (
         "screen-render",
         "Cache-Control",
@@ -90,12 +95,20 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
     (
         "screen-render",
         "Content-Security-Policy",
-        "frame-ancestors 'none'; form-action 'self';",
+        "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+         script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:",
         false,
     ),
     ("screen-render", "X-Frame-Options", "sameorigin", true),
     ("screen-render", "X-XSS-Protection", "1; mode=block", false),
     ("screen-render", "X-Content-Type-Options", "nosniff", true),
+    (
+        "screen-render",
+        "Cross-Origin-Opener-Policy",
+        "same-origin-allow-popups",
+        false,
+    ),
+    ("screen-signed-in", "Cross-Origin-Resource-Policy", "same-site", false),
     ("cors-actual", "Vary", "Origin", false),
     ("cors-actual", "Access-Control-Allow-Credentials", "true", false),
     (
@@ -237,11 +250,15 @@ pub struct BootOptions {
     /// on a model-only boot (`moqui refs`, `moqui check`, `moqui lsp`). The conf, XSDs and templates stay the framework
     /// directory's; its entities and services are not loaded, the component's are in their place.
     pub framework_component: Option<PathBuf>,
-    /// A boot that only reads another project's artifacts inside a running process (a dev server answering about a
-    /// Moqui checkout that is not its runtime): the process is left as it is. No `runtime/.env` or default property is
-    /// applied, the work runs inline (no worker threads, no scheduler), no tool factory or resource provider of the conf
-    /// is started, no extension's after-boot hook or session hook runs, a `service-type` whose runner is not linked is
-    /// logged and left out, and the factory is not the last booted one that locations fall back to.
+    /// A boot that only reads a project's artifacts, inside a running process (a dev server answering about a Moqui
+    /// checkout that is not its runtime) or for a command that reads files (`moqui check`): the process is left as it
+    /// is, and the project's conf chooses nothing that runs. No `runtime/.env` or default property is applied, the
+    /// conf's default locale and time zone do not become the process's, no seal is opened or made and no secret, no
+    /// `http(s)` location is fetched, the work runs inline (no worker threads, no scheduler), no tool factory or
+    /// resource provider of the conf is started, no extension's after-boot hook or session hook runs, a `service-type`
+    /// whose runner is not linked is logged and left out, a service of a Rust function that is not there is read as the
+    /// others are, and the factory is not the last booted one that locations fall back to
+    /// ([`ExecutionContextFactory::resolve_locations`]).
     pub artifacts_only: bool,
     /// The seal's gate (plans/archive/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
     /// the database and every listener: a server passes the host's, which opens the operator socket and waits there
@@ -317,10 +334,11 @@ impl ExecutionContextFactory {
             )));
         }
         // runtime/.env before the first merge, so its conf names (plans/archive/Conf-Paths.md §3) are in every merge, component
-        // discovery's too; MOQUI_CONF was chosen without it
+        // discovery's too; MOQUI_CONF was chosen without it. Another project's never becomes this process's table: its
+        // conf merge reads the file by itself.
         let env_path = runtime_dir.join(".env");
         ensure_env_readable(&env_path)?;
-        if env_path.is_file() {
+        if env_path.is_file() && !options.artifacts_only {
             env::load_dotenv_file(&env_path)?;
         }
         let phase = std::time::Instant::now();
@@ -434,10 +452,16 @@ impl ExecutionContextFactory {
         if let Some(before_init) = &options.before_init {
             before_init(&conf_node)?;
         }
-        crate::l10n::init_server_locale(&super::conf_env::conf_attribute(&conf_node, super::conf_env::LOCALE));
-        crate::l10n::init_server_time_zone(&super::conf_env::conf_attribute(&conf_node, super::conf_env::TIME_ZONE));
+        if !artifacts_only {
+            crate::l10n::init_server_locale(&super::conf_env::conf_attribute(&conf_node, super::conf_env::LOCALE));
+            crate::l10n::init_server_time_zone(&super::conf_env::conf_attribute(
+                &conf_node,
+                super::conf_env::TIME_ZONE,
+            ));
+        }
         let entity = Arc::new(RwLock::new(None));
-        let resource = ResourceFacade::new(runtime_dir.clone(), component_roots(&components), Arc::clone(&entity));
+        let resource = ResourceFacade::new(runtime_dir.clone(), component_roots(&components), Arc::clone(&entity))
+            .with_artifacts_only(artifacts_only);
         tracing::info!("Resource Facade initialized");
         let cache = CacheFacade::from_conf(&conf_node)?;
         tracing::info!("Cache Facade initialized");
@@ -513,6 +537,7 @@ impl ExecutionContextFactory {
         *write(&RUNNING) = Arc::downgrade(&factory);
         factory.pools.attach(&factory);
         // The host calls cluster::start after the entity facade is installed.
+        crate::outbound::install_conf();
         install_session_flush(&factory);
         crate::user::session::install_session_end(&factory);
         crate::live_settings::install(&factory);
@@ -599,6 +624,7 @@ impl ExecutionContextFactory {
                 spec_fixture: server_spec.then(RefCell::default),
                 agent_origin: RefCell::new(None),
                 listener_origin: RefCell::new(None),
+                operator: std::cell::Cell::new(None),
                 shared_map: RefCell::new(indexmap::IndexMap::default()),
                 #[cfg(feature = "telemetry")]
                 telemetry: std::cell::OnceCell::new(),
@@ -647,6 +673,13 @@ impl ExecutionContextFactory {
             .register_components(components.iter().map(|info| (info.name.clone(), info.location.clone())));
         super::locate::remember(&self.framework_dir, &components);
         self.components.store(Arc::new(components));
+    }
+
+    /// Resolve the locations asked with no execution context entered in this factory's components, as those of the last
+    /// full boot do ([`super::locate`]): for a command whose process reads this one project, booted
+    /// [`BootOptions::artifacts_only`].
+    pub fn resolve_locations(&self) {
+        super::locate::remember(&self.framework_dir, &self.components());
     }
 
     /// Whether the conf merge takes each component's `test/MoquiConf.xml` (a `moqui test` run).
@@ -766,9 +799,16 @@ impl ExecutionContextFactory {
         self.native_tools.names()
     }
 
-    /// The tool factories that give a TypeScript type for their instance, as (name, type), for `moqui types`.
+    /// The conf's tool factories that give a TypeScript type for their instance, as (name, type), for `moqui types`:
+    /// from the factories linked into this binary, none of them started.
     pub fn tool_type_declarations(&self) -> Vec<(String, &'static str)> {
-        self.native_tools.type_declarations()
+        MNode::parse_shared("moqui-conf", &self.conf_text())
+            .map_err(Error::from)
+            .and_then(|conf| self.native.tool_type_declarations(&conf))
+            .unwrap_or_else(|err| {
+                tracing::error!("The types of the tools were not read from the conf: {err}");
+                Vec::new()
+            })
     }
 
     /// Bind a `type="rust"` service location to a closure for this factory, beside the linked catalogue's functions. For
@@ -1370,6 +1410,9 @@ struct ContextState {
     /// The listener this context's work came over when no request of its own says so: the SSH server's terminal
     /// client, whose renders and services each run in a context of their own ([`crate::listeners::origin`]).
     listener_origin: RefCell<Option<String>>,
+    /// The system user of the `moqui operator` command this context runs a service for
+    /// ([`ExecutionContext::operator`]).
+    operator: std::cell::Cell<Option<u32>>,
     /// `ec.context.sharedMap`: one map for the execution context, shared by every service call and script in it.
     shared_map: RefCell<moqui_lib::object::ValueMap>,
     #[cfg(feature = "telemetry")]
@@ -1431,6 +1474,17 @@ impl ExecutionContext {
         Install(&self.state.install_worker, self.state.install_worker.replace(true))
     }
 
+    /// The system user of the `moqui operator` command this context runs a service for
+    /// ([`crate::service::call_as_operator`], the one place that sets it); none for a request, a job, a queued call or a
+    /// script, which have no way to set it.
+    pub(crate) fn operator(&self) -> Option<u32> {
+        self.state.operator.get()
+    }
+
+    pub(crate) fn set_operator(&self, uid: u32) {
+        self.state.operator.set(Some(uid));
+    }
+
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity
     /// hook can tell the agent's own writes from others' (the loop guard of plans/archive/LLM-A2A-Assist.md 4.4, 4.14).
     pub fn agent_origin(&self) -> Option<AgentOrigin> {
@@ -1477,8 +1531,8 @@ impl ExecutionContext {
     }
 
     /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
-    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (a
-    /// login as another user drops it) and with nothing on the artifact stack (a frame already there keeps the
+    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (the
+    /// narrowing is that user's) and with nothing on the artifact stack (a frame already there keeps the
     /// authorization it was decided with; it is set anyway and an error logged). An origin without a narrowing, one
     /// whose narrowing is empty (a user who turned nothing off), and `None` leave the session's narrowing as it is
     /// ([`crate::user::withhold::scoped_withheld`] lifts it). An origin that carries only a narrowing
@@ -2031,6 +2085,19 @@ impl ExecutionContext {
             .ok()
             .flatten()?;
         Some(body(&current))
+    }
+
+    /// `read` of the current context's session, `None` with no context or while either is borrowed. It never panics and
+    /// takes no handle, so the log and the panic hook may call it wherever they run.
+    pub(crate) fn try_current_session<R>(read: impl FnOnce(&crate::user::Memory) -> R) -> Option<R> {
+        ENTERED
+            .try_with(|slot| {
+                let slot = slot.try_borrow().ok()?;
+                let session = slot.last()?.state.session.try_borrow().ok()?;
+                Some(read(&session))
+            })
+            .ok()
+            .flatten()
     }
 
     /// Another handle to this context's state, for the thread-local slot.

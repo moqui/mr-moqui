@@ -66,8 +66,9 @@ fn refused(reason: &str) -> BTreeMap<String, Value> {
     BTreeMap::from([("reasonCode".to_string(), Value::string(reason))])
 }
 
-/// The JMP bridge `chatBridgeId` of the current user (its owner) or of a ChatBridgeAdmin, with its account and how its
-/// commands are asked; else the refusal's reason.
+/// The JMP bridge `chatBridgeId` of the current user (its owner, while its number is routed to them) or of a
+/// ChatBridgeAdmin, with its account and how its commands are asked; else the refusal's reason (a disabled bridge runs
+/// none).
 fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Account, Via), &'static str>, LibError> {
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
@@ -85,7 +86,7 @@ fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Ac
     if me.is_empty() || (owner != me && !admin) {
         return Ok(Err("notMine"));
     }
-    let Some((bridge, _)) = moqui_core::service::chat_bridge::bridge_row(facade, bridge_id)? else {
+    let Some((bridge, status)) = moqui_core::service::chat_bridge::bridge_row(facade, bridge_id)? else {
         return Ok(Err("notJmp"));
     };
     #[cfg(feature = "jmp-client")]
@@ -98,6 +99,12 @@ fn mine(facade: &EntityFacade, bridge_id: &str) -> Result<Result<(BridgeInfo, Ac
     let Ok(account) = Account::of(&bridge) else {
         return Ok(Err("notJmp"));
     };
+    if !admin && !crate::jmp::routed_to(facade, &account.number, &me)? {
+        return Ok(Err("notMine"));
+    }
+    if status == "CbsDisabled" {
+        return Ok(Err("bridgeDisabled"));
+    }
     if client {
         let id = bridge.chat_bridge_id.clone();
         return Ok(Ok((bridge, account, Via::Session(id))));
@@ -224,6 +231,14 @@ pub(crate) fn sip_account(form: &Form) -> Option<(String, String, String)> {
     ))
 }
 
+/// Whether the caller signed in or confirmed who they are in the last minutes (`require#RecentAuth`, which adds the
+/// error the page answers by asking).
+fn recent_auth() -> Result<bool, LibError> {
+    let require = "org.moqui.sso.RecentAuthServices.require#RecentAuth";
+    let out = moqui_core::service::call::sync(require, &BTreeMap::new())?;
+    Ok(matches!(out.get("recent"), Some(Value::Bool(true))))
+}
+
 /// `JmpServices.run#Command`.
 ///
 /// # Errors
@@ -244,6 +259,11 @@ pub fn run_jmp_command(
         _ => "execute".to_string(),
     };
     let session = text(parameters, "sessionId");
+    // a command changes the number's account, which outlives a session left signed in: started only by one who signed in
+    // just now
+    if session.is_empty() && !recent_auth()? {
+        return Ok(refused("reauthRequired"));
+    }
     // the form submitted: each field the screen gave, values as given
     let form = match parameters.get("fieldMap") {
         Some(Value::Map(map)) if !map.is_empty() && action != "cancel" => {
@@ -339,7 +359,10 @@ pub fn run_jmp_command(
                             out.insert("voiceTrunkId".to_string(), trunk.clone());
                         }
                     }
-                    Err(err) => tracing::error!("JMP commands: the SIP account was not kept as a trunk: {err}"),
+                    Err(err) => {
+                        tracing::warn!("JMP commands: the SIP account was not kept as a trunk: {err}");
+                        out.insert("trunkRefused".to_string(), Value::Bool(true));
+                    }
                 }
             }
         }

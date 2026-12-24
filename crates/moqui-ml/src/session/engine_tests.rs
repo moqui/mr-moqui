@@ -91,6 +91,7 @@ fn on_gpu(gpu: &str, weights: u64, working: u64) -> Placement {
             working_bytes: working,
             exact: true,
         },
+        host_weights: 0,
         mapped: 0,
         small: true,
     }
@@ -100,9 +101,23 @@ fn on_cpu(weights: u64, working: u64) -> Placement {
     Placement {
         gpu: None,
         need: need(weights, working),
+        host_weights: 0,
         mapped: 0,
         small: true,
     }
+}
+
+/// The host takes the working memory of a model on a GPU, and with its load the weights its script keeps on the CPU
+/// where they are not mapped; a model that shares loaded weights takes neither again.
+#[test]
+fn weights_kept_on_the_cpu_are_the_hosts() {
+    let place = Placement {
+        host_weights: 3 * GIB,
+        ..on_gpu("cuda:0", 4 * GIB, GIB)
+    };
+    assert_eq!(place.split(5 * GIB), (4 * GIB, 5 * GIB));
+    assert_eq!(place.split(GIB), (GIB, GIB));
+    assert_eq!(on_gpu("cuda:0", 4 * GIB, GIB).split(5 * GIB), (GIB, 5 * GIB));
 }
 
 /// A slot as admission left it: `loading`, or idle and loaded.

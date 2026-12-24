@@ -90,11 +90,16 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="EXTERNAL_USER" description="External user (no record rooms, records drive, others' presence or agents)"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_PASSWORD" description="Admin Password Update"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
+    <!-- The custom fields of every record (moqui.entity.CustomField): made and changed on any screen, and the ones shared by
+        all screens. It shows no value of a field limited to groups the holder is not in. -->
+    <moqui.security.UserPermission userPermissionId="CUSTOM_FIELD_ADMIN" description="Administer the custom fields of every record and screen, and see the values of all of them"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_CUSTOM_FIELD_ADMIN" userGroupId="ADMIN" userPermissionId="CUSTOM_FIELD_ADMIN" fromDate="0"/>
     <!-- Any HTML in a wiki space (WikiSpace.allowAnyHtml Y: its pages are kept and shown as written, scripts and all; Wiki.eecas.xml,
         WikiServices clone#WikiSpace; Big-Reviews1 2.2). Sealed (MoquiDefaultConf authz sealed-permissions), so only a holder grants
         it; ADMIN's here. -->
     <!-- The administrator of the hosted repositories (Big-Reviews1 2.2): a drive's and a wiki space's mirror made and its URL
-        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), and, in an application's
+        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), a repository's place on the
+        disk set (Git.eecas.xml), and, in an application's
         screens that ask it before they call the GitServices (IronStone Projects' Code settings, Commons' Files and
         Knowledge), a mirror made, changed and fetched and a repository collected, checked, exported and imported. Sealed
         (MoquiDefaultConf authz sealed-permissions); ADMIN's here, an application grants it to its own group. -->
@@ -161,6 +166,10 @@ along with this software (see the LICENSE.md file). If not, see
         only, with its sign-in in the last five minutes checked by the service; a member row of its own -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.revoke#OwnAccess"/>
+    <!-- The open public file links an account made, listed with ADMIN_IDENTITY_VIEW and ended with ADMIN_IDENTITY_MANAGE and a
+        recent sign-in (the caller's own without), checked by the service; a member row of its own -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.admin\.IdentityServices\.(find#AccountFileLinks|end#AccountFileLinks)"/>
     <!-- Usernames held by more than one account in another case or form (plans/archive/Sealed-Secrets.md S7b), listed with
         ADMIN_IDENTITY_VIEW and filled with ADMIN_IDENTITY_MANAGE, checked by the service -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"

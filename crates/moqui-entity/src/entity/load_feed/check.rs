@@ -28,7 +28,10 @@ use indexmap::IndexMap;
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, compare_obj, to_plain_string, Value};
 
-use super::loader::{convert_fields, inherit_pk_fields, load_entity_data, load_entity_xml_text, Record};
+use super::demo::{note_accounts, note_service, DemoSurvey};
+use super::loader::{
+    convert_fields, inherit_pk_fields, load_entity_data, load_entity_xml_text, refuse_account_identity, Record,
+};
 use super::{DataFileService, LoadOptions};
 use crate::entity::facade::EntityFacade;
 use crate::entity::sensitive;
@@ -59,6 +62,8 @@ struct CheckState {
     location: String,
     /// The most rows `diff_info` keeps; the rest are counted in `fields_checked` only.
     diff_limit: usize,
+    /// A survey: only demo data is read, and what it holds is noted here instead of checked.
+    survey: Option<DemoSurvey>,
 }
 
 thread_local! {
@@ -85,6 +90,7 @@ impl CheckScope {
                 list,
                 location: String::new(),
                 diff_limit,
+                survey: None,
             });
             Ok(CheckScope)
         })
@@ -134,6 +140,29 @@ pub fn list_with<R>(body: impl FnOnce() -> Result<R, Error>) -> Result<(R, Check
     let scope = CheckScope::enter(false, true)?;
     let out = body()?;
     Ok((out, scope.finish()))
+}
+
+/// Run `body`, a load of any kind, only to see what demo data it has: nothing is compared, written or called.
+pub(super) fn survey_with<R>(body: impl FnOnce() -> Result<R, Error>) -> Result<DemoSurvey, Error> {
+    let scope = CheckScope::enter(false, true)?;
+    CHECKING.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            state.survey = Some(DemoSurvey::default());
+        }
+    });
+    body()?;
+    let survey = CHECKING.with(|slot| slot.borrow_mut().as_mut().and_then(|state| state.survey.take()));
+    drop(scope);
+    Ok(survey.unwrap_or_default())
+}
+
+/// Whether a survey runs on this thread; `note` adds to what it found.
+pub(super) fn surveying(note: impl FnOnce(&mut DemoSurvey)) -> bool {
+    CHECKING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let survey = slot.as_mut().and_then(|state| state.survey.as_mut());
+        survey.map(note).is_some()
+    })
 }
 
 /// Check entity XML text against the database, as `makeDataLoader().xmlText(text).check()`.
@@ -218,13 +247,20 @@ pub fn check_entity_record(facade: &EntityFacade, entity: &str, fields: FieldMap
             fields,
             children: Vec::new(),
         },
-        true,
+        &LoadOptions {
+            restrict_sensitive_entities: true,
+            ..LoadOptions::default()
+        },
     )
 }
 
 /// Check one record read from the data and its nested records. Returns how many records it read, as a store
-/// returns how many it wrote. `restrict` is the load's `restrictSensitiveEntities`: see [`check_tree`].
-pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: bool) -> Result<u64, Error> {
+/// returns how many it wrote. A list refuses the account changes the load would ([`refuse_account_identity`]); a check
+/// compares them, as [`check_tree`] says.
+pub(super) fn check_record(facade: &EntityFacade, record: &Record, options: &LoadOptions) -> Result<u64, Error> {
+    if surveying(|survey| note_accounts(record, &mut survey.accounts)) {
+        return Ok(1);
+    }
     let (info, list, location) = CHECKING.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -233,7 +269,7 @@ pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: boo
     });
     if list {
         let mut values = Vec::new();
-        let records = list_tree(facade, record, &BTreeMap::new(), &mut values)?;
+        let records = list_tree(facade, options, record, &BTreeMap::new(), &mut values)?;
         CHECKING.with(|slot| {
             if let Some(state) = slot.borrow_mut().as_mut() {
                 state.result.values.extend(values);
@@ -243,7 +279,7 @@ pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: boo
     }
     let mut found = Findings {
         info,
-        restrict,
+        restrict: options.restrict_sensitive_entities,
         location,
         ..Findings::default()
     };
@@ -259,8 +295,16 @@ pub(super) fn check_record(facade: &EntityFacade, record: &Record, restrict: boo
     Ok(records)
 }
 
+/// Whether the check that runs on this thread compares its records with the stored ones: not a list, nor a load.
+pub(super) fn comparing() -> bool {
+    CHECKING.with(|slot| slot.borrow().as_ref().is_some_and(|state| !state.list))
+}
+
 /// A service element is not called by a check or a list, as Java's.
 pub(super) fn skip_service(service: &DataFileService) {
+    if surveying(|survey| note_service(service, &mut survey.accounts)) {
+        return;
+    }
     if CHECKING.with(|slot| slot.borrow().as_ref().is_some_and(|state| state.list)) {
         tracing::warn!(
             "For load to EntityList not calling service [{}] with parameters {:?}",
@@ -284,6 +328,7 @@ pub(super) fn skip_service(service: &DataFileService) {
 /// `addValuesFromPlainMapRecursive`: each nested record gets the keys of the records it is in, as a load passes them.
 fn list_tree(
     facade: &EntityFacade,
+    options: &LoadOptions,
     record: &Record,
     ancestor: &FieldMap,
     values: &mut Vec<EntityValue>,
@@ -291,6 +336,7 @@ fn list_tree(
     let mut fields = record.fields.clone();
     inherit_pk_fields(facade, &record.entity, ancestor, &mut fields)?;
     convert_fields(facade, &record.entity, &mut fields)?;
+    refuse_account_identity(facade, options, &record.entity, &mut fields)?;
     let pk_names = facade.with_entity(&record.entity, |entity, _, _| {
         Ok(entity
             .pk_field_names()
@@ -310,7 +356,7 @@ fn list_tree(
     let shared = shared_keys(pk, ancestor);
     let mut records = 1_u64;
     for child in &record.children {
-        records = records.saturating_add(list_tree(facade, child, &shared, values)?);
+        records = records.saturating_add(list_tree(facade, options, child, &shared, values)?);
     }
     Ok(records)
 }
@@ -425,11 +471,19 @@ fn check_tree(facade: &EntityFacade, record: &Record, ancestor: &FieldMap, found
         Some(db) => {
             for name in &non_pk_names {
                 found.fields_checked = found.fields_checked.saturating_add(1);
-                let Some(check) = fields.get(name.as_str()).filter(|value| !value.is_null()) else {
+                // of a record's custom fields, a restricted check compares the ones the user sees
+                let shown = |value: &Value| {
+                    if restrict {
+                        access.limit(name, value.clone())
+                    } else {
+                        value.clone()
+                    }
+                };
+                let Some(check) = fields.get(name.as_str()).map(shown).filter(|value| !value.is_null()) else {
                     continue;
                 };
-                let stored = db.get(name).cloned().unwrap_or(Value::Null);
-                if same(check, &stored) {
+                let stored = db.get(name).map_or(Value::Null, shown);
+                if same(&check, &stored) {
                     continue;
                 }
                 if found.info {
@@ -442,7 +496,7 @@ fn check_tree(facade: &EntityFacade, record: &Record, ancestor: &FieldMap, found
                     found.messages.push(format!(
                         "Field {}.{name} did not match; check (file) value [{}], db value [{}] for primary key {pk_text}",
                         record.entity,
-                        value_display(check),
+                        value_display(&check),
                         value_display(&stored)
                     ));
                 }
@@ -461,6 +515,10 @@ fn check_tree(facade: &EntityFacade, record: &Record, ancestor: &FieldMap, found
 /// Java compares with `compareTo` when it can, so `1.50` matches `1.5`; otherwise with `equals`. A field the database
 /// holds as null never matches a value.
 fn same(check: &Value, stored: &Value) -> bool {
+    if matches!(check, Value::Map(_)) {
+        // a json field: a load changes only the keys the data has
+        return moqui_db::json_field::changes(Some(stored), check).is_empty();
+    }
     if stored.is_null() {
         return false;
     }

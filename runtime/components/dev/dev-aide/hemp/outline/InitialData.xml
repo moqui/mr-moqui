@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Initial Data" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml"/>
+    <link type="code" file="src/data_load.rs"/>
+    <section id="sz5fu" title="Data files">
+        <element id="ek3f4" kind="table" label="Data files">
+            <shows>the data files by component and type</shows>
+            <link type="designs" ref="story/ModelData#a7bwv"/>
+            <link type="designs" ref="story/TechnicalDesign#a0a9t"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml#DataFileList"/>
+        </element>
+    </section>
+    <section id="scnh2" title="Data file">
+        <element id="eqeq6" kind="table" label="Records">
+            <shows>the file's records as a table for each entity</shows>
+            <interaction>Edit, Add row, Remove</interaction>
+            <link type="designs" ref="story/ModelData#a7bwv"/>
+            <link type="designs" ref="story/TechnicalDesign#a0a9t"/>
+        </element>
+        <element id="e9r2t" kind="button" label="Check against the database">
+            <response>the records that differ; a password or encrypted field is not compared</response>
+            <link type="designs" ref="story/ModelData#a1dh8"/>
+        </element>
+        <element id="eqwxa" kind="form" label="Load the changed records">
+            <shows>for each record what a load would do, and the conflicts</shows>
+            <interaction>Keep database or Take file on each conflict; Load</interaction>
+            <response>the chosen records are written together</response>
+            <link type="designs" ref="story/ModelData#a2939"/>
+            <link type="designs" ref="story/ModelData#agz0j"/>
+        </element>
+        <element id="e2bpb" kind="button" label="Load this file">
+            <response>the whole file is loaded with its own type</response>
+            <link type="designs" ref="story/ModelData#ah5wq"/>
+        </element>
+        <element id="e4edm" kind="form" label="Export records">
+            <interaction>an entity and a condition given</interaction>
+            <response>the records found are written into the file, at most a thousand</response>
+            <link type="designs" ref="story/ModelData#algum"/>
+        </element>
+    </section>
+</screen-outline>

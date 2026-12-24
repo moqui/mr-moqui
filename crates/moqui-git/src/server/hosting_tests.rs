@@ -606,6 +606,24 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
     assert_eq!(text_of(compared.get("behindBy").unwrap()), "1");
     assert_eq!(get(&compared, "mergeBaseId"), second);
     assert_eq!(compared.get("mergeable"), Some(&Value::Bool(true)));
+    assert_eq!(compared.get("filesTruncated"), Some(&Value::Bool(false)));
+    // the commits alone, for a list of branches
+    let counted = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitCompare",
+        &[
+            ("repositoryId", s("code")),
+            ("base", s("main")),
+            ("head", s("feature")),
+            ("withFiles", Value::Bool(false)),
+            // as a page asks for a visitor: the same answer
+            ("forVisitor", Value::Bool(true)),
+        ],
+    );
+    assert_eq!(text_of(counted.get("aheadBy").unwrap()), "1");
+    assert_eq!(text_of(counted.get("behindBy").unwrap()), "1");
+    assert!(list(&counted, "fileList").is_empty());
     let files = list(&compared, "fileList");
     assert_eq!(files.len(), 1);
     assert_eq!(text_of(entry(&files[0], "path")), "a.txt");
@@ -996,17 +1014,23 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &[
             ("mergeRequestId", s(&mr_id)),
             ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
             ("note", s("Looks good")),
         ],
     );
-    let approvals = ok(
-        &fixture,
-        READER,
-        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
-        &[("mergeRequestId", s(&mr_id))],
-    );
-    let approvers: Vec<String> = list(&approvals, "approverUserIdList").iter().map(text_of).collect();
-    assert_eq!(approvers, vec![APPROVER.to_string()]);
+    let approvers = || -> Vec<String> {
+        let approvals = ok(
+            &fixture,
+            READER,
+            "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+            &[("mergeRequestId", s(&mr_id))],
+        );
+        list(&approvals, "approverUserIdList").iter().map(text_of).collect()
+    };
+    assert_eq!(approvers(), vec![APPROVER.to_string()]);
+    // it counts while its reviewer's account is locked for a while after failed sign-ins
+    super::tests::lock_for_a_while(&fixture, APPROVER);
+    assert_eq!(approvers(), vec![APPROVER.to_string()]);
     // SEC-GIT-13: an approval was for the merge into main; moved to another branch and back, it is asked again
     for target in ["other", "main"] {
         ok(
@@ -1016,21 +1040,16 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
             &[("mergeRequestId", s(&mr_id)), ("targetRef", s(target))],
         );
     }
-    let approvals = ok(
-        &fixture,
-        READER,
-        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
-        &[("mergeRequestId", s(&mr_id))],
-    );
-    assert!(
-        list(&approvals, "approverUserIdList").is_empty(),
-        "the approval is asked again for a new target"
-    );
+    assert!(approvers().is_empty(), "the approval is asked again for a new target");
     ok(
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let (_, errors) = call(
         &fixture,
@@ -1110,7 +1129,11 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let detail = ok(
         &fixture,

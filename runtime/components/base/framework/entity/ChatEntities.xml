@@ -28,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     ChatBridgeInbound and ChatBridgeDelivery (org.moqui.chat.ChatBridgeServices, crates/moqui-core/src/service/chat_bridge.rs). -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dnc5e -->
     <entity entity-name="ChatRoom" package="moqui.chat" use="transactional" cache="never">
         <description>A room: a direct message between two or more users (CrtDirect, one per set of users, reused), a private
             group (CrtPrivate), a public room (CrtPublic) or a room bound to a record (CrtRecord, one per record). Who may
@@ -54,6 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             of them do not fit an index.</description></field>
         <field name="retentionDays" type="number-integer"><description>How many days the room keeps its events; empty for
             always. The daily job clean#ChatRetention deletes the older ones.</description></field>
+        <!-- hemp: framework:data-statement/ChatRoomRecord#d7ye4 -->
         <field name="messageTimerSeconds" type="number-integer"><description>Disappearing messages (plans/archive/Comms-Messaging.md
             §18.3 phase 16; ChatExpiryServices): a new message goes this many seconds after it is sent (30 to 2419200, 4
             weeks), on the server and on every device; empty is off. set#RoomTimer sets it.</description></field>
@@ -124,7 +126,8 @@ along with this software (see the LICENSE.md file). If not, see
         </master>
     </entity>
 
-    <entity entity-name="ChatRoomMember" package="moqui.chat" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/ChatRoomRecord#d0sbe -->
+    <entity entity-name="ChatRoomMember" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>An actor in a room, now (leftDate empty) or before: a local user (userId, the actor's own, kept here for
             the reads by user) or an external actor of a bridge (userId empty; C1). A member reads up to lastReadEventSeq; the events
             after it are unread. notificationLevelEnumId says what counts and notifies: every message (CnlAll), mentions
@@ -227,6 +230,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="setByUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dd2y6 -->
     <entity entity-name="ChatEvent" package="moqui.chat" use="transactional" cache="never">
         <description>An event of a room's timeline, numbered per room (eventSeq: 1, 2, ... in the order they happened).
             A message (CetMessage) has its content in contentJson: {body (safe HTML), mentions [userId], attachments
@@ -324,6 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_MENTION_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatEventRecord" package="moqui.chat" use="transactional" cache="never">
         <description>A record a message names (its record cards, contentJson's records), so which messages name a record is a
             query, and a merge or an import that changes the record's id reaches it: the JSON copy is for display. Written
@@ -371,6 +376,7 @@ along with this software (see the LICENSE.md file). If not, see
             <econdition entity-alias="CEM" field-name="eventSeq" operator="greater" to-entity-alias="CRM" to-field-name="lastReadEventSeq"/>
         </entity-condition>
     </view-entity>
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatAttachment" package="moqui.chat" use="transactional" cache="never">
         <description>A file of a message, stored as a DbResource under dbresource://chat/(room)/(attachment)/(file name).
             upload#Attachment makes the row before the message is sent (eventSeq empty); send#Message gives it the
@@ -421,6 +427,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatPoll" package="moqui.chat" use="transactional" cache="never">
         <description>A poll: a message (CetMessage, content.poll) whose options are ChatPollOption and whose votes are
             ChatPollVote. Anonymous: who voted is not shown. Multiple: a user may choose more than one option. It closes at
@@ -539,7 +546,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="locationShareId"/></index>
     </entity>
 
-    <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dfr4c -->
+    <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A room's invite link, /join/&lt;token&gt; (plans/archive/Comms-Messaging.md §18.3 phase 17,
             org.moqui.chat.ChatInviteServices): a private room's moderators make them, any member of a public room. The token
             is found by its hash (tokenHash); its text is kept encrypted, so the room's moderators can copy it and show its QR
@@ -569,6 +577,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_INVITE_ROOM"><index-field name="chatRoomId"/><index-field name="revokedDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dfr4c -->
     <entity entity-name="ChatJoinRequest" package="moqui.chat" use="transactional" cache="never">
         <description>A person's request to join a room (plans/archive/Comms-Messaging.md §18.3 phase 17): from an invite link with
             approval (chatInviteLinkId), from a person taken out of the room coming back by a link, or from Browse (a listed
@@ -738,6 +747,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Actors and bridges (plans/archive/Comms-Framework.md §4.1, §4.3, §4.4; C1) ========== -->
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#d0sbe -->
     <entity entity-name="ChatActor" package="moqui.chat" use="transactional" cache="never" sequence-primary-prefix="XA">
         <description>Who acts in chat: a local user (CakLocal, userId; agents are local service users) or an external actor
             of a bridge (CakExternal, chatExternalUserId), never both, each unique within its kind. An external actor has no
@@ -763,7 +773,8 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="ChatBridge" package="moqui.chat" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#dcawf -->
+    <entity entity-name="ChatBridge" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A connector account or federated network: one row each. typeEnumId is the network; adapterName picks the
             ChatBridgeAdapter registered through moqui_core::extension that serves it (empty: the network's code; an SMS
             bridge's names its provider's adapter: sms for Telnyx; an RCS bridge, CbtRcs, rcs-twilio or rcs-sinch; a GroupMe bridge,
@@ -849,6 +860,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#duf6y -->
     <entity entity-name="ChatRoomBridge" package="moqui.chat" use="transactional" cache="never">
         <description>A connector's mapping of a Moqui room to a room or conversation elsewhere (externalRoomId), in from it,
             out to it or both (directionEnumId). An external room has one active mapping (thruDate empty) per bridge; delivery
@@ -906,6 +918,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#dpf0v -->
     <entity entity-name="ChatExternalUser" package="moqui.chat" use="transactional" cache="never">
         <description>A person on a bridge's network, unique on the bridge and their id there (externalUserId: for a native
             endpoint the JID or Matrix ID). linkedUserId is a verified puppet link to a local user: provenance, never
@@ -973,7 +986,7 @@ along with this software (see the LICENSE.md file). If not, see
             before it is acknowledged: the bridge and its transaction id are unique together, so a batch sent again does
             nothing. batchJson is the bounded batch, outcomesJson each item's outcome by its itemId (accepted, duplicate,
             echo, waiting, stale, rejected with a reason code). statusId: CbiReceived (stored, not yet worked),
-            CbiWaiting (items wait for their target's mapping), CbiDone. Kept 30 days, longer than a provider retries. A
+            CbiWaiting (items wait for their target's mapping or their files), CbiDone. Kept 30 days, longer than a provider retries. A
             webhook event applied that is no batch (an SMS provider's opt-out signal, SmsServices.note#SmsOptSignal) is a
             CbiDone row with transactionId signal:(event id) and no items, so the same event is never applied twice.</description>
         <field name="chatBridgeId" type="id" is-pk="true"/>
@@ -985,9 +998,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="batchJson" type="text-very-long"/>
         <field name="outcomesJson" type="text-very-long"/>
         <field name="processedDate" type="date-time"/>
+        <field name="filesDate" type="date-time"><description>When the files a sender's own server holds (an item's
+            filesLater) may be fetched: set while the batch waits for them, moved on by the node that fetches
+            them.</description></field>
+        <field name="filesSource" type="text-medium"><description>Whose those files are (the sender's domain): one of a
+            source is worked at a time, and only so many wait.</description></field>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatInboundStatus" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="CHAT_INBOUND_STATUS"><index-field name="statusId"/><index-field name="receivedDate"/></index>
+        <index name="CHAT_INBOUND_FILES"><index-field name="filesDate"/></index>
         <seed-data>
             <moqui.basic.StatusType statusTypeId="ChatInboundStatus" description="Chat Inbound Status"/>
             <moqui.basic.StatusItem statusId="CbiReceived" statusTypeId="ChatInboundStatus" statusCode="received" sequenceNum="1" description="Received"/>
@@ -1015,6 +1034,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_WEBHOOK_REFUSED_DATE"><index-field name="refusedDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#df9hi -->
     <entity entity-name="ChatBridgeDelivery" package="moqui.chat" use="transactional" cache="never">
         <description>One local event to one destination (a connector's mapping), written in the event's transaction and
             unique on the event and mapping. idempotencyKey goes with every attempt; dependsOnDeliveryId is the delivery of
@@ -1274,8 +1294,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="strangersEnabled" type="text-indicator"/>
         <field name="trustNetwork" type="text-indicator"><description>Y: an administrator trusts the network of this TCP
             radio, so its registered addresses' lines count as verified senders (a chat command), as a serial radio's and
-            one on a loopback address do; anyone on that network can take the radio over and post as any registered
-            user</description></field>
+            one on a loopback address do. A radio on TCP has no password, so it is only as safe as its network</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="MeshNetwork" related="moqui.basic.Enumeration" short-alias="network">
@@ -1356,6 +1375,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="MR"/>
         <alias-all entity-alias="MRS"><exclude field="meshRadioId"/></alias-all>
     </view-entity>
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="ChatAddress" package="moqui.chat" use="transactional" cache="never">
         <description>A registered address of a user: in the first version a mesh radio's key (networkEnumId MnMeshCore,
             externalKey its full public key in hex), linked by its holder with a one-time code. Its direct messages to the
@@ -1398,6 +1418,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatAddress"/>
         <index name="CHAT_ADDRESS_CODE"><index-field name="codeHash"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="MeshFollow" package="moqui.chat" use="transactional" cache="never">
         <description>A room a radio's holder follows on the mesh, with its short tag (tagNum: the 1 of "1 Ops"; 0 is the
             user's room with the node, for commands). Each follow has a room mapping of its own (chatRoomBridgeId: a
@@ -1439,22 +1460,28 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="adminFromDate" type="date-time"/>
         <field name="adminThruDate" type="date-time"><description>Admin commands end then, when set</description></field>
         <field name="lastSenderStamp" type="number-integer"><description>The sender timestamp (seconds, as the sending
-            radio set it) of the last command line accepted from it: a later line's may not be earlier</description></field>
+            radio set it) of the last command line accepted from it: a later line's may not be earlier. Empty where the
+            network's messages carry no time</description></field>
         <field name="failureCount" type="number-integer"><description>Failures in a row (a wrong code, a bad MAC, a
             replay, a wrong confirmation): each doubles the wait before the next try, 30 seconds to an hour</description></field>
         <field name="nextAttemptDate" type="date-time"><description>No command line from it is taken before then
             (the backoff of failureCount)</description></field>
         <field name="commandKey" type="text-medium" encrypt="true"><description>An app's command key, 32 random bytes in
             base64url (create#CommandKey, over IP): each command line from it ends with ~(counter).(MAC)</description></field>
+        <field name="commandLoginKey" type="text-medium"><description>The stored hash (UserLoginKey.loginKey) of the device
+            key that made the command key: revoking the device ends the command key and turns admin off, renewing the key
+            moves it (service/mesh_admin.rs)</description></field>
         <field name="lastCounter" type="number-integer"><description>The last command counter accepted under the key</description></field>
     </extend-entity>
     <extend-entity entity-name="ChatCommand" package="moqui.chat">
         <field name="changing" type="text-indicator"><description>Y: the command changes something, so over a mesh it runs
             only when the same address sends its confirmation number</description></field>
     </extend-entity>
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="MeshAdminTrust" package="moqui.chat" use="transactional" cache="never">
         <description>The trusted mark: an admin other than the user (holding MESH_ADMIN_TRUST) lets the user's registered
-            addresses open an admin session with unlock alone, without a second factor. It trades the second factor's
+            addresses open an admin session with unlock alone, without a second factor (on a network whose messages carry no
+            time, Meshtastic, only with a command key). It trades the second factor's
             defence of a stolen radio for access: lock all and the notices remain. Ends at thruDate, or when removed.</description>
         <field name="meshAdminTrustId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -1488,7 +1515,8 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="MeshAdminLine" package="moqui.chat" use="transactional" cache="never">
         <description>A command line accepted from a registered address (the replay checks passed): lineHash, the SHA-256 of
-            the address, the sender timestamp and the text, is seen once (kept until expireDate). externalEventId is the
+            the address, the sender timestamp (or the packet's id, on a network whose messages carry no time, senderStamp
+            then empty) and the text, is seen once (kept until expireDate). externalEventId is the
             id the adapter posts the line under (its CeoInbound ChatEventExternal), by which the node finds it: a bridged
             line with no row here met none of the replay checks. agentRunId: the assist run it started.</description>
         <field name="lineHash" type="id-long" is-pk="true"/>

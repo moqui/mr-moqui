@@ -272,6 +272,7 @@ macro_rules! tools_js {
             fullEntityName: info.fullEntityName, entityName: info.entityName, isViewEntity: info.isViewEntity,
             tableName: info.tableName, groupName: info.groupName, pkFieldNames: info.pkFieldNames,
             allFieldNames: info.allFieldNames, relationshipsInfo: info.relationships, masterNames: info.masterNames,
+            filterParents: info.filterParents, memberEntities: info.memberEntities ?? null,
             entityNode: makeNode({ name: "entity", attributes: info.entityAttributes }),
             dependentsText: info.dependentsText, allDescendants: info.allDescendants,
             prettyName: host.prettyName(info.entityName, null, null),
@@ -324,15 +325,23 @@ macro_rules! tools_js {
         w.allEntities = () => { ops.push(["allEntities", true]); return w; };
         w.dependentRecords = (flag) => { ops.push(["dependentLevels", flag ? 2 : 0]); return w; };
         w.orderBy = (fields) => { for (const field of Array.from(fields || [])) ops.push(["orderBy", field]); return w; };
-        w.file = (filename) => host.writeData(ops, "file", filename, null).count;
-        w.directory = (path) => host.writeData(ops, "directory", path, null).count;
-        w.zipFile = (within, zipFilename) => host.writeData(ops, "zipFile", within, zipFilename).count;
+        // what the full backup written last is without, or null: the values no restore of it would bring back
+        let leftOut = null;
+        w.getLeftOut = () => leftOut;
+        const write = (mode, first, second) => {
+            const written = host.writeData(ops, mode, first, second);
+            leftOut = written.leftOut;
+            return written;
+        };
+        w.file = (filename) => write("file", filename, null).count;
+        w.directory = (path) => write("directory", path, null).count;
+        w.zipFile = (within, zipFilename) => write("zipFile", within, zipFilename).count;
         w.zipDirectory = (within, zipFilename) => {
             if (typeof zipFilename !== "string") throw new Error("zipDirectory to a stream is not available; write a zip file and send it as a resource");
-            return host.writeData(ops, "zipDirectory", within, zipFilename).count;
+            return write("zipDirectory", within, zipFilename).count;
         };
         // Java's writer(Writer): the text comes back, and the caller sends it.
-        w.text = () => host.writeData(ops, "text", null, null).text;
+        w.text = () => write("text", null, null).text;
         return w;
     };
     ec.entity.makeDataLoader = function () {
@@ -340,7 +349,8 @@ macro_rules! tools_js {
         const l = {};
         for (const name of ["xmlText", "csvText", "jsonText", "dummyFks", "useTryInsert", "onlyCreate",
                 "disableEntityEca", "disableAuditLog", "disableFkCreate", "disableDataFeed", "transactionTimeout",
-                "messageNoActionFiles", "restrictSensitiveEntities", "protectUserAccounts", "csvEntityName",
+                "messageNoActionFiles", "restrictSensitiveEntities", "protectUserAccounts", "confirmDemoData",
+                "restoreSnapshot", "csvEntityName",
                 "csvDelimiter", "csvCommentStart", "csvQuoteChar"])
             l[name] = (value) => { options[name] = value; return l; };
         // Java adds each location to a list; defaultValues adds to the map.
@@ -351,12 +361,16 @@ macro_rules! tools_js {
         // the fields of a CSV text with no header line
         l.csvFieldNames = (names) => { options.csvFieldNames = Array.from(names || []); return l; };
         l.dataTypes = (types) => { options.dataTypes.push(...Array.from(types || [])); return l; };
+        // the warning a load gives without confirmDemoData(true), null when there is nothing to confirm
+        l.demoDataWarning = () => host.loadData(Object.assign({}, options, { demoDataWarning: true })).demoDataWarning;
         l.componentNameList = (names) => { options.componentNames.push(...Array.from(names || [])); return l; };
-        // A file or location that failed is in failures, with an array given, as {location, reason} (TOOL-UI-006).
-        l.load = (messages, failures) => {
+        // A file or location that failed is in failures, with an array given, as {location, reason} (TOOL-UI-006). With
+        // restoreSnapshot the entities not loaded by rule are in skipped, as {entityName, records, reason}.
+        l.load = (messages, failures, skipped) => {
             const result = host.loadData(options);
             if (Array.isArray(messages)) messages.push(...result.messages);
             if (Array.isArray(failures)) failures.push(...result.failures);
+            if (Array.isArray(skipped)) skipped.push(...result.skipped);
             return result.records;
         };
         // Java's check(): compare the data with the database and write nothing. With no argument the messages of
@@ -398,8 +412,14 @@ macro_rules! tools_js {
             from == null ? null : from, thru == null ? null : thru, pretty === true || String(pretty) === "true");
         return {
             getDataDocuments: (id, condition, from, thru) => ec.entity.getDataDocuments(id, condition, from, thru),
+            unheldEntityName: (id) => host.documentUnheldEntity(String(id)),
             writeDocumentsToWriter: (writer, ids, condition, from, thru, pretty) => {
                 const result = write("text", null, ids, condition, from, thru, pretty);
+                writer.write(result.text);
+                return result.count;
+            },
+            writeUserDocumentsToWriter: (writer, ids, condition, from, thru, pretty) => {
+                const result = write("userText", null, ids, condition, from, thru, pretty);
                 writer.write(result.text);
                 return result.count;
             },
@@ -410,7 +430,8 @@ macro_rules! tools_js {
         };
     };
 
-    // Java's `ServiceCallSpecial`: a service run asynchronously when the transaction in place commits or rolls back.
+    // Java's `ServiceCallSpecial`: a service run asynchronously when the transaction in place commits or rolls back; and, with
+    // runOnCommit, on this thread as soon as it has committed.
     ec.service.special = function () {
         let name = null;
         const parameters = {};
@@ -421,8 +442,9 @@ macro_rules! tools_js {
             },
             parameters: (map) => { Object.assign(parameters, map || {}); return special; },
             parameter: (key, value) => { parameters[key] = value; return special; },
-            registerOnCommit: () => host.registerServiceOnEnd(name, parameters, true),
-            registerOnRollback: () => host.registerServiceOnEnd(name, parameters, false),
+            registerOnCommit: () => host.registerServiceOnEnd(name, parameters, "commit"),
+            registerOnRollback: () => host.registerServiceOnEnd(name, parameters, "rollback"),
+            runOnCommit: () => host.registerServiceOnEnd(name, parameters, "commitHere"),
         };
         return special;
     };
@@ -1014,6 +1036,12 @@ macro_rules! tools_js {
             host.runAsSystem(body, () => { result = body(); });
             return result;
         },
+        // body() logged in as the user with authorization on and nothing inherited; only from a service's own code
+        runAsLogin: (username, body) => {
+            let result;
+            host.runAsLogin(String(username), body, () => { result = body(); });
+            return result;
+        },
         // whether authorization is disabled now, changing nothing (disableAuthz to ask would hold a guard of its own)
         authzDisabled: host.authzDisabled,
         // whether disableAuthz() is refused here: a preview's proposed screen text runs (SEC-AI-102)
@@ -1169,6 +1197,8 @@ macro_rules! tools_js {
     // ... and the entities their writes refuse besides: those only their own services write; with a field name, also a
     // password field of the entity and an identity field of UserAccount
     wu.isGenericWriteRefused = host.isGenericWriteRefused;
+    // a record's getPlainValueMap as those tools show it
+    wu.genericRecord = host.genericRecord;
 })"#
     };
 }
@@ -1258,7 +1288,7 @@ static METHODS: &[Method] = &[
     method!(
         "tools",
         "registerServiceOnEnd",
-        [Text, Value, Bool],
+        [Text, Value, Text],
         register_service_on_end
     ),
     method!("tools", "getKnownServiceNames", [], get_known_service_names),
@@ -1291,6 +1321,14 @@ static METHODS: &[Method] = &[
         run_as_user
     ),
     method!("tools", "runAsSystem", [Callback, Callback], None, leaf, run_as_system),
+    method!(
+        "tools",
+        "runAsLogin",
+        [Text, Callback, Callback],
+        None,
+        leaf,
+        run_as_login
+    ),
     method!("tools", "getThreadList", [], get_thread_list),
     method!("tools", "waitWorkerPoolEmpty", [OptNumber], wait_worker_pool_empty),
     method!("tools", "getRequestDetails", [], get_request_details),
@@ -1315,6 +1353,7 @@ static METHODS: &[Method] = &[
         [OptValue, OptValue],
         is_generic_write_refused
     ),
+    method!("tools", "genericRecord", [OptValue], generic_record),
     method!(
         "tools",
         "getAvailableTimeZones",
@@ -1364,6 +1403,7 @@ static METHODS: &[Method] = &[
     method!("tools", "sharedHas", [Text], shared_has),
     method!("tools", "sharedKeys", [], shared_keys),
     method!("tools", "getFindFiltersForUser", [Text], get_find_filters_for_user),
+    method!("tools", "documentUnheldEntity", [Text], document_unheld_entity),
     method!(
         "tools",
         "getAllEntityNamesWithMaster",
@@ -1897,7 +1937,7 @@ pub(crate) fn script_write_place(runtime: &std::path::Path, path: &str) -> Resul
     Err(refused(format!("{text} is a path of its own")))
 }
 
-/// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text}`.
+/// The data writer: replay the builder's calls, then write in `mode`. Returns `{count, text, leftOut}`.
 fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let ops = call.value_or_null(0);
     let mode = call.text_or_empty(1);
@@ -1981,6 +2021,10 @@ fn write_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
     };
     out.insert(
+        "leftOut".to_string(),
+        writer.left_out().map_or(Value::Null, Value::string),
+    );
+    out.insert(
         "count".to_string(),
         Value::I64(i64::try_from(count).unwrap_or(i64::MAX)),
     );
@@ -2024,11 +2068,11 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .ok()
             .map(std::time::Duration::from_secs),
         restrict_sensitive_entities: flag("restrictSensitiveEntities"),
-        // Tools' Data Load sets protectUserAccounts: a load from a request does not set an account's password, nor change
-        // an existing account's identity fields (SEC-TLS-81)
-        refuse_password_fields: flag("protectUserAccounts"),
-        refuse_account_identity: flag("protectUserAccounts"),
-        refused_packages: Vec::new(),
+        // a restricted load leaves the identity fields of an existing account as they are (SEC-TLS-81), unless the
+        // script says protectUserAccounts(false)
+        take_account_identity: matches!(options.get("protectUserAccounts"), Some(Value::Bool(false))),
+        keep_account_identity: false,
+        from_sync_partner: false,
         csv_entity_name: Some(text("csvEntityName")).filter(|name| !name.is_empty()),
         csv_field_names: list("csvFieldNames"),
         csv_delimiter: text("csvDelimiter").chars().next(),
@@ -2038,6 +2082,12 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         hide_no_action_files: text("messageNoActionFiles") == "false",
         // set for the texts in `load_source`
         wait_each_write: false,
+        demo_data: if flag("confirmDemoData") {
+            crate::entity::load_feed::DemoData::Confirmed
+        } else {
+            crate::entity::load_feed::DemoData::Ask
+        },
+        restore: flag("restoreSnapshot"),
         default_values: match options.get("defaultValues") {
             Some(Value::Map(entries)) => entries
                 .iter()
@@ -2056,9 +2106,31 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         ..crate::entity::WriteSwitches::default()
     }
     .enter();
+    // who restores a snapshot was asked before it (import#EntityDataSnapshot), however long it takes: not again for the jobs in it
+    let _asked = flag("restoreSnapshot").then(|| crate::service::StartConfirmed::enter(true));
     let factory = factory()?;
     let check = flag("check");
     let listing = flag("list");
+    // demo data on a production instance: whoever asked for the load is told of its accounts before anything loads
+    if !check && !listing {
+        let source = || load_source(&facade, &factory, &text, &locations, &load_options);
+        let warning = crate::entity::load_feed::demo_data_to_confirm(&load_options, source)
+            .map_err(HostError::Lib)?
+            .map(|survey| survey.warning());
+        if flag("demoDataWarning") {
+            let mut out = indexmap::IndexMap::default();
+            out.insert(
+                "demoDataWarning".to_string(),
+                warning.map_or(Value::Null, Value::String),
+            );
+            return Ok(Ret::Value(Value::Map(out)));
+        }
+        if let Some(warning) = warning {
+            return Err(HostError::message(format!(
+                "{warning} It loads only when that is confirmed."
+            )));
+        }
+    }
     let mut fields_checked = 0_u64;
     let mut diff_info = Vec::new();
     let mut values = Vec::new();
@@ -2101,6 +2173,7 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
         records,
         messages,
         failures,
+        skipped,
     } = loaded.map_err(HostError::Lib)?;
     let mut out = indexmap::IndexMap::default();
     out.insert(
@@ -2117,10 +2190,30 @@ fn load_data(call: &mut Call<'_>) -> Result<Ret, HostError> {
             let mut row = indexmap::IndexMap::default();
             row.insert("location".to_string(), Value::String(failure.location));
             row.insert("reason".to_string(), Value::String(failure.reason));
+            if failure.records > 0 {
+                row.insert(
+                    "records".to_string(),
+                    Value::I64(i64::try_from(failure.records).unwrap_or(i64::MAX)),
+                );
+            }
             Value::Map(row)
         })
         .collect();
     out.insert("failures".to_string(), Value::List(failures));
+    let skipped: Vec<Value> = skipped
+        .into_iter()
+        .map(|skipped| {
+            let mut row = indexmap::IndexMap::default();
+            row.insert("entityName".to_string(), Value::String(skipped.entity_name));
+            row.insert(
+                "records".to_string(),
+                Value::I64(i64::try_from(skipped.records).unwrap_or(i64::MAX)),
+            );
+            row.insert("reason".to_string(), Value::String(skipped.reason));
+            Value::Map(row)
+        })
+        .collect();
+    out.insert("skipped".to_string(), Value::List(skipped));
     out.insert(
         "fieldsChecked".to_string(),
         Value::I64(i64::try_from(fields_checked).unwrap_or(i64::MAX)),
@@ -2143,6 +2236,7 @@ struct SourceLoad {
     records: u64,
     messages: Vec<String>,
     failures: Vec<crate::entity::load_feed::LoadFailure>,
+    skipped: Vec<crate::entity::load_feed::LoadSkipped>,
 }
 
 fn load_source(
@@ -2161,6 +2255,7 @@ fn load_source(
     let mut records = 0;
     let mut messages = Vec::new();
     let mut failures = Vec::new();
+    let mut skipped = Vec::new();
     // A text is request-sized: each write waits, so a record that fails is the one named. As Java, a text that fails
     // fails the load, with the record and the database's reason in the message a script catches.
     let text_options = crate::entity::load_feed::LoadOptions {
@@ -2215,7 +2310,11 @@ fn load_source(
                 let reason = crate::entity::load_feed::error_chain(&err);
                 tracing::error!("Skipping to next file after error loading {location}: {reason}");
                 messages.push(format!("Error loading {location}: {reason}"));
-                failures.push(crate::entity::load_feed::LoadFailure { location, reason });
+                failures.push(crate::entity::load_feed::LoadFailure {
+                    location,
+                    reason,
+                    records: 0,
+                });
                 continue;
             }
         };
@@ -2230,11 +2329,13 @@ fn load_source(
         }
         records += result.records;
         failures.extend(result.failures);
+        skipped.extend(result.skipped);
     }
     Ok(SourceLoad {
         records,
         messages,
         failures,
+        skipped,
     })
 }
 
@@ -3207,8 +3308,42 @@ impl Drop for RunAsUserRestore {
 /// a web script are refused (docs/security/Attack-Surface-Web.md, Commerce F72). The shim passes `body` (refused when
 /// it is not a function) and a function that calls it and keeps its result, so the result is the script's own value.
 fn run_as_system(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::user::system_scope_allowed().map_err(|err| HostError::message(err.message()))?;
+    crate::user::system_scope_allowed("runAsSystem").map_err(|err| HostError::message(err.message()))?;
     match crate::user::as_system(|| call.ops.call_back(1, Vec::new())) {
+        Ok(result) => result.map(|_| Ret::Undefined),
+        Err(err) => Err(HostError::message(err.message())),
+    }
+}
+
+/// `ec.artifactExecution.runAsLogin(username, body)`: `body()` logged in as the user, as `internalLoginUser` does, in a
+/// fresh execution context that shares the caller's transaction ([`crate::user::in_own_scope`]). Authorization is on
+/// there whatever the caller disabled, and nothing is inherited from the caller's artifact stack (an `anonymous-all`
+/// service's grant), so `body` may do what the user may, less what the caller's session is narrowed by (what its user
+/// turned off for agents, a narrow credential's scope: `user/withhold.rs`), as the caller's async work is. A user who
+/// cannot log in is an `AuthenticationRequired` error and `body` does not run.
+/// Only a service's own code may call it, as `runAsSystem`, and the shim passes `body` in the same way.
+fn run_as_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::system_scope_allowed("runAsLogin").map_err(|err| HostError::message(err.message()))?;
+    let username = call.text_or_empty(0);
+    // the caller's origin with its session's narrowing, set after the login, which starts the scope's session without one
+    let origin = crate::service::pool::current_origin();
+    let ran = crate::user::in_own_scope(|| {
+        // the login may run nested scripts (the entity ECA rules of the account), so the engine is lent for it
+        let mut login = Ok(());
+        call.ops
+            .lend(&mut || login = crate::user::internal_login_user(&username))?;
+        // a refused login carries no kind of its own; a script tells it from a failure of `body` by this one
+        login.map_err(|err| match err.kind() {
+            crate::context::ErrorKind::General => HostError::Context(crate::context::Error::of_kind(
+                crate::context::ErrorKind::AuthenticationRequired,
+                err.message(),
+            )),
+            _ => HostError::Context(err),
+        })?;
+        with_ec(|ec| ec.set_agent_origin(origin.clone()))?;
+        call.ops.call_back(1, Vec::new())
+    });
+    match ran {
         Ok(result) => result.map(|_| Ret::Undefined),
         Err(err) => Err(HostError::message(err.message())),
     }
@@ -3290,15 +3425,20 @@ fn shared_keys(_call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 fn register_service_on_end(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    use crate::service::call::OnEnd;
     let name = call.text_or_empty(0);
     let parameters = call.value_or_null(1);
-    let on_commit = call.bool(2).unwrap_or_default();
+    let when = match call.text(2) {
+        Some("commit") => OnEnd::Commit,
+        Some("commitHere") => OnEnd::CommitHere,
+        _ => OnEnd::Rollback,
+    };
     let parameters = match parameters {
         Value::Map(map) => map.into_iter().collect(),
         _ => std::collections::BTreeMap::new(),
     };
     Ok(Ret::from(
-        crate::service::call::register_on_end(&name, &parameters, on_commit)
+        crate::service::call::register_on_end(&name, &parameters, when)
             .map_err(|err| HostError::Lib(moqui_lib::error::Error::new(err.message())))?,
     ))
 }
@@ -3417,6 +3557,14 @@ fn get_find_filters_for_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(list(rows))
 }
 
+/// `ec.entity.getEntityDataDocument().unheldEntityName(dataDocumentId)`: the entity in the document whose records no
+/// filter holds to the user's organizations ([`crate::user::document_unheld_entity`]), or null.
+fn document_unheld_entity(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let id = call.text_or_empty(0);
+    let entity = crate::user::document_unheld_entity(&id).map_err(|err| HostError::message(err.message()))?;
+    Ok(Ret::Value(entity.map_or(Value::Null, Value::String)))
+}
+
 fn resolve_rest_service(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let path = call.text_or_empty(0);
     let method = call.text_or_empty(1);
@@ -3524,6 +3672,44 @@ fn is_generic_write_refused(call: &mut Call<'_>) -> Result<Ret, HostError> {
     }))
 }
 
+/// `WebUtilities.genericRecord(plainValueMap)`: what `getPlainValueMap` gives, each record in it as generic access answers
+/// one ([`crate::entity::sensitive::GenericAccess::conceal`]), by the entity its `_entity` names; the records of an entity
+/// generic access does not read left out. Null for null.
+fn generic_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let facade = entity_facade()?;
+    Ok(Ret::Value(
+        concealed(&facade, call.value_or_null(0)).unwrap_or(Value::Null),
+    ))
+}
+
+fn concealed(facade: &crate::entity::EntityFacade, value: Value) -> Option<Value> {
+    match value {
+        Value::Map(entries) => {
+            let entity = entries.get("_entity").map(moqui_lib::object::to_plain_string);
+            let fields: Vec<(String, Value)> = match entity {
+                Some(entity) => {
+                    let access = crate::entity::sensitive::generic_access(facade, &entity);
+                    if !access.read {
+                        return None;
+                    }
+                    access.conceal(entries.into_iter().collect())
+                }
+                None => entries.into_iter().collect(),
+            };
+            Some(Value::Map(
+                fields
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, concealed(facade, value)?)))
+                    .collect(),
+            ))
+        }
+        Value::List(items) => Some(Value::List(
+            items.into_iter().filter_map(|item| concealed(facade, item)).collect(),
+        )),
+        other => Some(other),
+    }
+}
+
 fn camel_case_to_pretty(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(moqui_lib::string::camel_case_to_pretty(&text_of(call.value(0))).into())
 }
@@ -3538,8 +3724,8 @@ fn pretty_to_camel_case(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// The host side of `ec.entity.getEntityDataDocument()`'s writers: `mode` `text` gives `{text, count}` for
-/// `writeDocumentsToWriter`, `file` and `dir` write under `path` (`writeDocumentsToFile`, `writeDocumentsToDirectory`)
-/// and give `{count}`. After the condition come `fromUpdateStamp`, `thruUpdateStamp` and `prettyPrint`.
+/// `writeDocumentsToWriter`, `userText` the same of the rows the user's own find reads (`writeUserDocumentsToWriter`),
+/// `file` and `dir` write under `path` (`writeDocumentsToFile`, `writeDocumentsToDirectory`) and give `{count}`. After the condition come `fromUpdateStamp`, `thruUpdateStamp` and `prettyPrint`.
 fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     use moqui_db::sql::Condition;
     let mode = call.text_or_empty(0);
@@ -3577,9 +3763,10 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
         path
     };
     let count = match mode.as_str() {
-        "text" => {
-            let (text, count) = crate::entity::document::documents_json(&facade, &ids, condition, from, thru, pretty)
-                .map_err(HostError::Lib)?;
+        "text" | "userText" => {
+            use crate::entity::document::{documents_json, user_documents_json};
+            let of = if mode == "text" { documents_json } else { user_documents_json };
+            let (text, count) = of(&facade, &ids, condition, from, thru, pretty).map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
             count
         }

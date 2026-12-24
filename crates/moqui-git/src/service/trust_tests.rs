@@ -92,7 +92,7 @@ fn services_that_trusted_their_caller_check_it() {
 
     // the framework's own: a rule's, a job's or the queue's call, with authorization disabled
     type Refused<'a> = (&'a str, Vec<(&'a str, Value)>, &'a str);
-    let refused: [Refused; 7] = [
+    let refused: [Refused; 8] = [
         (
             "org.moqui.git.GitServices.queue#GitRepositoryMirrorPushes",
             vec![("repositoryId", s("site"))],
@@ -116,6 +116,11 @@ fn services_that_trusted_their_caller_check_it() {
         (
             "org.moqui.git.GitReviewServices.check#MergeRequest",
             vec![("mergeRequestId", s("X"))],
+            "merge request services only",
+        ),
+        (
+            "org.moqui.git.GitReviewServices.find#WaitingUpdate",
+            vec![("repositoryId", s("site")), ("refName", s("refs/heads/main"))],
             "merge request services only",
         ),
         (

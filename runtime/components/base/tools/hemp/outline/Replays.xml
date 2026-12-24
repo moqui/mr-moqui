@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Replays" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Recorded sessions of users in the browser, with what they typed masked. For those with a right of
+        its own; each one opened is on record.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Replays.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/ReplayDetail.xml"/>
+    <section id="sw0xr" title="Replays">
+        <element id="e17r8" kind="table" label="Replays">
+            <shows>the sessions by user and visit, newest first</shows>
+            <interaction>one chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/WatchServers#aep07"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Replays.xml#ReplayFilter"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Replays.xml#ReplayList"/>
+        </element>
+    </section>
+    <section id="s848x" title="One replay">
+        <element id="eatoe" kind="label" label="Replay">
+            <shows>the page as the user saw it; in the terminal the page and its traces only</shows>
+            <interaction>played, paused, or moved to a time</interaction>
+            <link type="designs" ref="story/WatchServers#aep07"/>
+        </element>
+        <element id="eqpv2" kind="table" label="Traces">
+            <shows>the requests the page made</shows>
+            <interaction>one chosen</interaction>
+            <response>its trace opens</response>
+            <link type="designs" ref="story/WatchServers#aep07"/>
+            <link type="designs" ref="story/WatchServers#avn68"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/ReplayDetail.xml#ReplayTraces"/>
+        </element>
+    </section>
+</screen-outline>

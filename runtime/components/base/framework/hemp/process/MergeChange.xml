@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Merge a change" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/GitHosting#ah6ro"/>
+    <link type="designs" ref="story/GitHosting#ai69z"/>
+    <link type="designs" ref="story/GitHosting#ae8yh"/>
+    <link type="implements" artifact="service:org.moqui.git.GitReviewServices.create#MergeRequest"/>
+    <link type="implements" artifact="service:org.moqui.git.GitReviewServices.check#MergeRequest"/>
+    <link type="implements" artifact="service:org.moqui.git.GitReviewServices.submit#MergeRequestReview"/>
+    <link type="implements" artifact="service:org.moqui.git.GitReviewServices.merge#MergeRequest"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.check#GitAuthorSigned"/>
+    <trigger>A developer asks for a branch, or a branch of their copy, to be merged.</trigger>
+    <step id="tdisv"><text>Try the merge without making it, again after each push, and say whether it
+        conflicts.</text></step>
+    <step id="tm0or"><text>Count the approvals of those who may push, each of the commit its reviewer read, and of the
+        present commits where the rule says so.</text></step>
+    <step id="tmgs0"><text>Refuse until the target's rules are met: approvals, successful checks, a method they
+        allow.</text></step>
+    <step id="twnzc"><text>Ask the hosting application whether these commits may enter, such as whether their
+        authors signed its agreement.</text></step>
+    <step id="to86l"><text>Merge exactly the commit that was approved and checked.</text></step>
+</process-outline>

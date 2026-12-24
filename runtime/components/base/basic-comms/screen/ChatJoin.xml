@@ -19,11 +19,12 @@ along with this software (see the LICENSE.md file). If not, see
     session, never in a query string), Join or Ask to join with a note, or Open the room; on Android, Open in the MR Moqui
     app (org.moqui.mobile:/join). There are no guests: a person needs an account here. Each transition checks the token
     again (the route gives it as the token parameter, whatever the request says). -->
+<!-- hemp: basic-comms:outline/JoinRoom -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-include="false" default-menu-title="Join" render-modes="qvue,tui" server-static="qvue">
 
     <!-- the signed-in person joins, or asks to -->
-    <transition name="join">
+    <transition name="join" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatInviteServices.join#ByInvite').parameters({token: token || '', note: note || null})
                 .requireNewTransaction(true).call() || {}
@@ -34,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- signed out: back to this page after Login (its screen-last), the token kept in the session only -->
-    <transition name="signIn">
+    <transition name="signIn" method="post">
         <actions><script><![CDATA[
             const check = ec.service.sync().name('org.moqui.chat.ChatInviteServices.check#InviteToken').parameter('token', token || '').call() || {}
             ec.message.clearErrors()

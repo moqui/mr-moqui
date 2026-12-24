@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<business-case title="Comms" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Why mail, chat, calls and phone are one application; a draft for its maintainers to
+        correct.</description>
+    <narrative title="Mission">Whatever way someone writes or calls, the people of the organization find it in one
+        place, answer it there, and keep it with the work it belongs to.</narrative>
+    <objective id="oqezq" priority="high">
+        <text>Mail, chat, texts, calls and voicemail are found and answered in one application.</text>
+        <objective id="o7p7p" priority="high">
+            <text>A person is answered in the way they wrote, without the user minding which it is.</text>
+            <link type="objective" ref="story/TalkInRooms#aa477"/>
+            <link type="objective" ref="story/HandleMail#axpst"/>
+        </objective>
+        <objective id="ojcfp" priority="high">
+            <text>Nothing that came in while a user was away is lost or overlooked.</text>
+            <link type="objective" ref="story/CallsAndVoicemail#a0gv5"/>
+            <link type="objective" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="objective" ref="story/ReadInbox#atotj"/>
+        </objective>
+    </objective>
+    <objective id="oipvs" priority="medium">
+        <text>A team shares mailboxes, numbers and queues without sharing passwords.</text>
+        <link type="objective" ref="story/MailAccounts#ai4bb"/>
+        <link type="objective" ref="story/AnswerQueues#adi7v"/>
+    </objective>
+    <objective id="o8b3d" priority="high">
+        <text>A conversation is as private as its members want.</text>
+        <link type="objective" ref="story/EncryptedChat#ago0z"/>
+        <link type="objective" ref="story/MeetInCalls#abd2u"/>
+    </objective>
+    <objective id="od7c3" priority="medium">
+        <text>It works in the browser, in the apps and in a terminal.</text>
+        <link type="objective" ref="story/ReadInbox#a4b08"/>
+        <link type="objective" ref="story/TalkInRooms#ah5t1"/>
+    </objective>
+</business-case>

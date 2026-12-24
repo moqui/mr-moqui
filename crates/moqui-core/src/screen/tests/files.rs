@@ -110,6 +110,9 @@ fn a_file_under_the_screen_is_served_with_a_type_a_validator_and_a_cache_rule() 
     mismatched.query = vec![("v".to_string(), "0123456789abcdef".to_string())];
     let mismatched = serve_at(&world.factory, mismatched, &site.root);
     assert!(mismatched.header("ETag").is_some(), "a 304 needs the tag");
+    // a file whatever its caching, so what a signed-in user's answer is held to is not on it (ASVS 3.5.8); a page is none
+    assert!(mismatched.static_file);
+    assert!(!serve_at(&world.factory, request("GET", "/"), &site.root).static_file);
     // a minified file asked with another version is revalidated too
     let mut min = request("GET", "/js/app.min.js");
     min.query = vec![("v".to_string(), "0123456789abcdef".to_string())];
@@ -231,6 +234,49 @@ fn traversal_hidden_sources_and_links_out_of_the_directory_are_not_found() {
         assert_ne!(response.body_text(), "hidden", "{path}");
         assert_ne!(response.body_text(), "outside", "{path}");
         assert!(!response.body_text().contains("<#if"), "{path}");
+    }
+}
+
+/// v5.0.0-13.4.7: a file beside a screen of a type no page loads is not found, unless the conf's `static-types-append`
+/// names the type, and a source is not found even then.
+#[test]
+fn a_file_of_a_type_no_page_loads_is_not_found_unless_the_conf_adds_the_type() {
+    let site = Site::new("types");
+    for name in [
+        "notes.md",
+        "backup.zip",
+        "VERSION",
+        "app.js.bak",
+        "data.csv",
+        "conf.properties",
+    ] {
+        std::fs::write(site.dir.join("Site").join(name), "left here").unwrap();
+    }
+    let status = |world: &World, path: &str| serve_at(&world.factory, request("GET", path), &site.root).status;
+    {
+        let world = World::open("");
+        for name in [
+            "notes.md",
+            "backup.zip",
+            "VERSION",
+            "app.js.bak",
+            "data.csv",
+            "conf.properties",
+        ] {
+            assert_eq!(status(&world, &format!("/{name}")), 404, "{name}");
+        }
+        assert_eq!(status(&world, "/js/app.js"), 200);
+    }
+    let world = World::open(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" static-types-append="csv, zip,properties"/></webapp-list></moqui-conf>"#,
+    );
+    for (name, expected) in [
+        ("data.csv", 200),
+        ("backup.zip", 200),
+        ("notes.md", 404),
+        ("conf.properties", 404),
+    ] {
+        assert_eq!(status(&world, &format!("/{name}")), expected, "{name}");
     }
 }
 

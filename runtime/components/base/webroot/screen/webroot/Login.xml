@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: webroot:outline/SignInPage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" require-authentication="false" history="false">
 
@@ -44,16 +45,21 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="password"/>
         <parameter name="code"/>
         <actions>
-            <if condition="ec.web?.sessionAttributes?.moquiPreAuthcUsername"><then>
-                <!-- already pre-auth'ed, verify code below -->
-                <set field="username" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername"/>
-            </then><else>
+            <set field="waiting" from="ec.user.preAuthenticated('signIn')"/>
+            <if condition="waiting"><then>
+                <!-- the password is checked already, verify code below -->
+                <set field="username" from="waiting.username"/>
+            </then><else-if condition="code &amp;&amp; !password">
+                <message error="true" public="true">The time to enter the code has passed. Sign in again.</message>
+                <return/>
+            </else-if><else>
                 <!-- no pre-auth, try logging in (pre-auth if 2nd factor required) -->
                 <set field="loggedIn" from="ec.user.loginUser(username, password)"/>
             </else></if>
 
             <if condition="ec.web.sessionAttributes.moquiAuthcFactorRequired">
                 <if condition="code"><then>
+                    <set field="validateOut" from="null"/>
                     <service-call name="org.moqui.impl.UserServices.validate#ExternalUserAuthcCode"
                             in-map="{code:code}" out-map="validateOut"/>
                     <if condition="validateOut.verified"><then>
@@ -74,7 +80,9 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="screen-last"/>
         <error-response url="."/>
     </transition>
-    <transition name="logout">
+    <!-- any: the pages' Logout is a link, and it must work after the session's token is gone; a script may post it. It is not
+        read-only, so a GET another site started, or an image or script of a page, is refused (SEC-WEB-04) -->
+    <transition name="logout" method="any">
         <actions>
             <!-- after an SSO login, logout#User also ends the session at the identity provider and redirects -->
             <set field="moquiAuthFlowExternalLogout" from="ec.web.sessionAttributes.moquiAuthFlowExternalLogout"/>
@@ -88,8 +96,9 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="/"/>
         <error-response url="."/>
     </transition>
-    <transition name="removePreAuth">
+    <transition name="removePreAuth" method="post">
         <actions><script>
+            ec.web.sessionAttributes.remove("moquiPreAuthc")
             ec.web.sessionAttributes.remove("moquiPreAuthcUsername")
             ec.web.sessionAttributes.remove("moquiAuthcFactorRequired")
             ec.web.sessionAttributes.remove("moquiPasswordChangeRequired")
@@ -104,13 +113,33 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="changePassword" method="post">
         <parameter name="username" from="ec.web?.sessionAttributes?.moquiPreAuthcUsername || username"/>
-        <service-call name="org.moqui.impl.UserServices.update#Password"/>
+        <parameter name="oldPassword"/>
+        <parameter name="newPassword"/>
+        <parameter name="newPasswordVerify"/>
+        <parameter name="code"/>
+        <parameter name="endCredentials"/>
+        <!-- the form asked the code in place of the old password -->
+        <parameter name="codeStep"/>
         <actions>
-            <!-- password change success, login the user -->
-            <if condition="updateSuccessful">
-                <set field="loginSuccess" from="ec.user.internalLoginUser(username)"/></if>
+            <!-- The user is signed in only by what the service answered: request parameters are names of the context too, and
+                a call that is refused leaves its out-map as it was, so both names are set before the call. -->
+            <set field="passwordChanged" from="false"/>
+            <set field="passwordChange" from="null"/>
+            <if condition="codeStep == 'true' &amp;&amp; !ec.user.preAuthenticated('passwordChange')">
+                <message error="true" public="true">The time to enter the code has passed. Enter your password again.</message>
+                <return/>
+            </if>
+            <service-call name="org.moqui.impl.UserServices.update#Password" out-map="passwordChange"
+                    in-map="{username:username, oldPassword:oldPassword, newPassword:newPassword, newPasswordVerify:newPasswordVerify, code:code,
+                        endCredentials:endCredentials == 'true'}"/>
+            <if condition="passwordChange?.updateSuccessful === true &amp;&amp; passwordChange.username">
+                <set field="passwordChanged" from="true"/>
+                <!-- a password administrator who changed another account's password stays signed in as themselves -->
+                <if condition="!ec.user.userId || passwordChange.username == ec.user.username">
+                    <set field="loginSuccess" from="ec.user.internalLoginUser(passwordChange.username)"/></if>
+            </if>
         </actions>
-        <conditional-response type="screen-last"><condition><expression>updateSuccessful</expression></condition></conditional-response>
+        <conditional-response type="screen-last"><condition><expression>passwordChanged === true</expression></condition></conditional-response>
         <default-response url="." parameter-map="{initialTab:'#change'}"/>
     </transition>
     <transition name="createInitialAdminAccount" method="post">
@@ -121,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- For a client with no page (the terminal's login dialog over moqui tui server): whether the first administrator
         is to be created, with the password rules and the session token to post createInitialAdminAccount with. Once any
         account exists it answers needed false and nothing else, and sends no session. -->
-    <transition name="initialAdminNeeded" read-only="true" require-session-token="false">
+    <transition name="initialAdminNeeded" method="get" read-only="true" require-session-token="false">
         <actions>
             <service-call name="org.moqui.impl.UserServices.get#InitialAdminNeeded" out-map="adminNeeded"/>
             <script>
@@ -161,22 +190,36 @@ along with this software (see the LICENSE.md file). If not, see
             </else></if>
         </then></if>
 
+        <!-- why the session this browser had is gone, once, when a limit of session-config ended it -->
+        <set field="sessionEndedBy" from="ec.web.sessionAttributes.remove('moquiSessionEndedBy')"/>
+        <if condition="sessionEndedBy === 'absolute-hours'"><message type="info" public="true">You were signed out: a sign-in lasts a limited time here, however much it is used. Sign in again to go on.</message></if>
+        <if condition="sessionEndedBy === 'max-per-user'"><message type="info" public="true">You were signed out: you signed in with more browsers than an account may use at once, and this one was used longest ago.</message></if>
+
         <!-- the SSO tab: the AuthFlow logins, read with authorization off as anonymous users see them -->
         <script>
             authFlowList = ec.entity.find("moqui.security.sso.AuthFlow").disableAuthz().orderBy("sequenceNum").list()
                 .filter((flow) => flow.inbound != 'Y' &amp;&amp; flow.disabled != 'Y')
         </script>
 
+        <!-- The sign-in form asks the code when the password is checked already, the change form when a code may stand in for
+            the old password: a mailed reset password leads to a change only. Read first, as they forget what the session
+            proved once it is too old or the password changed. -->
+        <set field="signInCode" from="ec.user.preAuthenticated('signIn') != null"/>
+        <set field="changeCode" from="ec.user.preAuthenticated('passwordChange') != null"/>
         <set field="passwordChangeRequired" from="ec.web.sessionAttributes.moquiPasswordChangeRequired || 'false'" type="Boolean"/>
         <set field="expiredCredentials" from="ec.web.sessionAttributes.moquiExpiredCredentials || 'false'" type="Boolean"/>
-        <if condition="passwordChangeRequired || expiredCredentials">
+        <if condition="passwordChangeRequired || expiredCredentials || (changeCode &amp;&amp; !signInCode)">
             <set field="initialTab" value="#change"/></if>
         <if condition="initialTab &amp;&amp; !initialTab.startsWith('#')"><set field="initialTab" from="'#' + initialTab"/></if>
+
+        <!-- the change form's box to end the account's keys too: ticked at first; after a refused change, or for the code,
+            as it was sent -->
+        <set field="endCredentialsTicked" from="ec.web.errorParameters?.initialTab != 'change' || ec.web.errorParameters.endCredentials == 'true'"/>
 
         <set field="secondFactorRequired" from="false"/>
         <if condition="ec.web.sessionAttributes.moquiPreAuthcUsername"><then>
             <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
-            <service-call name="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo" out-map="context"/>
+            <if condition="changeCode"><service-call name="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo" out-map="context"/></if>
         </then><else>
             <set field="username" from="ec.web.errorParameters?.username || ''"/>
         </else></if>
@@ -210,6 +253,10 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NeedsSetupSection" condition="hasUserAccounts"><widgets>
                 <!-- primary scenario, main login screen -->
                 <render-mode><text type="html" location="component://webroot/screen/webroot/Login.html.fancy"/></render-mode>
+                <!-- the code of a lost factor's recovery, while the sign-in form asks for the factor's -->
+                <section name="LostFactorSection" condition="secondFactorRequired &amp;&amp; signInCode"><widgets>
+                    <render-mode><text type="html" location="component://webroot/screen/webroot/SecondFactorLost.html.fancy"/></render-mode>
+                </widgets></section>
                 <section name="InitialAdminDisabledSection" condition="initialAdminDisabled"><widgets>
                     <render-mode><text type="html"><![CDATA[<p class="muted center" id="InitialAdminDisabled">${html(disabledNote)}</p>]]></text>
                         <text type="tui"><![CDATA[[{"t":"text","id":"InitialAdminDisabled","style":"quote","text":${JSON.stringify(disabledNote)}}]]]></text></render-mode>
@@ -262,7 +309,8 @@ along with this software (see the LICENSE.md file). If not, see
             "w":{"kind":"submit","text":"Create Initial Admin Account"}}
     ]},
     {"t":"text","id":"InitialAdminRules","style":"quote","text":${JSON.stringify("The password: at least " + minLength
-        + " characters, " + minDigits + (minDigits == 1 ? " digit, " : " digits, ") + minOthers + (minOthers == 1 ? " other" : " others"))}}${setupSecretRequired
+        + " characters" + (minDigits > 0 ? ", " + minDigits + (minDigits == 1 ? " digit" : " digits") : "")
+        + (minOthers > 0 ? ", " + minOthers + (minOthers == 1 ? " other" : " others") : ""))}}${setupSecretRequired
         ? ',{"t":"text","id":"InitialAdminSecretHint","style":"quote","text":' + JSON.stringify('The setup secret is in the startup log of the server (moqui.log), in the line that begins "No user account exists yet".') + '}' : ''},
     {"t":"text","id":"InitialAdminAdvancedNote","style":"quote","text":${JSON.stringify(advancedNote)}}
 ]]]></text></render-mode>

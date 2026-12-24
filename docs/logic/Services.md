@@ -123,6 +123,15 @@ either on the paths it takes (`get#RecordLinkInfo` with `checkOnly` calls `setup
 adds one there). A hook such as `STRT_RECORD_VISIBLE_SERVICE` is called in the caller's transaction for this reason: it
 must see records the caller made, so it must answer with `checkOnly` and not fail.
 
+## A service that only services call
+
+`internal="true"` on a service says that only the body of another service calls it: one that checks nothing its caller has
+to check, such as whether the user may change the record it is given. Any other call is refused with a 403, an
+administrator's too: a screen's or its transition's, a REST path's, Tools › Service Run's, a job's, and a script's outside a
+service. It is never an agent's or MCP tool. `org.moqui.impl.CustomFieldServices.store#CustomFieldValues`
+([Custom-Fields](../data/Custom-Fields.md#the-values-of-a-record)) is one. (`allow-remote="false"` refuses nothing: nothing
+reads it.)
+
 ## Reading a parameter's declaration
 
 `ec.service.getServiceDefinition(name)` gives each `inParameterInfoMap` and `outParameterInfoMap` entry a `parameterNode`,

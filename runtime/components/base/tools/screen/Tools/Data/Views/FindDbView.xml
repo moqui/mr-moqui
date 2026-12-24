@@ -12,13 +12,14 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataViews -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Data View Entity List" default-menu-index="1">
 
-    <transition name="edit"><default-response url="../EditDbView"/></transition>
+    <transition name="edit" method="get"><default-response url="../EditDbView"/></transition>
     <!-- View opens the data grid on the DbViewEntity (plans/archive/Tools-Database.md §2.1) -->
-    <transition name="view"><default-response url="../../Grid"><parameter name="entityName" from="dbViewEntityName"/></default-response></transition>
-    <transition name="create"><service-call name="org.moqui.impl.EntityServices.create#DbViewEntity"/>
+    <transition name="view" method="get"><default-response url="../../Grid"><parameter name="entityName" from="dbViewEntityName"/></default-response></transition>
+    <transition name="create" method="post"><service-call name="org.moqui.impl.EntityServices.create#DbViewEntity"/>
         <default-response url="."/></transition>
 
     <actions>
@@ -28,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         </entity-find>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/DataViews#eusfk -->
         <form-single name="CreateDbViewEntity" transition="create">
             <field name="dbViewEntityName"><default-field title="View Entity Name"><text-line size="20"/></default-field></field>
             <field name="packageName"><default-field title="Package"><text-line size="20"/></default-field></field>
@@ -39,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-ref name="cache"/><field-ref name="isDataView"/><field-ref name="submitButton"/>
             </field-row-big></field-layout>
         </form-single>
+        <!-- hemp: tools:outline/DataViews#eusfk -->
         <form-list name="ListDbViewEntities" list="dbViewEntityList" skip-form="false">
             <field name="dbViewEntityName">
                 <header-field title="Entity" show-order-by="true"/>

@@ -928,7 +928,7 @@ impl<'a> Dists<'a> {
         seen.dedup();
         let (rows, vocab) = c.dims2().op(OP, &[("logits", logits)])?;
         // one past the top-k and the penalized, to tell the k-th from a tie with those outside
-        let (n, m) = (k + seen.len() + 1, seen.len());
+        let (n, m) = (k.saturating_add(seen.len() + 1), seen.len());
         if n >= vocab || n > MAX_CANDIDATES {
             return Ok(dists);
         }

@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Jobs and notification topics" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/Jobs.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/JobDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/JobRuns.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/JobRunDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/Topics.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/TopicDetail.xml"/>
+    <section id="s3pdd" title="Jobs">
+        <element id="ep3tt" kind="table" label="Jobs">
+            <shows>each job with its schedule, state, next run and last run</shows>
+            <interaction>narrowed to those failing, late, paused or running; one chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#ajy1y"/>
+            <link type="designs" ref="framework:story/JobsAndServices#a60ga"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Jobs.xml#JobFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Jobs.xml#JobList"/>
+        </element>
+        <element id="e14wl" kind="button" label="Run">
+            <shows>what the run does, or why it can not be run now</shows>
+            <interaction>confirmed with a reason</interaction>
+            <link type="designs" ref="story/KeepOperating#alela"/>
+            <link type="designs" ref="framework:story/JobsAndServices#auu33"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobExecution"/>
+        </element>
+        <element id="e3mpn" kind="form" label="Configuration, Parameters">
+            <shows>the job's settings and values, and which of them its owner leaves open</shows>
+            <interaction>the schedule, a pause or the priority changed with a reason, or a value changed; the
+                instance administrator changes the records directly</interaction>
+            <response>a change of a job that imports a data snapshot asks who has not signed in a moment ago to confirm it is
+                them</response>
+            <link type="designs" ref="story/KeepOperating#ag5sw"/>
+            <link type="designs" ref="framework:story/JobsAndServices#a9us9"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobFacts"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobConfiguration"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobParameters"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#ServiceJobForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#UpdateJobParameter"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#CreateJobParameter"/>
+        </element>
+        <element id="etata" kind="table" label="Notifications">
+            <shows>who may be told when a run fails</shows>
+            <interaction>a user added, muted or removed</interaction>
+            <response>one added is told once the topic of failed jobs notifies them, by their own setting or its
+                default</response>
+            <link type="designs" ref="story/KeepOperating#a7yty"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#JobNotifications"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#AddRecipient"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#UpdateJobUser"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobDetail.xml#CreateJobUser"/>
+        </element>
+    </section>
+    <section id="s60kp" title="Job runs">
+        <element id="ekvpc" kind="table" label="Job runs">
+            <shows>each run with its time, state, failure and counts</shows>
+            <interaction>narrowed by job, state and date; one chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#ajy1y"/>
+            <link type="designs" ref="framework:story/JobsAndServices#a60ga"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRuns.xml#RunFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRuns.xml#RunList"/>
+        </element>
+        <element id="ei6t7" kind="table" label="Run">
+            <shows>who or what started it, its errors with addresses and tokens struck out, and the items it failed
+                on with the next step</shows>
+            <link type="designs" ref="story/KeepOperating#ajy1y"/>
+            <link type="designs" ref="framework:story/JobsAndServices#alppi"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunEvidence"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunErrorLines"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunParameterList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#RunItems"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/JobRunDetail.xml#ServiceJobRunDetail"/>
+        </element>
+    </section>
+    <section id="s480t" title="Notification topics">
+        <element id="e4rq6" kind="table" label="Notification topics">
+            <shows>what people are told about, and how when they chose nothing</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#a7yty"/>
+            <link type="designs" ref="framework:story/Notify#ae6m3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Topics.xml#TopicFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Topics.xml#TopicList"/>
+        </element>
+        <element id="efn2k" kind="form" label="Delivery defaults, Subscriptions">
+            <interaction>whether it is told in the application, by mail or on devices changed; a user's subscription
+                set</interaction>
+            <response>only an account that may hear of the topic can have one; people's own choices stay
+                theirs</response>
+            <link type="designs" ref="story/KeepOperating#a7yty"/>
+            <link type="designs" ref="framework:story/Notify#ae6m3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicFacts"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicSettings"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicSettingsOwned"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicDefaults"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicSubscriptions"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/TopicDetail.xml#TopicSubscribe"/>
+        </element>
+    </section>
+</screen-outline>

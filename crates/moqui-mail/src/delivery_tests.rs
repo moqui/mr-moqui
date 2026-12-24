@@ -439,6 +439,22 @@ fn a_message_is_stored_once_per_account_with_files_rules_and_ecas() {
         .len(),
         2
     );
+    // of the ids a message names, its parent is the nearest one stored
+    let later = receive(
+        &facade,
+        &plain(
+            "<later@example.org>",
+            "Re: Files",
+            "sales@example.com",
+            "References: <files@example.org> <reply@example.org> <elsewhere@example.net>\r\n",
+        ),
+        "dan@example.org",
+        &[to(&sales, &["sales@example.com"])],
+    )
+    .unwrap();
+    let row = one(&facade, MESSAGE, "emailMessageId", &stored(&later, &sales).0);
+    assert_eq!(field(&row, "parentEmailMessageId"), reply_id);
+    assert_eq!(field(&row, "rootEmailMessageId"), field(&root, "emailMessageId"));
     // a message with no header fields is refused
     assert!(receive(
         &facade,

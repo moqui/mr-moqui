@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Correspondent call and text by phone"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity phone of Communicate. How a call finds its way is in
+        framework:story/CallRouting. docs/tools/Comms.md, docs/interfaces/SIP.md, docs/interfaces/SMS.md.</description>
+    <activity id="a9jkn" actors="framework:User">
+        <action>calls a number or a contact, from the number they want to show</action>
+    </activity>
+    <activity id="asrpn" actors="framework:Correspondent">
+        <action>calls the user's number</action>
+    </activity>
+    <activity id="a0gv5" actors="framework:User">
+        <action>sees the calls they missed and calls back</action>
+    </activity>
+    <activity id="a3rir" actors="framework:Correspondent">
+        <condition>If nobody answers</condition>
+        <action>leaves a voice message</action>
+    </activity>
+    <activity id="an25z" actors="framework:User">
+        <action>hears or reads a voice message and answers it</action>
+    </activity>
+    <activity id="ak0h7" actors="framework:User framework:Correspondent">
+        <action>write to each other by text message</action>
+    </activity>
+    <activity id="acfhu" actors="framework:User">
+        <action>hands the call on, or brings another person into it</action>
+    </activity>
+    <activity id="a2vbt" actors="framework:User">
+        <condition>If another call comes in</condition>
+        <action>holds one call while speaking in the other</action>
+    </activity>
+    <break/>
+    <activity id="aj1t2" actors="framework:User">
+        <action>records the greeting callers hear</action>
+    </activity>
+    <activity id="a8z7t" actors="framework:User">
+        <action>decides who reaches them when, and where other calls go</action>
+    </activity>
+    <activity id="ayew3" actors="framework:User">
+        <action>keeps out numbers and texts they do not want</action>
+    </activity>
+    <activity id="al0a8" actors="framework:User">
+        <condition>If they use a desk phone or a phone program</condition>
+        <action>connects it to their number</action>
+    </activity>
+</process-story>

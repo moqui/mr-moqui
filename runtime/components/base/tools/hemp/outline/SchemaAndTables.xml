@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Entities and their tables" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The entity definitions, and how the tables differ from them.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Schema.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Schema/Entities.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Schema/Entity.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Schema/IndexesKeys.xml"/>
+    <section id="suu3v" title="Entities">
+        <element id="e2gn6" kind="table" label="Entities">
+            <shows>each entity with its package and whether it has a table</shows>
+            <interaction>filtered by name; Find, Auto Screen or Detail</interaction>
+            <response>its records or its definition open</response>
+            <link type="designs" ref="story/LookUpDefinitions#a8czj"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entities.xml#EntityList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entities.xml#FilterForm"/>
+        </element>
+        <element id="evzwc" kind="button" label="Check tables">
+            <shows>what the check does: it creates what is missing and drops nothing</shows>
+            <response>the missing tables, columns, indexes and keys are created, and the statements that ran are
+                listed</response>
+            <link type="designs" ref="story/WorkWithDatabase#ab4ub"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+        </element>
+    </section>
+    <section id="scsfa" title="Entity">
+        <element id="euv9g" kind="table" label="Fields and relationships">
+            <shows>the entity's fields, relationships, dependents and the rules that run on it</shows>
+            <interaction>a related entity followed</interaction>
+            <link type="designs" ref="story/LookUpDefinitions#a8czj"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#FieldList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#RelatedEntities"/>
+        </element>
+        <element id="eag8e" kind="label" label="Activity">
+            <shows>how often its records were read and written in the last seven days</shows>
+            <link type="designs" ref="story/LookUpDefinitions#ao5dm"/>
+        </element>
+        <element id="ex1hs" kind="link" label="Edit in Dev AIDE">
+            <shows>only on a development instance</shows>
+            <response>the definition opens in Dev AIDE</response>
+            <link type="designs" ref="story/LookUpDefinitions#a3kb3"/>
+        </element>
+        <element id="e91yi" kind="table" label="The table against the model">
+            <shows>what the table lacks or has beside the definition</shows>
+            <interaction>Check table, or Plan changes</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#awwaz"/>
+            <link type="designs" ref="story/WorkWithDatabase#ab4ub"/>
+            <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/Entity.xml#TableDiffList"/>
+        </element>
+    </section>
+    <section id="sh6xu" title="Indexes and keys">
+        <element id="ebr33" kind="table" label="Indexes and keys">
+            <shows>each table that differs: missing tables and columns, missing, invalid and extra indexes, missing
+                and extra foreign keys</shows>
+            <interaction>rows chosen, or Download DDL</interaction>
+            <link type="designs" ref="story/WorkWithDatabase#awwaz"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/IndexesKeys.xml#DiffList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/IndexesKeys.xml#FilterForm"/>
+        </element>
+        <element id="e7mdh" kind="form" label="Plan">
+            <interaction>which kinds of difference to put right for the rows chosen, or every missing index, or all
+                foreign keys to be dropped</interaction>
+            <response>a job that waits to be run opens, with the statements planned &gt; outline/DatabaseJobs</response>
+            <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Schema/IndexesKeys.xml#PlanSelected"/>
+        </element>
+    </section>
+</screen-outline>

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Load tests" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Load-Runner.md. For those with the right to it.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Load.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Load/Scripts.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Load/NewRun.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Load/Run.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Load/Runs.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Load/Compare.xml"/>
+    <section id="sqp03" title="Begin">
+        <element id="e4px8" kind="table" label="Load scripts">
+            <shows>the scripts of the loaded components with their scenarios, and the error of one that cannot be
+                read</shows>
+            <link type="designs" ref="story/TestLoad#aun18"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Load/Scripts.xml#ScriptList"/>
+        </element>
+        <element id="e8yf0" kind="form" label="New run">
+            <interaction>this server's services, this server over HTTP or another allowed server; the script's
+                parameters; for each scenario users, ramp up, duration and iterations</interaction>
+            <response>Start opens the run's page</response>
+            <link type="designs" ref="story/TestLoad#a4k9j"/>
+            <link type="designs" ref="story/TestLoad#ap1z6"/>
+            <link type="designs" ref="story/TestLoad#a5dk2"/>
+        </element>
+    </section>
+    <section id="s8whw" title="Run">
+        <element id="ewth9" kind="label" label="Requests, errors, response times">
+            <shows>figures and charts that follow the run, a table by the name of the request, the first errors, and
+                how busy the generator and this server are</shows>
+            <link type="designs" ref="story/TestLoad#abdn8"/>
+        </element>
+        <element id="edwec" kind="form" label="Scenarios">
+            <interaction>a scenario's users or rate changed, and Apply</interaction>
+            <link type="designs" ref="story/TestLoad#ae6vl"/>
+        </element>
+        <element id="etu3h" kind="button" label="Stop, Stop now">
+            <response>each user ends its round first, or stops at once</response>
+            <link type="designs" ref="story/TestLoad#a4zm9"/>
+        </element>
+        <element id="eu31e" kind="table" label="Thresholds">
+            <shows>each limit the script sets, and whether it was kept</shows>
+            <link type="designs" ref="story/TestLoad#a8s2d"/>
+        </element>
+        <element id="e2rd4" kind="button" label="Download result, Run again, Delete">
+            <response>the result is a file; Run again opens a new run with the same values</response>
+            <link type="designs" ref="story/TestLoad#am87p"/>
+            <link type="designs" ref="story/TestLoad#a5dk2"/>
+        </element>
+    </section>
+    <section id="sqzu3" title="Runs">
+        <element id="ev66z" kind="table" label="Runs">
+            <shows>the running tests and the results kept</shows>
+            <interaction>Import result, or two to four chosen to compare</interaction>
+            <link type="designs" ref="story/TestLoad#am87p"/>
+            <link type="designs" ref="story/TestLoad#aflr7"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Load/Runs.xml#RunList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Load/Runs.xml#RunsFind"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Load/Runs.xml#ImportResult"/>
+        </element>
+        <element id="e9c1f" kind="table" label="Compare">
+            <shows>the runs side by side, each value with its change from the first</shows>
+            <link type="designs" ref="story/TestLoad#aflr7"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Load/Compare.xml#CompareRows"/>
+        </element>
+    </section>
+</screen-outline>

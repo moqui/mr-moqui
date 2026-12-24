@@ -13,6 +13,8 @@
 //   adapter's catch-up cursor; storeSyncCursor keeps that cursor (plans/JMP-Chat2.md JC1).
 // - getMine, connectMine, connectMineElsewhere, disconnectMine: the current user's own JMP numbers (Settings, Chat, JMP),
 //   the numbers routed to them (PhoneNumber routeTypeEnumId PnrUser), unless chat@jmp-self-service is false.
+// - numberPassed: a number that went from its person to another, texts through another bridge, or is no longer there: the
+//   person's bridge ends with it.
 // - A JMP number is a person's own (D-J6): never the system's text sender nor a room's text member (Voice.js, Sms.js
 //   refuse jmpNoAutomation).
 
@@ -30,7 +32,11 @@ const BOT_ROOM = 'bot'
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const {disabledByAdmin, recentAuth} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
 const L = (text) => ec.l10n.localize(text)
+
+/** Whether execute's caller had authorization off (a job, a setup service), and answers for the change (PersonalBridge.js). */
+let callerAuthzOff = false
 
 function configOf(bridge) {
   try {
@@ -82,7 +88,8 @@ function ownerOf(bridge) {
 
 /**
  * Internal (the adapter, for a message of JMP's bot): the bot room of a JMP bridge, found or made under the bridge's
- * row lock: a private room its owner owns, mapped by externalRoomId "bot", whose messages go back to the gateway.
+ * row lock: a private room its owner owns, mapped by externalRoomId "bot", whose messages go back to the gateway. The
+ * room of an owner before is mapped no longer: the next has one of their own.
  * Out: chatRoomId, chatRoomBridgeId, created, syncCursor (the client adapter's last archive id taken).
  */
 function ensureBotRoom(p) {
@@ -95,7 +102,8 @@ function ensureBotRoom(p) {
   let mapping = Array.from(find(MAPPING).condition('chatBridgeId', bridge.chatBridgeId).condition('externalRoomId', BOT_ROOM)
     .condition('thruDate', null).list())[0]
   let room = mapping ? one(ROOM, { chatRoomId: mapping.chatRoomId }) : null
-  if (room) return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: false, syncCursor: mapping.syncCursor || null }
+  if (room && room.createdByUserId === owner.userId)
+    return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: false, syncCursor: mapping.syncCursor || null }
   const number = String(configOf(bridge).number || '')
   const roomName = ec.resource.expand(L('JMP ${number}'), '', { number }).slice(0, 255)
   room = ec.entity.makeValue(ROOM)
@@ -105,10 +113,7 @@ function ensureBotRoom(p) {
   // An inbound worker creates the room on behalf of the bridge owner.
   room.set('createdByUserId', owner.userId)
   room.create()
-  if (mapping) {
-    mapping.setFields({ thruDate: now }, true, null, null)
-    mapping.update()
-  }
+  endBotRoom(bridge.chatBridgeId)
   mapping = ec.entity.makeValue(MAPPING)
   mapping.setSequencedIdPrimary()
   mapping.setFields({ chatRoomId: room.chatRoomId, chatBridgeId: bridge.chatBridgeId, externalRoomId: BOT_ROOM, externalRoomName: roomName,
@@ -124,6 +129,62 @@ function ensureBotRoom(p) {
     changeKind: 'membership', chatRoomId: room.chatRoomId, change: { member: true, roleEnumId: 'CmrOwner', action: 'joined' },
     pushMessage: { kind: 'room', action: 'joined', chatRoomId: room.chatRoomId } }]).disableAuthz().call()
   return { chatRoomId: room.chatRoomId, chatRoomBridgeId: mapping.chatRoomBridgeId, created: true, syncCursor: null }
+}
+
+/** The bot room of bridge chatBridgeId is its bot's no longer: what is written there goes nowhere, and it keeps its history. */
+function endBotRoom(chatBridgeId) {
+  const now = ec.user.nowTimestamp
+  for (const mapping of Array.from(find(MAPPING).condition('chatBridgeId', chatBridgeId).condition('externalRoomId', BOT_ROOM).condition('thruDate', null).list())) {
+    mapping.set('thruDate', now)
+    mapping.update()
+  }
+}
+
+/** The configuration of bridge without the password of its account elsewhere. */
+function withoutPassword(bridge) {
+  const config = configOf(bridge)
+  delete config.password
+  return config
+}
+
+/**
+ * JMP bridge bridge texts for its number no longer: it is disabled, a client bridge's password is forgotten, its bot room
+ * ends, and number (the row, when there is one) texts and calls through it no more.
+ */
+function endBridge(bridge, number, reason) {
+  bridge.setFields({ statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null,
+    configJson: JSON.stringify(withoutPassword(bridge)), lastError: 'disconnected: ' + reason }, true, null, null)
+  bridge.update()
+  endBotRoom(bridge.chatBridgeId)
+  if (number && number.messagingBridgeId === bridge.chatBridgeId) {
+    number.set('messagingBridgeId', null)
+    if (number.callsByEnumId === 'PcbBridge') number.set('callsByEnumId', null)
+    number.update()
+  }
+  ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
+}
+
+/**
+ * Internal (Voice.js, in the caller's transaction, when a number is saved or deleted): number phoneNumber was routed to
+ * user fromUserId (empty for none) and texted through bridge chatBridgeId. When it is that user's no longer, or texts
+ * through that bridge no longer, a person's own JMP bridge ends with it (the account at JMP is theirs, so the number's
+ * next person connects their own), and a bridge an administrator set up for no one goes on, its bot room ended so that the
+ * next person has one of their own. Out: ended.
+ */
+function numberPassed(p) {
+  if (blank(p.chatBridgeId)) return { ended: false }
+  const number = p.deleted ? null : one(NUMBER, { phoneNumber: p.phoneNumber })
+  const textsThrough = !!number && number.messagingBridgeId === p.chatBridgeId
+  const theirs = !!number && number.routeTypeEnumId === 'PnrUser' && number.routeId === p.fromUserId
+  if (textsThrough && (theirs || blank(p.fromUserId))) return { ended: false }
+  const bridge = find(BRIDGE).condition('chatBridgeId', p.chatBridgeId).forUpdate(true).one()
+  if (!isJmp(bridge)) return { ended: false }
+  if (!blank(bridge.ownerUserId) && (!textsThrough || bridge.ownerUserId === p.fromUserId)) {
+    endBridge(bridge, number, theirs ? 'The number texts through another bridge' : 'The number is no longer its owner\'s')
+    return { ended: true }
+  }
+  if (blank(bridge.ownerUserId)) endBotRoom(bridge.chatBridgeId)
+  return { ended: false }
 }
 
 /** Internal (the client adapter): keep syncCursor, the last archive id taken, on the bridge's bot room's mapping. */
@@ -154,7 +215,8 @@ function getMine() {
   const systemNumber = policy ? policy.smsSystemNumber : null
   base.numberList = numbersOf(me).map((number) => {
     const bridge = blank(number.messagingBridgeId) ? null : one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
-    const jmp = isJmp(bridge)
+    // one an administrator set up for somebody else is not theirs to see or change
+    const jmp = isJmp(bridge) && (blank(bridge.ownerUserId) || bridge.ownerUserId === me)
     // a number another bridge texts through, the system's sender or a rooms' text member is not offered
     const available = !bridge && number.phoneNumber !== systemNumber && number.roomTextsEnabled !== 'Y'
     // a JID elsewhere (J6): the account it signs in to, and why it last failed; never its password
@@ -178,10 +240,24 @@ function myNumber(phoneNumber) {
 }
 
 /**
+ * The JMP bridge the current user's number texts through, theirs to change: none when it texts through none, or a
+ * refusal for another connector or one set up for somebody else (numberTaken), and one an administrator disabled
+ * (disabledByAdmin).
+ */
+function myBridge(number, me) {
+  const bridge = blank(number.messagingBridgeId) ? null : find(BRIDGE).condition('chatBridgeId', number.messagingBridgeId).forUpdate(true).one()
+  if (bridge && (!isJmp(bridge) || (!blank(bridge.ownerUserId) && bridge.ownerUserId !== me)))
+    return { refusal: refuse('numberTaken', 'That number texts through another connector: ask an administrator') }
+  if (disabledByAdmin(bridge)) return { refusal: refuse('disabledByAdmin', 'An administrator turned your number\'s JMP connection off: ask them') }
+  return { bridge }
+}
+
+/**
  * Connect the texts of the current user's number phoneNumber through JMP: makes its sms-jmp bridge (owned by them) and
  * sets the number's messagingBridgeId. Out: chatBridgeId and jid, the address to give JMP by "change jabber id".
  * Refused when chat@jmp-self-service is false (selfServiceOff), the number is not routed to them (notMine), texts
- * through another bridge (numberTaken), or is the system's text sender or a rooms' text member (jmpNoAutomation).
+ * through another bridge (numberTaken) or one an administrator disabled (disabledByAdmin), or is the system's text sender
+ * or a rooms' text member (jmpNoAutomation).
  */
 function connectMine(p) {
   if (!selfService()) return refuse('selfServiceOff', 'Connecting a JMP number is turned off on this server: ask an administrator')
@@ -189,8 +265,9 @@ function connectMine(p) {
   if (refusal) return refusal
   const jid = jidOf(number.phoneNumber)
   if (!jid) return refuse('xmppOff', 'XMPP is off on this server: a JMP number needs it')
-  let bridge = blank(number.messagingBridgeId) ? null : one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
-  if (bridge && !isJmp(bridge)) return refuse('numberTaken', 'That number texts through another connector: ask an administrator')
+  const mine = myBridge(number, me)
+  if (mine.refusal) return mine.refusal
+  let bridge = mine.bridge
   const policy = one(POLICY, { voicePolicyId: 'DEFAULT' })
   if ((policy && policy.smsSystemNumber === number.phoneNumber) || number.roomTextsEnabled === 'Y')
     return refuse('jmpNoAutomation', 'A JMP number is a person\'s own: not the system\'s text sender nor a room\'s text member')
@@ -223,8 +300,9 @@ const HOST = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z
  * Connect the texts of the current user's number phoneNumber through JMP at a JID the user keeps on another XMPP server
  * (J6): makes or changes its sms-jmp-client bridge, owned by them, which signs in to jid with password (an app password
  * where the server has them) and optionally host, port and directTls (else the domain's SRV records). The password is
- * kept only in the bridge's encrypted configJson and never shown again; empty keeps the one kept. Refused as
- * connectMine (selfServiceOff, notMine, numberTaken, jmpNoAutomation), and badJid, badHost, passwordRequired.
+ * kept only in the bridge's encrypted configJson and never shown again; empty keeps the one kept. Needs a sign-in in the
+ * last five minutes (reauthRequired). Refused as connectMine (selfServiceOff, notMine, numberTaken, disabledByAdmin,
+ * jmpNoAutomation), and badJid, badHost, passwordRequired.
  */
 function connectMineElsewhere(p) {
   if (!selfService()) return refuse('selfServiceOff', 'Connecting a JMP number is turned off on this server: ask an administrator')
@@ -236,8 +314,9 @@ function connectMineElsewhere(p) {
   if (host && (host.length > 253 || !HOST.test(host))) return refuse('badHost', 'The server is a host name, or empty for the JID\'s own')
   const port = blank(p.port) ? null : Number(p.port)
   if (port != null && !(Number.isInteger(port) && port > 0 && port < 65536)) return refuse('badHost', 'The port is a number from 1 to 65535')
-  let bridge = blank(number.messagingBridgeId) ? null : find(BRIDGE).condition('chatBridgeId', number.messagingBridgeId).forUpdate(true).one()
-  if (bridge && !isJmp(bridge)) return refuse('numberTaken', 'That number texts through another connector: ask an administrator')
+  const mine = myBridge(number, me)
+  if (mine.refusal) return mine.refusal
+  let bridge = mine.bridge
   const policy = one(POLICY, { voicePolicyId: 'DEFAULT' })
   if ((policy && policy.smsSystemNumber === number.phoneNumber) || number.roomTextsEnabled === 'Y')
     return refuse('jmpNoAutomation', 'A JMP number is a person\'s own: not the system\'s text sender nor a room\'s text member')
@@ -245,6 +324,8 @@ function connectMineElsewhere(p) {
   const password = String(p.password || '')
   // a password is the account's: a new JID needs its own
   if (!password && (blank(kept.password) || String(kept.jid || '') !== jid)) return refuse('passwordRequired', 'Type the account\'s password (an app password where the server has them)')
+  // where the number's texts go, which outlives a session left signed in: set only by one who signed in just now
+  if (!recentAuth(callerAuthzOff)) return { reasonCode: 'reauthRequired' }
   const config = { number: number.phoneNumber, gateway: String(kept.gateway || GATEWAY), jid, password: password || kept.password }
   if (host) config.host = host
   if (host && port) config.port = port
@@ -270,50 +351,69 @@ function connectMineElsewhere(p) {
 
 /**
  * Disconnect the JMP texts of the current user's number phoneNumber: its bridge is disabled (a client bridge's password
- * forgotten) and the number texts through none.
+ * forgotten) and the number texts through none. One an administrator disabled stays the number's, without its password.
  */
 function disconnectMine(p) {
-  const { number, refusal } = myNumber(p.phoneNumber)
+  const { number, me, refusal } = myNumber(p.phoneNumber)
   if (refusal) return refusal
-  const bridge = blank(number.messagingBridgeId) ? null : one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
+  const bridge = blank(number.messagingBridgeId) ? null : find(BRIDGE).condition('chatBridgeId', number.messagingBridgeId).forUpdate(true).one()
   if (!isJmp(bridge)) return { chatBridgeId: null }
-  // a JID elsewhere: its password is forgotten
-  const config = configOf(bridge)
-  delete config.password
-  bridge.setFields({ statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null, configJson: JSON.stringify(config),
-    lastError: 'disconnected: Disconnected by its owner' }, true, null, null)
-  bridge.update()
-  number.set('messagingBridgeId', null)
-  number.update()
-  ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
+  if (!blank(bridge.ownerUserId) && bridge.ownerUserId !== me) return refuse('numberTaken', 'That number texts through another connector: ask an administrator')
+  if (disabledByAdmin(bridge)) {
+    // the administrator's stop stays, and with it the number's bridge; the person's password goes
+    bridge.set('configJson', JSON.stringify(withoutPassword(bridge)))
+    bridge.update()
+  } else {
+    endBridge(bridge, number, 'Disconnected by its owner')
+  }
   return { chatBridgeId: bridge.chatBridgeId }
+}
+
+/** Whether host is one of chat@jmp-sip-hosts, or a name under it. */
+function sipHostAllowed(host) {
+  const name = String(host || '').toLowerCase().replace(/\.$/, '')
+  return String(ec.factory.getConfValue('chat@jmp-sip-hosts') || '').split(',').map((entry) => entry.trim().toLowerCase().replace(/^\./, ''))
+    .some((entry) => entry && (name === entry || name.endsWith('.' + entry)))
 }
 
 /**
  * Internal (run#Command, J7): the SIP account a JMP command's result names (`reset sip account`) as the number's JMP
  * trunk: made or changed through Voice.js (profile JMP: UDP, plain RTP, registering, never emergency-capable), and the
- * number's trunk set to it. The server is host:port (JMP gives a Bandwidth host and its port).
+ * number's trunk set to it. The server is host:port (JMP gives a Bandwidth host and its port). Only while the number is
+ * still the bridge's and its owner's (notMine). Over a JID on another server the answer is as that server gives it, so the
+ * host must be one of chat@jmp-sip-hosts or a name under it (badServer); over this server's federation the gateway is
+ * authenticated, and any public host it names is taken.
  */
 function applySipAccount(p) {
   const bridge = one(BRIDGE, { chatBridgeId: p.chatBridgeId })
   if (!isJmp(bridge)) return refuse('notJmp', 'Not a JMP bridge')
   const number = String(configOf(bridge).number || '')
-  if (!one(NUMBER, { phoneNumber: number })) return refuse('noNumber', 'The JMP bridge\'s number is not one of this server\'s')
+  // held from here, as storeNumber holds it before the trunk: the route checked is the one the trunk is made for
+  const row = find(NUMBER).condition('phoneNumber', number).forUpdate(true).one()
+  if (!row) return refuse('noNumber', 'The JMP bridge\'s number is not one of this server\'s')
+  if (row.messagingBridgeId !== bridge.chatBridgeId ||
+      (!blank(bridge.ownerUserId) && !(row.routeTypeEnumId === 'PnrUser' && row.routeId === bridge.ownerUserId))) {
+    return refuse('notMine', 'That number is not routed to you')
+  }
   const server = String(p.server || '').trim().replace(/^sips?:/i, '')
   const match = /^\[?([A-Za-z0-9.:-]+?)\]?(?::(\d{1,5}))?$/.exec(server)
   if (!match) return refuse('badServer', 'The SIP account\'s server is not a host and port')
+  if (bridge.adapterName === CLIENT_ADAPTER && !sipHostAllowed(match[1])) {
+    return refuse('badServer', 'The SIP account is at a server this one does not know as JMP\'s: ask an administrator to add its trunk')
+  }
   const out = ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('storeJmpTrunk', {
     phoneNumber: number, host: match[1], port: match[2] ? Number(match[2]) : 5060, username: String(p.username || '').trim(),
     password: String(p.password || '') }) || {}
   return { voiceTrunkId: out.voiceTrunkId || null, reasonCode: out.reasonCode || null }
 }
 
-const operations = { ensureBotRoom, storeSyncCursor, getMine, connectMine, connectMineElsewhere, disconnectMine, applySipAccount }
+const operations = { ensureBotRoom, storeSyncCursor, getMine, connectMine, connectMineElsewhere, disconnectMine, numberPassed, applySipAccount }
 
 function execute(op, parameters) {
   if (!operations[op]) throw new Error('Unknown JMP operation ' + op)
   // each operation checks who may do it itself (the current user's own number, or an internal caller)
   const authzWasDisabled = ec.artifactExecution.disableAuthz()
+  callerAuthzOff = authzWasDisabled
   try {
     return operations[op](parameters) || {}
   } finally {

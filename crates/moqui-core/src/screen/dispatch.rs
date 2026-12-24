@@ -144,6 +144,7 @@ fn finish_entity(started: Instant, result: Result<Value, Error>) {
 }
 
 fn service_rest(call: &Call<'_>) -> Result<bool, Error> {
+    user::session::note_page(false);
     if let Some(error) = call.login_error {
         web::send_json_error(401, error);
         return Ok(true);
@@ -205,9 +206,14 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
     let key = truthy(call.parameters.get("createLoginKey")).then(|| text_param(call.parameters, "deviceName"));
     let username = text_param(call.parameters, "username");
     let password = text_param(call.parameters, "password");
-    if let Err(err) = login_user(&username, &password) {
-        web::record_login_error(err.message());
-        web::send_json_error(401, err.message());
+    let code = text_param(call.parameters, "code");
+    let checked = if code.is_empty() {
+        login_user(&username, &password)
+    } else {
+        user::login_user_with_code_to_come(&username, &password)
+    };
+    if let Err(err) = checked {
+        refuse_sign_in(&err);
         return Ok(true);
     }
     let pending = user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED);
@@ -223,15 +229,16 @@ fn login(call: &Call<'_>) -> Result<bool, Error> {
             return Ok(true);
         }
     }
-    let code = text_param(call.parameters, "code");
     if !code.is_empty() {
         let Some(validated) = call_user_service(VALIDATE_CODE, &[("code", &code)])? else {
             return Ok(true);
         };
         if truthy(validated.get("verified")) {
             let verified_user = text_param(&validated, "username");
-            user::internal_login_user_verified(&verified_user, true)?;
-            send_logged_in(true, key.as_deref());
+            match user::internal_login_user_verified(&verified_user, true) {
+                Ok(()) => send_logged_in(true, key.as_deref()),
+                Err(err) => refuse_sign_in(&err),
+            }
             return Ok(true);
         }
         add_message(CODE_NOT_VALID);
@@ -254,8 +261,7 @@ fn send_otp(call: &Call<'_>) -> Result<bool, Error> {
 
 /// Finish a login the password started: a valid code logs the pre-authenticated user in.
 fn verify_otp(call: &Call<'_>) -> Result<bool, Error> {
-    let pre_authc = user::session::session_attribute(user::PRE_AUTHC_USERNAME).unwrap_or_default();
-    if pre_authc.is_empty() {
+    if user::pre_authenticated(user::Step::SignIn)?.is_none() {
         web::send_json_error(401, "No user pre-authenticated, cannot send code");
         return Ok(true);
     }
@@ -275,15 +281,17 @@ fn verify_otp(call: &Call<'_>) -> Result<bool, Error> {
         return Ok(true);
     }
     let verified_user = text_param(&validated, "username");
-    let logged_in = match user::internal_login_user_verified(&verified_user, true) {
-        Ok(()) => true,
-        Err(err) => {
-            web::record_login_error(err.message());
-            false
-        }
-    };
-    send_logged_in(logged_in, None);
+    match user::internal_login_user_verified(&verified_user, true) {
+        Ok(()) => send_logged_in(true, None),
+        Err(err) => refuse_sign_in(&err),
+    }
     Ok(true)
+}
+
+/// The answer to a sign-in that is refused, at its password or once its code was right: a 401 with the reason.
+fn refuse_sign_in(err: &Error) {
+    web::record_login_error(err.message());
+    web::send_json_error(401, err.message());
 }
 
 /// Call a user service. Errors it leaves stop the transition with a 401 carrying them, the
@@ -309,6 +317,7 @@ fn send_logged_in(logged_in: bool, key: Option<&str>) {
     let mut map = indexmap::IndexMap::default();
     map.insert("loggedIn".to_string(), Value::Bool(logged_in));
     if let Some(device) = key {
+        user::session::note_app_signed_in();
         let made = if device.trim().is_empty() {
             user::get_login_key(None)
         } else {

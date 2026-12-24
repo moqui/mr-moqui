@@ -69,9 +69,9 @@ const OFFERS: usize = 12;
 const INVERSE_MAX: usize = 256 * 1024;
 /// The most characters of a preview, and of a value, that the card shows.
 const PREVIEW_CHARS: usize = 4_000;
-const VALUE_CHARS: usize = 2_000;
+pub(super) const VALUE_CHARS: usize = 2_000;
 /// In place of a secret-named value on a card.
-const HIDDEN: &str = "(hidden)";
+pub(super) const HIDDEN: &str = "(hidden)";
 
 /// The page a screen's tools are offered on and work on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -757,9 +757,7 @@ fn preview_of(
         let words = Words::of(&shown.value).unwrap_or_else(|| Words {
             text: match &shown.value {
                 value if moqui_lib::object::is_empty(value) => String::new(),
-                other => {
-                    serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default()
-                }
+                other => serde_json::to_string_pretty(&lazy::shown_json(other)).unwrap_or_default(),
             },
             tells: Vec::new(),
         });
@@ -1340,12 +1338,12 @@ fn execute(
         })
     };
     let result = match &ran {
-        Ok(ran) => json!({"ok": true, "result": lazy::strip_nulls(&lazy::plain_json(&ran.value, 0))}),
+        Ok(ran) => json!({"ok": true, "result": lazy::shown_json(&ran.value)}),
         Err(failed) => json!({"ok": false, "error": without_trace(failed.message()), "stays": failed.stays}),
     };
     approval::finish(ctx, &grant.approval_id, ran.is_ok(), &result);
     if let Some(inverse) = ran.as_ref().ok().and_then(|ran| ran.inverse.as_ref()) {
-        if keep_inverse(ctx, facade, &name, &lazy::plain_json(inverse, 0)) {
+        if keep_inverse(ctx, facade, &name, &lazy::plain_json(inverse)) {
             ctx.events.emit(
                 "approval.takeBack",
                 json!({"approvalId": grant.approval_id, "toolCallId": ctx.call.tool_call_id, "takeBack": "open"}),
@@ -1439,10 +1437,7 @@ impl Answer {
         }
         match &ran {
             Ok(answer) => {
-                body.insert(
-                    "result".to_string(),
-                    lazy::strip_nulls(&lazy::plain_json(&answer.value, 0)),
-                );
+                body.insert("result".to_string(), lazy::shown_json(&answer.value));
                 if !answer.messages.is_empty() {
                     body.insert("messages".to_string(), json!(answer.messages));
                 }

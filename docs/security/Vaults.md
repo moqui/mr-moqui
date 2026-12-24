@@ -117,8 +117,8 @@ on the vault in the clear, signed by them, and whose private half is wrapped by 
 (`set#VaultDepositKey`). The server deposits a new item by wrapping its item key to the public half (`VwDeposit`),
 after checking that signature against the vault's signed member list: a deposit key with no manager's signature, or of
 an earlier key version, is refused when it is stored and at each deposit. The server can write the item and cannot
-read it back. A removal's rotation makes and stores the new version's deposit key. A member's client checks the
-deposit key's signature on each open (`get#Vault` gives it), and takes a deposited item in by unwrapping its key with
+read it back. A removal's rotation makes and stores the new version's deposit key. The server is who checks the
+deposit key's signature; a member's client gets the key with the vault (`get#Vault`), and takes a deposited item in by unwrapping its key with
 the deposit key's private half and wrapping it by the vault key (`deposit_adopt`); a lease cannot name an item until
 then. A removal never waits on one: its rotation takes every deposited item in on the way (`vault_rotate` with the old
 deposit key's wrapped private half).
@@ -161,8 +161,9 @@ A lease is how the server uses operational items (§3.7):
    lease names its cluster member, and another member's leases are that member's).
 
 A lease's operation, and an operational item's binding, name and type, hold no control character (a newline, an
-escape): the server refuses one, and `moqui vault approve` and the shell show any it finds escaped, so a name cannot
-forge a line of the approval prompt.
+escape): the server refuses one, and `moqui vault` (in all it prints of the server's and other members' names, ids and
+fingerprints) and the shell show any they find escaped, so a name cannot forge a line of the approval prompt or drive
+the terminal.
 
 A leased value stays in its operation. It is never a parameter of a queued or scheduled call: an async call, a call
 registered for the end of a transaction, a job run, a call queued when the service queue is full and a call's tx
@@ -199,7 +200,10 @@ field, so no find, cache, export or sync decrypts it. An operation of the enviro
 "machine", recorded and used as any other; the environment is the operation's own, which the provision, deploy and
 rotation operations (M1, M3, M5) pass from the `InstanceEnvironment` of the instance they act on, never one a request
 names; a CI run reaches its https runner host with the key the host's environment (`InstanceHost.environmentId`) holds,
-under a machine lease for that one call (`moqui_core::vault_hooks::machine_run`). When an item
+under a machine lease for that one call (`moqui_core::vault_hooks::machine_run`). For a value that goes into a
+container the row keeps each Docker host and image repository it went to (`places`), and an instance operation that would
+take it elsewhere asks a lease that a member approves, once ([Run-Deploy](../Run-Deploy.md#provisioning)); the daily
+rotation goes on with the other items meanwhile. When an item
 is written with a new item key (a client's `item_seal` answers `new_item_key`, and the write says
 `newItemKey`), its machine access goes stale: a lease under it is refused with `machineAccessStale` and the vault's
 page shows it, until machine access is given again. Revoking machine access (`revoke#VaultMachineAccess`) deletes the
@@ -324,9 +328,12 @@ ciphertext and signed records already.
 The services are `org.moqui.security.VaultServices` (`crates/moqui-vault-server`), also at `/rest/s1/vault`
 (`framework/service/vault.rest.xml`). Records cross in the vault crate's JSON shapes, so a client hands an answer to
 its vault module as it came. Each service checks its caller itself: a vault and its items are "not found" to anyone
-but its members (and a single-secret vault's owner), writes need the write or manage role, the member list and a
-deletion the manage role and a recent sign-in, an operational vault `VAULT_ADMIN` to make or delete; a delivery is
-listed and filed only by its recipient. Ids are made by the client (the vault crate binds them into what it seals);
+but its members (and a single-secret vault's owner), writes need the write or manage role, the member list the manage
+role and an entry signed by the caller's own unlocked personal key, a deletion the manage role and a recent sign-in, an
+operational vault `VAULT_ADMIN` to make or delete; a delivery is listed and filed only by its recipient. A member whose
+account is closed cannot sign in and so gets nothing more; they stay in the member list until a manager removes them,
+which makes a new vault key, as for anyone who leaves. After a restore, look at the members again
+([Credentials](Credentials.md#what-holds-for-every-row)). Ids are made by the client (the vault crate binds them into what it seals);
 an id that is taken, or that a deleted record had (its events stay), is refused in the same words, so a deleted
 vault's events never show under a new vault. The server checks what it can (each key version follows the latest and is signed by a manager of it, with
 the caller's active key; each wrap by a manager of its version; each key check and delivery by its maker's active
@@ -375,7 +382,7 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 | Passwords | Argon2id v1.3. The floor m=64 MiB, t=3, p=1 and the ceiling m=256 MiB, t=6, p=4 are refused below and above; the target starts at the floor, and a wrap under it opens and is wrapped again at the target. The parameters and a 16-byte salt are stored with each wrap |
 | Keys from keys | HKDF-SHA256. A recovery code or a generated key is 256 random bits as Crockford base32 in groups of four, so it needs no Argon2id |
 | Public-key wraps | HPKE (RFC 9180) base mode: the hybrid post-quantum KEM MLKEM768-X25519 (X-Wing, draft-ietf-hpke-pq, KEM id 0x647a), HKDF-SHA256, AES-256-GCM, single shot, `enc (1120 bytes) ‖ ciphertext`; a public key is 1216 bytes. A wrap recorded today is read later only by breaking both ML-KEM-768 and X25519. Keys and wraps of the X25519-only suite before it (to Dec 2026) are refused with an error naming them, with no migration |
-| Signatures | Ed25519, verified strictly, over a statement: `moqui-vault-signature/1`, its kind and its parts, length-prefixed. The kinds: member wrap, key version, deposit key, recovery key, recovery share, recovery session, recovery session share, delivery, lease, lease approval, key check |
+| Signatures | Ed25519, verified strictly, over a statement: `moqui-vault-signature/1`, its kind and its parts, length-prefixed. The kinds: member wrap, key version, deposit key, recovery key, recovery share, recovery session, recovery session share, delivery, lease, lease approval, key check, approver set, unsealed proof, unseal key, share confirm, proof rotated |
 | Shares | Shamir over GF(2^8), constant time, k of n with 1 < k ≤ n ≤ 255. A share's text is `share-<index>-` and base32 of its value with a SHA-256 checksum, so a typo is caught |
 | Fingerprints | Six proquints (five-letter pronounceable words) over 96 bits of SHA-256 of both public keys of a personal key, or of the lease key |
 | Memory | Keys are `Key32` and the types over it: cleared on drop, compared in constant time, `Debug` redacted |
@@ -389,7 +396,7 @@ What each wrap carries and who signs it:
 - **Member wrap**: the vault key by HPKE to the member's personal key, signed by the manager who made it over the
   vault, the version, the member, both of their public keys and the wrap's hash.
 - **Key versions**: each entry of a vault's member list (a version and a revision) is signed by a manager of the entry
-  before, with the key that entry lists for them, back to the maker; a list that names one personal key twice is
+  before, with the key that entry lists for them, back to the maker; a list that names one user twice is
   refused. A client accepts the chain only when its user has checked one signer's key, and trusts it only from the
   first entry such a signer signed (the entries before could be a forged history): a member wrap is accepted only
   from a manager of that version, in a trusted entry, to a member of it. A client with memory keeps the highest entry
@@ -397,7 +404,8 @@ What each wrap carries and who signs it:
   however high it goes.
 - **Key checks**: a `VaultKeyCheck` row is signed by the checker over the checked key's id, both its public keys (or
   the lease key) and the time. A check covers one key; nothing is wrapped to a personal key, and no chain is anchored
-  in one, before a check signed by the user's own key covers it.
+  in one, before a check signed by the user's own key covers it. A check of the lease key serves to approve a lease
+  alone: that key is the server's, which signs no member list, so it anchors no chain.
 - **Items**: an item key by the vault key; or, for an item the server makes in an operational vault, by HPKE to the
   deposit key, which is accepted only for the current key version and only with a manager's signature of that version
   on it. A rotation (§3.9, Remove) rewraps every item key, wraps to each remaining member and makes a new deposit key;
@@ -406,8 +414,7 @@ What each wrap carries and who signs it:
   cluster member, time limit and ephemeral public key. The approver's client refuses a lease key its user has not
   checked and a lease past its time limit or more than 4 hours away, unwraps each item key under the lease's own type,
   binding and name, seals it by HPKE to the lease and signs the approval.
-- **Machine access**: an item key under the machine key (HKDF of `entity-facade@crypt-pass` with `vault-machine` until
-  Sealed-Secrets S1), with the environment, vault and item ids as associated data.
+- **Machine access**: an item key under the machine key (the keyring's `vault-machine` key), with the environment, vault and item ids as associated data.
 - **Recovery key**: a key pair of the personal key's shape (the hybrid key and Ed25519, both by HKDF from one 32-byte seed),
   its public halves signed by its maker; the seed split k of n, each share by HPKE to one holder and signed, and then
   dropped. A vault with recovery on lists it as a manager in its member list, and the vault key is wrapped to it as a
@@ -416,7 +423,7 @@ What each wrap carries and who signs it:
   session; the recovering client combines them with its own and checks the result against the signed public halves.
   An entry of a member list signed by the recovery key may only give one person a new key.
 - **Delivery**: a value by HPKE to one user, signed by the sending user or instance. A delivery carries no freshness,
-  so a client files each `delivery_id` once and drops a repeat (`delivery::Filed`).
+  so a client files each `delivery_id` once in an unlocked session and drops a repeat (`delivery::Filed`).
 
 ## The browser module
 
@@ -464,7 +471,8 @@ to instead (`crates/moqui-core/src/web/vault_policy.rs`): a request whose path n
 default subscreens, never an extra-path name such as a Knowledge page called `Vault`, gets the site's `screen-render`
 policy with `vault@screen-policy`'s directives added, when the response sets no policy of its own. The `/qapps` page is
 resolved as the same path under `/apps`, and a host's own root screen is resolved for its host. A directive the site
-sets is kept and given only the worker's `blob:` and `'wasm-unsafe-eval'`; a fetch directive the site leaves to its
+sets is kept and given only the worker's `blob:` and `'wasm-unsafe-eval'`, less each `unsafe` word this one does not name
+(the default site policy allows inline script, a vault page does not); a fetch directive the site leaves to its
 `default-src` starts from it. The site's other headers, `X-Frame-Options` among them, stay. By default the added
 directives are:
 
@@ -511,7 +519,8 @@ process.
   vault only while its window's top-level document was loaded at a vault screen (a path under `/qapps/` or `/apps/`
   naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`, a component file by its name without
   `.qvt`, `.qvue` or `.qjs`) and it has loaded no other app screen or frame since (WebrootVue's screen loads and frames
-  are seen by the scheme), and its current URL is still a vault screen. The page's own loads are not others: the
+  are seen by the scheme, and the window's own document by a mark the app's runtime sets on its request, any document
+  without it being a frame's), and its current URL is still a vault screen. The page's own loads are not others: the
   screens above its document on its path (the app's root first, as WebrootVue loads them) and the header's components,
   which are no app's screens (`/ssstatic/lib/`).
   Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. A vault
@@ -619,7 +628,8 @@ Public Suffix List, or the host, the origin, a prefix, or never, per URI.
 The web tabs fill a sign-in from the same session (§3.6, `src/browser/fill.rs`): on the user's act the host finds the
 fields in an isolated world of the frames of the page's own site, reads the top document's and the frame's origins from
 Chromium, and fills only an item one of whose URIs matches the frame; at the fill it reads the frame again and fills
-only the document it checked. A site no item names is filled only after the user adds it to the item, a new revision
+only the document it checked, each value set by the script that finds its field there, whatever has the focus. A site
+no item names is filled only after the user adds it to the item, a new revision
 (`host_add_uri`). A fill or a copy of an item of a vault someone else holds too is an event, `record#VaultItemUse`
 (`VeItemFill`, `VeItemCopy`, the item and its own URI that matched, never the page's URL); for a vault the user holds
 alone the app sends nothing, and the service refuses it (D8). An identity, a contact or a card fills the fields a form
@@ -635,7 +645,8 @@ its code, then dropped (`host_reveal`). An item is never changed from here.
 
 On Android (§3.12) the autofill service asks the same session through `src/autofill.rs`: an app matches an item only
 by a URI `androidapp://<package>#sha256=<signing certificate>`, and a site only when a known browser, by its release
-signature, names it (`moqui_vault::fill::app`). A sign-in the OS asks to save is saved only on the person's pick
+signature, names it (`moqui_vault::fill::app`). The site is that of the page of the field in focus, and only that page's
+fields are filled or saved: a frame of another site in it has its own (`AutofillRules.kt`). A sign-in the OS asks to save is saved only on the person's pick
 after the unlock, as a new item for that site or app or as a matching item's new password; its password stays in the
 app's process (never in an intent) and is cleared once saved.
 
@@ -680,8 +691,8 @@ prompt and a passkey without UV.
 ## Tests and vectors
 
 `cargo test -p moqui-vault` runs the crate's tests, one for each refusal above, and compares the known-answer
-vectors in `crates/moqui-vault/testdata/vectors.json` with what the code makes; it includes the CFRG test vector for
-HPKE with KEM 0x20, KDF 1 and AEAD 2. After a deliberate format change, `MOQUI_REGENERATE_VECTORS=1 cargo test -p
+vectors in `crates/moqui-vault/testdata/vectors.json` with what the code makes; it includes a vector of
+HPKE with KEM 0x647a, KDF 1 and AEAD 2, made by the crate itself. After a deliberate format change, `MOQUI_REGENERATE_VECTORS=1 cargo test -p
 moqui-vault` rewrites the file; read its diff before committing. The module, whose source changed, rebuilds on the
 next `./moq build` or test task.
 

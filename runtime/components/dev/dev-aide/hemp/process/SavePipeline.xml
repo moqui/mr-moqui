@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Save a file" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The one way a file of a component is written by Dev AIDE, its guided editors, the HEMP screens and
+        an agent's accepted change set.</description>
+    <link type="designs" ref="story/EditFiles#ao39s"/>
+    <link type="designs" ref="story/EditFiles#aefbw"/>
+    <link type="designs" ref="story/EditFiles#am0v7"/>
+    <link type="designs" ref="story/DelegateToAgents#abwem"/>
+    <link type="designs" ref="story/SetUpInstance#a7z0m"/>
+    <link type="implements" artifact="service:org.moqui.devaide.WorkspaceServices.save#File"/>
+    <link type="code" file="src/workspace.rs"/>
+    <link type="code" file="src/confine.rs"/>
+    <trigger>A file is saved, by a person or by accepting a change set.</trigger>
+    <step id="t5gpm"><text>Check the user's tier, and refuse a write to a component taken from its maintainers
+        unless the user may lift the lock.</text></step>
+    <step id="tztdr"><text>Resolve the path within its root; refuse one that leads out of it.</text></step>
+    <step id="tahll"><text>Compare the file's hash with the one it was read at; when it differs, write nothing and
+        answer both texts.</text></step>
+    <step id="t6dkb"><text>Refuse a story whose detail links would make a loop.</text></step>
+    <step id="tn4kc"><text>For a hosted repository's branch, commit the file to the branch as the user instead, and
+        reload nothing.</text></step>
+    <step id="tm6hl"><text>Write the file, keeping its line endings, and record who wrote it with the hashes before
+        and after.</text></step>
+    <step id="ty4n0"><text>Reload what the file defines: its services, screen, rules, REST API or entities. A file
+        that does not parse leaves its previous definitions loaded.</text></step>
+    <step id="t5899"><text>Update the artifact index for the file.</text></step>
+    <step id="t8uod"><text>Answer what was reloaded, the problems of the file, and the links elsewhere that the save
+        broke.</text></step>
+</process-outline>

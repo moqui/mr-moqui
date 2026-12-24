@@ -566,7 +566,7 @@ fn a_ciphertext_swapped_into_another_row_does_not_open() {
         .unwrap();
     assert_eq!(
         read.get("secretText").and_then(Value::as_str),
-        Some(super::DECRYPT_FAILED)
+        Some(super::decrypt_failed())
     );
 }
 
@@ -795,7 +795,7 @@ fn an_audit_copy_opens_only_in_its_own_audit_row() {
         .unwrap();
     assert_eq!(
         read.get("secretText").and_then(Value::as_str),
-        Some(super::DECRYPT_FAILED)
+        Some(super::decrypt_failed())
     );
 }
 
@@ -878,6 +878,61 @@ fn a_find_opens_an_encrypted_field_only_when_it_is_read_and_the_cache_keeps_ciph
     assert!(copy.sealed_field("secretText").is_none());
 }
 
+/// An answer that leaves the server says of an encrypted field only whether it is set, for a view's alias of one too, and
+/// opens none for it; an entity that hides nothing says so, and one built again is asked again.
+#[test]
+fn an_answer_says_only_whether_an_encrypted_field_is_set_and_opens_none() {
+    use crate::entity::{query_rest, sensitive};
+    let facade = secret_facade();
+    let answered = |entity: &str, change: &dyn Fn(&mut crate::entity::EntityValue)| {
+        let mut row = facade
+            .find(entity)
+            .unwrap()
+            .eq("fooId", Value::string("F1"))
+            .one()
+            .unwrap()
+            .unwrap();
+        change(&mut row);
+        let access = sensitive::generic_access(&facade, entity);
+        query_rest::concealed_fields(&facade, &row, &access)
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = opened_count();
+    for entity in ["moqui.test.TestSecret", "moqui.test.FooAndSecret"] {
+        assert!(sensitive::hides_fields(&facade, entity), "{entity}");
+        let fields = answered(entity, &|_| ());
+        assert_eq!(fields.get("fooId"), Some(&Value::string("F1")), "{entity}");
+        assert_eq!(fields.get("secretTextIsSet"), Some(&Value::Bool(true)), "{entity}");
+        assert!(!fields.contains_key("secretText"), "{entity} {fields:?}");
+    }
+    assert_eq!(opened_count(), before, "nothing is decrypted for an answer");
+    // never set in the record
+    let fields = answered("moqui.test.TestSecret", &|_| ());
+    assert_eq!(fields.get("lookupTokenIsSet"), Some(&Value::Bool(false)), "{fields:?}");
+    // emptied in the copy that is answered: not said to be unset, nor told from one that had no value
+    for empty in [Value::Null, Value::string("")] {
+        for name in ["secretText", "lookupToken"] {
+            let fields = answered("moqui.test.TestSecret", &|row| row.set(name, empty.clone()));
+            assert!(
+                !fields.contains_key(name) && !fields.contains_key(&format!("{name}IsSet")),
+                "{name} {empty:?} {fields:?}"
+            );
+        }
+    }
+    assert!(
+        sensitive::hides_fields(&facade, "moqui.security.UserAccount"),
+        "a password field"
+    );
+    assert!(
+        sensitive::hides_fields(&facade, "moqui.test.TestCustomView"),
+        "aliases of custom fields"
+    );
+    for entity in ["moqui.test.Foo", "moqui.test.TestCustom", "moqui.test.NoSuchEntity"] {
+        assert!(!sensitive::hides_fields(&facade, entity), "{entity}");
+    }
+}
+
 /// With the keys gone, a value the cache keeps does not open: it holds no plaintext.
 #[test]
 fn a_cached_value_does_not_open_once_the_keys_are_gone() {
@@ -906,8 +961,139 @@ fn a_cached_value_does_not_open_once_the_keys_are_gone() {
     assert!(cached.shares_fields(&found), "served from the entity cache");
     assert_eq!(
         cached.get("secretText").and_then(Value::as_str),
-        Some(super::DECRYPT_FAILED)
+        Some(super::decrypt_failed())
     );
+}
+
+/// A field key source as a keyring is: it gives its keys, or says why not.
+#[derive(Default)]
+struct Source {
+    answer: std::sync::Mutex<Answer>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Answer {
+    #[default]
+    Keys,
+    Unavailable,
+    Refused,
+}
+
+impl crate::entity::FieldKeySource for Source {
+    fn field_keys(
+        &self,
+        _facade: &EntityFacade,
+        _pass_keys: &[(String, moqui_vault::keys::Key32)],
+    ) -> Result<Option<crate::entity::crypto::FieldKeys>, crate::entity::FieldKeysError> {
+        use crate::entity::FieldKeysError;
+        use moqui_lib::error::Error;
+        match *self.answer.lock().unwrap() {
+            Answer::Keys => {
+                let key = moqui_vault::keys::Key32::from_bytes([7u8; 32]);
+                Ok(Some(crate::entity::crypto::FieldKeys::new("field.1", key).unwrap()))
+            }
+            Answer::Unavailable => Err(FieldKeysError::Unavailable(Error::new("no connection now"))),
+            Answer::Refused => Err(FieldKeysError::Refused(Error::new("sealed"))),
+        }
+    }
+
+    // each use asks for them again
+    fn still_held(&self) -> bool {
+        false
+    }
+
+    fn check_key_row(&self, _row: &crate::entity::EntityValue) -> Result<(), moqui_lib::error::Error> {
+        Ok(())
+    }
+}
+
+/// The keys held stay in use, to read and to write, while the source cannot read newer ones; a refusal drops them.
+#[test]
+fn field_keys_stay_in_use_until_a_reload_succeeds_or_is_refused() {
+    let facade = crate::testing::open();
+    let source = std::sync::Arc::new(Source::default());
+    facade.set_field_key_source(source.clone());
+    for id in ["F1", "F2"] {
+        let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+        foo.set("fooId", Value::string(id));
+        foo.create(&facade).unwrap();
+    }
+    let write = |id: &str| {
+        let mut held = facade.make_value("moqui.test.TestSecret").unwrap();
+        held.set("fooId", Value::string(id));
+        held.set("secretText", Value::string("kept"));
+        held.create(&facade)
+    };
+    let read = |id: &str| {
+        let find = facade.find("moqui.test.TestSecret").unwrap();
+        let find = find.eq("fooId", Value::string(id)).use_cache(false);
+        find.one().unwrap().unwrap()
+    };
+    write("F1").unwrap();
+    *source.answer.lock().unwrap() = Answer::Unavailable;
+    write("F2").unwrap();
+    for id in ["F1", "F2"] {
+        assert_eq!(read(id).get("secretText").and_then(Value::as_str), Some("kept"), "{id}");
+    }
+    *source.answer.lock().unwrap() = Answer::Refused;
+    assert!(read("F1").is_unreadable("secretText"));
+    assert!(facade.field_keys().is_err());
+    // none are held now, so there is nothing to go on with
+    *source.answer.lock().unwrap() = Answer::Unavailable;
+    assert!(facade.field_keys().is_err());
+    *source.answer.lock().unwrap() = Answer::Keys;
+    assert_eq!(read("F1").get("secretText").and_then(Value::as_str), Some("kept"));
+}
+
+/// A secret about to be used is its text, none when the row has none, and an error naming the row and never the value
+/// when it could not be decrypted; a field that is not encrypted is never unreadable.
+#[test]
+fn a_secret_is_read_as_its_text_or_an_error_that_names_the_row() {
+    let facade = secret_facade();
+    let row = |id: &str| {
+        let find = facade.find("moqui.test.TestSecret").unwrap();
+        let find = find.eq("fooId", Value::string(id)).use_cache(false);
+        find.one().unwrap().unwrap()
+    };
+    let readable = row("F1");
+    assert!(!readable.is_unreadable("secretText") && !readable.is_unreadable("fooId"));
+    assert_eq!(
+        readable.secret_text("secretText").unwrap().as_deref(),
+        Some("secret one")
+    );
+    assert_eq!(readable.secret_text("lookupToken").unwrap(), None);
+    let mut another = legacy_config();
+    another.pass = "another pass".into();
+    facade.set_crypt(another, Vec::new());
+    let unreadable = row("F1");
+    assert!(unreadable.is_unreadable("secretText"));
+    let err = unreadable.secret_text("secretText").unwrap_err();
+    for part in ["secretText", "moqui.test.TestSecret", "F1"] {
+        assert!(err.message().contains(part), "{err}");
+    }
+    assert!(!err.message().contains(super::decrypt_failed()), "{err}");
+}
+
+/// The placeholder is this process's own, and the one of another server or an earlier start is known by its beginning:
+/// a write refuses each, and keeps what is stored.
+#[test]
+fn a_placeholder_is_known_whichever_process_made_it() {
+    let here = super::decrypt_failed();
+    assert!(here.len() > super::DECRYPT_FAILED_PREFIX.len());
+    let elsewhere = format!("{}{}", super::DECRYPT_FAILED_PREFIX, "0".repeat(32));
+    assert_ne!(here, elsewhere);
+    assert!(super::is_decrypt_failed(here) && super::is_decrypt_failed(&elsewhere));
+    assert!(!super::is_decrypt_failed("secret one") && !super::is_decrypt_failed(""));
+    let facade = secret_facade();
+    let stored = stored_secret(&facade, "F1");
+    for text in [here, elsewhere.as_str()] {
+        let mut back = facade.make_value("moqui.test.TestSecret").unwrap();
+        back.set("fooId", Value::string("F1"));
+        back.set("secretText", Value::string(text));
+        let err = back.update(&facade).unwrap_err();
+        assert!(err.message().contains("prevent data loss"), "{err}");
+        assert_eq!(stored_secret(&facade, "F1"), stored);
+    }
 }
 
 /// With field encryption off, a whole `v2` envelope given on a write (a backup of a server that encrypts) is refused,

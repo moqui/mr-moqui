@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Group server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What a dev instance asks of the instance that hosts a team's repositories. The REST answered is the
+        framework's git hosting or that of the application that keeps the repository (docs/interfaces/Git-Hosting.md,
+        REST).</description>
+    <link type="designs" ref="story/SetUpInstance#a7nrh"/>
+    <link type="designs" ref="story/PickUpTask#akj5u"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#aumz3"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#acfgb"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#awrfc"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#a360x"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#al6w2"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.resolve#RootHosting"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.get#MergeRequests"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.get#Checks"/>
+    <link type="code" file="src/hosting/client.rs"/>
+    <format>JSON</format>
+    <transport>REST over HTTPS, called by the dev instance as the developer: the hosting REST with the key for git,
+        tasks with the key for tasks, an application's REST with the key of the app sign-in; a pasted token goes to all
+        of them.</transport>
+    <field id="fp9ua" label="Server address">
+        <link type="maps" artifact="field:moqui.dev.DevAideServer.baseUrl"/>
+    </field>
+    <field id="frz3y" label="Hosted repository">
+        <description>the repository's path, default branch, the user's rights, its merge request settings and the
+            agreement, as the server answered</description>
+        <link type="maps" artifact="field:moqui.dev.DevAideRoot.hostedJson"/>
+    </field>
+</system-interface>

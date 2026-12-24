@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: webroot:outline/SignInPage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" require-authentication="anonymous-all" history="false">
 
@@ -22,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="verifyUserAuthcFactor" method="post">
         <actions>
-            <set field="username" from="ec.web.sessionAttributes.moquiPreAuthcUsername"/>
+            <set field="validateOut" from="null"/>
             <service-call name="org.moqui.impl.UserServices.validate#ExternalUserAuthcCode"
                     in-map="{code:code}" out-map="validateOut"/>
             <if condition="validateOut.verified"><then>
@@ -31,13 +32,23 @@ along with this software (see the LICENSE.md file). If not, see
                 <message type="danger" public="true">Authentication code not valid</message>
             </else></if>
         </actions>
-        <conditional-response url="/"><condition><expression>verified</expression></condition></conditional-response>
+        <conditional-response url="/"><condition><expression>validateOut?.verified === true</expression></condition></conditional-response>
+        <default-response url="."/>
+    </transition>
+    <!-- a lost factor: the code an administrator gave, beside the password this session proved
+        (docs/security/Factor-Recovery.md) -->
+    <transition name="useRecoveryCode" method="post">
+        <actions>
+            <service-call name="org.moqui.impl.FactorRecoveryServices.use#RecoveryCode" in-map="{code:code}" out-map="recoveryOut"/>
+            <if condition="!recoveryOut.opened">
+                <message type="danger" public="true">Recovery code not valid</message></if>
+        </actions>
+        <conditional-response url="/FactorRecovery"><condition><expression>recoveryOut?.opened === true</expression></condition></conditional-response>
         <default-response url="."/>
     </transition>
 
-
     <pre-actions><script>
-        if (ec.user.userId || !ec.web.sessionAttributes.moquiAuthcFactorRequired) { sri.sendRedirectAndStopRender('/') }
+        if (ec.user.userId || !ec.user.preAuthenticated('signIn')) { sri.sendRedirectAndStopRender('/') }
     </script></pre-actions>
 
     <actions>
@@ -54,6 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="h1" text="Your account requires a code to login and you do not have any setup. Contact an Administrator."/>
                 <link url="/Login" text="Back to Login"/>
             </fail-widgets></section>
+            <render-mode><text type="html" location="component://webroot/screen/webroot/SecondFactorLost.html.fancy"/></render-mode>
         </container></container>
     </widgets>
 </screen>

@@ -737,6 +737,10 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     }
+    if quietly(|| chat::through_bridge(facade, &room_id, seq))? {
+        say(chat::THROUGH_BRIDGE);
+        return Ok(BTreeMap::new());
+    }
     let sender_name = chat::display_name(facade, &prepared.sender);
     // the turn is for the sender: they must be allowed to use the agents
     if !moqui_core::user::user_has_permission(&prepared.sender, "AgentUse").unwrap_or(false) {
@@ -766,6 +770,13 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
             prepared.agent_id
         );
         return Ok(BTreeMap::new());
+    };
+    let secret = match prepared.endpoint.secret_text("token") {
+        Ok(secret) => secret,
+        Err(error) => {
+            tracing::error!("remote agent {} was not woken: {error}", prepared.agent_id);
+            return Ok(BTreeMap::new());
+        }
     };
     let token = new_token()?;
     let now = now_millis();
@@ -879,7 +890,6 @@ fn deliver_chat_turn(parameters: &Parameters, facade: &EntityFacade) -> Out {
             crate::mcp::base_url(&factory, &crate::mcp::Origin::default()).trim_end_matches('/')
         ),
     };
-    let secret = text_of(&prepared.endpoint, "token");
     // the body and the headers by the endpoint's kind
     let payload = match kind {
         Kind::Webhook => webhook_body(&wake),

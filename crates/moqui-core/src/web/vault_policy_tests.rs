@@ -86,3 +86,17 @@ fn the_vault_policy_adds_to_the_sites_policy_and_never_loosens_it() {
     assert_eq!(directive("connect-src"), "connect-src https://cdn.example");
     assert_eq!(directive("base-uri"), "base-uri 'self'");
 }
+
+/// The shipped site policy lets a page's inline scripts run, for the html mode; a vault screen's never does, whatever
+/// the site says, and keeps the hosts an operator named.
+#[test]
+fn the_sites_inline_scripts_do_not_reach_the_vault() {
+    let merged = merged_policy(
+        "script-src 'self' https://cdn.example 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; base-uri 'none'",
+        "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; base-uri 'self'",
+    );
+    assert_eq!(
+        merged,
+        "script-src 'self' https://cdn.example 'unsafe-eval' 'wasm-unsafe-eval'; base-uri 'none'; default-src 'self'"
+    );
+}

@@ -18,8 +18,9 @@ reference rules, reload, the watcher, the schema digest). The command-line tools
 The Dev AIDE gives its users code execution as the server's OS user, so it loads only on a dev instance
 (`instance@purpose` dev). `runtime/components/components.xml` lists `runtime/components/dev` as a set with
 `purpose="dev"`, and the component's own `component.xml` says `purpose="dev"`; on any other purpose each is left out
-with a WARN naming the mark that left it out. Bind a dev server to 127.0.0.1 (open `https://localhost:8443`;
-`moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1`) unless it is a team dev server (below).
+with a WARN naming the mark that left it out. The dev conf keeps a dev server on 127.0.0.1 (open
+`https://localhost:8443`); leave it there unless it is a team dev server (below), which sets its own address
+(`moqui_conf__webapp_list__webapp__WEBROOT__http_bind`).
 
 Its Rust crate is in the builds with the `devtools` feature: Maximal (the default `./moq build`) and Debug, and Lite
 built with `./moq build --lite -- --features devtools` ([Build-Test, Packages](../Build-Test.md#packages)). In another
@@ -87,11 +88,25 @@ Overview's; a worktree's set counts as its component) and links its chapter in t
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
-Dev AIDE's own requirements and designs are a HEMP set, `runtime/components/dev/dev-aide/hemp/`: the book's chapter 2 as
-its summary story with a detailed story for each phase, the roles, the business case, an outline of each HEMP screen
-and the menu, and process outlines of the services more than one screen uses; its screens, services and Rust modules
-carry the tags. Pick `dev-aide` in the Overview to see it, and check it with
-`moqui check --hemp runtime/components/dev/dev-aide`.
+Dev AIDE and the framework's components have HEMP sets of their own, each in the component's `hemp/`: what is built
+there, why, and for whom, linked both ways to the screens, services and entities by their tags. Pick a component in the
+Overview to see its set, start from its summary story, and check it with `moqui check --hemp <component directory>`.
+
+| Component | Summary story | What the set describes |
+| --- | --- | --- |
+| `dev-aide` | `DevelopSite`, with the HEMP process (`HempProcess`, the book's chapter 2) as one of its activities | Dev AIDE's screens and services |
+| `framework` | `RunApplications` | What the server does through services, jobs and protocols, the interfaces to other systems, and the data statements of the entities; its only screens are those of its emails, so its activities are designed in the other sets too |
+| `tools` | `AdministerAndObserve` | System, Tools, Dashboards and Maps |
+| `basic-comms` | `Communicate` | Comms |
+| `webroot` | `UseApplications` | Sign-in, the page around the applications, the Assist drawer, the terminal |
+| `agent-code`, `demo` | `CodeWithAgents`, `TryDemo` | What is built of Agent Code; what a public demo takes away |
+| `mr-mantle` | `RunOrganization` | The business processes of a common company with their actors, and what the services, rules and entities do for them |
+| `mr-marble`, `mr-boss` | `RunBusiness`, `RunSuite` | The screens of Marble ERP and of BOSS's apps, which design Mantle's activities |
+| `mr-pass` | `UsePublicSite` | The public pages for visitors, members, customers and suppliers |
+
+A story of an application may link to the framework's and to Mantle's; those never link up to an application's, and Marble,
+BOSS and PASS do not link to one another. An activity of business in general belongs in Mantle's set. The packages
+for a server leave the sets out ([Run-Deploy](../Run-Deploy.md)).
 
 ### The Overview
 
@@ -304,10 +319,12 @@ only, its actions shown disabled with the reason.
 A **built-for link** (`implements`, `prototype`, `spec`, `code`) is written with its tag in the target in one change set
 by `src/hemp/built.rs` (`link#HempBuilt`, `unlink#HempBuilt`; Add to data model calls it too): `<!-- hemp: <component>:<ref> -->`
 before the element of the artifact in an XML file (the root for a screen or a data file), a `// hemp:` line in Rust or
-JavaScript (`<!-- -->` in a `.qvue`). It is refused for a usage type (`maps`, `existing`, written by `add#HempLink` with
-no tag), an ECA rule with no `id`, a row (a job, a document), and a target in a file the user may not write: an upstream
-file is never tagged. The services are in `HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`,
-`built.rs`); each write takes the design file's `hash` as read and is refused when it changed since.
+JavaScript (`<!-- -->` in a `.qvue` or an XML include, `<#-- -->` in a `.fancy` template). A `code` link names a file of the component by its path (`src/pack.rs`,
+`service/demo/PublicText.js`) or a Rust file of the framework's crates (`crate://moqui-host/src/smtp.rs`). It is refused
+for a usage type (`maps`, `existing`, written by `add#HempLink` with no tag), an ECA rule with no `id`, a row (a job, a
+document), and a target in a file the user may not write: an upstream file is never tagged. The services are in
+`HempServices.xml` (`src/hemp/statements.rs`, `mapping.rs`, `process.rs`, `built.rs`); each write takes the design
+file's `hash` as read and is refused when it changed since.
 
 ### Review
 
@@ -800,7 +817,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     generated (`linguist-generated` in a committed `.gitattributes`; a worktree's own counts for nothing) comes back up to
     `generated-max-bytes`, where another stops at `max-edit-bytes`: make one again with its generator, never by an edit.
   - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
-- `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
+- `vcs` (git reads and writes, each write an approval, a push's naming the work items in its commits' messages with the words before
+  them and the time after; the server is told that an agent pushed (`-o moqui-agent`), so those words move no task of an MR Moqui server; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are; `worktree`, `merge_main` and
   `land` for [work in a worktree](#work-in-a-worktree)) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -1035,7 +1053,8 @@ A whole build of the framework takes minutes the first time (four on eight CPUs,
 in `moqui-core` some ten seconds. A slot takes about 17 GB after `cargo build -p moqui` and a check, 21 GB with `cargo lint`, on the
 disk where the engine keeps its volumes (`/var/lib/docker`, or `~/.local/share/containers` for a rootless Podman), and the Rust of the image 1 GB.
 A build past `agent-build-target-mb`, or two million files, or that leaves the disk too little, is stopped and its slot emptied; the five-minute job empties those that are too large or were not built
-in for 14 days, and `./moq tidy-cargo` all of them.
+in for 14 days, and `./moq tidy-cargo` all of them. A server's job removes only what that server made for its runtime: the slots of a
+deleted checkout stay until you remove them (`docker volume rm`; the label `moqui.devaide.runtime-dir` says whose a volume was).
 
 Once a build has left a `moqui` (`cargo build -p moqui`), `run_specs` and `container` run that one in place of the server's, as long as no
 file it is built from changes: the server knows it by the hash of those files, which it takes itself before the build, and drops it when the
@@ -1078,10 +1097,11 @@ Each working tree whose remote is on a connected server then knows its hosted re
 fork, merge request settings, agreement), and the Workspace has:
 
 - **Merge requests** (a tab): mine, asking for my review, and all open, each with its state and checks; **Check out**
-  (into a local branch; it warns that the code runs here); **New merge request** (from a fork's remote when the branch
-  is there); **Review**: the changes in the merge view with the server's threads on their lines, Reply, Resolve, a
-  comment on a line, and a review (approve, comment, request changes). Open threads of the checked-out merge request
-  mark the editor's gutter. Merging stays on the server's page.
+  (into a local branch; it names the commit you confirm, warns that the code runs here, and is refused when the merge
+  request has moved on since); **New merge request** (from a fork's remote when the branch is there); **Review**: the
+  changes in the merge view with the server's threads on their lines, Reply, Resolve, a comment on a line, and a review
+  (approve, comment, request changes) of the commit in its title. Open threads of the checked-out merge request mark the
+  editor's gutter. Merging stays on the server's page.
 - **Push** and **Publish** open a merge request when the branch rule or the publish branch asks; **Propose** pushes to
   review (`refs/for/<branch>`) when you may view and not push; **Fork** makes your fork where the server makes forks.
 - **Checks**: chips on Commits and Branches; a commit's checks (statuses, runs, jobs), a job's log followed while it
@@ -1176,9 +1196,12 @@ keyboard first:
 
 ## The command line
 
-These need a build with `devtools`. Each reads the files into a memory index on a model-only boot (no database), and
-takes `--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server`
-keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
+These need a build with `devtools`. Each reads the files into a memory index on a boot for the artifacts only: no
+database, and nothing of the project's conf runs or is opened (its seal, secrets, tool factories and `.env` settings), so
+one may check a checkout that somebody else wrote. A spec run (`moqui test`, Dev AIDE's own) is not so: it starts the
+runtime of that tree with all that its conf names, so run one only where you would start the server. Each takes
+`--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server` keeps, or
+`MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
 
 - **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references,
   expressions and a screen's tools for agents, each problem as `path:line:col: severity: message [rule, skill#section]`;
@@ -1197,7 +1220,8 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
     (`moqui_devkit::hemp::owner::target_loaded`): an entity, field, relationship or service is owned by its package
     (`mantle.order` for `entity:mantle.order.OrderHeader`, its fields and `service:mantle.order.OrderServices.place#Order`),
     a REST path by its first segment, and a name that tells neither is not verifiable. One warning a file for each
-    component or package, with the count of the others.
+    component or package, with the count of the others. A link to a file of the framework's crates is one where there
+    is no checkout.
   - `hemp.alias`: a link or tag resolved through an item's `was`, naming the reference it has now.
   - `hemp.kind`: a target of a kind the link's type does not point to (`designs` to an actor); `hemp.type`: a link type
     not allowed from its item, or its target in the wrong attribute (`ref`, `artifact`, `file`).
@@ -1207,18 +1231,17 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
     `dev-aide@developed-default` (every component, unless it is false or the server is shared),
     `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
     every loaded component but the framework's own `base` set.
-  - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
-    the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag above the
-    feature made for it (`covers_items` on the registry's `spec` row).
+  - `hemp.unlinked`: a tag in a file the index reads (not a component's file read only for its tags) naming an item with
+    no link to the tagged artifact. The one exception is a scenario's steps: its `spec` link covers each step's tag
+    above the feature made for it (`covers_items` on the registry's `spec` row).
   - `hemp.idea` (an idea marked incorporated with no `incorporates` link), `hemp.story.no-actor`,
     `hemp.story.system-actor` and `hemp.story.verb` (an action starting with submit, enter or display), `hemp.board`
     (a board that does not read).
   - Errors, which fail it: `hemp.duplicate-id` (two items of one id in a file) and `hemp.loop` (a loop of detailed
     stories, at each story's `detail` on it; a save that would make one is refused). Everything else is a warning.
 
-  In the framework's checkout, with no paths or a path at or in `crates/`, it reads the tags in `crates/**/*.rs` too
-  (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`), which resolve as any other and have no link on the HEMP
-  side.
+  In the framework's checkout, with no paths or a path at or in `crates/`, it checks the tags in `crates/*/src/**/*.rs`
+  too (not tests: `*_tests.rs`, `tests.rs`, `tests/`, `testdata/`) by the same rules.
 - **`moqui refs <name>`** lists what uses an artifact (`--in`, the default) or what it uses (`--out`), `--kind` to keep
   one kind of the other side, `--type` one reference type or a prefix (`hemp-` for every HEMP link), `--json`.
 - **`moqui refs <name> --hemp`** is the HEMP trace ([plans/Dev-HEMP.md §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32)):

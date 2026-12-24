@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== ScheduledScreen Services ========== -->
 
+    <!-- hemp: framework:process/SendSavedList -->
     <service verb="render" noun="ScheduledScreens" authenticate="anonymous-all">
         <actions>
             <entity-find entity-name="moqui.screen.ScreenScheduled" list="screenScheduledList" cache="true">
@@ -39,12 +40,15 @@ along with this software (see the LICENSE.md file). If not, see
             </iterate>
         </actions>
     </service>
+    <!-- hemp: framework:process/SendSavedList -->
     <service verb="render" noun="ScheduledScreen" authenticate="anonymous-all">
         <in-parameters>
             <parameter name="screenScheduledId" required="true"/>
         </in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.screen.ScreenScheduled" value-field="screenScheduled" cache="true"/>
+            <!-- deleted since the job queued this run, as with its saved find -->
+            <if condition="screenScheduled == null"><return/></if>
             <!-- a report schedule's facts are its moqui.report.ReportSchedule: the report engine sends it -->
             <entity-find-one entity-name="moqui.report.ReportSchedule" value-field="reportSchedule"/>
             <if condition="reportSchedule?.reportDefinitionId">
@@ -76,6 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
                 Locking the parent first also keeps two runs from deadlocking on MySQL at REPEATABLE READ, where a
                 for-update find of a missing row takes a gap lock that the other run's insert waits for. -->
             <entity-find-one entity-name="moqui.screen.ScreenScheduled" value-field="lockedScheduled" for-update="true" cache="false"/>
+            <if condition="lockedScheduled == null"><return/></if>
             <!-- get the lock record with for-update to make sure we're the only one running, if no record create one to lock -->
             <entity-find-one entity-name="moqui.screen.ScreenScheduledLock" value-field="screenScheduledLock" for-update="true"/>
             <if condition="screenScheduledLock == null">
@@ -97,58 +102,84 @@ along with this software (see the LICENSE.md file). If not, see
                 const lastPath = screenPath.substring(screenPath.lastIndexOf("/") + 1)
                 const filename = lastPath + "-" + ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd-HH-mm") + "." + extension
 
-                emailSubject = ec.resource.expand(screenScheduled.emailSubject || "", null)
+                // The subject of a user's schedule is the user's text (a saved find's description, My Account's edit of it), so
+                // it is not expanded: only the date expression formSaveFind puts after the description is replaced
+                emailSubject = screenScheduled.userId
+                    ? String(screenScheduled.emailSubject || "").replaceAll('${ec.l10n.format(ec.user.nowTimestamp, null)}',
+                        () => ec.l10n.format(ec.user.nowTimestamp, null))
+                    : ec.resource.expand(screenScheduled.emailSubject || "", null)
                 if (!emailSubject) emailSubject = `Scheduled Report ${lastPath} ${ec.l10n.format(ec.user.nowTimestamp, null)}`
 
                 bodyParameters = {pageNoLimit: 'true', emailSubject: emailSubject, title: emailSubject, screenPath: screenPath, webHostName: webHostName}
                 for (const [key, value] of Object.entries(bodyParameters)) context[key] = value
 
-                // login user before rendering screen, render as user
-                if (userAccount != null) ec.user.internalLoginUser(userAccount.username)
+                // The render, and what is read of it after: the attachment, and the form-list counters, which are on the shared
+                // map of the execution context that renders
+                const render = () => {
+                    let attachment = null
+                    // A saved form-list find goes to the render as formListFindId, which applies its parameters, order and
+                    // columns as for a request that names it; Java also adds those parameters to the email bodyParameters
+                    const screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName || 'localhost')
+                            .screenPath(screenPath).renderMode(renderMode)
+                    if (formListFindId) screenRender.parameters({formListFindId: formListFindId})
+                    // TODO: consider config or something for protocol and port
+                    if (webHostName) screenRender.baseLinkUrl(`https://${webHostName}`)
+                    if (renderMode == "xsl-fo") {
+                        // TODO: consider making this configurable on ScreenScheduled or something
+                        layoutMaster = "letter-landscape"
+                    } else {
+                        // xsl-fo needs the full render path for header/footer, others better just the last screen
+                        screenRender.lastStandalone("true")
+                    }
 
-                // A saved form-list find goes to the render as formListFindId, which applies its parameters, order and
-                // columns as for a request that names it; Java also adds those parameters to the email bodyParameters
-                const screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName || 'localhost')
-                        .screenPath(screenPath).renderMode(renderMode)
-                if (formListFindId) screenRender.parameters({formListFindId: formListFindId})
-                // TODO: consider config or something for protocol and port
-                if (webHostName) screenRender.baseLinkUrl(`https://${webHostName}`)
-                if (renderMode == "xsl-fo") {
-                    // TODO: consider making this configurable on ScreenScheduled or something
-                    layoutMaster = "letter-landscape"
-                } else {
-                    // xsl-fo needs the full render path for header/footer, others better just the last screen
-                    screenRender.lastStandalone("true")
-                }
-
-                if (ec.screen.isRenderModeText(renderMode)) {
-                    const screenText = screenRender.render()
-                    if (screenText != null && screenText.trim().length > 0) {
-                        if (renderMode == "xsl-fo") {
-                            // ResourceFacade.xslFoTransform() turns the html-print document into PDF bytes
-                            try {
-                                const pdfBytes = ec.resource.xslFoTransform(screenText, null, null, "application/pdf")
-                                attachmentInfo = {fileName: filename, contentType: "application/pdf", contentBytes: pdfBytes}
-                            } catch (e) {
-                                ec.logger.warn(`Error generating PDF from XSL-FO: ${e}`)
+                    if (ec.screen.isRenderModeText(renderMode)) {
+                        const screenText = screenRender.render()
+                        if (screenText != null && screenText.trim().length > 0) {
+                            if (renderMode == "xsl-fo") {
+                                // ResourceFacade.xslFoTransform() turns the html-print document into PDF bytes
+                                try {
+                                    const pdfBytes = ec.resource.xslFoTransform(screenText, null, null, "application/pdf")
+                                    attachment = {fileName: filename, contentType: "application/pdf", contentBytes: pdfBytes}
+                                } catch (e) {
+                                    ec.logger.warn(`Error generating PDF from XSL-FO: ${e}`)
+                                }
+                            } else {
+                                const mimeType = ec.screen.getMimeTypeByMode(renderMode)
+                                attachment = {fileName: filename, contentType: mimeType, contentText: screenText}
                             }
-                        } else {
-                            const mimeType = ec.screen.getMimeTypeByMode(renderMode)
-                            attachmentInfo = {fileName: filename, contentType: mimeType, contentText: screenText}
+                        }
+                    } else {
+                        // a binary render mode (xlsx): the bytes are the document, as Java's render to an output stream
+                        const screenBytes = screenRender.renderBytes()
+                        if (screenBytes != null && screenBytes.length > 0) {
+                            attachment = {fileName: filename, contentType: ec.screen.getMimeTypeByMode(renderMode), contentBytes: screenBytes}
                         }
                     }
+                    return {attachment: attachment, formListRendered: ec.context.sharedMap._formListRendered,
+                        formListResultCount: ec.context.sharedMap._formListResultCount}
+                }
+
+                rendered = null
+                if (!screenScheduled.userId) {
+                    // set up by an administrator for no user: under this service's own grant
+                    rendered = render()
                 } else {
-                    // a binary render mode (xlsx): the bytes are the document, as Java's render to an output stream
-                    const screenBytes = screenRender.renderBytes()
-                    if (screenBytes != null && screenBytes.length > 0) {
-                        attachmentInfo = {fileName: filename, contentType: ec.screen.getMimeTypeByMode(renderMode), contentBytes: screenBytes}
+                    // Render as the user, with only what the user may view: this service is anonymous-all and a job runs it with
+                    // authorization off, and neither is the user's. One who cannot log in (disabled, a password change owed) or
+                    // may not view the screen is sent nothing; any other failure is the run's, as before.
+                    try {
+                        if (userAccount == null) ec.logger.warn(`User ${screenScheduled.userId} not found, not rendering ScreenScheduled ${screenScheduledId}`)
+                        else rendered = ec.artifactExecution.runAsLogin(userAccount.username, render)
+                    } catch (e) {
+                        if (!["AuthenticationRequired", "Unauthorized"].includes(e.moquiErrorKind)) throw e
+                        ec.logger.warn(`Not sending or saving ScreenScheduled ${screenScheduledId}, user ${screenScheduled.userId} cannot log in or view ${screenPath}: ${e.message}`)
                     }
                 }
+                attachmentInfo = rendered?.attachment || null
             ]]></script>
 
-            <!-- if noResultsAbort == 'Y' don't write file or send email. The counters are on the shared map;
-                a bare name does not see it, and the map's get is property access, not a method. -->
-            <if condition="attachmentInfo != null &amp;&amp; (screenScheduled.noResultsAbort != 'Y' || !ec.context.sharedMap._formListRendered || ec.context.sharedMap._formListResultCount)"><then>
+            <!-- if noResultsAbort == 'Y' don't write file or send email -->
+            <if condition="attachmentInfo != null &amp;&amp; (screenScheduled.noResultsAbort != 'Y' || !rendered.formListRendered || rendered.formListResultCount)"><then>
                 <!-- send email -->
                 <if condition="emailTemplate != null">
                     <set field="toAddressSet" from="new Set()"/>
@@ -245,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </script>
                 </if>
             </then><else>
-                <log level="warn" message="Not saving or sending email for ScheduledScreen ${screenScheduledId}: no attachment, or noResultsAbort ${screenScheduled.noResultsAbort} _formListRendered ${ec.context.sharedMap._formListRendered} _formListResultCount ${ec.context.sharedMap._formListResultCount}"/>
+                <log level="warn" message="Not saving or sending email for ScheduledScreen ${screenScheduledId}: no attachment, or noResultsAbort ${screenScheduled.noResultsAbort} formListRendered ${rendered?.formListRendered} formListResultCount ${rendered?.formListResultCount}"/>
             </else></if>
 
             <!-- save lastRunTime -->

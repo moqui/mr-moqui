@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="User accounts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The accounts of the instance, one account, and the dialogs that prove a second factor.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/UserAccount.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/UserAccount/UserAccountList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/UserAccount/UserAccountDetail/VerifyEmail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/UserAccount/UserAccountDetail/VerifySms.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/UserAccount/UserAccountDetail/VerifyTotp.xml"/>
+    <section id="s4q7i" title="Users">
+        <element id="ehmjy" kind="table" label="Users">
+            <shows>the accounts, found by name, address, group, date of sign-in or topic</shows>
+            <interaction>one chosen</interaction>
+            <response>the account opens</response>
+            <link type="designs" ref="story/AdministerSignIn#a39uu"/>
+            <link type="designs" ref="story/AdministerSignIn#a9sne"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountList.xml#UserAccountList"/>
+        </element>
+        <element id="eit8l" kind="form" label="Create User Account">
+            <interaction>a user name, mail address, full name and first password recorded</interaction>
+            <link type="designs" ref="story/AdministerSignIn#a39uu"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountList.xml#CreateUserAccount"/>
+            <field id="f6vvr" label="Require Password Change">
+                <description>the user sets a password of their own at the first sign-in</description>
+                <link type="maps" artifact="field:moqui.security.UserAccount.requirePasswordChange"/>
+            </field>
+        </element>
+    </section>
+    <section id="sc40a" title="Account">
+        <element id="eta93" kind="form" label="Account">
+            <shows>names and address, failed sign-ins, whether it is disabled, and the language and time zone</shows>
+            <interaction>changed</interaction>
+            <link type="designs" ref="story/AdministerSignIn#a9sne"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#UserAccountForm"/>
+            <field id="ffebl" label="Terminate Date">
+                <description>after it the user can not sign in</description>
+                <link type="maps" artifact="field:moqui.security.UserAccount.terminateDate"/>
+            </field>
+            <field id="fnr37" label="IPs Allowed">
+                <description>the addresses they may sign in from</description>
+                <link type="maps" artifact="field:moqui.security.UserAccount.ipAllowed"/>
+            </field>
+        </element>
+        <element id="eehed" kind="button" label="Change Password, Reset Password, Disable Account, Login As">
+            <response>the password is set, or a new one goes to the user by mail; the account is disabled or
+                enabled; the administrator goes on as the user</response>
+            <link type="designs" ref="story/AdministerSignIn#aa31m"/>
+            <link type="designs" ref="story/AdministerSignIn#apj2i"/>
+            <link type="designs" ref="story/AdministerSignIn#az6hv"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#UpdatePasswordForm"/>
+        </element>
+        <element id="epgls" kind="table" label="Groups, Preferences, Topic Subscriptions">
+            <interaction>a group added with its dates, a preference set, a topic chosen</interaction>
+            <link type="designs" ref="story/AdministerSignIn#a9sne"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#UserGroupList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserGroupMember"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#UserPreferenceList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserPreference"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateCustomUserPreference"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#NotificationTopicList"/>
+        </element>
+        <element id="e1u3i" kind="table" label="Authentication Methods">
+            <shows>the second factors of the account</shows>
+            <interaction>an app, single use codes, a mail address or a phone added, or one ended, of the own account or of one
+                that has none; for another user's lost one, how they were verified, then a code to hand over</interaction>
+            <response>single use codes and a recovery's code show once; the others are to be proved</response>
+            <link type="designs" ref="story/AdministerSignIn#ak8td"/>
+            <link type="designs" ref="framework:story/SignIn#ax6sv"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#UserAuthcFactorList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorTotp"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorSingleUse"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorEmail"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#CreateUserAuthcFactorSms"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#RecoverFactor"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#FactorRecoveryList"/>
+        </element>
+        <element id="efl3k" kind="table" label="Open Public File Links">
+            <shows>the public links to files the account made that still open, never the link itself</shows>
+            <interaction>End chosen on one, or End All</interaction>
+            <response>the link opens nothing any more</response>
+            <link type="designs" ref="framework:story/AccessControl#a1t32"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#AccountFileLinkList"/>
+        </element>
+        <element id="etsae" kind="form" label="Verify">
+            <shows>the picture to scan or where the code was sent</shows>
+            <interaction>the code typed</interaction>
+            <response>the factor counts from then on</response>
+            <link type="designs" ref="story/AdministerSignIn#ak8td"/>
+            <link type="designs" ref="framework:story/SignIn#ax6sv"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail/VerifyTotp.xml#VerifyUserAuthcFactor"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail/VerifyEmail.xml#VerifyUserAuthcFactor"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail/VerifySms.xml#VerifyUserAuthcFactor"/>
+        </element>
+        <element id="esqpd" kind="table" label="Login History, Tarpit Locks, Audit Log">
+            <shows>the sign-ins and failures, the limits of use the user ran into, and the changes of the
+                account</shows>
+            <interaction>Release Now chosen on a limit</interaction>
+            <response>the user can go on at once</response>
+            <link type="designs" ref="story/AdministerSignIn#a179t"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#HistoryList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#ArtifactTarpitLockList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/UserAccount/UserAccountDetail.xml#AuditLogList"/>
+        </element>
+    </section>
+</screen-outline>

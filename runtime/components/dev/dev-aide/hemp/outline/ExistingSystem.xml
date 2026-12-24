@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Overlaps and Gaps" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Existing System › Overlaps and Gaps (plans/Dev-HEMP.md §7.1, H11, H34): a story's activities in order,
-        each with its Overlap and Gap Descriptions and its derived state (§3.6), and the descriptions of the story, kept
-        in hemp/analysis/(Story).xml. The existing system is the upstream components. Its phase page is the Phase page
-        outline.</description>
+    <description>Existing System › Overlaps and Gaps: a story's activities in order, each with its Overlap and Gap
+        Descriptions and its derived state, and the descriptions of the story, kept in hemp/analysis/(Story).xml. The
+        existing system is the upstream components; one that is developed here is the instance's own work, as a site
+        component is. Its phase page is the Phase page outline.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem/Analysis.xml"/>
     <link type="code" file="src/hemp/analysis.rs"/>
     <link type="code" file="src/hemp/state.rs"/>

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Triggers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What starts an agent without a user asking.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/TriggerList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml"/>
+    <section id="s18dc" title="Triggers">
+        <element id="ey43k" kind="table" label="Triggers">
+            <shows>each trigger with its agent, what starts it, whether it is paused and whether it stopped after
+                failures</shows>
+            <interaction>a trigger chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
+            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerList.xml#TriggerList"/>
+        </element>
+        <element id="evajy" kind="form" label="New Trigger">
+            <interaction>an agent and what starts it chosen: the clock, or records that change</interaction>
+            <response>the trigger is there, paused unless chosen otherwise, and its page opens for the rest</response>
+            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerList.xml#CreateTrigger"/>
+        </element>
+    </section>
+    <section id="s4qca" title="One trigger">
+        <element id="eq2cy" kind="form" label="Trigger">
+            <shows>what starts it, its instructions, the account it runs as and its limits</shows>
+            <interaction>values changed, or the trigger paused</interaction>
+            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
+            <link type="designs" ref="framework:story/AgentWork#ake2w"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#EditTrigger"/>
+            <field id="fgbkv" label="Runs As">
+                <description>when empty, the agent's own account</description>
+                <link type="maps" artifact="field:moqui.agent.AgentTrigger.runAsUserId"/>
+            </field>
+            <field id="f15nx" label="Batch Window">
+                <description>the time in which events are gathered into one run</description>
+                <link type="maps" artifact="field:moqui.agent.AgentTrigger.batchSeconds"/>
+            </field>
+            <field id="fgc0f" label="Failure Limit">
+                <description>after so many failures in a row it stops</description>
+                <link type="maps" artifact="field:moqui.agent.AgentTrigger.failureLimit"/>
+            </field>
+            <field id="fod89" label="Hold Approvals">
+                <description>a change that needs an approval waits in the inbox</description>
+                <link type="maps" artifact="field:moqui.agent.AgentTrigger.approvalHold"/>
+            </field>
+        </element>
+        <element id="euolr" kind="button" label="Fire Now">
+            <response>a run starts at once, within the limits</response>
+            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+            <link type="designs" ref="story/SetUpAgents#a6gcg"/>
+        </element>
+        <element id="epp7q" kind="button" label="Reset Breaker">
+            <shows>that the trigger stopped after failures</shows>
+            <response>its count of failures is zero and it starts runs again</response>
+            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+        </element>
+        <element id="edave" kind="table" label="Waiting and Recent Events, Runs">
+            <shows>the changes of records it received and the runs it started, with how each ended</shows>
+            <link type="designs" ref="story/FollowAgents#a0d9c"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#EventList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Triggers/TriggerDetail.xml#RunList"/>
+        </element>
+    </section>
+</screen-outline>

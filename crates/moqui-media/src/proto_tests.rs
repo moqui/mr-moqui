@@ -61,6 +61,7 @@ fn transcode() -> Transcode {
             web_format: Some(WebFormat::Webm),
             sample_rate: None,
             loudness: false,
+            tags: [("comment".to_string(), "Made by an AI model: ë".to_string())].into(),
         },
         output: abs("tmp/media/7/out.webm"),
     }
@@ -747,4 +748,21 @@ fn a_composes_periods_come_from_a_file_and_are_checked_as_a_lines_are() {
         .clone()
         .load_periods(&vec![b' '; MAX_PERIODS_FILE as usize + 1])
         .is_err());
+}
+
+#[test]
+fn an_outputs_tags_are_few_short_and_plain() {
+    let with = |tags: Vec<(String, String)>| {
+        let mut asked = transcode();
+        asked.params.tags = tags.into_iter().collect();
+        asked.params.check()
+    };
+    let one = |name: &str, value: &str| with(vec![(name.to_string(), value.to_string())]);
+    assert_eq!(one("title", "A fox"), Ok(()));
+    assert!(one("", "x").is_err());
+    assert!(one("a=b", "x").is_err());
+    assert!(one("title", "two\nlines").is_err());
+    assert!(one("title", &"x".repeat(MAX_OUTPUT_TAG + 1)).is_err());
+    let many = (0..=MAX_OUTPUT_TAGS).map(|n| ("t".repeat(n + 1), String::new()));
+    assert!(with(many.collect()).is_err());
 }

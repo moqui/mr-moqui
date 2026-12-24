@@ -53,6 +53,7 @@
 //!   that node's link (`edge_link::tunnel::xmpp_to_pairing`), and the rest are served here, so one pair of ports
 //!   takes every domain.
 
+pub(crate) mod blocks;
 #[cfg(feature = "edge")]
 pub(crate) mod edge_s2s;
 pub(crate) mod s2s;
@@ -386,7 +387,6 @@ fn config_of(bind: &XmppBind, live: &XmppLive) -> Config {
     config.upload_max_bytes = live.upload_max_bytes;
     config.resume_timeout = live.resume_timeout;
     config.fast_token_lifetime = live.fast_token_lifetime;
-    config.software_version = env!("CARGO_PKG_VERSION").to_string();
     config.turn_enabled = live.turn_enabled;
     config.routed_rate = live.routed_rate;
     config.routed_burst = live.routed_burst;
@@ -489,6 +489,7 @@ impl XmppNode {
         config.federation = federation.is_some();
         let server = new_server(factory, config, outbound);
         if let Some(federation) = &federation {
+            blocks::keep(factory, &federation.blocks(), runtime.handle());
             // remote users' stanzas to the server's sessions and services, and the federation bridge's sends
             federation.attach(
                 &server,
@@ -855,7 +856,6 @@ struct Listening {
     /// Direct TLS, else STARTTLS.
     direct: bool,
     sources: Sources,
-    #[cfg_attr(not(feature = "edge"), allow(dead_code))]
     factory: Weak<ExecutionContextFactory>,
     /// An all-in-one node's port: a paired node's XMPP domain goes down its link (E16).
     #[cfg_attr(not(feature = "edge"), allow(dead_code))]
@@ -961,7 +961,17 @@ async fn accept_loop(
         if moqui_xmpp::conn::blocked(&server, peer.ip()) {
             continue;
         }
-        let Some(admitted) = admit(&sources, peer.ip()) else {
+        // a trusted proxy (a TCP load balancer) in front stands for all of its clients
+        let proxied = listening
+            .factory
+            .upgrade()
+            .and_then(|factory| crate::guard::of(&factory));
+        let admitted = if proxied.is_some_and(|guard| guard.trusts(peer.ip())) {
+            sources.take_proxied(peer.ip()).ok()
+        } else {
+            admit(&sources, peer.ip())
+        };
+        let Some(admitted) = admitted else {
             tracing::debug!("XMPP connection from {peer} refused: too many are open from there or in all");
             continue;
         };

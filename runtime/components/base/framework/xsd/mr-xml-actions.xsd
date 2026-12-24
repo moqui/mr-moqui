@@ -552,7 +552,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>Adds a econdition to the query to compare the field-name field to a context
             field, a String value, or another field on the entity.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="field-name" type="name-field" use="required">
+            <xs:attribute name="field-name" type="name-find-field" use="required">
                 <xs:annotation><xs:documentation>The field on the entity to constrain on. If from, value and
                     to-field-name are all empty this is also used as the name of the context field to compare to.</xs:documentation></xs:annotation>
             </xs:attribute>

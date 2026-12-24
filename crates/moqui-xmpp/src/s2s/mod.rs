@@ -23,7 +23,7 @@
 //! - [`cert`] is the TLS setup and the check of a peer's certificate for a domain.
 //! - [`resolve`] finds a remote domain's servers by SRV, through the host's [`resolve::Resolver`].
 //! - [`pool`] keeps one outbound stream per remote domain.
-//! - [`limits`] is the per-domain rate and block list.
+//! - [`limits`] is the rates (a domain's, a source's and all) and the block list.
 
 pub mod cert;
 pub mod dialback;
@@ -43,12 +43,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use minidom::Element;
+use moqui_lib::sync::lock;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::conn::ByteStream;
 use crate::session::xml::{attr, stanza_error};
-use crate::{jids, Outbound, Router};
+use crate::{jids, Outbound, Place, Router};
 
 /// The settings of federation (the `s2s-*` attributes of `xmpp-server`, which moqui-host reads).
 #[derive(Debug, Clone)]
@@ -60,10 +61,11 @@ pub struct S2sConfig {
     pub dialback_secret: Vec<u8>,
     /// The longest stanza a remote server may send, in bytes.
     pub max_stanza_bytes: usize,
-    /// The stanzas one remote domain may send a second (`s2s-rate`), and at once (`s2s-burst`).
+    /// The stanzas one remote domain may send a second (`s2s-rate`), and at once (`s2s-burst`); a source address, a
+    /// parent domain and all together have multiples of them ([`limits`]).
     pub rate: f64,
     pub burst: f64,
-    /// The most remote domains with an outbound stream at once (`s2s-max-domains`).
+    /// The most remote domains with an outbound stream at once (`s2s-max-domains`); [`pool`] shares them out.
     pub max_domains: usize,
     /// A stream with nothing on it this long is closed (`s2s-idle-seconds`).
     pub idle: Duration,
@@ -131,7 +133,7 @@ pub struct Counters {
     pub outbound_dialback: AtomicU64,
     /// Inbound streams closed for a stream error of ours (a domain check, a limit, bad XML).
     pub refused: AtomicU64,
-    /// Inbound stanzas dropped past their domain's rate.
+    /// Inbound stanzas that waited past a rate of their domain.
     pub rate_limited: AtomicU64,
 }
 
@@ -141,6 +143,12 @@ impl Counters {
     }
 }
 
+/// The most stanzas of one remote domain that wait to be returned to their senders.
+const RETURNED_OF_ONE: usize = pool::QUEUE / 4;
+
+/// How many stanzas of each remote domain wait to be returned.
+type Returning = Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
 /// Federation on one node: the settings, the TLS, the outbound streams and the limits every stream shares.
 pub struct S2s {
     config: S2sConfig,
@@ -148,6 +156,9 @@ pub struct S2s {
     domains: std::sync::RwLock<Vec<String>>,
     tls: cert::Tls,
     router: Arc<dyn Router>,
+    /// The errors of stanzas that could not go, on their way to the router ([`hand_back`]).
+    returned: mpsc::Sender<(String, Element)>,
+    returning: Returning,
     resolver: Arc<dyn resolve::Resolver>,
     connector: Arc<dyn Connector>,
     pub limits: limits::Limits,
@@ -181,12 +192,17 @@ impl S2s {
         }
         let runtime =
             Handle::try_current().map_err(|err| format!("federation starts within a Tokio runtime: {err}"))?;
+        let (returned, to_return) = mpsc::channel(pool::QUEUE);
+        let returning = Returning::default();
+        runtime.spawn(hand_back(to_return, Arc::clone(&returning), Arc::clone(&router)));
         Ok(Arc::new(S2s {
             limits: limits::Limits::new(config.rate, config.burst),
             domains: std::sync::RwLock::new(config.domains.clone()),
             config,
             tls,
             router,
+            returned,
+            returning,
             resolver,
             connector,
             pool: pool::Pool::default(),
@@ -242,6 +258,11 @@ impl S2s {
         *self.domains.write().unwrap_or_else(std::sync::PoisonError::into_inner) = domains;
     }
 
+    /// Whether `domain` has an outbound stream, open or opening.
+    pub fn reaches(&self, domain: &str) -> bool {
+        self.pool.has(domain)
+    }
+
     /// The remote domains with an outbound stream (open or opening), sorted.
     pub fn outbound_domains(&self) -> Vec<String> {
         self.pool.domains()
@@ -271,17 +292,19 @@ impl S2s {
         if self.is_local(&to.domain) {
             return Err(format!("{} is a domain of this server", to.domain));
         }
-        if self.limits.is_blocked(&to.domain) {
+        if self.limits.is_blocked_for(&from.domain, &to.domain) {
             return Err(format!("{} is blocked", to.domain));
         }
         self.pool
-            .submit(self, &to.domain, pool::Cmd::Stanza(stanza, std::time::Instant::now()))
+            .submit(self, &to.domain, pool::Cmd::Stanza(pool::Queued::new(stanza)))
     }
 
     /// Ask `originating`'s authoritative server whether `key` is its dialback key for our `receiving` domain and the
-    /// stream `stream_id` (XEP-0220 §2.1.2): false when it says not, or does not answer within the timeout.
+    /// stream `stream_id` (XEP-0220 §2.1.2) that `source` opened: false when it says not, does not answer within the
+    /// timeout, or cannot be asked now.
     pub(crate) async fn verify_key(
         self: &Arc<S2s>,
+        source: std::net::IpAddr,
         receiving: &str,
         originating: &str,
         stream_id: &str,
@@ -292,6 +315,7 @@ impl S2s {
             from: receiving.to_string(),
             id: stream_id.to_string(),
             key: key.to_string(),
+            source,
             reply,
         };
         if let Err(err) = self.pool.submit(self, originating, verify) {
@@ -302,15 +326,16 @@ impl S2s {
     }
 
     /// Hand a stanza from `domain`, in the client namespace, to the router.
-    pub(crate) fn deliver(&self, domain: &str, stanza: Element) {
-        self.router.route(domain, stanza);
+    pub(crate) fn deliver(&self, domain: &str, stanza: Element, place: Place) {
+        self.router.route(domain, stanza, place);
     }
 
     /// Return `stanza`, which could not go to `domain`, to its sender as a stanza error (RFC 6120 §8.3.3), unless it
-    /// is an error or a result itself.
+    /// is an error or a result itself, or a presence, whose sender nobody tells: an iq's error to the request that waits
+    /// for it at once, a message's in its turn ([`hand_back`]), one domain's in at most [`RETURNED_OF_ONE`] places.
     pub(crate) fn bounce(&self, domain: &str, stanza: &Element, condition: &str) {
         let kind = attr(stanza, "type");
-        if kind == "error" || (stanza.name() == "iq" && kind == "result") {
+        if kind == "error" || stanza.name() == "presence" || (stanza.name() == "iq" && kind == "result") {
             return;
         }
         let wait = if condition == "remote-server-timeout" {
@@ -318,7 +343,42 @@ impl S2s {
         } else {
             "cancel"
         };
-        self.deliver(domain, stanza_error(stanza, wait, condition, None));
+        let error = stanza_error(stanza, wait, condition, None);
+        if stanza.name() == "iq" {
+            return self.deliver(domain, error, Place::default());
+        }
+        let waiting = {
+            let mut of_domains = lock(&self.returning);
+            let waiting = of_domains.entry(domain.to_string()).or_default();
+            let has_place = *waiting < RETURNED_OF_ONE && self.returned.try_send((domain.to_string(), error)).is_ok();
+            *waiting += usize::from(has_place);
+            if *waiting == 0 {
+                of_domains.remove(domain);
+            }
+            has_place
+        };
+        if !waiting {
+            tracing::debug!("XMPP s2s: too many stanzas come back: one to {domain} is not returned to its sender");
+        }
+    }
+}
+
+/// Hand the errors of stanzas that could not go to `router`, one after another and each in a [`Place`] as another
+/// server's stanza is, so that a server that fails with many stanzas waiting takes no more of the router's work than one
+/// that sends; until the last holder of federation goes.
+async fn hand_back(mut returned: mpsc::Receiver<(String, Element)>, returning: Returning, router: Arc<dyn Router>) {
+    while let Some((domain, error)) = returned.recv().await {
+        let place = router.place().await;
+        {
+            let mut of_domains = lock(&returning);
+            if let Some(waiting) = of_domains.get_mut(&domain) {
+                *waiting -= 1;
+                if *waiting == 0 {
+                    of_domains.remove(&domain);
+                }
+            }
+        }
+        router.route(&domain, error, place);
     }
 }
 
@@ -326,5 +386,9 @@ impl S2s {
 impl Outbound for Arc<S2s> {
     fn send(&self, stanza: Element) -> Result<(), String> {
         S2s::send(self, stanza)
+    }
+
+    fn reaches(&self, domain: &str) -> bool {
+        S2s::reaches(self, domain)
     }
 }

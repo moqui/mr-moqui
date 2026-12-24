@@ -153,7 +153,7 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
         method!(
             "ec.entity.conditionFactory",
             "makeCondition",
-            [Value, OptValue, OptValue, OptValue, OptValue],
+            [Conditions, OptValue, OptConditions, OptValue, OptValue],
             // an entity value's localized fields are finds
             make_condition
         ),
@@ -374,6 +374,8 @@ fn condition_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Condition::IgnoreCase(inner) => format!("IGNORE CASE ({})", text(inner)),
             Condition::Where(sql) => sql.clone(),
             Condition::Bound(field, _) => format!("{} ~ ?", field.name),
+            Condition::Exists(exists) => format!("EXISTS {} ({})", exists.entity_name, text(&exists.condition)),
+            Condition::OfMember(alias, inner) => format!("{alias}: {}", text(inner)),
         }
     }
     let condition = call.this::<Condition>()?;
@@ -481,30 +483,33 @@ fn is_true(call: &Call<'_>, index: usize) -> bool {
 }
 
 /// Java's forms: `makeCondition(field, operator, value, orNull)`, `makeCondition(condition, "and"|"or", condition)`,
-/// `makeCondition(listOfConditions, "and"|"or", mapOperator, mapJoinOperator)` (a map in the list is its entries
-/// compared and joined by the last two, equals and and by default), and
-/// `makeCondition(map, operator, joinOperator)`, an AND of equalities by default.
+/// `makeCondition(listOfConditions, "and"|"or", mapOperator, mapJoinOperator)` (a map or a record in the list is its
+/// entries compared and joined by the last two, equals and and by default), and
+/// `makeCondition(map, operator, joinOperator)`, an AND of equalities by default. A null item or right side is skipped, as
+/// in Java; one that is no condition and no map is an error, where Java's list does not take it.
 fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let first = call.value_or_null(0);
+    let first = match call.arg(0) {
+        super::Arg::WholeContext => Value::Map(call.ops.whole_context()?),
+        _ => call.value_or_null(0),
+    };
     if let Some(left) = condition_in(&first) {
-        let parts = match call.value(2).and_then(condition_in) {
-            Some(right) => vec![left, right],
-            None => vec![left],
-        };
+        let right = joined_part(&call.value_or_null(2), "the right side of makeCondition", "", "")?;
+        let parts = std::iter::once(left).chain(right).collect();
         return Ok(condition_ret(join(parts, &text_or_blank(call, 1))?));
     }
     match &first {
         Value::List(items) => {
+            let (operator, map_join) = (text_or_blank(call, 2), text_or_blank(call, 3));
             // the maps' join operator is checked even when the list holds no map
-            join_is_or(&text_or_blank(call, 3))?;
+            join_is_or(&map_join)?;
             let mut parts = Vec::with_capacity(items.len());
-            for item in items {
-                if let Some(condition) = condition_in(item) {
-                    parts.push(condition);
-                } else if let Value::Map(entries) = item {
-                    let of_map = map_condition(entries.clone(), &text_or_blank(call, 2), &text_or_blank(call, 3))?;
-                    parts.extend(of_map);
-                }
+            for (index, item) in items.iter().enumerate() {
+                parts.extend(joined_part(
+                    item,
+                    &format!("item {index} of the list of makeCondition"),
+                    &operator,
+                    &map_join,
+                )?);
             }
             Ok(condition_ret(join(parts, &text_or_blank(call, 1))?))
         }
@@ -521,16 +526,45 @@ fn make_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             Ok(condition_ret(Some(condition)))
         }
-        Value::Map(_) | Value::Object(_) => {
-            // a map's entries, an entity value's fields
-            let entries = crate::script::value_map(&first).unwrap_or_default();
-            Ok(condition_ret(map_condition(
+        // a map's entries, an entity value's fields
+        other => match crate::script::value_map(other) {
+            Some(entries) => Ok(condition_ret(map_condition(
                 entries,
                 &text_or_blank(call, 1),
                 &text_or_blank(call, 2),
-            )?))
+            )?)),
+            None => Err(HostError::message("makeCondition needs a field, a list, or a map")),
+        },
+    }
+}
+
+/// One of the conditions `makeCondition` joins: a condition, or the entries of a map or a record as [`map_condition`]
+/// makes them. None for null; anything else is an error that names it (`which`), as the find would be wider than the
+/// caller meant.
+fn joined_part(
+    value: &Value,
+    which: &str,
+    operator: &str,
+    join_operator: &str,
+) -> Result<Option<Condition>, HostError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    if let Some(condition) = condition_in(value) {
+        return Ok(Some(condition));
+    }
+    match crate::script::value_map(value) {
+        Some(entries) => map_condition(entries, operator, join_operator),
+        None => {
+            let kind = match value {
+                Value::List(_) => "a list".to_string(),
+                Value::Object(_) => "an object".to_string(),
+                other => format!("\"{}\"", moqui_lib::object::to_plain_string(other)),
+            };
+            Err(HostError::message(format!(
+                "{which} is neither a condition nor a map: {kind}"
+            )))
         }
-        _ => Err(HostError::message("makeCondition needs a field, a list, or a map")),
     }
 }
 

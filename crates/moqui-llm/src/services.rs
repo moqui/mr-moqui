@@ -50,6 +50,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
     rust_service!(map, check_conversation_closed)?;
+    rust_service!(map, get_build_revision)?;
     rust_service!(map, get_prompt_preview)?;
     rust_service!(map, start_agent_run)?;
     rust_service!(map, cancel_agent_run)?;
@@ -1023,6 +1024,7 @@ fn clean_agent_data(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let retention = super::retention::Retention {
         run_days: days("runDays", conf.run_days),
         conversation_days: days("conversationDays", conf.conversation_days),
+        private_days: days("privateDays", conf.private_days),
     };
     let seconds = text(parameters, "maxSeconds")
         .and_then(|seconds| seconds.parse::<u64>().ok())
@@ -1152,10 +1154,36 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
 pub(crate) const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
 
 /// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
-/// ([`super::run::wall::closed`]); never to a person.
+/// ([`super::run::wall::closed`]); never to a person. And whether it, or its run `agentRunId`, keeps to local models.
 fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let closed = text(parameters, "conversationId").is_some_and(|id| super::run::wall::closed(facade, &id));
-    Ok(out([("closed", Value::Bool(closed))]))
+    let conversation_id = text(parameters, "conversationId");
+    let closed = conversation_id
+        .as_deref()
+        .is_some_and(|id| super::run::wall::closed(facade, id));
+    let private = conversation_id
+        .as_deref()
+        .is_some_and(|id| super::private::is_private(facade, id));
+    let keeps_local = factory().is_none_or(|factory| {
+        let registry = crate::facade(&factory).registry(facade);
+        match (text(parameters, "agentRunId"), &conversation_id) {
+            (Some(run_id), _) => super::run::model::run_keeps_local(&registry, facade, &run_id),
+            (None, Some(id)) => super::run::model::conversation_held(&registry, facade, id),
+            (None, None) => false,
+        }
+    });
+    Ok(out([
+        ("closed", Value::Bool(closed)),
+        ("isPrivate", Value::Bool(private)),
+        ("keepsLocal", Value::Bool(keeps_local)),
+    ]))
+}
+
+/// `get#BuildRevision`: the commit of this build, for the report of a self audit.
+fn get_build_revision(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    Ok(out([(
+        "gitRevision",
+        Value::string(moqui_core::build_info::git_revision()),
+    )]))
 }
 
 /// `get#LlmCallContent`: the request and response of a call for its own user, or for a user with AgentAudit, whose
@@ -1194,6 +1222,18 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ]));
     }
     let own = viewer.is_some() && owner == viewer;
+    let private =
+        super::text_of(&row, "agentRunId").is_some_and(|run_id| super::private::run_is_private(facade, &run_id));
+    if private && !own {
+        return Ok(out([
+            ("contentShown", Value::Bool(false)),
+            ("audited", Value::Bool(false)),
+            (
+                "reason",
+                Value::string("The conversation is private, so the content of its calls is not kept."),
+            ),
+        ]));
+    }
     let audit = !own && viewer.is_some() && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
     if !own && !audit {
         return Ok(out([
@@ -1543,6 +1583,7 @@ fn start_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 .map(str::to_string)
                 .collect()
         }),
+        keep_local: text(parameters, "localOnly").as_deref() == Some("true"),
         ..super::run::StartRequest::default()
     };
     match super::run::start_run(&factory, &request) {

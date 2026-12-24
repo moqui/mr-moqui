@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Incidents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Troubles of the servers from the first sign to the end. For those with the right to incidents;
+        deciding on actions needs one more.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Incidents.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/IncidentDetail.xml"/>
+    <section id="s8vl3" title="Incidents">
+        <element id="e9cfd" kind="table" label="Incidents">
+            <shows>the open incidents, or all, with severity, status and service</shows>
+            <interaction>one chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/AnswerIncidents#atdxf"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Incidents.xml#IncidentFilter"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Incidents.xml#IncidentList"/>
+        </element>
+        <element id="ezozy" kind="form" label="New incident">
+            <interaction>a title, a severity, a service and a summary given</interaction>
+            <link type="designs" ref="story/AnswerIncidents#ab3kk"/>
+            <link type="designs" ref="framework:story/Telemetry#ai6q2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Incidents.xml#NewIncident"/>
+        </element>
+    </section>
+    <section id="svuld" title="One incident">
+        <element id="eqwq4" kind="form" label="Incident state">
+            <interaction>the severity or the status changed</interaction>
+            <link type="designs" ref="story/AnswerIncidents#asllt"/>
+            <link type="designs" ref="framework:story/Telemetry#ai6q2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#UpdateIncident"/>
+        </element>
+        <element id="ela09" kind="table" label="Probable causes">
+            <shows>the possible causes in order, with what speaks for and against each</shows>
+            <interaction>Confirm or Reject</interaction>
+            <link type="designs" ref="story/AnswerIncidents#asdgw"/>
+            <link type="designs" ref="story/AnswerIncidents#a4t2l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#CauseList"/>
+        </element>
+        <element id="eesxc" kind="table" label="Timeline">
+            <shows>releases, regressions, errors, alerts, decisions, actions and notes in the order of time, with
+                links to their traces</shows>
+            <link type="designs" ref="story/AnswerIncidents#a4t2l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#EvidenceList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#RegressionList"/>
+        </element>
+        <element id="esuaj" kind="form" label="Add a note">
+            <response>the note is in the timeline</response>
+            <link type="designs" ref="story/AnswerIncidents#azi3h"/>
+            <link type="designs" ref="framework:story/Telemetry#ai6q2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#AddNote"/>
+        </element>
+    </section>
+    <section id="snsth" title="Recovery of the incident">
+        <element id="e4sx7" kind="table" label="Decisions">
+            <shows>the action proposed, what it reaches, and why nothing was done by itself</shows>
+            <interaction>Approve or Refuse</interaction>
+            <response>an approved action runs; when the incident changed since, a new decision takes its
+                place</response>
+            <link type="designs" ref="story/AnswerIncidents#a1hs2"/>
+            <link type="designs" ref="framework:story/Telemetry#atkun"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#DecisionList"/>
+        </element>
+        <element id="e5514" kind="table" label="Actions">
+            <shows>each action with its state, and for one done by a person the instructions</shows>
+            <interaction>Mark done, Mark failed, Cancel or Revert</interaction>
+            <link type="designs" ref="story/AnswerIncidents#a1n0b"/>
+            <link type="designs" ref="story/AnswerIncidents#a467i"/>
+            <link type="designs" ref="framework:story/Telemetry#atkun"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/IncidentDetail.xml#ActionList"/>
+        </element>
+    </section>
+</screen-outline>

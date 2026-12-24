@@ -20,10 +20,11 @@
 //! - **Config** (`configJson`, kept encrypted): `jid` and `password` (an app password where the server has them),
 //!   `number`, `gateway` (`cheogram.com`); optionally `host` and `port` (else the domain's SRV records), `directTls`,
 //!   `caPem` (a CA the server's certificate is checked against besides the public roots, for a private server or a
-//!   test) and `allowInternalAddresses` (a test's).
+//!   test) and `allowInternalAddresses` (a test's; ignored on a production instance).
 //! - **One connection a bridge in a cluster**: the node holding its lease (`NamedLock` scope `EdgeSender` `jmp-client:<bridge>`,
-//!   [`crate::lease`]; at most `chat@jmp-client-node-max` a node) runs its session on a thread of its own. A send on
-//!   another node is tried again until it reaches the holder's queue (not connected there).
+//!   [`crate::lease`]; at most `chat@jmp-client-node-max` a node) runs its session on a thread of its own, started
+//!   again when the bridge's settings change. A send on another node, or while the session is not signed in, is tried
+//!   again until it reaches the holder's queue (not connected).
 //! - **In**: messages from the gateway, and `received` carbons of them (one the person's other apps were sent), as the
 //!   `sms-jmp` adapter takes them; a server ping is answered. A `sent` carbon (a text from the person's own phone, or
 //!   another app of theirs) is stored in its room as the bridge owner's message and not sent again (`ownerEcho`,
@@ -52,7 +53,7 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
 use moqui_core::service::chat_bridge::{
-    BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, FetchedMedia,
+    of_open_accounts, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, FetchedMedia,
 };
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
@@ -79,6 +80,8 @@ const CATCH_UP_PAGES: u32 = 5;
 /// How long an upload's slot and its PUT may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(20);
 const UPLOAD_PUT: Duration = Duration::from_secs(120);
+/// How long one service of the account's server may take to say what it is.
+const SERVICE_WAIT: Duration = Duration::from_secs(5);
 
 /// A connected session as other threads reach it: its outbox, its iqs waiting for answers, the JID it is bound to, and
 /// the account's upload service once found.
@@ -202,6 +205,10 @@ fn redact(element: &mut Element) {
 struct Running {
     outbox: mpsc::UnboundedSender<Element>,
     stop: Arc<AtomicBool>,
+    /// Whether it is signed in now: only then does it take a text.
+    connected: Arc<AtomicBool>,
+    /// The bridge as it was started: a changed account gets a session of its own.
+    bridge: BridgeInfo,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -263,11 +270,13 @@ impl Login {
                 direct,
             }),
             ca_pem: text("caPem"),
-            allow_internal: bridge
-                .config
-                .get("allowInternalAddresses")
-                .and_then(Json::as_bool)
-                .unwrap_or(false),
+            // a test's, which a production instance ignores, as every other adapter does
+            allow_internal: !moqui_core::web::is_production()
+                && bridge
+                    .config
+                    .get("allowInternalAddresses")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
         })
     }
 
@@ -300,6 +309,10 @@ impl ChatBridgeAdapter for JmpClientAdapter {
         jmp::capabilities(bridge)
     }
 
+    fn signs_in_as_owner(&self) -> bool {
+        true
+    }
+
     /// Check the config, and run this node's coordinator, which takes the bridge's lease and its session.
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
         Login::of(bridge)?;
@@ -321,13 +334,14 @@ impl ChatBridgeAdapter for JmpClientAdapter {
         };
         let outbox = lock(&self.inner.sessions)
             .get(&bridge.chat_bridge_id)
+            .filter(|running| running.connected.load(Ordering::SeqCst) && running.bridge.config == bridge.config)
             .map(|running| running.outbox.clone());
         let bridge_id = bridge.chat_bridge_id.clone();
         let links = |request: &DeliveryRequest| upload_all(&bridge_id, &login, request);
         jmp::deliver_from(bridge, request, &login.account, &login.jid, links, |stanzas, id| {
             let Some(outbox) = &outbox else {
                 return DeliveryOutcome::Retry {
-                    error: "the account's session does not run on this node".to_string(),
+                    error: "the account's session is not connected on this node".to_string(),
                     not_connected: true,
                 };
             };
@@ -459,9 +473,13 @@ impl Coordinator {
                 }
             };
         let mut sessions = lock(&inner.sessions);
-        // sessions this node no longer holds (or whose thread ended) stop
-        sessions.retain(|bridge, running| {
-            let keep = held.contains(bridge) && running.thread.as_ref().is_some_and(|thread| !thread.is_finished());
+        // sessions this node no longer holds, whose thread ended or whose account changed stop
+        sessions.retain(|id, running| {
+            let same = bridges
+                .iter()
+                .any(|bridge| bridge.chat_bridge_id == *id && bridge.config == running.bridge.config);
+            let runs = running.thread.as_ref().is_some_and(|thread| !thread.is_finished());
+            let keep = same && runs && held.contains(id);
             if !keep {
                 running.stop.store(true, Ordering::SeqCst);
             }
@@ -484,7 +502,7 @@ impl Coordinator {
     }
 }
 
-/// The client bridges not disabled.
+/// The client bridges neither disabled nor held: a person's own is held while their account here is closed.
 fn client_bridges(facade: &EntityFacade) -> Result<Vec<BridgeInfo>, moqui_lib::error::Error> {
     let rows = facade
         .find("moqui.chat.ChatBridge")?
@@ -492,7 +510,7 @@ fn client_bridges(facade: &EntityFacade) -> Result<Vec<BridgeInfo>, moqui_lib::e
         .disable_authz()
         .list()?;
     let mut bridges = Vec::new();
-    for row in rows.values() {
+    for row in &of_open_accounts(facade, rows.into_values())? {
         let id = row.get("chatBridgeId").map(to_plain_string).unwrap_or_default();
         if row.get("statusId").map(to_plain_string).as_deref() == Some("CbsDisabled") {
             continue;
@@ -509,7 +527,12 @@ fn start_session(bridge: BridgeInfo, weak: Weak<ExecutionContextFactory>) -> Res
     let login = Login::of(&bridge)?;
     let (outbox, inbox) = mpsc::unbounded_channel();
     let stop = Arc::new(AtomicBool::new(false));
-    let stopping = Arc::clone(&stop);
+    let connected = Arc::new(AtomicBool::new(false));
+    let started = bridge.clone();
+    let state = SessionState {
+        stop: Arc::clone(&stop),
+        connected: Arc::clone(&connected),
+    };
     let thread = std::thread::Builder::new()
         .name("moqui-jmp-session".to_string())
         .spawn(move || {
@@ -520,14 +543,22 @@ fn start_session(bridge: BridgeInfo, weak: Weak<ExecutionContextFactory>) -> Res
                     return;
                 }
             };
-            runtime.block_on(session_loop(bridge, login, inbox, stopping, weak));
+            runtime.block_on(session_loop(bridge, login, inbox, state, weak));
         })
         .map_err(|error| format!("its session's thread did not start: {error}"))?;
     Ok(Running {
         outbox,
         stop,
+        connected,
+        bridge: started,
         thread: Some(thread),
     })
+}
+
+/// What a session's thread shares with its [`Running`].
+struct SessionState {
+    stop: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
 }
 
 /// Keep the account's session up until stopped: connect, sign in, catch up, then stanzas both ways.
@@ -535,13 +566,16 @@ async fn session_loop(
     bridge: BridgeInfo,
     login: Login,
     mut inbox: mpsc::UnboundedReceiver<Element>,
-    stop: Arc<AtomicBool>,
+    state: SessionState,
     weak: Weak<ExecutionContextFactory>,
 ) {
+    let SessionState { stop, connected } = state;
     let mut failures = 0usize;
     let mut dropped_at: Option<jiff::Timestamp> = None;
     while !stop.load(Ordering::SeqCst) {
-        match run_once(&bridge, &login, &mut inbox, &stop, &weak, dropped_at).await {
+        let run = run_once(&bridge, &login, &mut inbox, (&stop, &connected), &weak, dropped_at).await;
+        connected.store(false, Ordering::SeqCst);
+        match run {
             Ok(()) => failures = 0,
             Err(error) => {
                 tracing::warn!("JMP client bridge {}: {error}", bridge.chat_bridge_id);
@@ -563,7 +597,7 @@ async fn run_once(
     bridge: &BridgeInfo,
     login: &Login,
     inbox: &mut mpsc::UnboundedReceiver<Element>,
-    stop: &AtomicBool,
+    (stop, connected): (&AtomicBool, &AtomicBool),
     weak: &Weak<ExecutionContextFactory>,
     since: Option<jiff::Timestamp>,
 ) -> Result<(), ClientError> {
@@ -616,6 +650,7 @@ async fn run_once(
         Arc::clone(&link) as Arc<dyn moqui_core::comms::BridgeLink>,
     );
     let _registered = Registered(bridge.chat_bridge_id.clone(), Arc::clone(&link));
+    connected.store(true, Ordering::SeqCst);
     // what came while the stream was down, from the account's archive: after the last archive id taken, else since the
     // stream dropped
     let mut catch_up = CatchUp::default();
@@ -639,6 +674,11 @@ async fn run_once(
     let mut cursor = cursor;
     loop {
         if stop.load(Ordering::SeqCst) {
+            // the texts it took go before it ends
+            connected.store(false, Ordering::SeqCst);
+            while let Ok(out) = inbox.try_recv() {
+                writer.send(&out).await?;
+            }
             writer.close().await;
             return Ok(());
         }
@@ -650,7 +690,7 @@ async fn run_once(
                     continue;
                 }
                 // a call's stanza: the SIP engine's
-                if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.account, &stanza) {
+                if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.jid, &login.account, &stanza) {
                     if let Some(answer) = answer {
                         trace("out", &answer);
                         writer.send(&answer).await?;
@@ -828,14 +868,19 @@ async fn connect(place: &Place, allow_internal: bool) -> Result<tokio::net::TcpS
 }
 
 /// A call's stanza on the session of bridge `bridge_id` (a Jingle iq, or a JMI message, direct or in a `received`
-/// carbon): from the account's gateway, handed to this process's SIP engine for the bridge's number. `None` when it is no
+/// carbon of the account `login_jid`): from the account's gateway, handed to this process's SIP engine for the bridge's number. `None` when it is no
 /// call's; `Some` with an error to send for an iq no engine took, or one not from the gateway.
-pub(crate) fn jingle_of(bridge_id: &str, account: &Account, stanza: &Element) -> Option<Option<Element>> {
+pub(crate) fn jingle_of(
+    bridge_id: &str,
+    login_jid: &str,
+    account: &Account,
+    stanza: &Element,
+) -> Option<Option<Element>> {
     use moqui_xmpp::jingle::is_jingle;
     let call = if is_jingle(stanza) {
         stanza.clone()
     } else if stanza.name() == "message" {
-        match client::carbon(stanza) {
+        match client::carbon(stanza, login_jid) {
             Some(("received", inner)) if is_jingle(&inner) => inner,
             // what the person's other apps sent of a call is theirs
             Some((_, inner)) if is_jingle(&inner) => return Some(None),
@@ -901,7 +946,7 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
     }
     let live_id = || client::stanza_id(stanza, login_jid);
     let archived = (!query_id.is_empty())
-        .then(|| client::mam_result(stanza, query_id))
+        .then(|| client::mam_result(stanza, query_id, login_jid))
         .flatten();
     let (message, archive_id, sent) = if let Some((archived, id)) = archived {
         let from = attr(&archived, "from");
@@ -914,7 +959,7 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
             return Read::Other;
         }
         (archived, Some(id).filter(|id| !id.is_empty()), mine)
-    } else if let Some((kind, inner)) = client::carbon(stanza) {
+    } else if let Some((kind, inner)) = client::carbon(stanza, login_jid) {
         let id = client::stanza_id(&inner, login_jid).or_else(live_id);
         (inner, id, kind == "sent")
     } else {
@@ -1050,11 +1095,17 @@ fn upload_service(link: &Link, login: &Login) -> Result<(String, u64), String> {
     )?;
     let mut candidates = client::items_of(&items);
     candidates.insert(0, domain);
+    // a service that does not answer holds up the search a little, and does not end it
+    let until = Instant::now() + UPLOAD_WAIT * 2;
     for candidate in candidates.into_iter().take(20) {
-        let info = link.request(
-            client::disco_info(&moqui_xmpp::session::xml::random_id(), &candidate),
-            UPLOAD_WAIT,
-        )?;
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let query = client::disco_info(&moqui_xmpp::session::xml::random_id(), &candidate);
+        let Ok(info) = link.request(query, left.min(SERVICE_WAIT)) else {
+            continue;
+        };
         if let Some(max) = client::upload_service(&info) {
             *lock(&link.upload) = Some((candidate.clone(), max));
             return Ok((candidate, max));

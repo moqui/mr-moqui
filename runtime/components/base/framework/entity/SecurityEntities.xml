@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========================================================= -->
 
     <!-- ========== Artifact Group ========== -->
+    <!-- hemp: framework:data-statement/Access#ds0lu -->
     <entity entity-name="ArtifactGroup" package="moqui.security" use="configuration" short-alias="artifactGroups">
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -31,6 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.security.ArtifactAuthz" short-alias="authz">
             <key-map field-name="artifactGroupId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/Access#ds0lu -->
     <entity entity-name="ArtifactGroupMember" package="moqui.security" use="configuration">
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="artifactName" type="text-medium" is-pk="true">
@@ -81,6 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Artifact Authz ========== -->
 
+    <!-- hemp: framework:data-statement/Access#ddo0t -->
     <entity entity-name="ArtifactAuthz" package="moqui.security" use="configuration">
         <description>If an artifact in the group specified is accessed by any user in the AuthzGroup maxHitsCount
             times in maxHitsDuration seconds then the user/artifact will be blocked fir tarputDuration seconds.
@@ -125,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="All" enumCode="ALL" enumId="AUTHZA_ALL" enumTypeId="AuthzAction"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dctd6 -->
     <entity entity-name="ArtifactAuthzFailure" package="moqui.security" use="logging" cache="never">
         <field name="failureId" type="text-medium" is-pk="true"/>
         <field name="artifactName" type="text-medium"/>
@@ -133,12 +137,36 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="failureDate" type="date-time"/>
         <field name="isDeny" type="text-indicator"/>
+        <field name="clientIpAddress" type="text-short"><description>The client of the refused request; empty for work with
+            none, such as a job.</description></field>
         <relationship type="one-nofk" title="ArtifactType" related="moqui.basic.Enumeration">
             <key-map field-name="artifactTypeEnumId"/></relationship>
         <relationship type="one-nofk" title="AuthzAction" related="moqui.basic.Enumeration">
             <key-map field-name="authzActionEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
+    </entity>
+    <entity entity-name="MalwareFinding" package="moqui.security" use="logging" cache="never">
+        <description>A file given to the server that the malware scanner found something in and the server refused
+            (resource-facade/malware-scan): what, whose, where and under what name. The file itself is not kept. One who gives
+            file after file has 20 rows a day, and all who are no users 200: further findings are counted on the last. Written by the
+            framework only; read by org.moqui.admin.AuditServices.find#MalwareFindings with ADMIN_ACCESS_VIEW, as the names are
+            of people's own files.</description>
+        <field name="findingId" type="id" is-pk="true"/>
+        <field name="foundDate" type="date-time"/>
+        <field name="foundName" type="text-medium"><description>The scanner's name of what it found</description></field>
+        <field name="fileName" type="text-medium"/>
+        <field name="place" type="text-medium"><description>The way in and what the file was for, such as a request's path, an SFTP
+            path or the mail account it was sent to</description></field>
+        <field name="userId" type="id"><description>Who gave it; empty when no user did.</description></field>
+        <field name="sender" type="text-medium"><description>Who gave it when no user did, by the name they gave: a mail's From
+            address, a chat bridge</description></field>
+        <field name="clientIpAddress" type="text-short"/>
+        <field name="findingCount" type="number-integer"><description>The findings the row stands for: this one, and those of the
+            same giver counted on it</description></field>
+        <field name="lastFoundDate" type="date-time"><description>When the last one was counted on it</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="MALWARE_FIND_DATE"><index-field name="foundDate"/></index>
     </entity>
     <view-entity entity-name="ArtifactAuthzCheckView" package="moqui.security">
         <member-entity entity-alias="AAZ" entity-name="moqui.security.ArtifactAuthz"/>
@@ -156,6 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="AGM" name="filterMap"/>
     </view-entity>
 
+    <!-- hemp: framework:data-statement/Access#dzaol -->
     <entity entity-name="ArtifactAuthzFilter" package="moqui.security" use="configuration">
         <field name="artifactAuthzId" type="id" is-pk="true"/>
         <field name="entityFilterSetId" type="id" is-pk="true"/>
@@ -180,6 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="S" name="setApplyCond" field="applyCond"/>
         <alias entity-alias="A" name="authorizationArea"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Access#dzaol -->
     <entity entity-name="EntityFilterSet" package="moqui.security" use="configuration">
         <field name="entityFilterSetId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -187,10 +217,16 @@ along with this software (see the LICENSE.md file). If not, see
             <description>Groovy boolean (if) expression, if specified checked before applying filters in the set</description></field>
         <field name="organizationScope" type="id">
             <description>Active narrows an administrator to a selection. Member restricts to the user's organizations.
-                An Active binding without a Member binding is a protected grant.</description>
+                An Active binding without a Member binding is a protected grant. Other says that the set limits its users in
+                place of an organization filter, as to a client's own projects; it is no organization limit.</description>
         </field>
+        <field name="includeFilterSetId" type="id"><description>A set whose filters are this set's too, on each entity this
+            set has no filter on but some that are someRecordsOnly, which count beside them. The included set's applyCond, organizationScope and allowMissingAlias do not
+            count.</description></field>
         <field name="allowMissingAlias" type="text-indicator">
             <description>By default if a filterMap refers to a field not aliased in a view-entity there will be an error, set this to Y to do the query anyway</description></field>
+        <relationship type="one-nofk" title="Include" related="moqui.security.EntityFilterSet" short-alias="includeSet">
+            <key-map field-name="includeFilterSetId" related="entityFilterSetId"/></relationship>
         <relationship type="many" related="moqui.security.EntityFilter" short-alias="filters">
             <key-map field-name="entityFilterSetId"/></relationship>
     </entity>
@@ -206,9 +242,30 @@ along with this software (see the LICENSE.md file). If not, see
 
             If the value evaluates to a Collection the default comparison operator is IN, otherwise default is EQUALS.
             If a Collection is empty results in a false constraint, unless using a NOT* comparison operator.
+
+            A filter counts in place of the filter-through marks of the entity's relationships. One with no map leaves the
+            entity without a rule in this set.
+        </description></field>
+        <field name="emptyMeans" type="id"><description>What a record is where every field filterMap names is empty. With
+            none it is held to filterMap as any other. shared: all find it, and only one with emptyPermissionId, or whom the
+            set does not hold, writes it. intake: it is held to filterMap in a find, and all may create one, for others to
+            take up.</description></field>
+        <field name="emptyPermissionId" type="text-short"><description>The permission (UserPermission) whose holder finds and
+            writes a record where every field filterMap names is empty.</description></field>
+        <field name="writeMap" type="text-long"><description>
+            A map as filterMap is one, for rows the user may write that filterMap does not match: a row as a create or an
+            update leaves it is admitted when it matches filterMap or this. Needed where filterMap lists the rows by id,
+            as a new row cannot be in the list yet. It says what the user may create, such as the organization or the
+            owner of the row. With none, or an empty one, a row as written is held to filterMap alone. A find, and the
+            stored row an update or a delete changes, are held to filterMap whatever this says.
+            See artifact-execution[AT_ENTITY]@write-filters in the Moqui Conf.
         </description></field>
         <field name="comparisonEnumId" type="id"/>
-        <field name="joinOr" type="text-indicator"><description>If Y then OR filterMap entries, default AND.</description></field>
+        <field name="joinOr" type="text-indicator"><description>If Y then OR filterMap entries (and writeMap entries), default AND.</description></field>
+        <field name="someRecordsOnly" type="text-indicator"><description>Y when the map holds back some kinds of the entity's
+            records only (a note, a personal record) and lets the others through with no organization tested. The filter
+            applies as any other, but does not count as holding the entity's records to the user's organizations when a
+            data document's entities are checked.</description></field>
         <!-- FUTURE: EntityFilterField with field path like DataDocument to join other entities/fields into queries for filtering -->
 
         <relationship type="one" related="moqui.security.EntityFilterSet" short-alias="filterSet"/>
@@ -266,6 +323,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== User ========== -->
 
+    <!-- hemp: framework:data-statement/UserAccount#dc71y -->
     <entity entity-name="UserAccount" package="moqui.security" use="transactional" short-alias="users">
         <field name="userId" type="id" is-pk="true"/>
         <field name="username" type="text-medium" enable-audit-log="true">
@@ -292,6 +350,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="publicKey" type="text-long"><description>RSA public key for key based authentication</description></field>
         <field name="hasLoggedOut" type="text-indicator"><description>Set to Y when user logs out and to N when user logs in.
             If user is session authenticated on request and this is Y then treat as if user not authenticated.</description></field>
+        <field name="accessEndedDate" type="date-time"><description>When every sign-in of the account was last ended at once
+            (IdentityServices revoke#OwnAccess, revoke#AccountAccess, revoke#AllAccess, and an emergency key rotation that
+            ends every session): an SSH connection signed in by the account's password before it ends. An ordinary sign-out does not set it.</description></field>
+        <!-- hemp: framework:data-statement/UserAccount#dnkd8 -->
         <field name="disabled" type="text-indicator" default="'N'" enable-audit-log="update"/>
         <field name="disabledDateTime" type="date-time"/>
         <field name="terminateDate" type="date-time" enable-audit-log="true">
@@ -302,6 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="locale" type="text-short"/>
         <field name="timeZone" type="text-short"/>
         <field name="externalUserId" type="text-medium"/>
+        <!-- hemp: framework:data-statement/UserAccount#db4nh -->
         <field name="externalAuthFlowId" type="id" enable-audit-log="update"><description>The sign-in provider (AuthFlow)
             externalUserId is of: a provider's id is unique at that provider only, so only this provider signs the account
             in by it (crates/moqui-core/src/service/sso.rs, which sets it when a sign-in makes or links the account). Empty
@@ -355,6 +418,84 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="receiveNotifications" entity-alias="NTU"/>
         <alias name="emailNotifications" entity-alias="NTU"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/UserAccount#d7frr -->
+    <entity entity-name="FactorRecovery" package="moqui.security" use="transactional" cache="never">
+        <description>The recovery of an account's lost second factor (docs/security/Factor-Recovery.md): who asked for it, how
+            the person was verified, its one-time code (a hash) and its status. An administrator starts one after verifying the
+            person, or a customer on a PASS site by the mailbox and a wait. Only org.moqui.impl.FactorRecoveryServices reads and
+            writes it.</description>
+        <field name="factorRecoveryId" type="id" is-pk="true"/>
+        <field name="userId" type="id" not-null="true"/>
+        <field name="statusId" type="id" not-null="true"/>
+        <field name="verifyMethodEnumId" type="id"><description>How the person was verified</description></field>
+        <field name="verifyNote" type="text-medium"><description>What the administrator wrote of it, for the record</description></field>
+        <field name="requestedDate" type="date-time"/>
+        <field name="requestedByUserId" type="id"><description>The administrator; empty for a customer's own</description></field>
+        <field name="requestedByOperator" type="text-short"><description>The system user of moqui operator that started it, where no
+            administrator could</description></field>
+        <field name="approvedDate" type="date-time"/>
+        <field name="approvedByUserId" type="id"/>
+        <field name="approvedByOperator" type="text-short"><description>The system user of moqui operator that approved, where no
+            second administrator could</description></field>
+        <field name="approvedAccess" type="text-long"><description>The sealed permissions and privileged groups the account had when
+            it was approved, separated by spaces: with any other the recovery waits for an approval, or ends</description></field>
+        <field name="siteId" type="id"><description>A customer's: the PASS site it was asked for at, where alone its code is
+            taken</description></field>
+        <field name="pageUrl" type="text-medium"><description>The address of the page its mails link to, from the site's or this
+            server's own configuration</description></field>
+        <field name="linkHash" type="text-medium"><description>A customer's: the digest of the mailed link's token, until the link
+            was followed</description></field>
+        <field name="startedDate" type="date-time"><description>When the link was followed, from which a customer
+            waits; when the code was made, for an administrator's</description></field>
+        <field name="usableDate" type="date-time"><description>A customer's: when the code is made and mailed</description></field>
+        <field name="remindedDate" type="date-time"><description>When the second notice went out</description></field>
+        <field name="codeHash" type="text-medium"><description>The argon2id hash of the code; emptied when the recovery is used or
+            ends, so a code makes one new factor</description></field>
+        <field name="expireDate" type="date-time"><description>When what is waited for now ends: the link, the approval or the
+            code</description></field>
+        <field name="takenDate" type="date-time"><description>When the code was given last, and the setting up of a new factor
+            opened</description></field>
+        <field name="attemptHash" type="text-medium"><description>The digest of the session's attempt that gave the code last, which
+            alone sets up the new factor (ec.user.codeAttempt)</description></field>
+        <field name="newFactorOption" type="text-medium" encrypt="true" audit="count"><description>The new authenticator's secret
+            until its first code is given</description></field>
+        <field name="cancelHash" type="text-medium"><description>The digest of cancelToken, to find the row by</description></field>
+        <field name="cancelToken" type="text-medium" encrypt="true" audit="count"><description>The token of the notices' Cancel
+            link, the same in each</description></field>
+        <field name="accountHash" type="text-medium"><description>The digest of the account's email address and the date of its
+            password as they were asked with: a change of either ends the recovery</description></field>
+        <field name="closedDate" type="date-time"/>
+        <field name="closedByUserId" type="id"/>
+        <field name="closedReason" type="text-medium"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one" title="FactorRecovery" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one" title="FactorVerifyMethod" related="moqui.basic.Enumeration" short-alias="verifyMethod">
+            <key-map field-name="verifyMethodEnumId"/></relationship>
+        <index name="FACTOR_RECOVERY_USER"><index-field name="userId"/></index>
+        <index name="FACTOR_RECOVERY_STATUS"><index-field name="statusId"/></index>
+        <index name="FACTOR_RECOVERY_LINK"><index-field name="linkHash"/></index>
+        <index name="FACTOR_RECOVERY_CANCEL"><index-field name="cancelHash"/></index>
+        <seed-data>
+            <moqui.basic.StatusType description="Factor Recovery" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Requested" sequenceNum="1" statusId="FrecRequested" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Ready" sequenceNum="2" statusId="FrecReady" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Used" sequenceNum="3" statusId="FrecUsed" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Cancelled" sequenceNum="4" statusId="FrecCancelled" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusItem description="Expired" sequenceNum="5" statusId="FrecExpired" statusTypeId="FactorRecovery"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecRequested" toStatusId="FrecReady" transitionName="Make the code"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecRequested" toStatusId="FrecCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecRequested" toStatusId="FrecExpired" transitionName="Expire"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecReady" toStatusId="FrecUsed" transitionName="Use"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecReady" toStatusId="FrecCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="FrecReady" toStatusId="FrecExpired" transitionName="Expire"/>
+            <moqui.basic.EnumerationType description="How a person was verified for a factor recovery" enumTypeId="FactorVerifyMethod"/>
+            <moqui.basic.Enumeration description="In person" enumId="FvmInPerson" enumTypeId="FactorVerifyMethod" sequenceNum="1"/>
+            <moqui.basic.Enumeration description="Video call with someone who knows them" enumId="FvmVideoCall" enumTypeId="FactorVerifyMethod" sequenceNum="2"/>
+            <moqui.basic.Enumeration description="Call to the number on their employee record" enumId="FvmPhoneCall" enumTypeId="FactorVerifyMethod" sequenceNum="3"/>
+            <moqui.basic.Enumeration description="Their mailbox and a wait" enumId="FvmMailbox" enumTypeId="FactorVerifyMethod" sequenceNum="4"/>
+        </seed-data>
+    </entity>
+    <!-- hemp: framework:data-statement/UserAccount#d94oq -->
     <entity entity-name="UserAuthcFactor" package="moqui.security" use="configuration">
         <description>This entity is for recording User Authentication Factors.</description>
         <field name="factorId" type="id" is-pk="true"/>
@@ -369,6 +510,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastTotpStep" type="number-integer"><description>An authenticator factor: the step (30 second period
             since the epoch) of the last code taken, so a code works once (validate#UserAuthcFactorCode,
             ec.user.totpCodeStep)</description></field>
+        <field name="attemptHash" type="text-medium"><description>A code that was sent: the digest of the sign-in attempt or
+            signed-in session that asked for it, where alone it is taken (ec.user.codeAttempt). Empty for a printed code, taken in
+            any.</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <relationship type="one" title="UserAuthcFactorType" related="moqui.basic.Enumeration" short-alias="factorTypeEnum">
@@ -387,13 +531,17 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.security.UserAuthcFactor factorId="UserAccountEmail" userId="_NA_" factorTypeEnumId="UafEmail" fromDate="0" thruDate="0"/>
         </seed-data>
     </entity>
-    <entity entity-name="UserGroup" package="moqui.security" use="configuration" short-alias="userGroups">
+    <!-- hemp: framework:data-statement/Access#dylz9 -->
+    <entity entity-name="UserGroup" package="moqui.security" use="configuration" short-alias="userGroups"
+            generic-access="read">
         <field name="userGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="groupTypeEnumId" type="id"/>
         <!-- audit-logged (Admin P3, impl-admin F23): each limits who may sign in -->
         <field name="ipAllowed" type="text-medium" enable-audit-log="true"><description>See UserAccout.ipAllowed</description></field>
-        <field name="requireAuthcFactor" type="text-indicator" enable-audit-log="true"/>
+        <field name="requireAuthcFactor" type="text-indicator" enable-audit-log="true"><description>Y: a member's sign-in asks for a
+            second factor. On ALL_USERS it holds for everyone, a site's customers included, and an administrator alone recovers
+            a lost one (docs/security/Factor-Recovery.md)</description></field>
         <relationship type="one" title="UserGroupType" related="moqui.basic.Enumeration" short-alias="groupTypeEnum">
             <key-map field-name="groupTypeEnumId"/></relationship>
         <relationship type="many" related="moqui.security.UserGroupPermission" short-alias="permissions">
@@ -406,6 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.EnumerationType description="User Group Type" enumTypeId="UserGroupType"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dylz9 -->
     <entity entity-name="UserGroupMember" package="moqui.security" use="configuration" cache="true">
         <!-- the dates are audit-logged (Admin P3, impl-admin F23): a membership is a dated row, ended rather than deleted -->
         <field name="userGroupMemberId" type="id" is-pk="true"
@@ -439,6 +588,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UGM"/>
         <alias-all entity-alias="UG"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Access#dkodr -->
     <entity entity-name="UserGroupPermission" package="moqui.security" use="configuration" cache="true" short-alias="userGroupPermissions">
         <field name="userGroupPermissionId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.security.UserGroupPermission')"/>
@@ -476,6 +626,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="worked" type="text-indicator"><description>Y once its request was worked.</description></field>
     </entity>
 
+    <!-- hemp: framework:data-statement/UserAccount#dzogs -->
     <entity entity-name="UserLoginKey" package="moqui.security" use="transactional" cache="never">
         <description>A login key is an alternate way to authenticate a user, generally issued for temporary use sort of
             like a session.</description>
@@ -487,19 +638,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"><description>Set on an access token (create#UserAccessToken); on a device's key that a renewal replaced, `renewed:` and the new key's hash (user::RENEWED_MARK)</description></field>
         <field name="deviceName" type="text-medium"><description>Set on a device's key (the REST login's deviceName): the
             desktop or mobile client that keeps it, shown in the user's device list (get#UserDeviceKeys)</description></field>
+        <field name="signInDate" type="date-time"><description>An account's key only (scope account): when its user signed
+            in, in the session that made it; a renewal keeps it. The key ends with that sign-in's absolute limit
+            (session-config absolute-hours), when there is one</description></field>
         <field name="strongAuthDate" type="date-time"><description>A device's key only: when the strong sign-in that made
             it (a second factor, SSO), or the last strong re-authentication in a request it signed in, was. A device's key
             counts toward a strong sign-in (strong_recent_auth, the vault's wrapped key) only with it; one made after a
             password alone never does until such a re-authentication</description></field>
         <field name="reauthPasswordDate" type="date-time"><description>A device's key only: when a re-authentication
             checked the password in a request signed in by it, while it waits for the second factor's code</description></field>
-        <field name="scope" type="text-short"><description>A key that opens one service alone (create#UserScopedKey):
-            gateway, the LLM gateway's /llm/v1, which every other login refuses; git, an access token
+        <field name="scope" type="text-short"><description>What the key opens. account: the account's own key, a signed-in
+            session's or a device's, which every login takes. Else one service alone (create#UserScopedKey): gateway, the LLM gateway's /llm/v1, which every other login refuses; git, an access token
             (create#UserAccessToken) or a scoped key, which git over HTTP and the REST resources that declare key-scope git
             (the framework's git and hosting reads) take; tasks, which only the REST resources that declare key-scope tasks
             take (Mantle's my/tasks and a repository's issues: reading the user's tasks, and reading and filing a repository's
-            issues). A key with a scope, git's included, signs in its own request alone, never the web session. Empty: the account's key, except an access token made before
-            tokens had a scope (a description and no deviceName), which is git's too.</description></field>
+            issues); mcp and presenter, made and taken by the MCP server and the presenter's sign-in alone. A key for one
+            service signs in its own request alone, never the web session. Set when the key is made; a row with none is
+            refused by every login.</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <entity entity-name="UserLoginKeyUse" package="moqui.security" use="transactional" cache="never">
@@ -523,7 +678,8 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="lastUsedDate" entity-alias="ULU"/>
         <alias name="lastAuthDate" entity-alias="ULU"/>
     </view-entity>
-    <entity entity-name="UserAppCode" package="moqui.security" runtime="true" use="transactional" cache="never">
+    <entity entity-name="UserAppCode" package="moqui.security" runtime="true" use="transactional" cache="never"
+            generic-access="none">
         <description>The single-use code of an installed app's SSO sign-in (org.moqui.sso.AuthServices.issue#AppCode,
             RFC 8252): handed to the app by its redirect URI once the provider signed the browser in, and taken once,
             for a minute, with the PKCE verifier of codeChallenge, for a device key (exchange#AppCode).</description>
@@ -536,6 +692,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="usedDate" type="date-time"/>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
+    <!-- hemp: framework:data-statement/UserAccount#d20ws -->
     <entity entity-name="UserAppPassword" package="moqui.security" use="transactional" cache="never">
         <description>A password for one device or app of a user, for one protocol (scope): the DAV servers, SSH and SFTP,
             git over HTTP, XMPP, or the LLM gateway with A2A and MCP take it (with the username) where the web login does
@@ -551,8 +708,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="revokedDate" type="date-time"/>
         <field name="scope" type="text-short"><description>The one protocol that takes it: dav, ssh (SSH, SFTP, git over
             SSH), git (git over HTTP), xmpp, ai (the LLM gateway, A2A, MCP), or carddav (the user's DAV address books
-            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed.
-            Empty on a row made before scopes, which each of them takes (SEC-COM-21).</description></field>
+            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed. A row
+            with none is refused by each of them (SEC-COM-21).</description></field>
         <field name="deviceLoginKey" type="text-medium"><description>The hash of the device key (UserLoginKey.loginKey) that
             made it (create#UserAppPassword forThisDevice, the phone's contacts sync, plans/archive/Comms-Messaging2.md §4): the
             password is refused once that key is gone or past its thruDate, is revoked with the key, and moves to the
@@ -572,6 +729,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- Shared devices (mr-boss plan/design-crosscut.md CX-DEVICE, design-admin §6 Devices; impl-admin P18;
         docs/security/Shared-Devices.md): a browser registered to open one route group as a display account. -->
+    <!-- hemp: framework:data-statement/Access#dg463 -->
     <entity entity-name="DeviceRouteGroup" package="moqui.security" use="configuration" cache="true">
         <description>A route group a shared device may be registered for: seed data of the app that owns the screens
             (a trusted component definition). artifactGroupId is the allow-list of a device's requests, read as an
@@ -599,6 +757,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <relationship type="one-nofk" related="moqui.security.ArtifactGroup" short-alias="artifactGroup"/>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dg463 -->
     <entity entity-name="DeviceCredential" package="moqui.security" use="transactional" cache="never">
         <description>A registered shared device: one browser that may open one route group as a display account. The
             registration code is shown once to the registrar and kept only as registrationCodeHash; redeeming it once,
@@ -664,6 +823,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Keyed by an id of its own, not Java's [userId, fromDate], on which two logins of a user in one millisecond met
         (plans/archive/Data-Model-Review.md K1, fault B10); a Java database's rows take ids in fromDate order (docs/Run-Deploy.md,
         the upgrade steps). -->
+    <!-- hemp: framework:data-statement/UserAccount#drt6z -->
     <entity entity-name="UserLoginHistory" package="moqui.security" use="logging" cache="never">
         <field name="userLoginHistoryId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -688,6 +848,16 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumId="LmfPresenter" enumTypeId="LoginMadeFor" description="The Assist presenter"/>
         </seed-data>
     </entity>
+    <view-entity entity-name="UserLastSignIn" package="moqui.security">
+        <description>When each user last signed in themself: not a failed one, nor one the server made for itself as the user</description>
+        <member-entity entity-alias="ULH" entity-name="moqui.security.UserLoginHistory"/>
+        <alias entity-alias="ULH" name="userId"/>
+        <alias entity-alias="ULH" name="lastSignInDate" field="fromDate" function="max"/>
+        <entity-condition>
+            <econdition entity-alias="ULH" field-name="successfulLogin" value="Y"/>
+            <econdition entity-alias="ULH" field-name="madeForEnumId" operator="is-null"/>
+        </entity-condition>
+    </view-entity>
     <entity entity-name="UserPasswordHistory" package="moqui.security" use="nontransactional" cache="never">
         <field name="userPasswordHistoryId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.security.UserPasswordHistory')"/>
@@ -700,6 +870,19 @@ along with this software (see the LICENSE.md file). If not, see
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <index name="USER_PWD_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
+    <entity entity-name="UserResetPassword" package="moqui.security" use="nontransactional" cache="never">
+        <description>The reset passwords mailed before UserAccount.resetPassword, the last one: each stays good for its own
+            password.@email-expire-hours, so a request by someone else does not end the one the owner has. reset#Password
+            keeps the few in date, and a password change deletes them.</description>
+        <field name="userResetPasswordId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.security.UserResetPassword')"/>
+        <field name="userId" type="id" not-null="true" create-only="true"/>
+        <field name="resetPassword" type="text-medium" create-only="true"><description>Its argon2 hash</description></field>
+        <field name="fromDate" type="date-time" not-null="true" create-only="true"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="USER_RESET_PWD_USER"><index-field name="userId"/></index>
+    </entity>
+    <!-- hemp: framework:data-statement/Access#dkodr -->
     <entity entity-name="UserPermission" package="moqui.security" use="configuration" short-alias="userPermissions">
         <field name="userPermissionId" type="id-long" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -738,6 +921,7 @@ along with this software (see the LICENSE.md file). If not, see
         carries and the artifact bindings (an app's launcher) that may be granted from it. It is descriptive metadata over the
         native rows: UserGroupPermission and ArtifactAuthz stay authoritative, and the framework evaluator decides access. Each
         component seeds its own rows; a row naming a missing group is logged by name when read and left out. -->
+    <!-- hemp: framework:data-statement/Access#dihbv -->
     <entity entity-name="CapabilityBundle" package="moqui.security" use="configuration" cache="true">
         <field name="userGroupId" type="id" is-pk="true"><description>The group a membership assigns</description></field>
         <field name="appName" type="text-short"><description>The app or domain the bundle belongs to, for grouping
@@ -784,8 +968,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-medium"/>
         <field name="authzTypeEnumId" type="id"/>
         <field name="authzActionEnumId" type="id"/>
+        <field name="capabilityKindEnumId" type="id"><description>CpkSensitive for a binding that opens sensitive records, as
+            CapabilityBundlePermission's: an access administrator does not give its bundle to their own account.</description></field>
         <relationship type="one" related="moqui.security.CapabilityBundle"/>
         <relationship type="one" related="moqui.security.ArtifactGroup"/>
+        <relationship type="one" title="CapabilityKind" related="moqui.basic.Enumeration">
+            <key-map field-name="capabilityKindEnumId"/></relationship>
         <relationship type="one" title="AuthzType" related="moqui.basic.Enumeration">
             <key-map field-name="authzTypeEnumId"/></relationship>
         <relationship type="one" title="AuthzAction" related="moqui.basic.Enumeration">
@@ -835,6 +1023,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== User Notifications ========== -->
 
+    <!-- hemp: framework:data-statement/Notification#dxp65 -->
     <entity entity-name="NotificationTopic" package="moqui.security.user" use="configuration" cache="true">
         <field name="topic" type="text-medium" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -882,6 +1071,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="NotificationInbox" enumId="NinUpdates" enumCode="updates" sequenceNum="2" description="Updates"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Notification#de3wn -->
     <entity entity-name="NotificationTopicUser" package="moqui.security.user" use="configuration" cache="true">
         <field name="topic" type="text-medium" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -896,6 +1086,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Notification#dlj8l -->
     <entity entity-name="NotificationMessage" package="moqui.security.user" use="nontransactional" cache="never">
         <field name="notificationMessageId" type="id" is-pk="true"/>
         <field name="topic" type="text-medium"/>
@@ -937,6 +1128,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="NotificationReason" enumId="NrSystem" enumCode="system" sequenceNum="7" description="System"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Notification#dlj8l -->
     <entity entity-name="NotificationMessageUser" package="moqui.security.user" use="nontransactional" cache="never">
         <field name="notificationMessageId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -960,10 +1152,12 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="NMU" name="emailMessageId"/>
         <alias entity-alias="NMU" name="digestDate"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Notification#dd59r -->
     <entity entity-name="WebPushSubscription" package="moqui.security.user" cache="never">
         <description>A device a user gets pushes on, by provider (pushProviderEnumId). PushWeb: a browser's Web Push
             subscription (the Push API's PushSubscription). A browser has one endpoint; storing it for another user moves
-            it, so pushes never cross an account switch. Logout deletes it. PushFcm: a native app's Firebase Cloud
+            it, so pushes never cross an account switch. Logout deletes it, and so does the end of its session by a
+            password change or a revoke; a session that only timed out keeps it. PushFcm: a native app's Firebase Cloud
             Messaging registration (register#PushDevice, plans/archive/Mobile-Desktop.md §5), its token in endpoint, tied to the
             device key it was registered with (loginKey): revoking the key deletes it, renewing the key moves it to the new
             key, and one whose key has ended is deleted at the next push. Either one the push service answers as gone
@@ -988,7 +1182,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="p256dhKey" type="text-medium"><description>The browser's P-256 public key (base64url)</description></field>
         <field name="authSecret" type="text-medium" encrypt="true" audit="count"><description>The browser's 16-byte auth secret (base64url)</description></field>
         <field name="userAgent" type="text-medium"/>
-        <field name="visitId" type="id"><description>The visit that stored it, for logout</description></field>
+        <field name="visitId" type="id"><description>The visit that stored it, whose end deletes a browser's</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastSuccessDate" type="date-time"/>
         <field name="lastFailureDate" type="date-time"/>
@@ -1018,6 +1212,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- ========== SSO (the moqui-sso component, in the framework; plans/archive/Sso.md) ========== -->
     <!-- OIDC and OAuth 2 flows run; a SAML flow reports that SAML is not available. -->
+    <!-- hemp: framework:data-statement/UserAccount#db4nh -->
     <entity entity-name="AuthFlow" package="moqui.security.sso">
         <field name="authFlowId" type="id" is-pk="true"/>
         <field name="authFlowTypeEnumId" type="id"/>
@@ -1026,7 +1221,9 @@ along with this software (see the LICENSE.md file). If not, see
         </field>
         <field name="description" type="text-medium"/>
         <field name="iconName" type="text-short"/>
-        <field name="defaultUserGroupId" type="id" enable-audit-log="true"/>
+        <field name="defaultUserGroupId" type="id" enable-audit-log="true"><description>The group of an account that a
+            sign-in through the flow makes or first links, when no mapped role gives it one. Never given again: an account
+            whose memberships ended signs in with no groups.</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="inbound" type="text-indicator"/>
         <field name="disabled" type="text-indicator" enable-audit-log="true"/>
@@ -1091,7 +1288,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumTypeId="AuthFlowAccountLink" enumId="AflVerifiedEmail" sequenceNum="2" description="By the provider's verified email address"/>
         </seed-data>
     </entity>
-    <entity entity-name="AuthFlowFieldMap" package="moqui.security.sso">
+    <entity entity-name="AuthFlowFieldMap" package="moqui.security.sso" generic-access="read">
         <field name="authFlowId" type="id" is-pk="true"/>
         <field name="ruleSeqId" type="id" is-pk="true"/>
         <field name="srcFieldName" type="text-medium"/>
@@ -1171,6 +1368,11 @@ along with this software (see the LICENSE.md file). If not, see
             <description>Specific to Keycloak.</description>
         </field>
         <field name="discoveryUri" type="text-medium" enable-audit-log="true"/>
+        <field name="issuer" type="text-medium" enable-audit-log="true"><description>Who the provider must be: the issuer its
+            discovery document names and its ID tokens come from. Empty: the address of the discovery document without
+            /.well-known/openid-configuration. Microsoft's addresses for several tenants (common, organizations), for
+            personal accounts (consumers) and by a tenant's domain name need the issuer of the one that signs in here,
+            https://login.microsoftonline.com/{tenant id}/v2.0; a test of the provider says which its document names.</description></field>
         <field name="preferredJwsAlgorithmEnumId" type="id"/>
         <field name="useNonce" type="text-indicator">
             <description>
@@ -1178,6 +1380,15 @@ along with this software (see the LICENSE.md file). If not, see
                 Required for implicit flows.
             </description>
         </field>
+        <field name="requiredAcr" type="text-medium" enable-audit-log="true"><description>How strongly the provider must have
+            signed the user in: the ID token's acr must be one of these values, separated by spaces. They are asked for
+            (acr_values). Empty: not checked.</description></field>
+        <field name="requiredAmr" type="text-medium" enable-audit-log="true"><description>How the provider must have signed the
+            user in: the ID token's amr must have one of these values, separated by spaces, such as mfa. Empty: not
+            checked.</description></field>
+        <field name="maxSignInMinutes" type="number-integer" enable-audit-log="true"><description>How long ago the user may have
+            signed in at the provider: it is asked to sign the user in again after that (max_age), and an ID token whose
+            auth_time is older, or that has none, is refused. Empty: not checked.</description></field>
         <field name="appleTeamId" type="text-short"><description>Apple: the team ID that issues the client secret JWT,
             which is signed with the ES256 private key (PEM) in secret.</description></field>
         <field name="appleKeyId" type="text-short"><description>Apple: the key ID of that private key.</description></field>
@@ -1231,7 +1442,7 @@ along with this software (see the LICENSE.md file). If not, see
         </relationship>
     </entity>
 
-    <entity entity-name="SecretValue" package="moqui.security" use="configuration" cache="never">
+    <entity entity-name="SecretValue" package="moqui.security" use="configuration" cache="never" generic-access="none">
         <description>A secret of this server that is not needed before the database opens (plans/archive/Sealed-Secrets.md §3.1,
             S4): a generated conf secret (the session cookie key, the VAPID key, the cluster TLS pair) or one an
             operator put with `moqui operator secret put`, by name. The value is sealed with AES-256-GCM under the
@@ -1243,14 +1454,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sealedValue" type="text-very-long"/>
     </entity>
 
-    <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never">
+    <entity entity-name="SecretKeyring" package="moqui.security" use="configuration" cache="never" generic-access="none">
         <description>A data key of this server's keyring (plans/archive/Sealed-Secrets.md §3.1, S1): one version of one
             purpose's key, such as "field" for the encrypted entity fields. The key is wrapped with AES-256-GCM under the
             keyring key, which seal.json keeps wrapped by the root key, with the key id, purpose, state and generation as
             associated data: a row whose state or purpose a writer of the database changes does not open, and seal.json
             names the newest generation of each purpose, so a row dropped or put back is seen. A state is active (new
             values are written under it), decrypt-only (until the rewrap moves every value off it; for a signing key, until
-            verifyUntilMillis), pending (made, not yet used) or retired. Opened only
+            verifyUntilMillis) or pending (made, not yet used); moqui operator retire deletes a row nothing uses. Opened only
             by the server's own code (moqui_core::seal::keyring); a find gives ciphertext.</description>
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="purpose" type="id"/>
@@ -1258,7 +1469,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stateCode" type="id"/>
         <field name="wrappedKey" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
-        <field name="retiredDate" type="date-time"/>
         <field name="verifyUntilMillis" type="number-integer">
             <description>For a signing key a rotation left verifying only (decrypt-only): until when, in epoch
                 milliseconds (the purpose's lifetime, or now in an emergency). Part of the wrap's associated data.</description></field>
@@ -1276,17 +1486,23 @@ along with this software (see the LICENSE.md file). If not, see
                 each server's counts every half minute or so; advisory, not part of the wrap), so the Keys screen warns
                 well before the nonce limit of a random 96-bit nonce (plans/archive/Sealed-Secrets.md §6).</description></field>
     </entity>
-    <entity entity-name="SecretKeyringAck" package="moqui.security" runtime="true" use="configuration" cache="never">
+    <entity entity-name="SecretKeyringAck" package="moqui.security" runtime="true" use="configuration" cache="never"
+            generic-access="none">
         <description>A member's load of a pending keyring version (plans/archive/Sealed-Secrets.md §3.4): written by the member's
             heartbeat once the version opens there, so a cluster's rotation makes it active only when every live member
             holds it, and dropped once it is active. A row of secretKeyringId keyring-protocol.2 is a member's mark, written at each
-            heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one.
+            heartbeat, that its build knows a pending rotation: a rotation waits only on members with a fresh one. One of
+            root. or moved. and a root key's id is a member's mark that it holds that root key's keys, or writes the
+            rows under them: after rotate-root the rows move to the new keys once every live member has marked it. The one
+            of rows. and a root key's id, with instanceId "database", names the root key whose keys the rows are under
+            since: a server whose seal does not have it makes no key and writes no stored secret here.
             Written and read only by the server's own code (moqui_core::seal::keyring); it holds no key.</description>
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="instanceId" type="id" is-pk="true"/>
         <field name="ackDate" type="date-time"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/AuditLog#dgm6m -->
     <entity entity-name="SecretAccessLog" package="moqui.security" use="logging" cache="never">
         <description>The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): one row for each read of an
             encrypted field (accessKind decrypt), a count per minute and caller for a field read on a hot path
@@ -1314,6 +1530,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="SECRET_ACCESS_DATE"><index-field name="accessDate"/></index>
         <index name="SECRET_ACCESS_FIELD"><index-field name="entityName"/><index-field name="fieldName"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Access#dh49z -->
     <entity entity-name="AuthzHistory" package="moqui.security" use="transactional" cache="never">
         <description>The dated history of the authorization rows that have no dates of their own (plans/archive/Sealed-Secrets.md
             §3.10, S13): each create, update and delete of an ArtifactGroupMember, ArtifactAuthz (an app gate or artifact

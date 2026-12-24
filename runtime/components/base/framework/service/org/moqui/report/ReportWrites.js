@@ -23,9 +23,9 @@ const {yes: flag} = ec.resource.script("component://framework/service/org/moqui/
 // whatever a screen showed; another user's, a report schedule and one that is not there are refused alike. Only its
 // timing, format, skipping when empty, active interval, subject and pause change: never its screen, saved find, user,
 // group, template or location. A value not sent is kept; clearFields names which of emailSubject, fromDate and thruDate
-// to empty (a form posts an emptied field as no value). The subject is expanded when the schedule runs
-// (render#ScheduledScreen, ec.resource.expand), so one set here is plain text: an expression is refused, as the expander
-// would read it.
+// to empty (a form posts an emptied field as no value). The subject of a user's schedule is plain text when it runs, but
+// for the date expression formSaveFind adds (render#ScheduledScreen), so an expression set here is refused: it would be
+// sent as written.
 function storeScreenSchedule(p) {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("A screen schedule is changed by a signed-in user"))
     const screenScheduledId = text(p.screenScheduledId)

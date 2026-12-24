@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Notify users" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Notify#ae6m3"/>
+    <link type="designs" ref="story/Notify#a92f3"/>
+    <link type="designs" ref="story/Notify#aoepi"/>
+    <link type="designs" ref="story/Notify#a3t7f"/>
+    <link type="designs" ref="story/Notify#apnyq"/>
+    <link type="designs" ref="story/Notify#a68np"/>
+    <link type="designs" ref="story/ClientsAndEdge#aa7y4"/>
+    <link type="designs" ref="story/WorkByTheClock#anikw"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.send#WebPush"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.send#NotificationDigests"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.decide#NotificationMessage"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.register#PushDevice"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.store#WebPushSubscription"/>
+    <trigger>Something happens on a topic.</trigger>
+    <step id="t66uo"><text>Take the users and groups of the topic, less those who turned it off.</text></step>
+    <step id="t1dgr"><text>Keep the notification for each, with when they saw it.</text></step>
+    <step id="tpb16"><text>Bring it to their open pages, their registered devices and by mail, as each
+        chose.</text></step>
+    <step id="t899v"><text>Stop using a device whose push service no longer knows it.</text></step>
+    <step id="tk6jj"><text>Once a day at the user's hour, send in one mail what they have not seen and no mail has
+        told.</text></step>
+</process-outline>

@@ -37,7 +37,13 @@ with a `ChatExternalUser`). Exactly one identity is set, unique within its kind.
   way; nothing on the bridge changes.
 - Agents stay local service-user actors. An external actor's message reaches a room's agents only when the room's
   `agentsReadExternal` is Y. The framework's own agents (`AgentServices.handle#ChatMessage`) never run for one: a run is
-  always its local sender's, and they do not act in a room an external actor is in.
+  always its local sender's, and they do not act in a room with people from outside.
+- **A room has people from outside** (`ChatServices.find#OutsideRooms`, the one rule agents keep out by) when an outside
+  user or an external actor is a member, and from the moment it is linked to a room, group or conversation of another
+  network (`ChatRoomBridge` with no `thruDate`), whichever way the link goes and before anyone there writes: they get what
+  is said meanwhile. Every connector's link counts, also a person's own bridge (SMS, SIM, iMessage, GroupMe, JMP), as no
+  bridge marks a conversation that holds only its owner. Two links do not count by themselves, only by their members: one
+  member's own (`memberChatActorId`: a text member, a radio that follows the room) and a federated room's own address.
 
 ## The adapter contract
 
@@ -47,11 +53,12 @@ A network adapter implements `ChatBridgeAdapter` (moqui-core `service/chat_bridg
 | --- | --- |
 | `name` | The name a `ChatBridge` row selects it by: its `adapterName`, else its network's enumeration code (`sms`, `whatsapp`, `xmpp` and so on). |
 | `capabilities` | `edit`, `delete`, `reaction`, `idempotent` (the network dedupes a send by its idempotency key), `sends_per_minute` (0: no limit), `encryption` (below), `group_max` (the most outside numbers of a group text: Telnyx 8, Twilio 9; 0 for none, and a group room then refuses to send, `groupTextsNotSupported`), `media_max_bytes`, `sender_verified` (the network proves who sent a message, so a chat command is taken from it: false for SMS, GroupMe and any channel, and by default; [Chat-Commands](../tools/Chat-Commands.md#sender-verification)), `text_max` (the most characters of one message; 0 for no limit known: a chat command's answer is cut to it, with `more` for the rest), `relay_marks` (the adapter sends and reads relay origin marks, [Relays](#relays): only one whose network rooms other servers relay too; false by default). Each implementation narrows these to the API version it verified. `get#BridgeCapabilities` gives them as `senderVerified` and `textMax` too, and with `adapterNameList` answers `adapterMap`, each name to whether this build has that adapter (an adapter behind a build feature, `bluebubbles` under `imessage`). |
-| `start`, `stop` | Connect the bridge on this node, or disconnect it. An error marks the bridge not connected, with the error as its last error, and the next round tries again. An adapter that keeps a connection of its own (GroupMe's push channel) starts its node's coordinator here, which holds a lease per bridge so one node of a cluster connects (scope `EdgeSender` in `moqui.server.NamedLock`), and keeps the bridge's status itself (`chat_bridge::note_status`). |
+| `start`, `stop` | Connect the bridge on this node, or disconnect it. An error marks the bridge not connected, with the error as its last error, and it is tried again within a minute, then every 2 minutes or so, or at once when the bridge changed. An adapter that keeps a connection of its own (GroupMe's push channel) starts its node's coordinator here, which holds a lease per bridge so one node of a cluster connects (scope `EdgeSender` in `moqui.server.NamedLock`), and keeps the bridge's status itself (`chat_bridge::note_status`). |
 | `keeps_status` | True for an adapter whose own connection's outcome is the bridge's status (GroupMe): a `start` that succeeds then does not mark the bridge connected. The default is false. |
+| `signs_in_as_owner` | True for an adapter whose bridge, when it has an owner, signs in with that person's own account (GroupMe, iMessage, JMP elsewhere): the bridge is held while their account here is closed, its session ended and its messages waiting, and goes on by itself, within about a minute, when the account is opened again. The default is false. |
 | `retry_schedule` | When a delivery that answered `Retry` is tried again, and its attempts in all (`RetrySchedule`): the default is `BACKOFF` and `MAX_ATTEMPTS` (below); the mesh's is longer, minutes, hours, then daily for a week ([Chat-Mesh](Chat-Mesh.md#delivery)). |
 | `deliver` | Send one event (`DeliveryRequest`: the idempotency key, the external room and the network's own conversation of it when the adapter stored one (`external_thread_id`, `store#MappingThread`), the kind, the text and HTML, the sender's name and local user, the sender's network when they are on another bridge (`origin_network`; `sender_label` gives `Ana (XMPP)`) and a relayed message's origin mark (`relay_mark`), both under [Relays](#relays), the message's files (`attachments`, its `ChatAttachment` rows in order), the network id of the message an edit, reaction or delete is about, the network id of the message a message replies to (`reply_to_remote_id`: its accepted delivery's remote id on this bridge, else the external id it came with; none when it never reached the network, and the reply then goes plain), the reaction key, a rich message's cards and buttons (`rich`, its `content.rich`: an adapter that cannot send them sends the text, their text form), the attempt) and answer `Accepted` (the network's id), `Retry` (with `not_connected`), `Failed` (a reason code) or `Uncertain`. A request with no room is a direct send (`send#BridgeDirect`, below). |
-| `webhook` | A request to the bridge's webhook route, `POST /channels/{chatBridgeId}/webhook` (C4-SMS): the raw body, read within its bound, and the headers. The adapter checks the network's signature over those bytes and its replay window before it parses anything, then hands what came to `ingest#Event`. The default answers as an unsigned request (`WebhookResponse::not_signed`). |
+| `webhook` | A request to the bridge's webhook route, `POST /channels/{chatBridgeId}/webhook` (C4-SMS): the raw body, read within its bound, and the headers. The adapter checks the network's signature over those bytes and its replay window before it parses anything, then hands what came to `ingest#Event`. The host works at most 4 of a bridge at once and lets 64 wait for their turn. The default answers as an unsigned request (`WebhookResponse::not_signed`). |
 | `verify_webhook` | The signature step alone, for a disabled bridge and behind an edge node: whether the request is the network's. It keeps no replay state. The default refuses every request. |
 | `webhook_verification` | Where `verify_webhook` runs behind an edge node: `Edge` (the default; with the bridge's replicated copy, a public key), `Core { signature_header }` (a secret only the local node holds: the edge node checks the header is there and queues) or `CoreQuery { parameter }` (a network that sends no signature but posts to a URL with a secret in its query, BlueBubbles': the edge node checks the query parameter is there and queues the request with its URL less the secret, whose SHA-256 goes as the header `x-moqui-query-secret-sha256`, so the queue and the refused webhooks never hold it; `WebhookRequest::secret_matches` compares either, and the header is dropped from any request that comes to the route). The local node checks every queued request again, either way. |
 | `webhook_verifiable` | Whether this node has what `verify_webhook` needs (a key or secret, a configuration that read): a queued request it cannot check waits rather than being refused as forged. |
@@ -152,9 +159,14 @@ contract:
 3. **Each item on its own**, in order, in a transaction of its own (`process#InboundItem`): a malformed item is rejected
    by its `itemId` (`malformed`, `attachmentsUnsupported`, `noMapping`, `notInbound`, `notMember`, `archived`, `notOwn`)
    and the others go on. An item's `mentions` may be `['@room']` only (GroupMe's `@all`): the text's first `@all` or
-   `@everyone` becomes the room's mention. A message's files come as `media` (up to 10 addresses): each is fetched by the adapter in the
-   item's transaction (`store#BridgeMedia`, a safe content type, no uploader) and sent with the message; one that cannot
-   be fetched is named in the message's text and the rest go on; a SIM bridge's are `sim:upload/<id>` alone, the
+   `@everyone` becomes the room's mention. A message's files come as `media` (up to 10 addresses): each is fetched by the adapter before the
+   item's transaction (`store#BridgeMedia`, a safe content type, no uploader) and sent with the message, all of them
+   within 30 seconds and 50 MiB (a fetch under way ends by its adapter's own timeout) and a batch's within a minute; one
+   that is not fetched is named in the message's text and the rest go on. An item with `filesLater` (its sender named the
+   files' server: XMPP federation's) is answered `waiting` (`files`), and up to 4 threads a node of their own fetch such
+   files (`chat_bridge_files.rs`), one message of a sender's domain at a time, 60 seconds for a message's and 5 minutes
+   for a batch's, then post it. At most 50 messages of a domain and 1,000 in all wait; past that a message is posted at
+   once without its files, named in its text; a SIM bridge's are `sim:upload/<id>` alone, the
    files its phone posted, which its adapter reads from the server's store. An `attachments` list is still refused. A
    message with `backfill` true (an old one the bridge brings in: a SIM import, a text the phone held) keeps its
    `originDate` as its `sentDate`, does not become the room's last message when it is older than that, and notifies
@@ -211,9 +223,14 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
 - **Woken after the commit.** `wake#BridgeDelivery` wakes this node's worker once the transaction commits. The commit hook
   is in memory and a crash loses it, so the worker (a thread per node, started by the host after the cluster) also runs a
   round at start, and once a minute while any bridge exists.
-- **A round** (`chat_bridge::round`): start each active bridge's adapter on this node; work the waiting input; then each
-  mapping's oldest pending row, claimed with a conditional update that takes a 60-second lease
-  (`leaseOwner`, `leaseExpireDate`) so one node sends it. An outcome is kept only while the row is still on the attempt
+- **A round**: work the waiting input, then give each bridge with work to one of at most 8 threads
+  (`chat_bridge_jobs.rs`), so a network that is slow, or a person's own server, holds up nobody else's messages. A
+  bridge is worked by one thread at a time; the bridges of one person have at most 2 of the threads, those of all persons
+  6, and those whose last call took over 10 seconds at most 4. A bridge's work is its adapter's start on this node, then each mapping's oldest
+  pending row, claimed with a conditional update that takes a 60-second lease (`leaseOwner`, `leaseExpireDate`), renewed
+  while the send runs, so one node sends it; after a minute the rest waits behind the other bridges, and the
+  bridge goes on at the room after the one it stopped at.
+  `run#BridgeDeliveries` (`chat_bridge::round`) does the same on the caller's thread, a bridge after the other. An outcome is kept only while the row is still on the attempt
   that worker claimed, so a worker whose lease ran out mid-send does not overwrite the next one's; an acceptance is kept
   over any outcome but another acceptance. A mapping's rows go in order; one failing destination holds up only its own
   mapping.

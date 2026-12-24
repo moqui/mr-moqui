@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User opens applications and finds records in them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The shell of /qapps and /apps (docs/ui/Qvt-Client.md).</description>
+    <activity id="azozg" actors="framework:User">
+        <action>chooses an application, and a screen in it</action>
+    </activity>
+    <activity id="a2t2b" actors="framework:User">
+        <action>finds a screen, a record or an action by its words</action>
+    </activity>
+    <activity id="azuoy" actors="framework:User">
+        <action>goes back to a screen or record they were at</action>
+    </activity>
+    <activity id="a1v0p" actors="framework:User">
+        <action>starts a new record from wherever they are</action>
+    </activity>
+    <activity id="arl96" actors="framework:User">
+        <action>looks at what is due today, chats and notifications without leaving the page</action>
+    </activity>
+    <activity id="awkl2" actors="framework:User">
+        <action>records whether they are present, away or not to be disturbed</action>
+    </activity>
+    <activity id="aeozz" actors="framework:User">
+        <action>chooses whether this browser tells them when the page is closed</action>
+    </activity>
+    <break/>
+    <activity id="atoam" actors="framework:User">
+        <action>chooses colors, fonts, density and light or dark</action>
+    </activity>
+    <activity id="a91cf" actors="framework:User">
+        <condition>If the installation offers several</condition>
+        <action>chooses a theme</action>
+    </activity>
+    <activity id="a9snq" actors="framework:User">
+        <action>keeps parts of the page in windows of their own, and the arrangement of them by name</action>
+    </activity>
+    <activity id="a2zc6" actors="framework:User">
+        <action>reads the help of the screen they are at</action>
+    </activity>
+</process-story>

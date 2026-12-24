@@ -77,10 +77,13 @@ function rows(entityName, conditions) {
 }
 
 // ===== get#BusinessDataset =====
-// A field's name in the document: its alias, or the last part of its path (business.rs field_alias).
+// A key of a json field at the end of a path, with its type or not: customFields.weight:number-decimal
+const JSON_KEY = /(?:^|:)[A-Za-z0-9_]+\.([a-z][A-Za-z0-9]*)(?::[a-z-]+)?$/
+// A field's name in the document: its alias, or the last part of its path, a json field's key alone (business.rs
+// field_alias).
 function fieldName(field) {
     const path = text(field.fieldPath)
-    return text(field.fieldNameAlias) || (path.includes(":") ? path.split(":").pop() : path)
+    return text(field.fieldNameAlias) || JSON_KEY.exec(path)?.[1] || path.split(":").pop()
 }
 function documentFields(dataDocumentId) {
     return rows("moqui.entity.document.DataDocumentField", {dataDocumentId})
@@ -92,7 +95,7 @@ function documentFields(dataDocumentId) {
             functionName: text(field.functionName),
             sequenceNum: field.sequenceNum ?? null,
             // a path that is not relationship and field names is an expression, which only its component writes
-            expression: !/^[A-Za-z0-9_:]+$/.test(text(field.fieldPath))
+            expression: !/^[A-Za-z0-9_:]*$/.test(text(field.fieldPath).replace(JSON_KEY, ""))
         }))
         .sort((a, b) => (a.sequenceNum ?? 999) - (b.sequenceNum ?? 999) || text(a.fieldSeqId).localeCompare(text(b.fieldSeqId)))
 }

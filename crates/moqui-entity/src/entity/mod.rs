@@ -17,6 +17,7 @@
 pub mod audit_identity;
 pub mod cache;
 pub mod crypto;
+pub mod custom_fields;
 pub mod datasource;
 pub mod decrypt_log;
 pub mod document;
@@ -32,12 +33,14 @@ pub mod vector_field;
 mod data_writer;
 mod dbresource;
 pub mod derived;
+pub mod direct;
 mod etl;
 pub mod exec;
 mod facade;
 mod find;
 mod fk;
 pub mod info;
+mod json_index;
 mod meta;
 mod meta_compare;
 mod params;
@@ -61,8 +64,8 @@ pub use etl::{EtlLoader, EtlTransactions, EtlWriter};
 // for the tests in moqui-core that run these with a context entered
 pub use exec::{is_transaction_conflict, statement_stats};
 pub use facade::{
-    EntityFacade, EntityFlags, EntityGroup, FieldKeySource, SimStarter, WeakEntityFacade, WriteSwitchScope,
-    WriteSwitches,
+    EntityFacade, EntityFlags, EntityGroup, FieldKeySource, FieldKeysError, SimStarter, WeakEntityFacade,
+    WriteSwitchScope, WriteSwitches,
 };
 pub use find::{
     EntityFind, EntityListIterator, Purged, BULK_CHUNK, TYPE_FORWARD_ONLY, TYPE_SCROLL_INSENSITIVE,

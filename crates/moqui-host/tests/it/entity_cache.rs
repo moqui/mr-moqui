@@ -401,6 +401,63 @@ fn a_partial_sim_update_leaves_the_other_columns() {
     assert_eq!(stored.1, "long-keep");
 }
 
+/// A find of stored rows (`EntityFind::stored`, a backup's and an entity sync's) in a sim gives the sim's row with its
+/// encrypted value sealed, where any other gives it opened.
+#[test]
+fn a_find_of_stored_rows_is_sealed_in_a_sim() {
+    use moqui_core::seal::{file, keyring, Keeper, Mode, SealConf};
+    const SECRET: &str = "moqui.test.TestSecret";
+    let _lock = crate::common::shared();
+    // the keyring is audit-logged
+    let tables = [
+        "moqui.test.Foo",
+        SECRET,
+        keyring::ENTITY,
+        keyring::ACK_ENTITY,
+        "moqui.entity.EntityAuditLog",
+        "moqui.entity.SequenceValueItem",
+    ];
+    let started = start_facade("stored", &tables, true);
+    let facade = &started.facade;
+    let seal_dir = temp_cluster_dir("stored-seal");
+    std::fs::create_dir_all(&seal_dir).unwrap();
+    let _seal_guard = DirGuard(seal_dir.clone());
+    let keeper = Keeper::open(&file::path_in(&seal_dir), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    keyring::install(facade, Arc::new(keeper));
+    let mut foo = facade.make_value("moqui.test.Foo").unwrap();
+    foo.set("fooId", Value::string("ST1"));
+    foo.create(facade).unwrap();
+    let write = |text: &str| {
+        let mut secret = facade.make_value(SECRET)?;
+        secret.set("fooId", Value::string("ST1"));
+        secret.set("secretText", Value::string(text));
+        secret.create_or_update(facade).map(|_| ())
+    };
+    let read = |stored: bool| {
+        let find = facade.find(SECRET).unwrap();
+        let row = if stored { find.stored() } else { find }
+            .list()
+            .unwrap()
+            .into_values()
+            .pop()
+            .unwrap();
+        let sealed = row.sealed_field("secretText").map(|sealed| sealed.stored.to_string());
+        (sealed, text(&row, "secretText"))
+    };
+    write("on the main database").unwrap();
+    let main = read(true).0.expect("sealed");
+    assert!(main.starts_with("v2:"), "{main}");
+
+    enter_sim(facade).unwrap();
+    let _leave = ExitSim(facade);
+    write("only in the sim").unwrap();
+    assert_eq!(read(false), (None, "only in the sim".to_string()), "opened");
+    let (sealed, value) = read(true);
+    assert!(sealed.is_some_and(|sealed| sealed.starts_with("v2:") && sealed != main));
+    assert_eq!(value, "only in the sim");
+}
+
 /// Java's non-key find in a sim: the updated and created values match, the stale production value does not, and a
 /// primary key plus the old value still returns the overlay row.
 #[test]
@@ -781,6 +838,53 @@ fn find_one(facade: &EntityFacade, entity: &str, field: &str, id: &str) -> Optio
 fn raw_rows(driver: &Arc<dyn DbDriver>, sql: &str, id: &str) -> Vec<DbRow> {
     let mut conn = driver.connect().unwrap();
     conn.query(sql, &[Value::string(id)]).unwrap()
+}
+
+/// Code that writes with statements of its own: a conditional update is made in the sim's copy, a lease is a lease of the
+/// whole server's, and a statement on the database itself only reads.
+#[test]
+fn statements_of_their_own_leave_the_database_as_it_is_in_a_sim() {
+    use moqui_core::cluster::conditional::{update_where, Commit};
+    use moqui_core::cluster::lock::Name;
+    let _lock = crate::common::shared();
+    let started = start_facade("direct", &["moqui.test.TestEntity", "moqui.server.NamedLock"], true);
+    let facade = &started.facade;
+    create_test(facade, "DIR1", "stored");
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    let count = |sql: &str| tx.with_reserve(|conn| conn.query(sql, &[])).unwrap().len();
+    let update = "UPDATE test_entity SET test_medium = 'direct' WHERE test_id = 'DIR1'";
+    {
+        enter_sim(facade).unwrap();
+        let _sim = ExitSim(facade);
+        let when = |value: &str| {
+            Condition::and(vec![
+                Condition::equals("testId", Value::string("DIR1")),
+                Condition::equals("testMedium", Value::string(value)),
+            ])
+        };
+        let fields = [("testMedium", Value::string("sim"))];
+        for commit in [Commit::Caller, Commit::Own] {
+            let changed = |value: &str| update_where(facade, "moqui.test.TestEntity", &fields, &when(value), commit);
+            assert_eq!(changed("no such value").unwrap(), 0);
+        }
+        assert_eq!(
+            update_where(facade, "moqui.test.TestEntity", &fields, &when("stored"), Commit::Own).unwrap(),
+            1
+        );
+        let row = find_one(facade, "moqui.test.TestEntity", "testId", "DIR1").unwrap();
+        assert_eq!(row.get("testMedium"), Some(&Value::string("sim")));
+        assert_eq!(count("SELECT test_id FROM test_entity WHERE test_medium = 'stored'"), 1);
+
+        let lease = Name::new("GitLease", "direct");
+        let holder = lease.claim(facade, "one", Duration::from_secs(60)).unwrap().unwrap();
+        assert!(lease.claim(facade, "two", Duration::from_secs(60)).unwrap().is_none());
+        assert!(lease.release(facade, &holder.token).unwrap());
+
+        assert!(tx.with_reserve(|conn| conn.execute(update, &[])).is_err());
+        assert!(moqui_core::entity::exec::execute_tx(&tx, update, &[]).is_err());
+    }
+    assert_eq!(production_columns(&started.driver, "DIR1").unwrap().0, "stored");
+    assert_eq!(tx.with_reserve(|conn| conn.execute(update, &[])).unwrap(), 1);
 }
 
 /// Drops the innermost sim. Declared after the facade's owner so it runs while that facade is still up.

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Join a room" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The page an invite link opens, in the browser; the terminal says to open it there.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/ChatJoin.xml"/>
+    <section id="soeeu" title="Join">
+        <element id="enqbh" kind="label" label="Room">
+            <shows>the room's name and how many are in it; nothing of what is written there</shows>
+            <link type="designs" ref="story/TalkInRooms#a97di"/>
+        </element>
+        <element id="epqas" kind="link" label="Sign in to join">
+            <link type="designs" ref="story/TalkInRooms#a97di"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+        </element>
+        <element id="e2q1m" kind="form" label="Join, Ask to join">
+            <interaction>a note written where the room asks first</interaction>
+            <response>the room opens, or a moderator is told of the request; a link that is over says so</response>
+            <link type="designs" ref="story/TalkInRooms#a97di"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+        </element>
+    </section>
+</screen-outline>

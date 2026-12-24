@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator and Software Developer set up the dev instance and the components to develop"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The first high-level activity of Team develops a site: access by tier, the site component, new and
+        cloned components, the roots and the connections (docs/tools/Dev-AIDE.md, Loading and access, New components,
+        Hosted roots, A shared dev server).</description>
+    <activity id="ayz3m" actors="Administrator">
+        <action>grants each developer the right to view, to extend the site or to develop everything</action>
+    </activity>
+    <activity id="aqewq" actors="SiteExtender">
+        <condition>If the instance extends applications that others maintain</condition>
+        <action>creates the site component that holds the extensions</action>
+    </activity>
+    <activity id="afu8s" actors="SoftwareDeveloper">
+        <action>records each directory to work in, its name and whether it is read only</action>
+    </activity>
+    <activity id="a3tds" actors="SoftwareDeveloper">
+        <condition>If the instance takes a repository's releases as they come</condition>
+        <action>records that the repository is its maintainers' and not developed here</action>
+    </activity>
+    <activity id="amm8r" actors="Administrator">
+        <action>decides for each repository whether agents follow the instructions its owners wrote in it</action>
+    </activity>
+    <break/>
+    <activity id="auih6" actors="SoftwareDeveloper">
+        <condition>When a new application, theme or tool begins</condition>
+        <action>creates a component of the kind it needs, with its first files</action>
+    </activity>
+    <activity id="aeyhf" actors="SoftwareDeveloper">
+        <condition>When an existing component is needed</condition>
+        <action>gets it from the component catalog or clones its repository</action>
+    </activity>
+    <activity id="aszz4" actors="SoftwareDeveloper">
+        <condition>Once a component is there</condition>
+        <action>loads it, or restarts the instance where it needs that</action>
+    </activity>
+    <activity id="a7z0m" actors="SoftwareDeveloper">
+        <condition>If a repository is hosted on this server</condition>
+        <action>adds one of its branches as a place to edit in, each change a commit</action>
+    </activity>
+    <break/>
+    <activity id="a7nrh" actors="SoftwareDeveloper">
+        <condition>If the team has a group server</condition>
+        <action>connects the instance to it and confirms what the connection sets up</action>
+    </activity>
+    <activity id="ayzs4" actors="Administrator">
+        <condition>If a repository of a shared instance needs a credential</condition>
+        <action>records an access token for it, or for one developer's use of it</action>
+    </activity>
+    <activity id="a191y" actors="Administrator">
+        <condition>If several developers share the instance</condition>
+        <action>decides whether they may exchange commits with other servers from it</action>
+    </activity>
+    <activity id="aifo5" actors="SoftwareDeveloper">
+        <action>records editor preferences and keys for themselves</action>
+    </activity>
+</process-story>

@@ -267,7 +267,7 @@ impl Runtime {
             .as_ref()
             .filter(|parent| parent.local && !retain && started.is_none())
         {
-            if !sampled_by(&parent.trace_id, sample_ratio) && tail_open(&parent.trace_id.0) {
+            if !super::volume::samples(&parent.trace_id, sample_ratio) && tail_open(&parent.trace_id.0) {
                 return pending_span(&self.tracer, name, kind, parent);
             }
         }
@@ -285,9 +285,9 @@ impl Runtime {
         let mut span = self.tracer.build_with_context(builder, &parent_context);
         let span_context = span.span_context();
         let trace_id = super::HexId(span_context.trace_id().to_bytes());
-        // The configured ratio decides from the trace id, not a caller's sampled flag, so a client cannot turn full
-        // tracing on, and every span of a trace (and every service with the same ratio) decides alike.
-        let sampled = retain || sampled_by(&trace_id, sample_ratio);
+        // The configured ratio decides from the trace id and this server's key, not a caller's sampled flag, so a client
+        // cannot turn full tracing on, and every span of a trace decides alike.
+        let sampled = retain || super::volume::samples(&trace_id, sample_ratio);
         let context = TraceContext {
             trace_id,
             span_id: super::HexId(span_context.span_id().to_bytes()),
@@ -923,15 +923,6 @@ fn pending_span(tracer: &SdkTracer, name: &str, kind: SpanKind, parent: &TraceCo
             closed: false,
         })),
     }
-}
-
-/// Whether the configured ratio samples `trace`: decided from the trace id, not a caller's sampled flag, so a client
-/// cannot turn full tracing on, and every span of a trace (and every service with the same ratio) decides alike.
-fn sampled_by(trace: &super::HexId<16>, ratio: f64) -> bool {
-    let mut high = [0u8; 8];
-    high.copy_from_slice(&trace.0[..8]);
-    let value = u64::from_be_bytes(high);
-    (value as f64 / u64::MAX as f64) < ratio
 }
 
 fn sdk_kind(kind: SpanKind) -> opentelemetry::trace::SpanKind {

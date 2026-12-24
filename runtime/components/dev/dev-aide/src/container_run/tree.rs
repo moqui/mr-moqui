@@ -20,6 +20,7 @@
 //! a fixed rule ([`generated`]). A live tree is never mounted: what git ignores is in it. Nothing made inside is taken at its
 //! word: the server compares the folder with what it put there itself ([`TreeCopy::changes`]) and follows no link.
 
+// hemp: dev-aide:process/AgentContainer
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

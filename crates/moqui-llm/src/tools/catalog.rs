@@ -725,8 +725,8 @@ fn plain(value: &Json) -> String {
 }
 
 /// The current values of the record an entity-auto write names, by its primary key in `parameters`: the key, the
-/// fields (encrypted ones, `ai-opt-out` ones and those named like secrets left out) and its `lastUpdatedStamp` as
-/// text. `None` when the key is not all there or the record is not found.
+/// fields (encrypted ones, `ai-opt-out` ones and those named like secrets left out, and the custom fields the user does
+/// not see) and its `lastUpdatedStamp` as text. `None` when the key is not all there or the record is not found.
 ///
 /// # Errors
 ///
@@ -758,11 +758,17 @@ pub fn entity_record(
     let Some(row) = find.one()? else {
         return Ok(None);
     };
-    let fields: serde_json::Map<String, Json> = row
+    let fields: Vec<(String, Value)> = row
         .fields()
         .iter()
         .filter(|(name, value)| !hidden.iter().any(|field| field.as_str() == &***name) && !value.is_null())
-        .map(|(name, value)| (name.to_string(), moqui_lib::json::to_json(value)))
+        .map(|(name, value)| (name.to_string(), value.clone()))
+        .collect();
+    let access = moqui_core::entity::sensitive::generic_access(facade, entity);
+    let fields: serde_json::Map<String, Json> = access
+        .drop_hidden(fields)
+        .into_iter()
+        .map(|(name, value)| (name, moqui_lib::json::to_json(&value)))
         .collect();
     let stamp = row
         .get("lastUpdatedStamp")

@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     model is framework/entity/EdgeEntities.xml. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:interface/EdgeLink -->
     <service verb="get" noun="LinkStatus" type="rust" location="moqui_core::service::edge::get_link_status"
             allow-remote="false" transaction="ignore">
         <description>The local node's link: state (unpaired, connecting, linked, retrying, refused; notBuilt in a binary
@@ -145,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/EdgeLink framework:process/EdgeQueue -->
     <service verb="pair" noun="EdgeNode" type="rust" location="moqui_core::service::edge::pair_edge_node"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Pair this local node with the edge node at url, using the one-use code its operator made: make this
@@ -360,6 +362,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/EdgeQueue -->
     <service verb="drain" noun="EdgeMember" type="rust" location="moqui_core::service::edge::drain_edge_member"
             allow-remote="false" transaction="ignore">
         <description>Drain a member of a pool, or bring it back with drain false (plans/archive/Edge-Node2.md §4.4): a drained
@@ -530,6 +533,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- ========== How work crosses the link (plans/archive/Edge-Node.md §5.2): queue and replicate ========== -->
+    <!-- hemp: framework:process/EdgeQueue -->
     <service verb="enqueue" noun="Item" type="rust" location="moqui_core::service::edge::enqueue_item"
             allow-remote="false">
         <description>Queue an item for the other end of the link (moqui.edge.EdgeQueueItem): on an edge node for its
@@ -554,6 +558,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/EdgeQueue -->
     <service verb="get" noun="QueueStatus" type="rust" location="moqui_core::service::edge::get_queue_status"
             allow-remote="false" transaction="ignore">
         <description>The link's queue on this node, by paired node, direction and kind: items waiting, failed, and when
@@ -590,6 +595,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="paused" type="Boolean"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/EdgeQueue -->
     <service verb="resync" noun="Replication" type="rust" location="moqui_core::service::edge::resync_replication"
             allow-remote="false" transaction="ignore">
         <description>On a local node: send every replicated set to the edge node whole again, under a new epoch; the
@@ -696,6 +702,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/EdgeQueue -->
     <service verb="apply" noun="EdgeSetup" type="rust" location="moqui_core::service::edge::apply_edge_setup"
             allow-remote="false" transaction="ignore" outside-effect="process">
         <description>On a paired local node, the wizard's Apply. The whole setup is checked first (the host names, mail
@@ -848,6 +855,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/EdgeLink -->
     <service verb="receive" noun="EdgeEcho" type="rust" location="moqui_core::service::edge::receive_edge_echo"
             allow-remote="false">
         <description>The queue kind edgeEcho, a round trip of the wizard's Test step (test#EdgeSetup): on an edge node

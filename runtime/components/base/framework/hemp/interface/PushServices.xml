@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Push services" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Notify#a68np"/>
+    <link type="designs" ref="story/ClientsAndEdge#aa7y4"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.send#WebPush"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.register#PushDevice"/>
+    <link type="implements" artifact="service:org.moqui.ui.NotificationServices.ack#Push"/>
+    <format>Web Push, encrypted for the browser; data messages of FCM; UnifiedPush.</format>
+    <transport>HTTPS to the push service that the browser or phone named.</transport>
+</system-interface>

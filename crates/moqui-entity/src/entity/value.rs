@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use moqui_db::json_field;
 use moqui_db::model::EntityDefinition;
 use moqui_db::sql::{delete, insert, insert_if_missing, insert_or_update, update, Condition};
 use moqui_lib::error::Error;
@@ -26,7 +27,7 @@ use moqui_lib::object::{basic_convert, to_plain_string, Value};
 use moqui_lib::sync::{lock, read, write};
 
 use super::cache::WriteGate;
-use super::exec::{after_statement, execute_deferred_row_tx, execute_deferred_tx, execute_tx, pipelining};
+use super::exec::{after_statement, execute_deferred_row_tx, execute_deferred_tx, execute_own_tx, pipelining};
 use super::facade::EntityFacade;
 use super::field_rw;
 use super::load_feed::EcaRule;
@@ -34,9 +35,16 @@ use super::load_feed::EcaRule;
 use super::{cache, fk, load_feed, sequence};
 
 mod create_values;
+mod documents;
 mod grant_period;
 mod row_lock;
+mod write_filter;
 use create_values::convert_fields;
+use documents::{
+    given_patch, gives_json, gives_keys, has_null_key, json_patches, rule_documents, set_document, written_patches,
+    Before,
+};
+pub(crate) use documents::{json_fields, put_update, JsonFields};
 
 /// The fields of a record by name. A name is shared, not copied: the rows of one read share each column's name, and a
 /// copy of a map shares its names, as Java's entity values share interned field names.
@@ -141,6 +149,8 @@ pub struct EntityValue {
     fields: Arc<FieldMap>,
     /// The entity's field names, sorted, on a value made to be written: [`Self::set`] of one of them shares the name.
     names: Option<EntityNames>,
+    /// The entity's json fields: [`Self::set`] of one changes its keys, where another field takes the value given.
+    json: JsonFields,
     /// The entity's localized fields, computed once and shared. Absent when the entity has none.
     l10n: Option<Arc<field_rw::L10nTargets>>,
     /// Created on the first localized read. A `set` replaces it so a clone keeps the old memo.
@@ -215,9 +225,9 @@ impl std::fmt::Debug for Opened {
     }
 }
 
-/// The field names of an entity, sorted, shared by the values made of it.
+/// The field names of an entity, sorted, shared by the values made of it: one pointer wide, as every value has one.
 #[derive(Clone)]
-struct EntityNames(Arc<[Arc<str>]>);
+struct EntityNames(Arc<Vec<Arc<str>>>);
 
 impl std::fmt::Debug for EntityNames {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -431,20 +441,22 @@ enum UnreadUpsert {
 
 impl EntityValue {
     pub fn make(facade: &EntityFacade, entity_name: &str) -> Result<Self, Error> {
-        let (entity_name, names) = facade.with_entity(entity_name, |entity, dialect, _| {
+        let (entity_name, names, json) = facade.with_entity(entity_name, |entity, dialect, _| {
             if entity.is_view {
-                return Ok((Arc::from(entity.full_name.as_str()), None));
+                return Ok((Arc::from(entity.full_name.as_str()), None, None));
             }
-            let shape = super::sql_cache::read_shape(facade, entity, dialect);
+            let shape = super::sql_cache::read_shape(facade, entity, dialect)?;
             Ok((
                 Arc::clone(&shape.full_name),
                 Some(EntityNames(Arc::clone(&shape.names))),
+                shape.json.clone(),
             ))
         })?;
         Ok(Self {
             entity_name,
             fields: Arc::new(BTreeMap::new()),
             names,
+            json,
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::default(),
@@ -466,12 +478,25 @@ impl EntityValue {
             entity_name,
             fields: Arc::new(fields),
             names: None,
+            json: None,
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::read(),
             sealed: None,
             opened: Opened::default(),
         }
+    }
+
+    /// The value knowing the json fields of its entity ([`json_fields`]).
+    pub(crate) fn with_json(mut self, json: &JsonFields) -> Self {
+        self.json.clone_from(json);
+        self
+    }
+
+    fn is_json(&self, field: &str) -> bool {
+        self.json
+            .as_deref()
+            .is_some_and(|names| names.iter().any(|name| **name == *field))
     }
 
     /// The value with each field in `sealed` held as stored, opened by `facade` when it is read
@@ -495,6 +520,7 @@ impl EntityValue {
             entity_name,
             fields,
             names: None,
+            json: None,
             l10n: None,
             l10n_memo: L10nMemo::default(),
             read: ReadState::read(),
@@ -546,7 +572,7 @@ impl EntityValue {
             let stored = self.fields.get(field).and_then(Value::as_str).unwrap_or_default();
             match sealed.facade.upgrade() {
                 Some(inner) => field_rw::open_sealed(&EntityFacade { inner }, &sealed.entity, field, stored, pk),
-                None => Value::string(field_rw::DECRYPT_FAILED),
+                None => Value::string(field_rw::decrypt_failed()),
             }
         };
         match slots.get(field) {
@@ -583,6 +609,39 @@ impl EntityValue {
             Some(pk) => Some(self.open(sealed, field, pk)),
             None => Some(value),
         }
+    }
+
+    /// Whether `field` is encrypted and its stored value did not open, so [`Self::get`] answers the placeholder
+    /// ([`field_rw::is_decrypt_failed`]): not a value to check anything against, sign with, or send.
+    pub fn is_unreadable(&self, field: &str) -> bool {
+        self.get(field)
+            .and_then(Value::as_str)
+            .is_some_and(field_rw::is_decrypt_failed)
+    }
+
+    /// The text of `field`, a secret about to be used (compared with, signed with, sent to another system); `None` when
+    /// the row has none, or an empty one. Every use of a secret reads it here, so one that did not open is never used
+    /// in its place.
+    ///
+    /// # Errors
+    ///
+    /// The stored value did not open ([`Self::is_unreadable`]). The error names the field, the entity and the row (by
+    /// the primary key a `v2` value is bound to), never the value.
+    pub fn secret_text(&self, field: &str) -> Result<Option<String>, Error> {
+        let text = self.get(field).map(to_plain_string).unwrap_or_default();
+        if !field_rw::is_decrypt_failed(&text) {
+            return Ok((!text.is_empty()).then_some(text));
+        }
+        let pk = self
+            .sealed
+            .as_deref()
+            .and_then(|sealed| sealed.fields.get(field))
+            .map(|pk| format!(" {}", pk.join("::")))
+            .unwrap_or_default();
+        Err(Error::new(format!(
+            "the {field} of {}{pk} could not be decrypted, so it is not used; the server's log says why",
+            self.entity_name
+        )))
     }
 
     /// Java's `get`: `field` in the user's locale when it is a localized field, the value of its expression when it is a
@@ -670,11 +729,21 @@ impl EntityValue {
 
     /// Java's `getMap`: every field held, the localized ones in the user's locale, and a view's `pq-expression` aliases.
     pub fn localized_fields(&self, facade: &EntityFacade) -> FieldMap {
-        let mut out = self.fields().clone();
+        self.localize(facade, self.fields().clone(), &|_| false)
+    }
+
+    /// `out`, fields of this value, with its localized fields and `pq-expression` aliases as [`Self::localized_fields`]
+    /// has them, but those `without` names.
+    pub(crate) fn localize(
+        &self,
+        facade: &EntityFacade,
+        mut out: FieldMap,
+        without: &dyn Fn(&str) -> bool,
+    ) -> FieldMap {
         let Some(l10n) = self.l10n.as_deref() else {
             return out;
         };
-        for column in l10n.columns().chain(l10n.pq_names()) {
+        for column in l10n.columns().chain(l10n.pq_names()).filter(|name| !without(name)) {
             if let Some(value) = self.get_localized(facade, column) {
                 out.insert(Arc::from(column), value);
             }
@@ -683,7 +752,9 @@ impl EntityValue {
     }
 
     /// Set a field. On a value read from the database the first set of a field keeps what it held, as Java's `put`
-    /// keeps it in `dbValueMap`, for [`Self::is_field_modified`].
+    /// keeps it in `dbValueMap`, for [`Self::is_field_modified`]. A map given to a json field that holds one changes the
+    /// keys it has and leaves the others, as an update does, and a null changes nothing; a key given as null stays in
+    /// the map, null, until it is written.
     pub fn set(&mut self, field: impl IntoFieldName, value: Value) {
         // A name the value holds, or one of its entity's, is shared rather than copied.
         let shared = self
@@ -700,9 +771,15 @@ impl EntityValue {
             let read = self.read.get();
             read.from_db && !read.before.contains_key(&*field)
         };
+        let json = self.is_json(&field);
         if first {
             // what it held, opened: the update compares it with what it is set to
-            let held = self.get(&field).cloned();
+            let mut held = self.get(&field).cloned();
+            if json && held.as_ref().is_some_and(has_null_key) {
+                // a key an earlier write removed
+                held = held.map(|held| json_field::merge(None, &held));
+                Arc::make_mut(&mut self.fields).insert(field.clone(), held.clone().unwrap_or(Value::Null));
+            }
             self.read.get_mut().before.insert(field.clone(), held);
         }
         self.l10n_memo.replace_without(&field);
@@ -712,7 +789,13 @@ impl EntityValue {
             }
         }
         self.opened = Opened::default();
-        Arc::make_mut(&mut self.fields).insert(field, value);
+        let fields = Arc::make_mut(&mut self.fields);
+        let value = if json {
+            set_document(&field, fields.get(&*field), value)
+        } else {
+            value
+        };
+        fields.insert(field, value);
     }
 
     /// Every field, an encrypted one opened ([`Self`]'s doc).
@@ -745,8 +828,16 @@ impl EntityValue {
         match read.before.get(field) {
             None => false,
             Some(None) => true,
-            Some(Some(old)) => !same_field_value(old, value),
+            Some(Some(old)) => is_changed(old, value),
         }
+    }
+
+    /// The keys of `customFields` a find selected by name (`customFields.weight`), each a field of its own.
+    pub fn custom_field_keys(&self) -> impl Iterator<Item = (&Arc<str>, &Value)> {
+        const KEYS: &str = "customFields.";
+        self.fields
+            .range::<str, _>((std::ops::Bound::Included(KEYS), std::ops::Bound::Unbounded))
+            .take_while(|(name, _)| name.starts_with(KEYS))
     }
 
     /// Whether the code that holds the value set `field`, to what it held or to something else: on a value not read from
@@ -780,7 +871,7 @@ impl EntityValue {
         read.before.iter().any(|(name, old)| match (old, self.get(name)) {
             (_, None) => false,
             (None, Some(_)) => true,
-            (Some(old), Some(value)) => !same_field_value(old, value),
+            (Some(old), Some(value)) => is_changed(old, value),
         })
     }
 
@@ -836,6 +927,16 @@ impl EntityValue {
             })
             .collect();
         let stamp = written.read.get().stamp.as_deref().cloned();
+        // a removed key of a json field stays null until its write
+        for name in self.json.clone().iter().flat_map(|names| names.iter()) {
+            if changed.iter().any(|(changed, _)| changed == name) {
+                continue;
+            }
+            if let Some(document) = self.fields.get(name).filter(|document| has_null_key(document)) {
+                let document = json_field::merge(None, document);
+                Arc::make_mut(&mut self.fields).insert(Arc::clone(name), document);
+            }
+        }
         let read = self.read.get_mut();
         read.from_db = true;
         read.before.clear();
@@ -988,17 +1089,19 @@ impl EntityFacade {
 
     /// [`Self::delete_value`] with the number of rows the delete removed: 0 when the row was already gone, as when
     /// another transaction deleted it first. A delete the transaction cache holds counts as 1.
+    ///
+    /// Where the user's entity filters refuse a write, the delete by key of a row that is not there is an error, unless
+    /// `value` was read from the database: the same one as for a row outside the filters, so it does not tell that such
+    /// a row exists.
     pub fn delete_value_counted(&self, value: &EntityValue) -> Result<u64, Error> {
-        self.with_rule_transaction(&value.entity_name, &["delete"], || {
-            self.write_delete(&value.entity_name, value.fields(), false)
-        })
+        self.with_rule_transaction(&value.entity_name, &["delete"], || self.write_delete(value, false))
     }
 
     /// [`Self::delete_value`] of a row past its retention, the one delete a create-only entity takes
     /// ([`crate::entity::EntityFind::purge_create_only`]).
     pub(crate) fn delete_retained(&self, value: &EntityValue) -> Result<(), Error> {
         self.with_rule_transaction(&value.entity_name, &["delete"], || {
-            self.write_delete(&value.entity_name, value.fields(), true).map(|_| ())
+            self.write_delete(value, true).map(|_| ())
         })
     }
 
@@ -1185,11 +1288,12 @@ impl EntityFacade {
         stack: &mut HashSet<String>,
         operation: &str,
     ) -> Result<Written, Error> {
-        let owned = if self.with_entity(&value.entity_name, |entity, _, _| Ok(has_field_defaults(entity)))? {
+        let mut owned = if self.with_entity(&value.entity_name, |entity, _, _| Ok(has_field_defaults(entity)))? {
             self.apply_field_defaults(&value.entity_name, value.fields())?
         } else {
             value.fields().clone()
         };
+        super::field_rw::name_transaction(self, &value.entity_name, &mut owned)?;
         let plain = self.normalize_values(&value.entity_name, owned, false)?;
         self.require_pk(&value.entity_name, &plain)?;
         fk::enforce(self, &value.entity_name, &plain, stack)?;
@@ -1280,13 +1384,14 @@ impl EntityFacade {
 
     /// Java's `update`. The primary key defaults are filled first. When the entity needs the stored row (see
     /// [`update_reads_row`]) it is read, or taken from `known` when the caller just read it, and the update then writes
-    /// only the fields that differ from it, and nothing when none do. See [`Self::update_columns`].
+    /// only the fields that differ from it, and nothing when none do. See [`Self::update_columns`]. A json field given is
+    /// a merge patch: its keys are changed, and every other key of the row stays, also one another transaction changes.
     ///
     /// `before` is what each field a value read from the database set since held then
     /// ([`EntityValue::read_before`]). With it the update writes only the fields that changed from that (and those a
     /// field default or a run-before ECA rule fills), so a field another transaction changed since the read is left as
-    /// it wrote it; with no change it writes nothing and reads no row. With none (a value that was not read, or a
-    /// changed primary key) it writes every field `values` holds.
+    /// it wrote it; with no change it writes nothing and reads no row. With none (a value that was not read), and with a
+    /// changed primary key ([`Self::same_row`]), it writes every field `values` holds.
     fn write_update(
         &self,
         entity_name: &str,
@@ -1295,10 +1400,15 @@ impl EntityFacade {
         before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
     ) -> Result<Option<Value>, Error> {
         self.reject_view(entity_name, "update")?;
-        let (has_defaults, reads_row, guarded) = self.with_entity(entity_name, |entity, _, _| {
+        // as the caller set them, for the ECA rules
+        let set = before;
+        let before = self.same_row(entity_name, values, before)?;
+        let (has_defaults, json, reads_row, guarded) = self.with_entity(entity_name, |entity, _, _| {
+            let json = gives_json(entity, values, before);
             Ok((
                 has_field_defaults(entity),
-                update_reads_row(entity),
+                json,
+                update_reads_row(entity, json),
                 entity.optimistic_lock,
             ))
         })?;
@@ -1310,8 +1420,8 @@ impl EntityFacade {
         let reads_row = !untouched && (reads_row || load_feed::feed_wants_old(self, entity_name));
         // The fields the caller set, for the ECA rules ([`EntityValue::is_field_given`]): each one set since a
         // value was read, else each one it holds; not a default, nor a stored field the update fills in below.
-        let given: Option<BTreeSet<Arc<str>>> = (!rules.is_empty()).then(|| match before {
-            Some(before) => before.keys().cloned().collect(),
+        let given: Option<BTreeSet<Arc<str>>> = (!rules.is_empty()).then(|| match set {
+            Some(set) => set.keys().cloned().collect(),
             None => values.keys().cloned().collect(),
         });
         let mut values = if has_defaults {
@@ -1323,11 +1433,13 @@ impl EntityFacade {
             match known {
                 Some(row) => Some(row),
                 None => {
-                    // The key converted to the fields' types, as the write binds it: a date-time given as epoch
-                    // milliseconds (`fromDate: 0`) is a timestamp to the database, not a number.
-                    let keys = self.normalize_values(entity_name, self.pk_map(entity_name, &values)?, true)?;
+                    let keys = self.pk_map(entity_name, &values)?;
                     let _raw = super::field_rw::RawReadGuard::enter();
-                    self.refresh_by_pk(entity_name, &keys)?.map(|row| row.into_fields())
+                    let found = self.refresh_by_pk(entity_name, &keys)?;
+                    if found.is_none() {
+                        self.check_unread_row(entity_name, &keys)?;
+                    }
+                    found.map(|row| row.into_fields())
                 }
             }
         } else {
@@ -1358,12 +1470,10 @@ impl EntityFacade {
             let owned = std::mem::take(&mut values);
             self.normalize_values(entity_name, owned, true)?
         };
-        let mut modified = match before {
-            Some(before) => {
-                self.with_entity(entity_name, |entity, _, _| Ok(modified_fields(entity, before, &plain)))?
-            }
-            None => None,
-        };
+        let (mut modified, patches) = self.with_entity(entity_name, |entity, _, _| {
+            let modified = before.map(|before| modified_fields(entity, before, &plain));
+            Ok((modified, json_patches(entity, before, &mut plain)))
+        })?;
         // A field a default filled changed too, as Java's `checkSetFieldDefaults` puts it on the value.
         if let (Some(modified), Some(unfilled)) = (modified.as_mut(), unfilled) {
             for (name, value) in &values {
@@ -1383,8 +1493,13 @@ impl EntityFacade {
                 if let Some(modified) = &modified {
                     take_unmodified(&mut plain, &row, modified);
                 }
+                for (name, patch) in patches {
+                    let document = json_field::merge_patches(row.get(&name), &patch);
+                    plain.insert(name, document);
+                }
                 Some(row)
             }
+            None if json => return Err(Error::new(self.missing_update(entity_name, &plain))),
             // As Java, a row that is not there leaves the value compared with itself: only what a run-before rule sets
             // is written.
             None if guarded && reads_row => return Err(Error::new(self.missing_update(entity_name, &plain))),
@@ -1401,6 +1516,43 @@ impl EntityFacade {
             given.as_ref(),
         )
         .map(|written| written.stamp)
+    }
+
+    /// `before` of an update with these `values`, when they still name the row that was read. `None` when a primary key
+    /// field is another value now, or was not read: the values are for another row, which gets each field they hold. One
+    /// set to what it was, in whatever type, or changed and set back, is no change.
+    fn same_row<'b>(
+        &self,
+        entity_name: &str,
+        values: &FieldMap,
+        before: Option<&'b Before>,
+    ) -> Result<Option<&'b Before>, Error> {
+        let Some(before) = before.filter(|before| !before.is_empty()) else {
+            return Ok(before);
+        };
+        self.with_entity(entity_name, |entity, _, _| {
+            // both in the field's type, as a value may hold one as it was given
+            let typed = |name: &Arc<str>, value: &Value| {
+                let fields = FieldMap::from([(Arc::clone(name), value.clone())]);
+                Ok::<_, Error>(convert_fields(entity, fields, None::<fn() -> Value>)?.remove(name))
+            };
+            for name in entity.pk_field_names() {
+                let (Some((name, old)), Some(value)) = (before.get_key_value(name), values.get(name)) else {
+                    continue;
+                };
+                let same = match old {
+                    Some(old) => match (typed(name, old)?, typed(name, value)?) {
+                        (Some(old), Some(value)) => !is_changed(&old, &value),
+                        _ => false,
+                    },
+                    None => false,
+                };
+                if !same {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(before))
+        })
     }
 
     /// The columns an update writes, after its run-before ECA rules, as Java's `update`; `None` when it writes nothing.
@@ -1537,14 +1689,21 @@ impl EntityFacade {
         values: &FieldMap,
         before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
     ) -> Result<Probe, Error> {
-        if !self.writes_unread(entity_name, |dialect| dialect.name == "postgres", UnreadWrite::Update)? {
+        let before = self.same_row(entity_name, values, before)?;
+        let json = self.with_entity(entity_name, |entity, _, _| Ok(gives_json(entity, values, before)))?;
+        if !self.writes_unread(
+            entity_name,
+            |dialect| dialect.name == "postgres",
+            UnreadWrite::Update,
+            json,
+        )? {
             return Ok(Probe::NotTried);
         }
         let plain = self.normalize_values(entity_name, values.clone(), true)?;
         // The columns as `update_columns` finds them with no stored row: every non-PK field (of those that changed, for
         // a value read from the database) but the stamp it sets.
         let (has_columns, modified) = self.with_entity(entity_name, |entity, _, _| {
-            let modified = before.and_then(|before| modified_fields(entity, before, &plain));
+            let modified = before.map(|before| modified_fields(entity, before, &plain));
             let has_columns = present_columns(entity, &plain, true, true)
                 .into_iter()
                 .any(|column| column != STAMP && modified.as_ref().is_none_or(|modified| modified.contains(column)));
@@ -1576,12 +1735,13 @@ impl EntityFacade {
     // A key-only delete has no creation history. Keep stamps from a row read, never invent them.
     fn delete_fields(&self, name: &str, fields: FieldMap) -> Result<FieldMap, Error> {
         self.with_entity(name, |entity, _, _| {
-            Ok(convert_fields(entity, fields, None::<fn() -> Value>))
+            convert_fields(entity, fields, None::<fn() -> Value>)
         })
     }
 
-    fn write_delete(&self, entity_name: &str, values: &FieldMap, retained: bool) -> Result<u64, Error> {
-        let plain = self.delete_fields(entity_name, values.clone())?;
+    fn write_delete(&self, value: &EntityValue, retained: bool) -> Result<u64, Error> {
+        let entity_name = &*value.entity_name;
+        let plain = self.delete_fields(entity_name, value.fields().clone())?;
         self.reject_view(entity_name, "delete")?;
         self.with_entity(entity_name, |entity, _, _| {
             if entity.create_only && !retained {
@@ -1592,7 +1752,12 @@ impl EntityFacade {
             }
             Ok(())
         })?;
-        self.finish_write(entity_name, "delete", plain, None, None, None, None)
+        let operation = if value.read_before().is_none() {
+            "delete-by-key"
+        } else {
+            "delete"
+        };
+        self.finish_write(entity_name, operation, plain, None, None, None, None)
             .map(|written| written.rows)
     }
 
@@ -1651,6 +1816,7 @@ impl EntityFacade {
                 tx.note_entity_lock(entity_name, &pk);
             }
         }
+        let filter = self.write_filter(entity_name);
         self.check_table_runtime(entity_name);
         let mut sealed: Vec<FieldMap> = Vec::with_capacity(keys.len());
         for key in &keys {
@@ -1659,32 +1825,33 @@ impl EntityFacade {
                     .into_owned(),
             );
         }
-        let statements = self.with_group(entity_name, |entity, dialect, _, _| {
-            let pk = entity.pk_field_names();
-            let per_statement = delete_rows_per_statement(pk.len());
-            sealed
-                .chunks(per_statement)
-                .map(|part| {
-                    let condition = if let [name] = pk.as_slice() {
-                        let values = part
-                            .iter()
-                            .map(|key| key.get(*name).cloned().unwrap_or(Value::Null))
-                            .collect();
-                        Condition::is_in(*name, values)
-                    } else {
-                        let each = part
-                            .iter()
-                            .map(|key| pk_condition(entity, key))
-                            .collect::<Result<_, _>>()?;
-                        Condition::or(each)
-                    };
-                    delete(entity, dialect, Some(&condition))
-                })
-                .collect::<Result<Vec<_>, Error>>()
-        })?;
-        let mut affected = 0_u64;
-        for statement in &statements {
-            affected = affected.saturating_add(execute_tx(&tx, &statement.sql, &statement.params)?);
+        let run = |filter: Option<&write_filter::WriteFilter>| {
+            let statements = self.with_group(entity_name, |entity, dialect, _, _| {
+                keys_conditions(entity, &sealed)?
+                    .into_iter()
+                    .map(|keys| match filter {
+                        Some(filter) => filter.held_to(keys),
+                        None => keys,
+                    })
+                    .map(|condition| delete(entity, dialect, Some(&condition)))
+                    .collect::<Result<Vec<_>, Error>>()
+            })?;
+            let mut affected = 0_u64;
+            for statement in &statements {
+                affected = affected.saturating_add(execute_own_tx(&tx, &statement.sql, &statement.params)?);
+            }
+            Ok::<_, Error>(affected)
+        };
+        let mut affected = run(filter.as_ref())?;
+        // The rows inside the filters are deleted by now, as when each is deleted alone, so what follows is done for
+        // them before a refusal of the others is returned.
+        let mut refused = None;
+        if let Some(filter) = filter.filter(|_| usize::try_from(affected).is_ok_and(|affected| affected < keys.len())) {
+            match self.undeleted_rows(entity_name, &filter, &keys) {
+                Ok(true) => affected = affected.saturating_add(run(None)?),
+                Ok(false) => {}
+                Err(err) => refused = Some(err),
+            }
         }
         for key in &keys {
             load_feed::note_touch(self, entity_name, "delete", Some(key), None);
@@ -1694,22 +1861,27 @@ impl EntityFacade {
             tracing::error!(error = %err, "Could not clear or publish the cache for the deletes of {entity_name}");
         }
         after_statement(self, &tx, true);
-        Ok(Some(affected))
+        match refused {
+            Some(err) => Err(err),
+            None => Ok(Some(affected)),
+        }
     }
 
     /// Whether a write of `entity_name` may go without reading the row first and give what the find-then-write path
     /// would: `dialect` takes it, the update would not read the stored row ([`update_reads_row`], or a data feed that
     /// wants the old values), no transaction cache or simulation holds the write, and authorization needs no read to
-    /// decide it ([`Self::authorized_unread`]). See [`Self::update_if_exists`] and [`Self::upsert_fits`].
+    /// decide it ([`Self::authorized_unread`]). `json` is whether the write gives a json field. See
+    /// [`Self::update_if_exists`] and [`Self::upsert_fits`].
     fn writes_unread(
         &self,
         entity_name: &str,
         dialect: impl FnOnce(&moqui_db::dialect::Dialect) -> bool,
         write: UnreadWrite,
+        json: bool,
     ) -> Result<bool, Error> {
         let (eligible, skip) = self.with_entity(entity_name, |entity, entity_dialect, _| {
             Ok((
-                dialect(entity_dialect) && !entity.is_view && !update_reads_row(entity),
+                dialect(entity_dialect) && !entity.is_view && !update_reads_row(entity, json),
                 entity.authorize_skip.trim().to_string(),
             ))
         })?;
@@ -1720,16 +1892,17 @@ impl EntityFacade {
             && !load_feed::feed_wants_old(self, entity_name))
     }
 
-    /// The authorization part of [`Self::writes_unread`]: no context is entered, authorization is disabled, or the
-    /// entity's `authorize-skip` is `true`; and for an [`UnreadWrite::Upsert`] also when the user may both create and
-    /// update the entity, so whichever the statement does was allowed (Parity-Diffs, atomic create-or-update). A check
-    /// that refuses or fails leaves the write to the find-then-write path, whose own check reports it.
+    /// The authorization part of [`Self::writes_unread`]: no context is entered or authorization is disabled; or the user
+    /// may both create and update the entity, so whichever the statement does was allowed (Parity-Diffs, atomic
+    /// create-or-update), with no entity filter that a write of it is held to, which needs the stored row. An
+    /// [`UnreadWrite::Update`] goes unread by that only where the entity's `authorize-skip` is `true`. A check that
+    /// refuses or fails leaves the write to the find-then-write path, whose own check reports it.
     fn authorized_unread(&self, entity_name: &str, skip: &str, write: UnreadWrite) -> bool {
         let hooks = crate::hooks::get();
-        if !crate::hooks::entered() || skip == "true" || (hooks.authz_disabled)() {
+        if !crate::hooks::entered() || (hooks.authz_disabled)() {
             return true;
         }
-        if matches!(write, UnreadWrite::Update) {
+        if skip != "true" && matches!(write, UnreadWrite::Update) {
             return false;
         }
         ["create", "update"].into_iter().all(|action| {
@@ -1757,7 +1930,13 @@ impl EntityFacade {
         entity_name: &str,
         fields: &BTreeMap<K, Value>,
     ) -> Result<bool, Error> {
-        if !self.writes_unread(entity_name, moqui_db::sql::supports_upsert, UnreadWrite::Upsert)? {
+        let json = self.with_entity(entity_name, |entity, _, _| {
+            Ok(entity
+                .fields
+                .iter()
+                .any(|field| field.is_json() && fields.get(field.name.as_str()).is_some_and(gives_keys)))
+        })?;
+        if !self.writes_unread(entity_name, moqui_db::sql::supports_upsert, UnreadWrite::Upsert, json)? {
             return Ok(false);
         }
         let (pk_complete, status, other_unique) = self.with_entity(entity_name, |entity, dialect, _| {
@@ -1827,7 +2006,7 @@ impl EntityFacade {
         modified: Option<&BTreeSet<Arc<str>>>,
         given: Option<&BTreeSet<Arc<str>>>,
     ) -> Result<Written, Error> {
-        let grant = grant_period::grant(entity_name).filter(|_| operation != "delete");
+        let grant = grant_period::grant(entity_name).filter(|_| !operation.starts_with("delete"));
         if grant.is_some() {
             // A standalone entity write needs the same serialization as one inside a service transaction.
             let tx = self.transactions_for(entity_name)?;
@@ -1844,7 +2023,11 @@ impl EntityFacade {
         // `create-if-missing` is a create that writes nothing when the row is there; see `create_if_missing`. Its hit
         // is a `create`, and the Rust-only `create-conflict` when the row was there.
         let if_missing = operation == "create-if-missing";
-        let operation = if probe {
+        // `delete-by-key` is a delete by a value that was not read from the database; see `delete_value_counted`.
+        let by_key = operation == "delete-by-key";
+        let operation = if by_key {
+            "delete"
+        } else if probe {
             "update"
         } else if if_missing {
             "create"
@@ -1885,12 +2068,31 @@ impl EntityFacade {
         let eca_before = eca && rules.iter().any(|rule| rule.run_before);
         let eca_after = eca && rules.iter().any(|rule| !rule.run_before);
         let mut plain = plain;
+        let mut stored = stored;
         let mut modified = modified.cloned();
         if eca_before {
             let before = plain.clone();
             (crate::hooks::get().run_eca)(self, entity_name, seal_operation, true, &rules, &mut plain, None, given)?;
             // A run-before rule may have set fields (`entityValue` or `set-results`): convert them as a write would.
             if plain != before {
+                let row_needed = self.with_entity(entity_name, |entity, _, _| {
+                    rule_documents(entity, &before, &mut plain).map(|changed| changed && stored.is_none())
+                })?;
+                if row_needed && operation == "update" {
+                    let keys = self.pk_map(entity_name, &plain)?;
+                    let _raw = super::field_rw::RawReadGuard::enter();
+                    let row = self
+                        .refresh_by_pk(entity_name, &keys)?
+                        .ok_or_else(|| Error::new(self.missing_update(entity_name, &plain)))?
+                        .into_fields();
+                    for (name, document) in &mut plain {
+                        if matches!(document, Value::Map(_)) {
+                            let patch = given_patch(before.get(name), document);
+                            *document = json_field::merge_patches(row.get(name), &patch);
+                        }
+                    }
+                    stored = Some(row);
+                }
                 plain = if operation == "delete" {
                     self.delete_fields(entity_name, plain)?
                 } else {
@@ -1917,6 +2119,22 @@ impl EntityFacade {
         if let Some(grant) = grant {
             grant.check(self, entity_name, &plain, stored.as_ref())?;
         }
+        // What an update writes of a json field is the keys it changes; the caches, the rules and the feed get the
+        // document as the update leaves it.
+        let patches = match &write_columns {
+            Some(columns) => self.with_entity(entity_name, |entity, _, _| {
+                Ok(written_patches(entity, columns, stored.as_ref(), &mut plain))
+            })?,
+            None => FieldMap::new(),
+        };
+        let filter = self.check_write_filter(
+            entity_name,
+            operation,
+            &plain,
+            stored.as_ref(),
+            write_columns.as_deref(),
+            by_key,
+        )?;
         // The cache, the transaction frame and the data feed share these, and a write with no column filter or
         // encrypted field binds from them too.
         let cache_values = Arc::new(plain);
@@ -1931,7 +2149,7 @@ impl EntityFacade {
                         columns.iter().any(|column| column == &***name)
                             || entity.field(name).is_some_and(|field| field.is_pk)
                     })
-                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .map(|(name, value)| (name.clone(), patches.get(name).unwrap_or(value).clone()))
                     .collect::<BTreeMap<_, _>>())
             })?),
             None => Cow::Borrowed(&*cache_values),
@@ -2077,7 +2295,19 @@ impl EntityFacade {
                 && !if_missing
                 && operation != "delete"
                 && !(mysql && operation == "update");
-            affected = if deferred && pipelining(&tx) {
+            let held = match &filter {
+                Some(filter) => {
+                    let guard = expected_stamp.as_ref();
+                    self.execute_held(&tx, (entity_name, operation), &prepared, &cache_values, guard, filter)?
+                }
+                None => None,
+            };
+            affected = if let Some(rows) = held {
+                if rows == 0 && by_key && filter.as_ref().is_some_and(write_filter::WriteFilter::refuses) {
+                    return Err(Error::new(self.missing_value(operation, entity_name, &cache_values)));
+                }
+                rows
+            } else if deferred && pipelining(&tx) {
                 if operation == "update" {
                     let zero_rows = Some(self.missing_update(entity_name, &cache_values));
                     execute_deferred_tx(&tx, &sql, params, zero_rows)?;
@@ -2086,7 +2316,7 @@ impl EntityFacade {
                 }
                 1
             } else {
-                execute_tx(&tx, &sql, &params)?
+                execute_own_tx(&tx, &sql, &params)?
             };
             if probe {
                 if affected == 0 {
@@ -2102,8 +2332,12 @@ impl EntityFacade {
                 }
                 affected = 1;
             } else if expected_stamp.is_some() {
+                let mut audited = Cow::Borrowed(&*cache_values);
+                if !patches.is_empty() {
+                    audited.to_mut().extend(patches);
+                }
                 self.with_entity(entity_name, |entity, _, _| {
-                    field_rw::audit_write(self, entity, "update", &cache_values, stored.as_ref())
+                    field_rw::audit_write(self, entity, "update", &audited, stored.as_ref())
                 })?;
             } else if if_missing {
                 if affected == 0 {
@@ -2156,7 +2390,13 @@ impl EntityFacade {
     }
 
     /// As Java's `updateExtended`: an update of a row that is not there is an error, not a silent no-op.
-    pub(crate) fn missing_update(&self, entity_name: &str, values: &FieldMap) -> String {
+    pub fn missing_update(&self, entity_name: &str, values: &FieldMap) -> String {
+        self.missing_value("update", entity_name, values)
+    }
+
+    /// The error of a write (`update` or `delete`) of a row that is not there, or that the user's entity filters say is
+    /// not there for the user.
+    pub(crate) fn missing_value(&self, operation: &str, entity_name: &str, values: &FieldMap) -> String {
         let keys = self
             .with_entity(entity_name, |entity, _, _| pk_values(entity, values))
             .unwrap_or_default()
@@ -2164,7 +2404,7 @@ impl EntityFacade {
             .map(|(name, value)| format!("{name}={}", moqui_lib::object::to_plain_string(value)))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("Tried to update a value that does not exist [{entity_name}: {keys}]")
+        format!("Tried to {operation} a value that does not exist [{entity_name}: {keys}]")
     }
 
     pub(crate) fn refresh_fields(&self, entity_name: &str, values: &FieldMap) -> Result<FieldMap, Error> {
@@ -2179,10 +2419,15 @@ impl EntityFacade {
     }
 
     fn refresh_by_pk(&self, entity_name: &str, keys: &FieldMap) -> Result<Option<EntityValue>, Error> {
+        // The key converted to the fields' types, as a write binds it: a date-time given as epoch milliseconds
+        // (`fromDate: 0`) is a timestamp to the database, not a number, and an id given as a number is text. MySQL 8
+        // compares as numbers in each later run of a statement a number was bound to for a text column, where every id
+        // that is not one is 0.
+        let keys = self.normalize_values(entity_name, keys.clone(), true)?;
         // Refresh bypasses the shared entity cache but still sees transaction-held rows.
         let mut find = self.find(entity_name)?.use_cache(false);
         for (field, value) in keys {
-            find = find.eq(field, value.clone());
+            find = find.eq(&field, value);
         }
         find.one_internal("refresh")
     }
@@ -2270,7 +2515,7 @@ impl EntityFacade {
         stored: &EntityValue,
     ) -> Result<Vec<Arc<str>>, Error> {
         let converted = self.with_entity(entity_name, |entity, _, _| {
-            Ok(convert_fields(entity, values.clone(), None::<fn() -> Value>))
+            convert_fields(entity, values.clone(), None::<fn() -> Value>)
         })?;
         let same = |old: &Value, new: &Value| match (old, new) {
             // by value: a column of fixed scale gives back `12.500000` for `12.5`
@@ -2293,7 +2538,7 @@ impl EntityFacade {
         update: bool,
     ) -> Result<FieldMap, Error> {
         self.with_entity(entity_name, |entity, _, _| {
-            let mut fields = convert_fields(entity, values, (!update).then_some(|| self.write_stamp(entity_name)));
+            let mut fields = convert_fields(entity, values, (!update).then_some(|| self.write_stamp(entity_name)))?;
             if update {
                 // the map first: an update seldom names them, and the field lookup is a scan
                 for name in ["createdDate", "createdByUserId"] {
@@ -2383,8 +2628,12 @@ fn pk_key(entity: &EntityDefinition, values: &FieldMap) -> u64 {
     hasher.finish()
 }
 
+/// The key's values as [`pk_condition`]'s statement binds them.
 fn pk_params(entity: &EntityDefinition, values: &FieldMap) -> Result<Vec<Value>, Error> {
-    Ok(pk_values(entity, values)?.into_values().collect())
+    Ok(pk_values(entity, values)?
+        .into_iter()
+        .map(|(field, value)| moqui_db::sql::typed_value(entity.java_type_of(&field), value))
+        .collect())
 }
 
 fn pk_condition(entity: &EntityDefinition, values: &FieldMap) -> Result<Condition, Error> {
@@ -2397,6 +2646,30 @@ fn pk_condition(entity: &EntityDefinition, values: &FieldMap) -> Result<Conditio
         return Ok(parts.remove(0));
     }
     Ok(Condition::and(parts))
+}
+
+/// A condition for each statement of [`EntityFacade::delete_keys`] that names the rows of `keys`.
+fn keys_conditions<K: std::borrow::Borrow<FieldMap>>(
+    entity: &EntityDefinition,
+    keys: &[K],
+) -> Result<Vec<Condition>, Error> {
+    let pk = entity.pk_field_names();
+    keys.chunks(delete_rows_per_statement(pk.len()))
+        .map(|part| {
+            if let [name] = pk.as_slice() {
+                let values = part
+                    .iter()
+                    .map(|key| key.borrow().get(*name).cloned().unwrap_or(Value::Null))
+                    .collect();
+                return Ok(Condition::is_in(*name, values));
+            }
+            let each = part
+                .iter()
+                .map(|key| pk_condition(entity, key.borrow()))
+                .collect::<Result<_, _>>()?;
+            Ok(Condition::or(each))
+        })
+        .collect()
 }
 
 fn present_columns<'a>(
@@ -2418,10 +2691,11 @@ fn present_columns<'a>(
         .collect()
 }
 
+/// The values a statement binds for `columns`; a json field's document as its JSON text.
 fn bind_columns(columns: &[&str], values: &FieldMap) -> Vec<Value> {
     columns
         .iter()
-        .map(|column| values.get(*column).cloned().unwrap_or(Value::Null))
+        .map(|column| values.get(*column).map_or(Value::Null, json_field::bind))
         .collect()
 }
 
@@ -2460,6 +2734,8 @@ impl RustOnlyEntityHits {
     /// The read by key after a MySQL update counted no row, which finds the row there when the update left it as it
     /// was (Java's driver counts the rows matched).
     pub const UPDATE_UNCHANGED: &'static str = "update-unchanged";
+    /// The read by key of the row a write is held to the user's entity filters with, when the write read none.
+    pub const WRITE_FILTER: &'static str = "write-filter";
 
     pub fn enter(sub_type: &'static str) -> Self {
         Self(RUST_ONLY_SUB_TYPE.with(|current| current.replace(Some(sub_type))))
@@ -2653,12 +2929,14 @@ fn has_field_defaults(entity: &EntityDefinition) -> bool {
 
 /// Whether an update reads the stored row first, as Java's `update` refreshes for `needsAuditLog`, `createOnlyAny`,
 /// `optimisticLock` and `hasFieldDefaults`. Java's fifth reason, a data feed document on the entity, is
-/// [`load_feed::feed_wants_old`].
-fn update_reads_row(entity: &EntityDefinition) -> bool {
-    entity.create_only
+/// [`load_feed::feed_wants_old`]. `json` is whether the update gives a json field ([`gives_json`]): its document as the
+/// update leaves it needs the row's. A json field only counts then, so one that is audited (`custom-fields`) costs an
+/// update that does not give it no read.
+fn update_reads_row(entity: &EntityDefinition, json: bool) -> bool {
+    json || entity.create_only
         || entity.optimistic_lock
         || has_field_defaults(entity)
-        || entity.fields.iter().any(|field| {
+        || entity.fields.iter().filter(|field| !field.is_json()).any(|field| {
             field.create_only
                 || field
                     .enable_audit_log
@@ -2669,30 +2947,23 @@ fn update_reads_row(entity: &EntityDefinition) -> bool {
 
 /// The fields of `plain`, an update's values converted to their types, that changed from what a value read from the
 /// database held (`before`, see [`EntityValue::read_before`]): each one set to something else, or set when it held
-/// nothing. The stamp only when it read a non-null one, as Java counts `lastUpdatedStamp` against `dbValueMap`. `None`
-/// when a primary key field changed: the value names another row, so each field it holds is written.
-fn modified_fields(
-    entity: &EntityDefinition,
-    before: &BTreeMap<Arc<str>, Option<Value>>,
-    plain: &FieldMap,
-) -> Option<BTreeSet<Arc<str>>> {
+/// nothing. The stamp only when it read a non-null one, as Java counts `lastUpdatedStamp` against `dbValueMap`. The
+/// primary key is the one read ([`EntityFacade::same_row`]).
+fn modified_fields(entity: &EntityDefinition, before: &Before, plain: &FieldMap) -> BTreeSet<Arc<str>> {
     let mut names = BTreeSet::new();
     for (name, old) in before {
         let (Some(field), Some(value)) = (entity.field(name), plain.get(name)) else {
             continue;
         };
-        if old.as_ref().is_some_and(|old| same_field_value(old, value)) {
+        if field.is_pk || old.as_ref().is_some_and(|old| !is_changed(old, value)) {
             continue;
-        }
-        if field.is_pk {
-            return None;
         }
         if &**name == STAMP && old.as_ref().is_none_or(Value::is_null) {
             continue;
         }
         names.insert(name.clone());
     }
-    Some(names)
+    names
 }
 
 /// Each field of `row`, a stored row just read, that `modified` does not name into `values`, the fields of an update of a
@@ -2706,9 +2977,21 @@ fn take_unmodified(values: &mut FieldMap, row: &FieldMap, modified: &BTreeSet<Ar
     }
 }
 
+/// Whether a field was set to another value than `old`, what it held when it was read: of a json field, whether it gives a
+/// key to change ([`given_patch`]).
+fn is_changed(old: &Value, value: &Value) -> bool {
+    match value {
+        Value::Map(_) => gives_keys(&given_patch(Some(old), value)),
+        _ => !same_field_value(old, value),
+    }
+}
+
 /// Whether an update leaves a field as stored: both null, or the same value (a number by value, so `10.0` and
-/// `10.000000` are the same).
-fn same_field_value(old: &Value, new: &Value) -> bool {
+/// `10.000000` are the same). Two documents of a json field are the same when each key is, a null one as an absent one.
+pub(crate) fn same_field_value(old: &Value, new: &Value) -> bool {
+    if matches!(old, Value::Map(_)) || matches!(new, Value::Map(_)) {
+        return json_field::merge(None, old) == json_field::merge(None, new);
+    }
     match (old.is_null(), new.is_null()) {
         (true, true) => true,
         (false, false) => {

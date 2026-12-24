@@ -919,6 +919,13 @@ fn row_selection_multi_forms_find_dialogs_and_the_options_of_a_drop_down() {
         assert!(out.contains(wrapper), "{wrapper} in {out}");
     }
     assert!(out.contains("editor-type=\"md\""), "{out}");
+    // a text line and a text area ask for their default text with the field it depends on
+    assert_eq!(
+        out.matches(r#"/treeItems" default-load-init :depends-on="{'pick':'pick'}""#)
+            .count(),
+        2,
+        "{out}"
+    );
     // the checkbox of each row points at the state of the set
     assert!(out.contains(":model-value=\"formProps.checkboxStates[0]\""), "{out}");
     assert!(out.contains(":checkbox-values=\"['I1','I2']\""), "{out}");
@@ -1379,6 +1386,7 @@ fn client_components_are_precompiled() {
             &read("js/WebrootAssistModes.js"),
             &read("js/WebrootAssistAuto.js"),
             &read("js/WebrootAssistWorkers.js"),
+            &read("js/WebrootAssistPrivate.js"),
             &read("js/WebrootPush.js"),
             &read("js/WebrootExt.js"),
             &read("js/WebrootEmoji.js"),
@@ -2096,12 +2104,25 @@ fn form_list_views_and_the_markdown_view() {
         out.contains("class=\"m-link-text\" data-browser-navigation>Write &#123;&#123;spec}}</a>"),
         "{out}"
     );
-    // a list without a transition: no moves, its key the title field; a card per row, outside any row form
+    // a list without a transition: no moves, its key the title field; a card per row, outside any row form, in the one list
+    // that opens at its board: the others open at the list, and their cards are read when the board is picked
     assert!(
         out.contains(r#"<m-list-views id="Plain_views" form-name="Plain""#),
         "{out}"
     );
-    assert_eq!(out.matches("<template v-slot:card_").count(), 9, "{out}");
+    assert_eq!(out.matches("<template v-slot:card_").count(), 3, "{out}");
+    for (name, shown) in [
+        ("Tasks", "board"),
+        ("Plain", "list"),
+        ("Grouped", "list"),
+        ("Outline", "tree"),
+    ] {
+        let views = part_of(&out, &format!(r#"<m-list-views id="{name}_views""#), ">\n");
+        assert!(
+            views.contains(&format!(r#"shown="{shown}" rows-url="/" rows-form="{name}""#)),
+            "{views}"
+        );
+    }
     // group-fields: the first the default, a Group by choice of each with its title; all-rows asks the form request for up to
     // max-rows; peek-url: the detail's path and the key field, and a list row says its index
     for expected in [
@@ -2163,6 +2184,49 @@ fn form_list_views_and_the_markdown_view() {
     );
     let text = render_mode("views", "", "text", &[]);
     assert!(text.contains("See [the spec](spec/One)"), "{text}");
+}
+
+/// A request for the rows of one view of a list answers those alone: its values and settings and a slot for each row, with the
+/// forms of the rows' links, and nothing else of the page. A view the list does not have, or a form the page does not, is an error.
+#[test]
+fn the_rows_of_a_view_are_answered_alone() {
+    let rows = |asked: &str| render_path("views", "", &[("moquiListRows", asked)]);
+    let board = rows("Grouped.board");
+    assert!(
+        board.starts_with(r#"<m-list-view-rows view="board" :rows="[{'taskId':'T1'"#)
+            && board.trim_end().ends_with("</m-list-view-rows>")
+            && board.contains(r#":board="{'groupField':'owner'"#),
+        "{board}"
+    );
+    assert_eq!(board.matches("<template v-slot:card_").count(), 3, "{board}");
+    for other in ["m-list-views", "m-markdown", "tree_0", r#"role="grid""#] {
+        assert!(!board.contains(other), "{other} in {board}");
+    }
+    let tree = rows("Outline.tree");
+    assert_eq!(tree.matches("<template v-slot:tree_").count(), 2, "{tree}");
+    assert!(
+        tree.starts_with(r#"<m-list-view-rows view="tree""#) && !tree.contains("card_0"),
+        "{tree}"
+    );
+    // the calendar's are the board's cards; the page's view is the one the view parameter names, when the list has it
+    let calendar = rows("Tasks.calendar");
+    assert_eq!(calendar.matches("<template v-slot:card_").count(), 3, "{calendar}");
+    assert_compiles(
+        &["board".to_string(), "tree".to_string(), "calendar".to_string()],
+        &[board, tree, calendar],
+    );
+    for (asked, view) in [("Plain.tree", "tree"), ("Nothing.board", "board")] {
+        let context = ExecutionContextFactory::test_context();
+        let output = make_render(context.factory())
+            .root_screen(render_dir().join("views.xml").to_string_lossy().into_owned())
+            .screen_path("")
+            .render_mode("qvt")
+            .parameters(BTreeMap::from([("moquiListRows".to_string(), Value::string(asked))]))
+            .render()
+            .unwrap_or_else(|err| panic!("{view}: {err}"));
+        assert_eq!(output.status, 404, "{asked}: {}", output.body_text());
+        assert!(!output.body_text().contains("m-list"), "{}", output.body_text());
+    }
 }
 
 /// The part of the output from `start` to the first `end` after it.
@@ -2433,6 +2497,40 @@ fn an_action_disabled_for_a_reason_shows_it_and_does_nothing() {
         "{text}"
     );
     assert!(!text.contains(r#""reason":"Not yours""#), "{text}");
+}
+
+/// `link` `recent-auth`: the browser asks for a recent sign-in before it follows a download, or sends the form of a link that
+/// posts, in the qvt and html modes. A link to a screen has nothing to ask. A form's, and that of each row of a list, says so
+/// by an expression too.
+#[test]
+fn a_link_that_needs_a_recent_sign_in_says_so_to_the_browser() {
+    let out = check("recent-auth", &[]);
+    assert!(
+        out.contains(r#"<a href="/fetch?name=a.zip" data-browser-navigation data-recent-auth>"#),
+        "{out}"
+    );
+    assert!(
+        part_of(&out, r#"<m-form action="/save""#, ">").ends_with(" recent-auth"),
+        "{out}"
+    );
+    for form in ["Asks", "Rows_0", "Rows_1"] {
+        let open = part_of(&out, &format!(r#"<m-form name="{form}""#), ">");
+        assert!(open.contains(" recent-auth"), "{open}");
+    }
+    assert_eq!(out.matches("recent-auth").count(), 5, "{out}");
+
+    let html = render_mode("recent-auth", "", "html", &[]);
+    let download = part_of(&html, r#"<a href="/fetch?name=a.zip""#, ">");
+    assert!(download.contains(" data-recent-auth"), "{html}");
+    assert!(
+        html.contains(r#"<form method="post" action="/save" data-recent-auth>"#),
+        "{html}"
+    );
+    for form in ["Asks", "Rows_0", "Rows_1"] {
+        let open = part_of(&html, &format!(r#"<form name="{form}""#), ">");
+        assert!(open.contains(" data-recent-auth"), "{open}");
+    }
+    assert_eq!(html.matches("data-recent-auth").count(), 5, "{html}");
 }
 
 /// A qvue-only screen asked for in html under Standard's `/apps` (its menu, a link, a bookmark) opens at the same path

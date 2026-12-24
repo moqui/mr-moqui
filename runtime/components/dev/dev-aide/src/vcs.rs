@@ -21,6 +21,7 @@
 //! offered from what changed (`crate::activity`).
 //! Network commands answer git's own message on failure; in shared mode they are off until an admin enables them.
 
+// hemp: dev-aide:outline/Changes
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;
@@ -188,6 +189,7 @@ struct StoredToken {
 /// token; `None` when an admin set neither, and git's own helpers and SSH agent answer.
 fn stored_token(context: &Context, root: &Root) -> Option<StoredToken> {
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    // `Some(None)`: one is stored that could not be decrypted (logged), so no other is used in its place
     let find = |user_id: Option<&str>| {
         let mut find = context
             .facade
@@ -204,17 +206,24 @@ fn stored_token(context: &Context, root: &Root) -> Option<StoredToken> {
                 .map(moqui_lib::object::to_plain_string)
                 .unwrap_or_default()
         };
-        Some(StoredToken {
+        let token = match row.secret_text("token") {
+            Ok(token) => token?,
+            Err(err) => {
+                tracing::error!("Dev AIDE git token for {}: {err}", root.id);
+                return Some(None);
+            }
+        };
+        Some(Some(StoredToken {
             username: field("username"),
-            token: field("token"),
+            token,
             url_prefix: field("urlPrefix"),
-        })
-        .filter(|stored| !stored.token.is_empty())
+        }))
     };
     (!user.is_empty())
         .then(|| find(Some(&user)))
         .flatten()
         .or_else(|| find(None))
+        .flatten()
 }
 
 /// The group server tokens of the current user that Connect let git have (`useForGit`), each with its host.
@@ -235,21 +244,25 @@ fn server_tokens(context: &Context) -> Vec<StoredToken> {
         .unwrap_or_default();
     rows.iter()
         .filter(|row| !moqui_lib::object::to_plain_string(row.get("serverId").unwrap_or(&Value::Null)).is_empty())
-        .map(|row| {
+        .filter_map(|row| {
             let field = |name: &str| {
                 row.get(name)
                     .map(moqui_lib::object::to_plain_string)
                     .unwrap_or_default()
             };
-            StoredToken {
+            let token = row.secret_text("token").unwrap_or_else(|err| {
+                tracing::error!("Dev AIDE git token for {}: {err}", field("urlPrefix"));
+                None
+            })?;
+            Some(StoredToken {
                 username: Some(field("username"))
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| moqui_core::user::current_username().ok().flatten().unwrap_or_default()),
-                token: field("token"),
+                token,
                 url_prefix: field("urlPrefix"),
-            }
+            })
         })
-        .filter(|stored| !stored.token.is_empty() && !stored.url_prefix.is_empty())
+        .filter(|stored| !stored.url_prefix.is_empty())
         .collect()
 }
 
@@ -417,12 +430,31 @@ pub(crate) fn run_network_with(
     if progress.is_some() && matches!(args.first(), Some(&("fetch" | "pull" | "push" | "clone"))) {
         args.insert(1, "--progress");
     }
+    let credentials = argv.len();
     argv.extend(args.iter().map(|arg| (*arg).to_string()));
-    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    context
-        .git()
-        .run_with(&root.path, Mode::Network, &argv, &env, None, progress)
+    let by_agent = args.first() == Some(&"push") && moqui_core::user::withhold::agent_at_work().is_some();
+    if by_agent {
+        // the server then runs the rules of the push as an agent's work (moqui_git::server::AGENT_OPTION)
+        let option = ["--push-option", moqui_git::server::AGENT_OPTION].map(str::to_string);
+        argv.splice(credentials + 1..credentials + 1, option);
+    }
+    let run = |argv: &[String], progress| {
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        context
+            .git()
+            .run_with(&root.path, Mode::Network, &argv, &env, None, progress)
+    };
+    let output = run(&argv, progress)?;
+    if by_agent && !output.success() && output.stderr.contains(NO_PUSH_OPTIONS) {
+        // a server that takes no options, which sent nothing
+        argv.drain(credentials + 1..credentials + 3);
+        return run(&argv, None);
+    }
+    Ok(output)
 }
+
+/// What git says, before it sends anything, of a server that takes no push options.
+const NO_PUSH_OPTIONS: &str = "does not support push options";
 
 /// The progress of operation `id`, each line to the current user.
 pub(crate) fn progress(context: &Context, id: &str) -> crate::git::Progress {

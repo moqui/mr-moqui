@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What is taken away on a public demo, and why it holds.</description>
+    <requirement id="remqc">
+        <text>A visitor cannot run code or SQL, load or export data in bulk, or reach the server's files.</text>
+        <link type="requires" ref="story/TryDemo#aqzle"/>
+    </requirement>
+    <requirement id="ritcg">
+        <text>The servers a visitor does not need are off: SSH, WebDAV, MCP, A2A and the model gateway.</text>
+        <link type="requires" ref="story/TryDemo#a6ft9"/>
+    </requirement>
+    <requirement id="rujkc">
+        <text>Mail goes to and comes from the server itself only, so no one brings a real mailbox into it.</text>
+        <link type="requires" ref="story/TryDemo#a6ft9"/>
+    </requirement>
+    <requirement id="ri9w1">
+        <text>A visitor cannot change the shared login's password, name or second factor.</text>
+        <link type="requires" ref="story/TryDemo#akqrj"/>
+    </requirement>
+    <requirement id="rq56k">
+        <text>Nobody in the group of administrators changes Tools or System on a demo: they can be looked at.</text>
+        <link type="requires" ref="story/TryDemo#aus8f"/>
+    </requirement>
+    <requirement id="rum6t">
+        <text>The shared login is in no group that may act as another user or open a terminal on the server.</text>
+        <link type="requires" ref="story/TryDemo#aus8f"/>
+    </requirement>
+    <requirement id="rhcgx">
+        <text>A visitor does not see another visitor's address.</text>
+        <link type="requires" ref="story/TryDemo#aus8f"/>
+    </requirement>
+    <requirement id="riido">
+        <text>The restrictions are loaded with every load of seed data, after the applications' own.</text>
+        <link type="requires" ref="story/TryDemo#ag52c"/>
+    </requirement>
+    <requirement id="rp52l">
+        <text>No text a visitor writes appears on a public site: a post, issue or review there has a generated
+            text.</text>
+        <link type="requires" ref="story/TryDemo#avxfm"/>
+    </requirement>
+    <requirement id="ridzg">
+        <text>What the public sites show of products, stores, themes, forum places and repositories is not changed
+            by a visitor, whichever way the change is made.</text>
+        <link type="requires" ref="story/TryDemo#awc2s"/>
+    </requirement>
+    <requirement id="r4kos">
+        <text>Each permission the add-ons give administrators is decided on for the demo.</text>
+        <link type="requires" ref="story/TryDemo#ag52c"/>
+    </requirement>
+    <idea id="iu20y" status="incorporated">
+        <text>The component is off unless it is asked for.</text>
+        <link type="incorporates" ref="story/TryDemo#a6ft9"/>
+    </idea>
+</requirements>

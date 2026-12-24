@@ -53,6 +53,7 @@ fn claimed(ctx: &ExecutionContext, facade: &EntityFacade, job: &str, run_id: &st
         error_history_only: false,
         retries: false,
         rules: None,
+        confirmed: false,
         claim: None,
         factory: Arc::clone(ctx.factory()),
     }
@@ -477,6 +478,51 @@ fn an_install_continuation_survives_storage_and_never_accepts_a_delegated_user()
     assert!(super::QueuedCall::parse(&json.to_string()).is_err());
 }
 
+/// A queued call keeps what narrowed the users its context worked for before its caller (user/withhold.rs); one that does
+/// not read refuses the call.
+#[test]
+fn a_queued_call_keeps_the_narrowed_users_before_its_caller() {
+    use crate::user::session::Narrowing;
+    let withheld = Arc::new(crate::user::withhold::Withheld {
+        permissions: ["P1".to_string()].into(),
+        ..Default::default()
+    });
+    let narrowed = vec![
+        ("ada".to_string(), Narrowing::of(Some(Arc::clone(&withheld)), None)),
+        (
+            "bob".to_string(),
+            Narrowing::of(Some(Arc::clone(&withheld)), Some("git".to_string())),
+        ),
+    ];
+    let call = super::QueuedCall {
+        service: String::new(),
+        parameters: BTreeMap::new(),
+        caller: super::Caller {
+            narrowed,
+            ..Default::default()
+        },
+        rules: None,
+    };
+    let back = super::QueuedCall::parse(&call.to_json()).unwrap().caller.narrowed;
+    let carried: Vec<_> = back.iter().map(|(user, one)| (user.as_str(), one.carried())).collect();
+    assert_eq!(
+        carried,
+        [
+            ("ada", (Some(&withheld), None)),
+            ("bob", (Some(&withheld), Some("git")))
+        ]
+    );
+    for malformed in [
+        r#"{"system":true,"parameters":{},"narrowedCallers":{"userId":"ada"}}"#,
+        r#"{"system":true,"parameters":{},"narrowedCallers":[{"withheld":{"permissions":["P1"]}}]}"#,
+        r#"{"system":true,"parameters":{},"narrowedCallers":[{"userId":"ada","withheld":{"permissions":[1]}}]}"#,
+        r#"{"system":true,"parameters":{},"narrowedCallers":[{"userId":"ada","floorScope":7}]}"#,
+        r#"{"system":"install","parameters":{},"narrowedCallers":[{"userId":"ada"}]}"#,
+    ] {
+        assert!(super::QueuedCall::parse(malformed).is_err(), "{malformed}");
+    }
+}
+
 /// A queued call keeps its caller's narrowing (user/withhold.rs) with its agent origin, or in an origin of its own when
 /// the caller worked for no agent run; one that does not read refuses the call, and none is no narrowing.
 #[test]
@@ -626,4 +672,33 @@ fn a_job_run_records_its_script_heap_peak() {
         serde_json::json!({"job": "HeapPeakJob", "runId": "R-HEAP", "outcome": "success", "ms": 1250, "heapPeak": 4096})
     );
     assert_eq!(parsed[1]["heapPeak"], serde_json::Value::Null);
+}
+
+/// A run's messages past the limit end at a whole line, with one that says how many are cut and where they are whole.
+#[test]
+fn a_long_text_of_a_run_is_cut_at_a_line_and_says_so() {
+    let short = "one\ntwo";
+    assert_eq!(super::clip(short, true), short);
+    let exact = "x".repeat(super::TEXT_LIMIT);
+    assert_eq!(super::clip(&exact, true), exact);
+
+    let lines: Vec<String> = (0..200).map(|at| format!("Left out: entity number {at} é")).collect();
+    let cut = super::clip(&lines.join("\n"), true);
+    assert!(cut.chars().count() <= super::TEXT_LIMIT);
+    let kept: Vec<&str> = cut.lines().collect();
+    let (last, kept) = kept.split_last().unwrap();
+    assert!(kept.len() > 100);
+    assert!(kept.iter().zip(&lines).all(|(kept, line)| kept == line));
+    let more = lines.len() - kept.len();
+    assert_eq!(
+        *last,
+        format!("(cut here: {more} more lines. The results of this run are not cut)")
+    );
+    assert!(super::clip(&lines.join("\n"), false).ends_with(&format!("(cut here: {more} more lines)")));
+
+    // one line longer than that ends at a whole word
+    let words = "word ".repeat(1_000);
+    let cut = super::clip(&words, false);
+    assert!(cut.ends_with("word\n(cut here: 1 more line)"), "{cut}");
+    assert!(cut.chars().count() <= super::TEXT_LIMIT);
 }

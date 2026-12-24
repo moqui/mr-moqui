@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Agent Code socket" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/CodeWithAgents#a4m1p"/>
+    <link type="designs" ref="story/CodeWithAgents#andqh"/>
+    <link type="designs" ref="story/CodeWithAgents#acmzc"/>
+    <link type="designs" ref="story/CodeWithAgents#aiw3o"/>
+    <link type="designs" ref="story/CodeWithAgents#acjqq"/>
+    <link type="designs" ref="story/CodeWithAgents#a8fub"/>
+    <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
+    <link type="designs" ref="story/CodeWithAgents#amz9x"/>
+    <link type="designs" ref="story/CodeWithAgents#agivm"/>
+    <link type="implements" artifact="service:org.moqui.code.CommandServices.dispatch#Command"/>
+    <link type="implements" artifact="service:org.moqui.code.SettingsServices.get#Settings"/>
+    <link type="implements" artifact="service:org.moqui.code.SettingsServices.update#Settings"/>
+    <link type="implements" artifact="service:org.moqui.code.ShellServices.get#ShellSnapshot"/>
+    <link type="implements" artifact="service:org.moqui.code.ShellServices.get#Descriptor"/>
+    <link type="code" file="crate://moqui-code/src/ws.rs"/>
+    <format>JSON text frames: a request with its id and method, answers and stream items with the same id. The first
+        frame says what the server is and can do.</format>
+    <transport>WebSocket at /agentws, signed in by session or key. GET /.well-known/moqui/agent-code describes the
+        server to anyone.</transport>
+    <field id="fgzxi" label="Command id">
+        <description>made by the client, tells a repeat</description>
+        <link type="maps" artifact="field:moqui.agent.code.AgentCodeCommand.commandId"/>
+    </field>
+    <field id="f83fh" label="Change number">
+        <description>where a client goes on after it was away</description>
+    </field>
+</system-interface>

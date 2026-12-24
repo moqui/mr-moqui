@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Deliver changed documents" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>How search, notifications and feeds follow the data (docs/data).</description>
+    <link type="designs" ref="story/FilesAndPages#a9rc9"/>
+    <link type="designs" ref="story/FilesAndPages#azwzh"/>
+    <link type="designs" ref="story/WorkByTheClock#afw1q"/>
+    <link type="implements" artifact="service:org.moqui.EntityServices.process#DataFeedPending"/>
+    <link type="implements" artifact="service:org.moqui.search.SearchServices.index#DataDocuments"/>
+    <link type="implements" artifact="service:org.moqui.search.SearchServices.search#DataDocuments"/>
+    <link type="implements" artifact="service:org.moqui.search.SearchServices.embed#PendingDocuments"/>
+    <link type="implements" artifact="service:org.moqui.search.SearchServices.index#DataFeedDocuments"/>
+    <trigger>A record changes that a document of a feed is made from.</trigger>
+    <step id="tlbgz"><text>Note the document as pending in the same transaction.</text></step>
+    <step id="t66gg"><text>After the commit, make the document from its records again.</text></step>
+    <step id="txqq7"><text>Call the feed's receiving service, or its deleting one when the document is no more; a
+        job takes up what is left.</text></step>
+    <step id="tketu"><text>Index the document for searching by words.</text></step>
+    <step id="t7aph"><text>Where semantic search is on, make its vector in the background.</text></step>
+</process-outline>

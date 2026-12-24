@@ -62,6 +62,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "hasPermission", [Value], None, has_permission),
         method!("ec.user", "isInGroup", [Value], None, is_in_group),
         method!("ec.user", "heldBeyond", [Text], None, held_beyond),
+        method!("ec.user", "operatorUid", [], None, leaf, operator_uid),
         method!("ec.user", "isPermissionWithheld", [Text], None, is_permission_withheld),
         method!(
             "ec.user",
@@ -82,6 +83,8 @@ pub(super) static USER: HostClass = HostClass {
             None,
             check_old_password
         ),
+        method!("ec.user", "preAuthenticated", [Text], None, pre_authenticated),
+        method!("ec.user", "keepPasswordProof", [Text, Text], None, keep_password_proof),
         method!(
             "ec.user",
             "checkCountedCode",
@@ -89,6 +92,14 @@ pub(super) static USER: HostClass = HostClass {
             None,
             check_counted_code
         ),
+        method!(
+            "ec.user",
+            "checkCountedRecoveryCode",
+            [OptNullableText, OptNullableText, OptNullableText],
+            None,
+            check_counted_recovery_code
+        ),
+        method!("ec.user", "openFactorEnrolment", [Text], None, open_factor_enrolment),
         method!("ec.user", "countFailedLogin", [Text], None, count_failed_login),
         method!("ec.user", "accountMaySignIn", [Text], None, account_may_sign_in),
         method!("ec.user", "accountOpen", [Text], None, account_open),
@@ -107,7 +118,24 @@ pub(super) static USER: HostClass = HostClass {
             [Value, Value, OptValue, OptValue, OptValue],
             passwords_match
         ),
+        method!(
+            "ec.user",
+            "passwordRefused",
+            [NullableText, NullableText],
+            None,
+            password_refused
+        ),
+        method!("ec.user", "secondFactorRequired", [Text], None, second_factor_required),
+        method!("ec.user", "signInFactors", [Text], None, sign_in_factors),
         method!("ec.user", "singleUseCodeHash", [Value], single_use_code_hash),
+        method!("ec.user", "printedCodeHashes", [Value], printed_code_hashes),
+        method!(
+            "ec.user",
+            "matchSingleUseCode",
+            [NullableText, Value],
+            match_single_use_code
+        ),
+        method!("ec.user", "codeAttempt", [], None, code_attempt),
         method!("ec.user", "randomCode", [OptInt], random_code),
         method!("ec.user", "randomString", [Int], random_string),
         method!("ec.user", "serverGrant", [Text, Text, OptNumber], server_grant),
@@ -138,6 +166,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "loginKeyKind", [], None, leaf, login_key_kind),
         method!("ec.user", "loginKeyId", [], None, leaf, login_key_id),
         method!("ec.user", "agentId", [], None, leaf, agent_id),
+        method!("ec.user", "agentAtWork", [], None, leaf, agent_at_work),
         method!("ec.user", "loginRules", [], login_rules),
         method!("ec.user", "initialAdminLocal", [], None, leaf, initial_admin_local),
     ],
@@ -267,7 +296,7 @@ fn login_user_key(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match logged {
         Ok(()) => Ok(true.into()),
         Err(err) => {
-            with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
+            with_ec(|ec| ec.message().add_login_error(err.message().to_string()))?;
             Ok(false.into())
         }
     }
@@ -324,7 +353,7 @@ fn login_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 .into())
         }
         Err(err) => {
-            with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
+            with_ec(|ec| ec.message().add_login_error(err.message().to_string()))?;
             Ok(false.into())
         }
     }
@@ -363,7 +392,7 @@ fn internal_login_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match crate::user::internal_login_user_verified(call.text(0).unwrap_or_default(), verified) {
         Ok(()) => Ok(true.into()),
         Err(err) => {
-            with_ec(|ec| ec.message().add_error(err.message().to_string()))?;
+            with_ec(|ec| ec.message().add_login_error(err.message().to_string()))?;
             Ok(false.into())
         }
     }
@@ -539,6 +568,12 @@ fn agent_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(agent.into())
 }
 
+/// `agentAtWork`: [`crate::user::withhold::agent_at_work`], `agentId` and, as `_NA_`, a session narrowed for an agent that
+/// is not named.
+fn agent_at_work(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::user::withhold::agent_at_work().into())
+}
+
 fn has_permission(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let permission = call.text_or_empty(0);
     crate::user::has_permission(&permission)
@@ -585,6 +620,13 @@ fn held_beyond(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::held_beyond(&user_id)
         .map(|reason| Ret::from(reason.map_or(Value::Null, Value::String)))
         .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.operatorUid()`: the system user of the `moqui operator` command this service runs for, or null. Nothing but
+/// that command's own call sets it ([`crate::service::call_as_operator`]).
+fn operator_uid(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let uid = ExecutionContext::with_current(ExecutionContext::operator).flatten();
+    Ok(uid.map_or(Ret::Value(Value::Null), |uid| Ret::from(f64::from(uid))))
 }
 
 /// The group ids as a list, so the result works as the `from` of an `in` condition.
@@ -657,6 +699,9 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
         history_limit,
         email_expire_hours,
         email_require_change,
+        sent_code_minutes,
+        sent_codes_per_hour,
+        phone_codes,
     } = crate::user::policy_login_rules();
     let mut map = indexmap::IndexMap::default();
     map.insert("maxFailures".to_string(), Value::I64(max_failures));
@@ -664,6 +709,9 @@ fn login_rules(_: &mut Call<'_>) -> Result<Ret, HostError> {
     map.insert("historyLimit".to_string(), Value::I64(history_limit));
     map.insert("emailExpireHours".to_string(), Value::I64(email_expire_hours));
     map.insert("emailRequireChange".to_string(), Value::Bool(email_require_change));
+    map.insert("sentCodeMinutes".to_string(), Value::I64(sent_code_minutes));
+    map.insert("sentCodesPerHour".to_string(), Value::I64(sent_codes_per_hour));
+    map.insert("phoneCodes".to_string(), Value::Bool(phone_codes));
     Ok(Ret::Value(Value::Map(map)))
 }
 
@@ -677,13 +725,47 @@ fn hash_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `getCredentialsMatcher(hashType, base64).doCredentialsMatch`: `plain` against a stored hash, argon2 or a legacy
 /// digest. An empty stored hash never matches.
 /// `ec.user.checkOldPassword(userId, oldPassword)`: the old password of a password change, behind the login gate
-/// ([`crate::user::check_old_password`]). A null or unknown `userId` is refused after the same work as a wrong password.
+/// ([`crate::user::check_old_password`]): what it is, `password` or `resetPassword`, or null when refused. A null or
+/// unknown `userId` is refused after the same work as a wrong password.
 fn check_old_password(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let user_id = call.text_or_empty(0);
     let old_password = call.text_or_empty(1);
-    crate::user::check_old_password(&user_id, &old_password)
-        .map(Ret::from)
-        .map_err(|err| user_error(&err))
+    text_or_null(
+        crate::user::check_old_password(&user_id, &old_password)
+            .map(|proof| proof.map(|proof| proof.as_str().to_string())),
+    )
+}
+
+/// `ec.user.preAuthenticated(step)`: the user this session may take `step` for (`signIn`, the code that finishes a
+/// sign-in; `passwordChange`, the code that stands in for the old password; `enrol`, the first code of the factor a
+/// recovery sets up), by what it proved before
+/// ([`crate::user::pre_authenticated`]): `{userId, username, proof}`, or null.
+fn pre_authenticated(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let name = call.text(0).unwrap_or_default();
+    let step = crate::user::Step::of(name)
+        .ok_or_else(|| HostError::message(format!("Unknown sign-in step {name}: signIn, passwordChange or enrol")))?;
+    let Some(waiting) = crate::user::pre_authenticated(step).map_err(|err| user_error(&err))? else {
+        return Ok(None::<String>.into());
+    };
+    let map: indexmap::IndexMap<_, _, _> = [
+        ("userId".to_string(), Value::string(waiting.user_id)),
+        ("username".to_string(), Value::string(waiting.username)),
+        ("proof".to_string(), Value::string(waiting.proof.as_str())),
+    ]
+    .into_iter()
+    .collect();
+    Ok(Ret::Value(Value::Map(map)))
+}
+
+/// `ec.user.keepPasswordProof(userId, proof)`: keep in the session what `checkOldPassword` answered, for the code the
+/// password change asks for next ([`crate::user::keep_password_proof`]).
+fn keep_password_proof(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text does not change who it runs as (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    let name = call.text(1).unwrap_or_default();
+    let proof = crate::user::Proof::of(name).ok_or_else(|| HostError::message(format!("Unknown proof {name}")))?;
+    crate::user::keep_password_proof(call.text(0).unwrap_or_default(), proof).map_err(|err| user_error(&err))?;
+    Ok(Ret::Undefined)
 }
 
 /// `ec.user.checkCountedCode(userId, code)`: a second factor's code that stands in for a login, behind the login gate
@@ -694,8 +776,26 @@ fn check_counted_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     text_or_null(crate::user::check_counted_code(&user_id, &code))
 }
 
-/// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
-/// ([`crate::user::count_failed_login`]).
+/// `ec.user.checkCountedRecoveryCode(userId, code, siteId)`: the code of a recovery of a lost factor, behind
+/// the same gate and counted when wrong ([`crate::user::check_counted_recovery_code`]): the recovery's id, else null.
+fn check_counted_recovery_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text takes no code (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    let user_id = call.text_or_empty(0);
+    let code = call.text_or_empty(1);
+    let site_id = call.text_or_empty(2);
+    text_or_null(crate::user::check_counted_recovery_code(&user_id, &code, &site_id))
+}
+
+/// `ec.user.openFactorEnrolment(userId)`: once a recovery's code was taken, the session's sign-in of that account, which
+/// waits for its second factor, becomes the setting up of a new one ([`crate::user::open_enrolment`]).
+fn open_factor_enrolment(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    // a preview's proposed text does not change who it runs as (SEC-AI-102)
+    super::refuse_locked_authz()?;
+    crate::user::open_enrolment(call.text(0).unwrap_or_default()).map_err(|err| user_error(&err))?;
+    Ok(Ret::Undefined)
+}
+
 /// `ec.user.accountMaySignIn(username)`: whether the account may sign in now, read as the sign-in core reads it for a
 /// credential that is not the password (not disabled for good, not past its end date, not a display account, no
 /// password change owed; a lock window of the password does not stop it), changing nothing
@@ -724,6 +824,8 @@ fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
     )))
 }
 
+/// `ec.user.countFailedLogin(userId)`: count a failed login of the account as a wrong password is counted
+/// ([`crate::user::count_failed_login`]). Refused in a sim.
 fn count_failed_login(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::count_failed_login(&call.text_or_empty(0))
         .map(|()| Ret::Undefined)
@@ -775,6 +877,70 @@ fn passwords_match(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn single_use_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::user::single_use_hash(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.passwordRefused(password, userId)`: why the password may not become the account's, as the message to show
+/// ([`crate::user::password_refused`]), else null.
+fn password_refused(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    text_or_null(crate::user::password_refused(
+        &call.text_or_empty(0),
+        &call.text_or_empty(1),
+    ))
+}
+
+/// `ec.user.secondFactorRequired(userId)`: [`crate::user::second_factor_required`].
+fn second_factor_required(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::second_factor_required(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| user_error(&err))
+}
+
+/// `ec.user.signInFactors(userId)`: `{required, factorIds, accountEmail}`
+/// ([`crate::user::sign_in_factors`]).
+fn sign_in_factors(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let factors = crate::user::sign_in_factors(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
+    let list = |ids: Vec<String>| Value::List(ids.into_iter().map(Value::String).collect());
+    let out: moqui_lib::object::ValueMap = [
+        ("required", Value::Bool(factors.required)),
+        ("factorIds", list(factors.factor_ids)),
+        ("accountEmail", Value::Bool(factors.account_email)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect();
+    Ok(Ret::Value(Value::Map(out)))
+}
+
+/// The texts of a list argument.
+fn text_list(call: &Call<'_>, index: usize) -> Vec<String> {
+    match call.value(index) {
+        Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `ec.user.printedCodeHashes(codes)`: the stored forms of a batch of printed codes, in their order
+/// ([`crate::user::printed_code_hashes`]).
+fn printed_code_hashes(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let hashes = crate::user::printed_code_hashes(&text_list(call, 0)).map_err(|err| user_error(&err))?;
+    Ok(Ret::Value(Value::List(hashes.into_iter().map(Value::String).collect())))
+}
+
+/// `ec.user.matchSingleUseCode(code, storedHashes)`: the index of the stored single-use code the code is, else -1
+/// ([`crate::user::match_single_use_code`]).
+fn match_single_use_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let found = crate::user::match_single_use_code(&call.text_or_empty(0), &text_list(call, 1))
+        .map_err(|err| user_error(&err))?;
+    let index = found.and_then(|index| i64::try_from(index).ok()).unwrap_or(-1);
+    Ok(Ret::Value(Value::I64(index)))
+}
+
+/// `ec.user.codeAttempt()`: the digest a sent code keeps of the attempt it is sent for
+/// ([`crate::user::code_attempt`]).
+fn code_attempt(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::code_attempt()
         .map(Ret::from)
         .map_err(|err| user_error(&err))
 }

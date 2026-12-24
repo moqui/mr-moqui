@@ -51,6 +51,29 @@ test("fieldValuesDiff finds a changed value or list", () => {
     assert.ok(!moqui.fieldChanged({ a: "1" }, { a: "1" }, "a"));
 });
 
+test("a fetch that follows no redirect asks once more after one, and then refuses", async () => {
+    const prior = window.fetch, asked = [];
+    const redirected = { type: "opaqueredirect", status: 0 }, answered = new Response("{}");
+    let answers;
+    window.fetch = async (url, options) => {
+        asked.push([url, options.method, options.redirect]);
+        const answer = answers.shift();
+        if (answer === redirected && options.redirect === "error") throw new TypeError("redirect");
+        return answer;
+    };
+    try {
+        answers = [answered];
+        assert.equal(await moqui.fetchHere("/a", { method: "POST" }), answered);
+        assert.deepEqual(asked, [["/a", "POST", "manual"]]);
+        answers = [redirected, answered];
+        assert.equal(await moqui.fetchHere("/b", { method: "POST" }), answered);
+        assert.deepEqual(asked.slice(1), [["/b", "POST", "manual"], ["/b", "POST", "error"]]);
+        answers = [redirected, redirected];
+        assert.equal(await moqui.fetchHere("/c").catch(error => error.name), "TypeError");
+        assert.equal(asked.length, 5);
+    } finally { window.fetch = prior; }
+});
+
 test("search text round trips with encoding and repeated names", () => {
     const text = moqui.objToSearch({ a: "x y&z", b: ["1", "2"], c: null, d: 0 });
     assert.equal(text, "a=x%20y%26z&b=1&b=2&d=0");
@@ -166,6 +189,28 @@ test("request sends the token on writes, parses json, and rejects with the respo
     assert.equal(calls[1][1].headers["X-CSRF-Token"], undefined);
     await assert.rejects(moqui.request("/fail"), (err) => err.status === 500 && err.json.errors === "bad");
     delete globalThis.fetch;
+});
+
+// v5.0.0-4.2.5: an address longer than the server takes is not sent, and answers its caller as the server's 414 would
+test("request does not send an address longer than the server takes", async () => {
+    const sent = [], config = moqui.config;
+    globalThis.fetch = (url) => {
+        sent.push(url);
+        return Promise.resolve({ ok: true, status: 200, statusText: "", headers: new Map(), text: () => Promise.resolve("{}") });
+    };
+    try {
+        moqui.config = { maxUriLength: 200 };
+        await moqui.request("/x", { params: { a: "b".repeat(190) } });
+        await moqui.request("/x", { method: "post", params: { a: "b".repeat(5000) } });
+        assert.equal(sent.length, 2);
+        await assert.rejects(moqui.request("/x", { params: { a: "b".repeat(200) } }), (err) => err.status === 414 && !err.ok);
+        // counted as it is sent, percent-encoded, and without the origin
+        await assert.rejects(moqui.request("/x?a=" + "é".repeat(40)), (err) => err.status === 414);
+        await moqui.request(window.location.origin + "/x?a=" + "b".repeat(190));
+        assert.equal(sent.length, 3);
+        moqui.config = undefined;
+        assert.equal(moqui.maxUriLength(), 8192);
+    } finally { moqui.config = config; delete globalThis.fetch; }
 });
 
 test("a qjs response is an object expression, define, or statements", () => {
@@ -439,6 +484,98 @@ test("oauthPopup reports a blocked window, a start that failed, and a URL that i
     }
 });
 
+// windowTask with a form's POST, as the page of a new card uses it: its page says when it is shown, returned or closed
+function cardTask(status, options) {
+    const cutOffs = [];
+    const task = moqui.windowTask({
+        name: "taskSpec", channel: "task-spec", waitsForPage: true, pollMs: 5, statusPollMs: 5, status,
+        onCutOff: () => cutOffs.push(1),
+        start: async () => ({ id: "E1", url: "/window", fields: { entry: "E1", empty: null } }),
+        heard: (data, id) => (data.id === id ? { seen: data.seen } : null),
+        ends: { blocked: () => "blocked", failed: (message) => "failed " + message, cancelled: () => "cancelled", closed: () => "closed",
+            timedOut: () => "timedOut" },
+        ...options
+    });
+    return { task, cutOffs };
+}
+async function withForm(work) {
+    const { submit } = HTMLFormElement.prototype;
+    const posted = [];
+    HTMLFormElement.prototype.submit = function () {
+        posted.push([this.method, this.target, this.getAttribute("action"), ...Array.from(this.elements, (field) => field.name + "=" + field.value)]);
+    };
+    const win = oauthWindow();
+    try {
+        await work(win, posted);
+        assert.equal(win.listeners.size, 0);
+        assert.equal(win.channels.size, 0);
+        assert.equal(document.querySelectorAll('form[target="taskSpec"]').length, 0);
+    } finally {
+        HTMLFormElement.prototype.submit = submit;
+        win.restore();
+    }
+}
+
+test("windowTask posts a form into its window, and asks the status once with what the window's page says of itself", () =>
+    withForm(async (win, posted) => {
+        const asked = [];
+        const { task, cutOffs } = cardTask(async (id, seen) => { asked.push(seen); return seen ? null : asked.includes("returned") ? "done" : null; });
+        await waitFor(() => posted.length);
+        assert.deepEqual(posted, [["post", "taskSpec", "/window", "entry=E1"]]);
+        win.broadcast({ id: "OTHER", seen: "returned" });
+        win.broadcast({ id: "E1", seen: "shown" });
+        await waitFor(() => asked.length);
+        assert.ok(!asked.includes("returned"), "another window's word is not this one's");
+        win.broadcast({ id: "E1", seen: "returned" });
+        assert.equal(await task, "done");
+        assert.equal(asked.filter((seen) => seen === "returned").length, 1);
+        assert.deepEqual(cutOffs, []);
+    }));
+
+test("windowTask closes its window when the status ends the work, for a task that says so", async () => {
+    for (const closes of [true, undefined])
+        await withForm(async (win, posted) => {
+            const { task } = cardTask(async () => "done", { closes });
+            await waitFor(() => posted.length);
+            assert.equal(await task, "done");
+            assert.equal(!!win.popup.closed, !!closes);
+        });
+});
+
+test("windowTask tells a window cut off by its page from one the user closed, before the page is there and after", async () => {
+    // it reads as closed, then its page says that it is there: cut off, so it is waited for, until close()
+    await withForm(async (win, posted) => {
+        const asked = [];
+        const { task, cutOffs } = cardTask(async (id, seen) => { asked.push(seen); return seen === "closed" ? "ended" : null; });
+        await waitFor(() => posted.length);
+        win.popup.closed = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        win.broadcast({ id: "E1", seen: "shown" });
+        await waitFor(() => asked.length > 2);
+        assert.deepEqual(cutOffs, [1]);
+        assert.ok(!asked.includes("closed"));
+        task.close();
+        assert.equal(await task, "ended");
+    });
+    // no page ever says so: the user closed it
+    await withForm(async (win, posted) => {
+        const { task, cutOffs } = cardTask(async (id, seen) => (seen === "closed" ? "ended" : null), { pageWaitMs: 20 });
+        await waitFor(() => posted.length);
+        win.popup.closed = true;
+        assert.equal(await task, "ended");
+        assert.deepEqual(cutOffs, []);
+    });
+    // closed after its page was there for a while; a status that never ends it is asked for closedWaitMs
+    await withForm(async (win, posted) => {
+        const { task, cutOffs } = cardTask(async () => null, { cutOffMs: 0, closedWaitMs: 20 });
+        await waitFor(() => posted.length);
+        win.broadcast({ id: "E1", seen: "shown" });
+        win.popup.closed = true;
+        assert.equal(await task, "closed");
+        assert.deepEqual(cutOffs, []);
+    });
+});
+
 test("a notification listener unregisters by its handle or by topic and function, and the last one unsubscribes", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
     const sockets = [];
@@ -696,22 +833,61 @@ test("an app around the page (window.moquiDesktop) gets the notifications and th
     }
 });
 
-test("drafts: this browser's storage under the scope on the web", async () => {
+// A tab of its own for userId (a user signed in there): the same origin's storage, another page's script.
+const openTab = (frames, scope, userId) => new Promise((resolve, reject) => {
+    const frame = document.createElement("iframe");
+    frames.push(frame);
+    document.body.appendChild(frame);
+    const script = frame.contentDocument.createElement("script");
+    script.onload = () => {
+        const lib = frame.contentWindow.moqui;
+        lib.storageScope = scope;
+        lib.claimUnsent(userId);
+        lib.drafts.ready().then(() => resolve(lib), reject);
+    };
+    script.onerror = () => reject(new Error("MoquiLib.js did not load in the second tab"));
+    script.src = new URL("/js/MoquiLib.js", location.href).href;
+    frame.contentDocument.head.appendChild(script);
+});
+const dropScope = async (scope) => {
+    moqui.removeUnsent();
+    await moqui.draftSeal.forget();
+    [localStorage, sessionStorage].forEach((storage) => Object.keys(storage).filter((key) => key.startsWith(scope + ":")).forEach((key) => storage.removeItem(key)));
+};
+
+test("drafts: this browser's storage under the scope on the web, sealed", async () => {
     const savedScope = moqui.storageScope;
     delete globalThis.moquiDesktop;
+    const reread = async () => { moqui.drafts.cache = null; moqui.drafts.loading = null; await moqui.drafts.ready(); };
     try {
         moqui.storageScope = "s1";
-        await moqui.drafts.ready();
+        // one that names no user is nobody's: never shown, and removed
+        localStorage.setItem("s1:boss.chat.draft.R0", "<p>older</p>");
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R9", "x"), false, "a page with no user keeps none");
+        moqui.claimUnsent("ANN");
+        await reread();
+        assert.equal(moqui.drafts.get("boss.chat.draft.R0"), null);
+        assert.equal(localStorage.getItem("s1:boss.chat.draft.R0"), null);
         assert.equal(await moqui.drafts.put("ironstone.compose.t1", "{\"a\":1}"), true);
-        assert.equal(localStorage.getItem("s1:ironstone.compose.t1"), "{\"a\":1}");
+        const stored = localStorage.getItem("s1:ironstone.compose.t1");
+        assert.ok(moqui.draftSeal.isSealed(stored) && !stored.includes("a\\\":1"), stored);
         assert.equal(moqui.drafts.get("ironstone.compose.t1"), "{\"a\":1}");
         assert.deepEqual(moqui.drafts.keys("ironstone.compose."), ["ironstone.compose.t1"]);
         assert.deepEqual(moqui.drafts.files("ironstone.compose.t1"), []);
+        // the next page opens it again
+        await reread();
+        assert.equal(moqui.drafts.get("ironstone.compose.t1"), "{\"a\":1}");
+        // the last of two writes stands, whichever is sealed first
+        await Promise.all([moqui.drafts.put("ironstone.compose.t1", "one"), moqui.drafts.put("ironstone.compose.t1", "two")]);
+        await reread();
+        assert.equal(moqui.drafts.get("ironstone.compose.t1"), "two");
         await moqui.drafts.put("ironstone.compose.t1", "");
         assert.equal(localStorage.getItem("s1:ironstone.compose.t1"), null, "an empty draft is removed");
-        await moqui.drafts.put("ironstone.compose.t2", "x");
+        const late = moqui.drafts.put("ironstone.compose.t2", "x");
         await moqui.drafts.remove("ironstone.compose.t2");
+        await late;
         assert.equal(moqui.drafts.get("ironstone.compose.t2"), null);
+        assert.equal(localStorage.getItem("s1:ironstone.compose.t2"), null, "a write sealed after the removal is not kept");
         assert.equal(await moqui.drafts.saveFile(new Blob(["x"])), null, "no files kept on the web");
         assert.equal(moqui.hostOutbox(), null);
         const local = moqui.drafts.local;
@@ -722,9 +898,185 @@ test("drafts: this browser's storage under the scope on the web", async () => {
             assert.equal(await moqui.drafts.put("ironstone.compose.t1", "lost"), false, "unavailable storage is not a successful save");
         } finally { moqui.drafts.local = local; }
     } finally {
+        await dropScope("s1");
         moqui.storageScope = savedScope;
-        localStorage.removeItem("s1:ironstone.compose.t1");
-        localStorage.removeItem("s1:ironstone.compose.t2");
+    }
+});
+
+test("drafts: one is removed only when the key at hand does not open it, never when the key is out of reach", async () => {
+    const savedScope = moqui.storageScope, seal = moqui.draftSeal, key = seal.key, retries = seal.RETRIES_MS;
+    delete globalThis.moquiDesktop;
+    const R1 = "s4:boss.chat.draft.R1", R2 = "s4:boss.chat.draft.R2";
+    const reload = () => { moqui.drafts.cache = null; moqui.drafts.loading = null; seal.making = null; };
+    try {
+        moqui.storageScope = "s4";
+        moqui.claimUnsent("ANN");
+        seal.RETRIES_MS = [5, 5];
+        reload();
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R1", "kept"), true);
+        const stored = localStorage.getItem(R1);
+        // IndexedDB fails for longer than the page waits
+        reload();
+        let asked = 0;
+        seal.key = () => { asked++; return Promise.reject(new Error("indexedDB.open failed")); };
+        await moqui.drafts.ready();
+        assert.equal(localStorage.getItem(R1), stored, "not removed for want of the key");
+        assert.equal(asked, 3, "asked again before giving up");
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R2", "x"), false, "and none is reported kept");
+        // the next one that asks for the drafts has it
+        seal.key = key;
+        await moqui.drafts.ready();
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), "kept");
+        // it fails once: the same load gets it
+        reload();
+        seal.key = () => { seal.key = key; return Promise.reject(new Error("indexedDB.open failed")); };
+        await moqui.drafts.ready();
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), "kept");
+        // the key at hand is another: nothing will open it
+        await seal.request(indexedDB.deleteDatabase(seal.dbName()));
+        reload();
+        await moqui.drafts.put("boss.chat.draft.R2", "with the new key");
+        reload();
+        await moqui.drafts.ready();
+        assert.equal(localStorage.getItem(R1), null, "removed");
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
+        assert.equal(moqui.drafts.get("boss.chat.draft.R2"), "with the new key");
+        assert.ok(localStorage.getItem(R2));
+    } finally {
+        seal.key = key;
+        seal.RETRIES_MS = retries;
+        await dropScope("s4");
+        moqui.storageScope = savedScope;
+    }
+});
+
+test("drafts: a tab left open over a sign-out in another keeps none, and once its user is back seals with a key that is still there", async () => {
+    const savedScope = moqui.storageScope, frames = [], R1 = "boss.chat.draft.R1";
+    delete globalThis.moquiDesktop;
+    try {
+        moqui.storageScope = "s5";
+        moqui.claimUnsent("ANN");
+        moqui.drafts.cache = null; moqui.drafts.loading = null; moqui.draftSeal.making = null;
+        assert.equal(await moqui.drafts.put(R1, "before"), true);
+        const other = await openTab(frames, "s5", "ANN");
+        assert.equal(other.drafts.get(R1), "before", "the tabs share the key");
+        await other.forgetUnsent();
+        assert.equal(localStorage.getItem("s5:" + R1), null);
+        assert.equal(await moqui.drafts.put(R1, "signed out"), false);
+        assert.equal(localStorage.getItem("s5:" + R1), null, "nothing is kept after a sign-out");
+        await openTab(frames, "s5", "ANN");
+        assert.equal(await moqui.drafts.put(R1, "after"), true);
+        const next = await openTab(frames, "s5", "ANN");
+        assert.equal(next.drafts.get(R1), "after", "what was reported kept is there after a reload");
+    } finally {
+        frames.forEach((frame) => frame.remove());
+        await dropScope("s5");
+        moqui.storageScope = savedScope;
+    }
+});
+
+// v5.0.0-14.3.1
+test("drafts: what one user wrote never reaches the next, from a tab left open, from one that closes, or from the storage", async () => {
+    const savedScope = moqui.storageScope, frames = [], room = (id) => "boss.chat.draft." + id;
+    delete globalThis.moquiDesktop;
+    const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("s7:" + room(""))).map((key) => key.slice(("s7:" + room("")).length)).sort();
+    try {
+        moqui.storageScope = "s7";
+        const signsOut = await openTab(frames, "s7", "ANN"), leftOpen = await openTab(frames, "s7", "ANN");
+        const leftOpenWindow = frames[1].contentWindow;
+        assert.equal(await leftOpen.drafts.put(room("R1"), "ann's"), true, "the control: it is kept while she is signed in");
+        await signsOut.forgetUnsent();
+        const bob = await openTab(frames, "s7", "BOB");
+        assert.equal(await bob.drafts.put(room("R2"), "bob's"), true);
+        // Ann's other tab saves, and closes (as Compose does at pagehide), and clears a draft of the same name as Bob's
+        assert.equal(await leftOpen.drafts.put(room("R1"), "ann's again"), false);
+        let closing = null;
+        leftOpenWindow.addEventListener("pagehide", () => { closing = leftOpen.drafts.put(room("R1"), "ann's last words"); });
+        leftOpenWindow.dispatchEvent(new Event("pagehide"));
+        assert.equal(await closing, false);
+        await leftOpen.drafts.remove(room("R2"));
+        // it reads its drafts again: Bob's are neither shown nor removed
+        leftOpen.drafts.cache = null; leftOpen.drafts.loading = null;
+        await leftOpen.drafts.ready();
+        assert.equal(leftOpen.drafts.get(room("R2")), null);
+        assert.deepEqual(kept(), ["R2"]);
+        // records of Ann's that are there all the same, whatever wrote them: sealed with the browser's key, in the clear, of no one
+        localStorage.setItem("s7:" + room("R3"), await leftOpen.draftSeal.seal("ann's, sealed"));
+        localStorage.setItem("s7:" + room("R4"), leftOpen.drafts.clearRecord("ANN", "ann's, clear"));
+        localStorage.setItem("s7:" + room("R5"), "of no one");
+        const next = await openTab(frames, "s7", "BOB");
+        assert.deepEqual(["R2", "R3", "R4", "R5"].map((id) => next.drafts.get(room(id))), ["bob's", null, null, null]);
+        assert.deepEqual(kept(), ["R2"], "and they are gone");
+    } finally {
+        frames.forEach((frame) => frame.remove());
+        await dropScope("s7");
+        moqui.storageScope = savedScope;
+    }
+});
+
+test("drafts: over plain http a tab's drafts name their user too, so the next user of the tab does not see them", async () => {
+    const savedScope = moqui.storageScope, able = moqui.draftSeal.able, key = "boss.chat.draft.R1";
+    delete globalThis.moquiDesktop;
+    try {
+        moqui.storageScope = "s8";
+        moqui.draftSeal.able = () => false;
+        moqui.claimUnsent("ANN");
+        assert.equal(await moqui.drafts.put(key, "ann's"), true);
+        const reload = async () => { moqui.drafts.cache = null; moqui.drafts.loading = null; await moqui.drafts.ready(); };
+        await reload();
+        assert.equal(moqui.drafts.get(key), "ann's");
+        // Bob signed in from another tab, and this one loads again as his
+        localStorage.setItem("s8:moqui.unsent.user", "BOB");
+        moqui.claimUnsent("BOB");
+        await reload();
+        assert.equal(moqui.drafts.get(key), null);
+        assert.equal(sessionStorage.getItem("s8:" + key), null);
+    } finally {
+        moqui.draftSeal.able = able;
+        await dropScope("s8");
+        moqui.storageScope = savedScope;
+    }
+});
+
+// v5.0.0-14.3.1 (docs/security/proofs/V14-Data-Protection.md)
+test("a sign-out removes the drafts and the unsent messages of this browser, and so does another user's sign-in", async () => {
+    const savedScope = moqui.storageScope;
+    delete globalThis.moquiDesktop;
+    try {
+        moqui.storageScope = "s2";
+        moqui.drafts.cache = null; moqui.drafts.loading = null;
+        const write = async () => {
+            await moqui.drafts.put("boss.chat.draft.R1", "<p>not sent</p>");
+            localStorage.setItem("s2:moqui.chat.outbox.ANN", JSON.stringify([{ clientRef: "c1", chatRoomId: "R1" }, { clientRef: "c2", chatRoomId: "R1" }]));
+        };
+        localStorage.setItem("s2:moqui.crypto.device.ANN", "a key's place");
+        localStorage.setItem("s3:boss.chat.draft.R1", "another server's");
+        moqui.claimUnsent("ANN");
+        await write();
+        assert.equal(moqui.unsentCount(), 3);
+        // the same user again, after a session that ended on its own: all still there
+        moqui.claimUnsent("ANN");
+        assert.equal(moqui.unsentCount(), 3);
+        // another user: the first one's go, this one's own outbox stays
+        localStorage.setItem("s2:moqui.chat.outbox.BOB", JSON.stringify([{ clientRef: "b1", chatRoomId: "R2" }]));
+        moqui.claimUnsent("BOB");
+        assert.equal(moqui.unsentCount(), 1);
+        assert.equal(localStorage.getItem("s2:boss.chat.draft.R1"), null);
+        assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN"), null);
+        assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
+        // the sign-out
+        await write();
+        await moqui.forgetUnsent();
+        assert.equal(moqui.unsentCount(), 0);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R1", "late"), false, "nothing is kept after it");
+        assert.equal(moqui.unsentCount(), 0);
+        assert.equal(localStorage.getItem("s2:moqui.crypto.device.ANN"), "a key's place", "the chat keys stay");
+        assert.equal(localStorage.getItem("s3:boss.chat.draft.R1"), "another server's", "other scopes stay");
+    } finally {
+        moqui.removeUnsent();
+        ["s2:moqui.crypto.device.ANN", "s3:boss.chat.draft.R1", "s2:moqui.unsent.user", "s2:moqui.drafts.turn"].forEach((key) => localStorage.removeItem(key));
+        moqui.storageScope = savedScope;
     }
 });
 

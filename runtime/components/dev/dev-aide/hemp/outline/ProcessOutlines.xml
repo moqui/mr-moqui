@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Process Outlines" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Technical Design › Process Outline (plans/Dev-HEMP.md §7.4): a component's automated processes, each a
-        trigger and steps in pseudo code, with the activities it designs and the service or ECA rule it became.</description>
+    <description>Technical Design › Process Outline: a component's automated processes, each a trigger and steps in
+        pseudo code, with the activities it designs and the service or ECA rule it became.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines/Links.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines/Built.xml"/>
@@ -38,6 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#StepRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/ProcessOutlines.xml#updateStep:any"/>
             <link type="designs" ref="story/TechnicalDesign#aej65"/>
+            <link type="designs" ref="story/Implement#anbte"/>
+            <link type="designs" ref="story/Implement#ak9e9"/>
         </element>
         <element id="ei8ps" kind="form" label="Built as">
             <shows>the service, or the ECA rule with an id, the process became (for a process a job runs, the job's

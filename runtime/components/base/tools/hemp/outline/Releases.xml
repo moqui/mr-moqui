@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Releases and regressions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The versions each service ran, and what became worse with one.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Releases.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/ReleaseDetail.xml"/>
+    <section id="spzn9" title="Releases">
+        <element id="eu44v" kind="table" label="Releases">
+            <shows>each version with when it was released, the instances that run it now and its open
+                regressions</shows>
+            <interaction>a version chosen, or compared with the one before</interaction>
+            <link type="designs" ref="story/WatchServers#aaez3"/>
+            <link type="designs" ref="story/WatchServers#aae12"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Releases.xml#ReleaseFilter"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Releases.xml#ReleaseList"/>
+        </element>
+    </section>
+    <section id="s0fr2" title="One release">
+        <element id="exikd" kind="table" label="Regressions against the previous version">
+            <shows>each figure before and now, how sure the difference is, how severe, on which instances, and its
+                incident</shows>
+            <interaction>Dismiss, or the incident chosen</interaction>
+            <link type="designs" ref="story/WatchServers#aaez3"/>
+            <link type="designs" ref="story/AnswerIncidents#aaqwm"/>
+            <link type="designs" ref="framework:story/Telemetry#arjgg"/>
+            <link type="designs" ref="framework:story/WorkByTheClock#a4lt3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/ReleaseDetail.xml#RegressionList"/>
+        </element>
+        <element id="eprp2" kind="table" label="Error groups first seen since this release">
+            <shows>the errors first seen since the release</shows>
+            <link type="designs" ref="story/WatchServers#aaez3"/>
+            <link type="designs" ref="story/WatchServers#anvo0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/ReleaseDetail.xml#NewErrorList"/>
+        </element>
+    </section>
+</screen-outline>

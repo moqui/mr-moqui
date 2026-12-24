@@ -28,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     places (OvertureData.js searchPlaces: local rows of the active releases, with their sources and licenses) and, only when
     an administrator enabled one, the configured geocoder (search, below). Navigating to a result saves nothing to its
     record. -->
+<!-- hemp: tools:outline/MapBrowse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Browse" default-menu-index="1" menu-image="sym_o_explore" menu-image-type="icon"
         render-modes="qvue,tui" server-static="qvue">
@@ -311,13 +312,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError() || !content?.ok) {
                 const status = ec.message.hasError() ? 404 : Number(content.status) || 404
                 ec.message.clearErrors()
-                ec.web.sendJsonError(status, status === 422 ? String(content.reason || 'The overlay cannot be drawn') : 'Overlay not available')
+                ec.web.sendJsonError(status, status === 422 || status === 503 ? String(content.reason || 'The overlay cannot be drawn') : 'Overlay not available')
             } else ec.web.sendTextResponse(content.geojson, 'application/json', null)
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
     <!-- Add overlay: an uploaded file (overlayFile) or a file of a drive the user reads (driveId, path), store#Overlay -->
-    <transition name="addOverlay">
+    <transition name="addOverlay" method="post">
         <actions><script><![CDATA[
             const upload = context.overlayFile ?? null
             const out = ec.service.sync().name('org.moqui.maps.MapServices.store#Overlay').requireNewTransaction(true)
@@ -363,7 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- Stop simplifying one of the user's overlays (MapSourceServices.cancel#OverlayTiles) -->
-    <transition name="cancelOverlayTiles">
+    <transition name="cancelOverlayTiles" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.maps.MapSourceServices.cancel#OverlayTiles').requireNewTransaction(true)
                 .parameters({overlayId: String(overlayId ?? '')}).call()
@@ -372,7 +373,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="removeOverlay">
+    <transition name="removeOverlay" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.maps.MapServices.delete#Overlay').requireNewTransaction(true)
                 .parameters({overlayId: String(overlayId ?? '')}).call()
@@ -429,7 +430,7 @@ along with this software (see the LICENSE.md file). If not, see
         own refusal of its input (a ref that is not one, no user, a parameter not valid: the Unprocessable kind) as
         {errors} with its message, which will not pass; and any other failure (a lock wait, a deadlock, a timeout, a lost
         connection, the other send not committed yet) a 500 the outbox tries again, its text only logged. -->
-    <transition name="savePlace">
+    <transition name="savePlace" method="post">
         <actions><script><![CDATA[
             const parameters = {label: label || '', longitude: longitude ?? '', latitude: latitude ?? ''}
             const SERVICE = 'org.moqui.maps.MapServices.store#Place'
@@ -483,7 +484,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="removePlace">
+    <transition name="removePlace" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.maps.MapServices.delete#Place').requireNewTransaction(true)
                 .parameters({placeId: String(placeId ?? '')}).call()
@@ -512,7 +513,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- save the current view as a new saved view of the user's (store#SavedView: view is its JSON) -->
-    <transition name="saveView">
+    <transition name="saveView" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.maps.MapServices.store#SavedView').requireNewTransaction(true)
                 .parameters({description, isShared: isShared === 'Y' || isShared === 'true' ? 'Y' : 'N', profileId: profileId || null, view}).call()
@@ -532,7 +533,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- a COG layer's band settings (P4c), kept as the user's own (store#Preferences rasters: {layerId: settings, or null to
         go back to the layer's}), each checked against the layer's bands -->
-    <transition name="rasterBands">
+    <transition name="rasterBands" method="post">
         <actions><script><![CDATA[
             let settings = null
             try { settings = JSON.parse(String(bands || 'null')) } catch (err) { settings = undefined }
@@ -546,7 +547,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the last view, kept by store#Preferences only while the user's Restore my last view is on -->
-    <transition name="rememberView">
+    <transition name="rememberView" method="post">
         <actions><script><![CDATA[
             let view = null
             try { view = JSON.parse(String(lastView || '')) } catch (err) { view = null }

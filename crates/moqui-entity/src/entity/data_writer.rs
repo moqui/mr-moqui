@@ -20,7 +20,7 @@
 //! nor the whole export is held in memory. Records written with their dependents are the exception: one entity's
 //! records are read first. Zip entries are deflated, with zip64 past 4 GiB.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -34,9 +34,11 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use super::facade::EntityFacade;
 use super::find::EntityFind;
-use super::query_rest::{csv_cell, data_body, RecordGuard};
+use super::query_rest::{counted_ciphertext_fields, csv_cell, data_body, LeftOut, RecordGuard};
 use super::sensitive;
+use super::sequence::SEQUENCE_ENTITY;
 use crate::transaction::TransactionAttribute;
+use moqui_db::model::{EntityDefinition, EntityModel};
 use moqui_db::sql::Condition;
 
 /// Records rendered and written at a time.
@@ -109,6 +111,10 @@ pub struct EntityDataWriter {
     table_column_names: bool,
     /// Every entity and field, for a full backup; else the restricted entities and the secret fields are left out.
     full: bool,
+    /// The values the file being written is without ([`Self::note_left_out`]).
+    left_out: std::cell::RefCell<LeftOut>,
+    /// See [`Self::left_out`].
+    said: Option<String>,
 }
 
 impl EntityDataWriter {
@@ -128,6 +134,8 @@ impl EntityDataWriter {
             iso_date_time: false,
             table_column_names: false,
             full: false,
+            left_out: std::cell::RefCell::default(),
+            said: None,
         }
     }
 
@@ -150,17 +158,12 @@ impl EntityDataWriter {
         self
     }
 
-    /// Every entity that is not a view, in model order, without the names added before (Java's `allEntities`).
+    /// Every entity that is not a view, without the names added before (Java's `allEntities`), each after the entities
+    /// its foreign keys name ([`related_first`]).
     pub fn all_entities(&mut self) -> &mut Self {
         let added = std::mem::take(&mut self.entity_names);
-        self.entity_names = self.facade.with_model(|model| {
-            model
-                .entities()
-                .iter()
-                .filter(|entity| !entity.is_view && !added.contains(&entity.full_name))
-                .map(|entity| entity.full_name.clone())
-                .collect()
-        });
+        self.entity_names = self.facade.with_model(related_first);
+        self.entity_names.retain(|name| !added.contains(name));
         self
     }
 
@@ -219,6 +222,36 @@ impl EntityDataWriter {
         self
     }
 
+    /// What the full backup written last is without, for the caller to say; `None` when it has every value, and for a
+    /// file of the other kind, which leaves each such field out by rule. A value of an encrypted field that is not in the
+    /// current format (one of Moqui Java, or plain text) is carried neither in clear nor as a text that a load would take
+    /// for the value itself, so a restore of the file would lose it. The file is written all the same.
+    pub fn left_out(&self) -> Option<&str> {
+        self.said.as_deref()
+    }
+
+    /// Take what the file just written is without as [`Self::left_out`], and log it.
+    fn note_left_out(&mut self) {
+        self.said = None;
+        let left_out = self.left_out.take();
+        if !self.full || left_out.is_empty() {
+            return;
+        }
+        let count: u64 = left_out.values().sum();
+        let names: Vec<String> = left_out
+            .iter()
+            .map(|(name, count)| format!("{name} ({count})"))
+            .collect();
+        let text = format!(
+            "The backup is not complete: it is without {count} values of encrypted fields that are not in this server's \
+             format: {}. Move them to it with org.moqui.impl.EntityServices.rewrap#EncryptedFields, then make the \
+             backup again",
+            names.join(", ")
+        );
+        tracing::error!("{text}");
+        self.said = Some(text);
+    }
+
     fn guard(&self) -> RecordGuard {
         if self.full {
             RecordGuard::Backup
@@ -254,11 +287,14 @@ impl EntityDataWriter {
             ));
         }
         // a full backup carries the keyring's rows first, so a restore holds the keys before the values written under them
-        // (plans/archive/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
+        // (plans/archive/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first.
+        // Then the sequences, so the ids a restore takes (the authorization history's) are past those of the records after
         if self.full {
-            if let Some(at) = names.iter().position(|name| name == KEYRING_ENTITY) {
-                let keyring = names.remove(at);
-                names.insert(0, keyring);
+            for first in [SEQUENCE_ENTITY, KEYRING_ENTITY] {
+                if let Some(at) = names.iter().position(|name| name == first) {
+                    let name = names.remove(at);
+                    names.insert(0, name);
+                }
             }
         }
         names
@@ -271,7 +307,7 @@ impl EntityDataWriter {
     /// # Errors
     ///
     /// None at present; the `Result` is kept for callers.
-    pub fn text(&self) -> Result<(String, u64), Error> {
+    pub fn text(&mut self) -> Result<(String, u64), Error> {
         let names = self.active_names();
         if self.file_type == DataFileType::Csv && names.len() != 1 {
             add_error("Cannot write to single CSV file with multiple entity names");
@@ -284,6 +320,7 @@ impl EntityDataWriter {
             Ok(written) => written,
             Err(err) => write_failed("text", &err),
         };
+        self.note_left_out();
         Ok((String::from_utf8_lossy(&out).into_owned(), written))
     }
 
@@ -311,6 +348,7 @@ impl EntityDataWriter {
             Err(err) => return Ok(write_failed(filename, &err)),
         };
         add_message(format!("Wrote {written} records to file {filename}"));
+        self.note_left_out();
         Ok(written)
     }
 
@@ -345,6 +383,7 @@ impl EntityDataWriter {
             Err(err) => return Ok(write_failed(zip_filename, &err)),
         };
         add_message(format!("Wrote {written} records to file {zip_filename}"));
+        self.note_left_out();
         Ok(written)
     }
 
@@ -357,7 +396,7 @@ impl EntityDataWriter {
     /// # Errors
     ///
     /// None: as in Java, each failure is a message error and the count is of what was written.
-    pub fn directory(&self, path: &str) -> Result<u64, Error> {
+    pub fn directory(&mut self, path: &str) -> Result<u64, Error> {
         super::fence::check_effect(super::fence::Effect::Resource, path)?;
         let dir = Path::new(path);
         if !dir.exists() {
@@ -395,6 +434,7 @@ impl EntityDataWriter {
                 }
             }
         }
+        self.note_left_out();
         Ok(written)
     }
 
@@ -403,7 +443,7 @@ impl EntityDataWriter {
     ///
     /// A zip that cannot be written, or records that cannot be read, are logged and a message error, and 0 is
     /// returned, as in Java.
-    pub fn zip_directory(&self, path_within_zip: &str, zip_filename: &str) -> Result<u64, Error> {
+    pub fn zip_directory(&mut self, path_within_zip: &str, zip_filename: &str) -> Result<u64, Error> {
         super::fence::check_effect(super::fence::Effect::Resource, zip_filename)?;
         if Path::new(zip_filename).exists() {
             add_error(format!("File {zip_filename} already exists."));
@@ -436,6 +476,7 @@ impl EntityDataWriter {
             zip.finish().map_err(|err| zip_error(zip_filename, err))?;
             Ok(written)
         });
+        self.note_left_out();
         Ok(written.unwrap_or_else(|err| write_failed(zip_filename, &err)))
     }
 
@@ -478,7 +519,8 @@ impl EntityDataWriter {
                     .collect::<Vec<_>>(),
             ))
         })?;
-        let mut find = self.facade.find(&full_name)?;
+        // as stored: a service's transaction cache would give the rows opened, and every encrypted field be left out
+        let mut find = self.facade.find(&full_name)?.stored();
         for (field, value) in &self.filter_map {
             find = find.condition(Condition::equals(field.as_str(), value.clone()));
         }
@@ -515,7 +557,11 @@ impl EntityDataWriter {
             let mut count = 0_u64;
             while let Some(value) = cursor.next_value()? {
                 // never opened: a full backup carries the ciphertext, a file leaves the field out
-                rows.push(super::query_rest::ciphertext_fields(&self.facade, &value));
+                rows.push(counted_ciphertext_fields(
+                    &self.facade,
+                    &value,
+                    &mut self.left_out.borrow_mut(),
+                ));
                 if !held && rows.len() >= CHUNK {
                     count += self.write_rows(&full_name, &rows, master, out)?;
                     rows.clear();
@@ -561,6 +607,7 @@ impl EntityDataWriter {
             &self.prefix,
             self.iso_date_time,
             self.guard(),
+            &mut self.left_out.borrow_mut(),
         )
     }
 
@@ -614,13 +661,45 @@ impl EntityDataWriter {
                     if index > 0 {
                         out.push(',');
                     }
-                    csv_cell(&mut out, row.get(*field), iso);
+                    // of the custom fields, the ones the user sees
+                    let limited = match (&hidden, row.get(*field)) {
+                        (Some(hidden), Some(value @ Value::Map(_))) => Some(hidden.limit(field, value.clone())),
+                        _ => None,
+                    };
+                    csv_cell(&mut out, limited.as_ref().or_else(|| row.get(*field)), iso);
                 }
                 out.push('\n');
             }
             Ok(out)
         })
     }
+}
+
+/// The entities of the model that are not views, each after the ones its foreign keys name, so a load of a file in this
+/// order finds the related record of nearly every one. Where the keys go in a circle one of them comes too early, and
+/// its records wait for the rest (`load_feed/restore.rs`). Otherwise in model order.
+fn related_first(model: &EntityModel) -> Vec<String> {
+    fn visit(model: &EntityModel, entity: &EntityDefinition, seen: &mut HashSet<String>, names: &mut Vec<String>) {
+        if entity.is_view || !seen.insert(entity.full_name.clone()) {
+            return;
+        }
+        let keys = entity
+            .relationships
+            .iter()
+            .filter(|relationship| !relationship.is_auto_reverse && relationship.relationship_type == "one");
+        for relationship in keys {
+            if let Ok(related) = model.entity(&relationship.related) {
+                visit(model, related, seen, names);
+            }
+        }
+        names.push(entity.full_name.clone());
+    }
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for entity in model.entities() {
+        visit(model, entity, &mut seen, &mut names);
+    }
+    names
 }
 
 fn start_file(kind: DataFileType) -> &'static str {
@@ -659,7 +738,7 @@ fn write_new<T>(
         moqui_lib::private_fs::create_dir_all(parent)
             .map_err(|err| Error::new(format!("could not create {}", parent.display())).with_source(err))?;
     }
-    // an export or snapshot holds decrypted fields: this user's alone, whatever the umask (SEC-DAT-06)
+    // an export or snapshot holds records and password hashes: this user's alone, whatever the umask (SEC-DAT-06)
     let file = moqui_lib::private_fs::file_options()
         .write(true)
         .create_new(true)

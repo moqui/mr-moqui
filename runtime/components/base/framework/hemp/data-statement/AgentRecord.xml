@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Agent" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dmc8t">
+        <text>Agent Definition has its instructions, the surfaces it serves, its model tier and its limits.</text>
+        <link type="designs" ref="story/AgentWork#alv21"/>
+        <link type="designs" ref="story/AgentWork#azhyl"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentDefinition"/>
+    </statement>
+    <statement id="dqk2x">
+        <text>Tool Policy says for tools of a name whether an agent may use them, must ask or may not.</text>
+        <link type="designs" ref="story/AgentWork#azhyl"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentToolPolicy"/>
+    </statement>
+    <statement id="d0fe0">
+        <text>Trigger starts an agent by a schedule or changed documents, as a user it names or else as the agent's
+            own account.</text>
+        <link type="designs" ref="story/AgentWork#ake2w"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentTrigger"/>
+    </statement>
+    <statement id="drwcz">
+        <text>User can have things an agent is to remember.</text>
+        <link type="designs" ref="story/AgentWork#afcwe"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentMemory"/>
+    </statement>
+    <statement id="dc9fi">
+        <text>Lesson is its author's alone until an administrator approves it for all.</text>
+        <link type="designs" ref="story/AgentWork#asn4g"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentLesson"/>
+    </statement>
+    <statement id="d4xsb">
+        <text>Remote agent or tool server has its address, its credential and the agents that may use it.</text>
+        <link type="designs" ref="story/AgentWork#a6muq"/>
+        <link type="designs" ref="story/AgentWork#angtd"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentRemoteA2a"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentMcpServer"/>
+    </statement>
+    <statement id="dyt4k">
+        <text>Outside assistant has a grant of a user, to read or to ask.</text>
+        <link type="designs" ref="story/AgentWork#a1qvr"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentMcpOAuthGrant"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentMcpOAuthClient"/>
+    </statement>
+</data-concept>

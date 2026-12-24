@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Edge node" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>On an instance that is not reachable from outside: pairing with an edge node, and the link to it.
+        An edge node that stands behind a front node pairs with it here in the same way.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Status.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair/EdgeUrl.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair/Connect.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair/Discover.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair/Apply.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EdgeNode/Pair/Test.xml"/>
+    <section id="sitz2" title="Pair">
+        <element id="ejuxb" kind="form" label="The edge node">
+            <interaction>the edge node's address and the pairing code made on it recorded</interaction>
+            <link type="designs" ref="story/ConnectSystems#aima7"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9jqc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/EdgeUrl.xml#EdgeAddress"/>
+        </element>
+        <element id="emq2h" kind="form" label="Is this your edge node?">
+            <shows>its name, version, role and the fingerprint of its key</shows>
+            <response>the two are paired, and this node links to that key only</response>
+            <link type="designs" ref="story/ConnectSystems#aima7"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9jqc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Connect.xml#PairEdgeNode"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Connect.xml#EdgeReview"/>
+        </element>
+        <element id="e953g" kind="form" label="What this node uses the edge node for">
+            <shows>what the edge node offers</shows>
+            <interaction>web access with its host names, mail, chat, calls and phones chosen</interaction>
+            <response>the choices are kept; nothing is changed yet</response>
+            <link type="designs" ref="story/ConnectSystems#aox75"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9n8k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Discover.xml#EdgeSetupChoices"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Discover.xml#SipTrunks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Discover.xml#SipSummary"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Discover.xml#EdgeOfferView"/>
+        </element>
+        <element id="eo72d" kind="button" label="Apply">
+            <response>both ends are set up, area by area, and the DNS records to set show with what was found for
+                each</response>
+            <link type="designs" ref="story/ConnectSystems#aox75"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9n8k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Apply.xml#SetupSummary"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Apply.xml#ConfirmApply"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Apply.xml#AppliedLines"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Apply.xml#DnsRecords"/>
+        </element>
+        <element id="eabco" kind="table" label="Test">
+            <shows>whether each area works from end to end, and what was found</shows>
+            <interaction>Test again chosen, or going on although one failed</interaction>
+            <link type="designs" ref="story/ConnectSystems#aox75"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Test.xml#TestLines"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Pair/Test.xml#SetupTestConfirm"/>
+        </element>
+    </section>
+    <section id="ssfv0" title="Status">
+        <element id="eiazp" kind="table" label="Link">
+            <shows>the state of the link and its last error, the edge node's members, and what it is set up for</shows>
+            <interaction>Unpair confirmed, or Set up again chosen</interaction>
+            <response>the link closes on both sides, and pairing again needs a new code</response>
+            <link type="designs" ref="story/ConnectSystems#af8gw"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#ador3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#LinkStatus"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#EdgeMemberList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#EdgeSetup"/>
+        </element>
+        <element id="ehw17" kind="label" label="Front node">
+            <shows>on an edge node, the front node before it, its address and the last connection</shows>
+            <interaction>Pair with a front node, or Unpair front</interaction>
+            <link type="designs" ref="story/ConnectSystems#aima7"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#a9jqc"/>
+        </element>
+        <element id="ezpak" kind="table" label="Queue and replication">
+            <shows>what waits for the edge node and what failed, by kind, and the records it keeps a copy of</shows>
+            <interaction>Pause delivery, Resume delivery or Resync chosen</interaction>
+            <response>what is queued waits on both ends, goes on, or the copies are sent whole again</response>
+            <link type="designs" ref="story/ConnectSystems#af8gw"/>
+            <link type="designs" ref="framework:story/ClientsAndEdge#ador3"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#KindList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#SetList"/>
+        </element>
+        <element id="emfbj" kind="table" label="This node's cluster">
+            <interaction>Drain this node confirmed, or Resume chosen</interaction>
+            <response>it finishes what it has and the edge node sends new work to the others</response>
+            <link type="designs" ref="story/ConnectSystems#a00mx"/>
+            <link type="designs" ref="framework:story/Operate#aow1i"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#OwnMember"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeNode/Status.xml#ClusterList"/>
+        </element>
+    </section>
+</screen-outline>

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Commits, branches and conflicts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Workspace's Commits, Branches, Tags and Stashes, and its view of a conflict.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Workspace.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/WorkspaceTui.xml"/>
+    <link type="code" file="src/git.rs"/>
+    <section id="sm5u7" title="Commits">
+        <element id="ewm53" kind="table" label="Commits">
+            <shows>the commits of the repository or of one file, with author, date and checks</shows>
+            <interaction>a commit opened; Browse files, Branch here, Tag here, Cherry-pick or Revert
+                chosen</interaction>
+            <response>the commit's changes show, or the operation is made on the current branch</response>
+            <link type="designs" ref="story/VersionAndPublish#as4nu"/>
+            <link type="designs" ref="story/VersionAndPublish#alw7t"/>
+            <link type="designs" ref="story/ReviewOnGroupServer#a360x"/>
+        </element>
+        <element id="e122h" kind="table" label="Blame">
+            <shows>each line of a file with the commit that wrote it</shows>
+            <link type="designs" ref="story/VersionAndPublish#as4nu"/>
+            <link type="designs" ref="story/Implement#agw9d"/>
+        </element>
+    </section>
+    <section id="sysy6" title="Branches, tags and stashes">
+        <element id="e1xe5" kind="table" label="Branches">
+            <interaction>Switch, New branch, Compare, Merge into the current, Rename, Delete</interaction>
+            <response>the branch changes; a deletion is confirmed first</response>
+            <link type="designs" ref="story/VersionAndPublish#arasv"/>
+        </element>
+        <element id="e5fy6" kind="table" label="Tags">
+            <interaction>a tag created, pushed or deleted</interaction>
+            <link type="designs" ref="story/VersionAndPublish#arasv"/>
+        </element>
+        <element id="ecu8m" kind="table" label="Stashes">
+            <interaction>Stash, Apply, Pop or Drop</interaction>
+            <link type="designs" ref="story/VersionAndPublish#a1bwk"/>
+        </element>
+    </section>
+    <section id="s92ay" title="Conflicts">
+        <element id="e4v00" kind="label" label="Unfinished operation">
+            <shows>which merge, cherry-pick, revert or stash stopped, and its conflicted files</shows>
+            <interaction>Abort</interaction>
+            <response>the repository is as it was before the operation</response>
+            <link type="designs" ref="story/VersionAndPublish#a098m"/>
+        </element>
+        <element id="e78c0" kind="form" label="Ours, result, theirs">
+            <interaction>Ours, Theirs or Both on each conflict, or the result edited; Mark resolved</interaction>
+            <response>the file is staged as resolved once no conflict remains in it</response>
+            <link type="designs" ref="story/VersionAndPublish#a098m"/>
+        </element>
+    </section>
+</screen-outline>

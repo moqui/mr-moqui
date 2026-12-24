@@ -416,6 +416,9 @@ fn actions_answers_the_package_without_the_lists_and_with_plain_values() {
     assert_eq!(package["item"]["note"], "ZEBRA note");
     assert!(package.get("password").is_none(), "{package}");
     assert!(package["item"].get("currentPassword").is_none(), "{package}");
+    // nor are a record's custom fields, which may be limited to groups
+    let limited = crate::testing::json_fields::SHUT_VALUE;
+    assert!(!output.body_text().contains(limited), "{package}");
     // the list of the form-list is a request of its own
     assert!(package.get("itemList").is_none(), "{package}");
     golden("Items.package.json", &String::from_utf8(output.body.clone()).unwrap());
@@ -451,6 +454,10 @@ fn a_form_request_answers_its_rows_and_page_keys() {
     assert_eq!(rows[1]["name"], "ZEBRA row two");
     // an entry's key that no column shows and the template does not read is left out (SEC-RTE-02)
     assert!(rows[0].get("owner").is_none(), "{body}");
+    assert!(
+        !body.to_string().contains(crate::testing::json_fields::SHUT_VALUE),
+        "{body}"
+    );
     // the body is the context-shaped map, not a bare array
     assert!(body.is_object());
     golden("Items.ItemList.json", &output.body_text());

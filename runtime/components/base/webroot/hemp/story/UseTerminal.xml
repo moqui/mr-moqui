@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User works in a terminal in the browser"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Who may open which kind is in framework:process/OpenTerminal.</description>
+    <activity id="a2n8l" actors="framework:User">
+        <action>opens a terminal of a kind they may use</action>
+    </activity>
+    <activity id="ah66o" actors="framework:User">
+        <condition>If it is a terminal on the server itself</condition>
+        <action>confirms who they are again</action>
+    </activity>
+    <activity id="a72g5" actors="framework:User">
+        <action>comes back to a terminal left running</action>
+    </activity>
+    <activity id="aojok" actors="framework:User">
+        <action>names a terminal</action>
+    </activity>
+    <activity id="a3lq5" actors="framework:User">
+        <action>asks to be told when a terminal needs them</action>
+    </activity>
+    <activity id="an6m9" actors="framework:User">
+        <action>lets another user watch or work in it, and ends that</action>
+    </activity>
+    <activity id="agv16" actors="framework:User">
+        <action>records a terminal</action>
+    </activity>
+    <activity id="ahk7u" actors="framework:User">
+        <action>plays a recording or downloads it</action>
+    </activity>
+    <activity id="ayq86" actors="framework:User">
+        <action>ends it</action>
+    </activity>
+</process-story>

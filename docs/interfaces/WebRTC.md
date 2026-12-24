@@ -27,6 +27,7 @@ between its browsers:
 | `media-server@public-address` | empty: the bound address | What browsers are told: an IP, or IP:port, for a server behind 1:1 NAT. Required when `media-server@host` binds every address |
 | `calls@ring-seconds` | `45` | How long a call rings before it is missed |
 | `calls@guest-joins-per-minute` | `20` | The most guests who join by one call link in a minute, whatever their client |
+| `media-server@leg-packets-per-second` | `5000` | The packets taken of one leg in a second, about 45 Mbit/s; more are dropped (`moqui.rtc.sfu.over_allowance` counts them), so a participant that floods does not hold up the others. `0` is no limit |
 | `media-server@cascade-enabled` | `false` | Cascading media nodes ([Cluster](#cluster)): a leg's media goes to the node of its own socket, which relays to the call's node |
 | `calls@direct-path` | `true` | One-to-one calls of two users go peer to peer first ([The direct path](#the-direct-path)); `false` keeps every call on the media server |
 
@@ -204,12 +205,17 @@ account (`basic-comms` `CallGuest.xml`, the `call` token route). The token is sh
 
 1. The guest gives a name. `join#AsGuest` opens the link's meeting, starting one when none is going. The guest is a
    participant with no login and a guest leg. With a lobby, they wait until someone in the call lets them in (Let in,
-   Turn away); a link set to "straight in" admits them at once.
+   Turn away); a link set to "straight in" admits them at once, until someone in that meeting removes a guest or turns
+   one away: a guest is known only by the name they give, so from then on every new guest of the meeting waits to be let
+   in.
 2. The guest's page gets a credential that lasts 4 hours. It sends the credential in the first frame of its own socket,
    `/callws`, never in a URL. That socket takes only the rtc frames of the guest's own call and leg: no topics, no
    notifications, nothing of the room or its history.
 3. Revoking the link, or removing or denying the guest, ends the credential and closes the guest's legs. The socket
    checks the credential every 30 seconds and closes when it no longer works.
+
+A link takes no one, and its guests' credentials do not work, while its owner's account is disabled or past its end date;
+they work again once the account is open, until the link expires.
 
 The link's owner opens its meeting from Calls (Open) as its host. A meeting nobody is in or waiting for ends after two
 minutes.
@@ -473,9 +479,9 @@ the edge node is not a member of the local node's cluster:
   control for the edge node's instance id goes over the link (`Link.Signal` up, `LocalLink.Signal` down, one ordered
   stream each way per link) instead of the cluster's sender: `moqui_core::edge::signal`, the seam in
   `cluster::send_to`. As the cluster's direct send it is one try from a bounded queue (1,024), `overloaded` when full.
-- **The edge node's services.** Its media events (`note#MediaEvent`) and its captions' reads, writes and transcription
-  (`CallCaptionServices.get#CaptionSpeaker`, `store#CallTranscript`, `transcribe#CaptionAudio`, the audio chunk as
-  base64) are delegated to the local node, which has the call state and the agent runtime's quota; its recordings are
+- **The edge node's services.** Its media events (`note#MediaEvent`), the end of a voice agent's leg (`leave#AgentLeg`)
+  and its captions' reads, writes and transcription (`CallCaptionServices.get#CaptionSpeaker`, `store#CallTranscript`,
+  `transcribe#CaptionAudio`, the audio chunk as base64) are delegated to the local node, which has the call state and the agent runtime's quota; its recordings are
   queued ([Call-Recording](Call-Recording.md)). With the link down they fail at once as "local node offline", and
   the media goes on.
 - **TURN** runs on the edge node; the local node signs its credentials with its pairing's secret, which the edge node

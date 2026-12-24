@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Delete what is past its time" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/WorkByTheClock#aa4t0"/>
+    <link type="designs" ref="story/FilesAndPages#ac9og"/>
+    <link type="implements" artifact="service:org.moqui.impl.ServerServices.purge#Visit"/>
+    <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#EntityAuditLog"/>
+    <link type="implements" artifact="service:org.moqui.admin.AuditServices.purge#SecretAccessLog"/>
+    <link type="implements" artifact="service:org.moqui.resource.ResourceServices.gc#ContentBlobs"/>
+    <link type="implements" artifact="service:org.moqui.git.GitServices.gc#GitRepositories"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.clean#MailChanges"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatServices.clean#ChatRetention"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.clean#AgentData"/>
+    <link type="implements" artifact="service:org.moqui.resource.TrashServices.purge#Trash"/>
+    <trigger>The daily jobs run, each for its own kind of record.</trigger>
+    <step id="tma1p"><text>Take from the job's values or the settings how long to keep it.</text></step>
+    <step id="t3twn"><text>Delete what is older, a part at a time.</text></step>
+    <step id="te29f"><text>Delete stored content that nothing names any more.</text></step>
+    <step id="tdkrk"><text>Name what could not be deleted and go on.</text></step>
+</process-outline>

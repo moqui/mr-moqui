@@ -19,6 +19,8 @@
 //! they are read only here. Guide: `docs/interfaces/Git-Hosting.md`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use gix::ObjectId;
 use moqui_lib::error::Error as LibError;
@@ -32,7 +34,7 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::rust_service;
 
-use crate::hosting::{MergeOutcome, MergeSource, RefRules, RefWrite};
+use crate::hosting::{Compare, MergeOutcome, MergeSource, RefRules, RefWrite};
 use crate::merge::{Mergeability, Method};
 use crate::rules::{self, BranchRule};
 use crate::server::path::GIT_PATH_REDIRECT;
@@ -195,7 +197,8 @@ fn page(parameters: &Parameters) -> (usize, usize) {
 /// `canUpdate`, `canDelete`, `archived`.
 ///
 /// `userId`, another user, is asked for only with authorization disabled (else an error): the rights are decided as
-/// that user with authorization on ([`moqui_core::user::as_user`]); a user who is not found may do nothing.
+/// that user with authorization on ([`moqui_core::user::as_user`]); a user who is not found, or whose account is
+/// closed, may do nothing.
 fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = provider_and_id(parameters, true) else {
         return none();
@@ -561,7 +564,8 @@ fn get_tree(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     };
     let _hidden = hidden_guard(parameters);
     let revision = text(parameters, "revision").unwrap_or_default();
-    match provider.tree(&id, &revision, &path_segments(parameters, "path")) {
+    let with_last = text(parameters, "withLastCommit").is_none() || flag(parameters, "withLastCommit");
+    match provider.tree(&id, &revision, &path_segments(parameters, "path"), with_last) {
         Ok(Some(listing)) => Ok(out([
             ("commitId", Value::string(listing.commit.to_string())),
             ("branch", opt(listing.branch)),
@@ -743,10 +747,62 @@ fn mergeability_entries(checked: &Mergeability) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and
-/// behind, the files changed from the merge base with their stats, and with `withDiffs` each file's diff as the
-/// `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head into base. Out:
-/// nothing when either names no commit.
+/// How long a visitor's comparison waits for one of the others to end.
+const VISITOR_WAIT: Duration = Duration::from_secs(2);
+
+/// The comparisons running for visitors who are not signed in (`get#GitCompare` with `forVisitor`), at most
+/// `git-server` `anonymous-max-concurrent` at once, apart from the clones and downloads that setting counts: a
+/// comparison may walk a long history, and signed-in users keep the server's threads for theirs.
+struct VisitorComparisons {
+    running: Mutex<usize>,
+    ended: Condvar,
+    max: usize,
+}
+
+/// One running comparison of [`VisitorComparisons`], until it is dropped.
+struct VisitorSlot(Arc<VisitorComparisons>);
+
+impl VisitorComparisons {
+    fn new(max: usize) -> Self {
+        Self {
+            running: Mutex::new(0),
+            ended: Condvar::new(),
+            max,
+        }
+    }
+
+    /// The current factory's.
+    fn current() -> Option<Arc<Self>> {
+        let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
+        Some(factory.extension(|factory| Self::new(crate::server::anonymous_share(factory))))
+    }
+
+    /// A slot, waited for up to `wait`; `None` when none is free by then.
+    fn take(self: &Arc<Self>, wait: Duration) -> Option<VisitorSlot> {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut running, _) = self
+            .ended
+            .wait_timeout_while(running, wait, |running| *running >= self.max)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *running >= self.max {
+            return None;
+        }
+        *running += 1;
+        Some(VisitorSlot(Arc::clone(self)))
+    }
+}
+
+impl Drop for VisitorSlot {
+    fn drop(&mut self) {
+        *self.0.running.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.ended.notify_one();
+    }
+}
+
+/// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and behind,
+/// the files changed from the merge base with their stats (not with `withFiles` false), and with `withDiffs` each
+/// file's diff as the `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head
+/// into base. Out: nothing when either names no commit.
 fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some((provider, id)) = viewable(parameters) else {
         return none();
@@ -757,6 +813,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         return none();
     };
     let with_diffs = flag(parameters, "withDiffs");
+    let with_files = with_diffs || text(parameters, "withFiles").is_none() || flag(parameters, "withFiles");
     let _hidden = hidden_guard(parameters);
     // the head in another repository of the fork network, which the user may view too
     let head_repository = text(parameters, "headRepositoryId").filter(|other| *other != id);
@@ -773,14 +830,27 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             return none();
         }
     }
+    let _slot = if flag(parameters, "forVisitor") {
+        let slot = VisitorComparisons::current().and_then(|comparisons| comparisons.take(VISITOR_WAIT));
+        if slot.is_none() {
+            add_error("GitBusy: other comparisons are being made for visitors now; try again in a moment, or sign in");
+            return none();
+        }
+        slot
+    } else {
+        None
+    };
     match provider.compare(
         &id,
         &base,
         &head,
         head_repository.as_deref(),
-        with_diffs,
-        text(parameters, "path").filter(|path| !path.is_empty()).as_deref(),
-        flag(parameters, "checkMergeable"),
+        Compare {
+            files: with_files,
+            diffs: with_diffs,
+            only: text(parameters, "path").filter(|path| !path.is_empty()).as_deref(),
+            mergeable: flag(parameters, "checkMergeable"),
+        },
     ) {
         Ok(Some(compared)) => {
             let (mut insertions, mut deletions) = (0, 0);
@@ -844,6 +914,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 ),
                 ("commitsTruncated", Value::Bool(compared.ahead > compared.commits.len())),
                 ("fileList", Value::List(files)),
+                ("filesTruncated", Value::Bool(compared.files_cut)),
                 ("insertions", count(insertions)),
                 ("deletions", count(deletions)),
             ];
@@ -988,8 +1059,9 @@ fn unarchive_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     none()
 }
 
-/// `update#GitRepository`: the description, the default branch (an existing branch) and the default merge method
-/// (GmmMerge or GmmSquash). Needs delete.
+/// `update#GitRepository`: the description, the default branch (an existing branch), the default merge method
+/// (GmmMerge or GmmSquash) and whether pipelines run (`pipelinesEnabled`; an operator's to turn on for the storage of a
+/// drive or a wiki space). Needs delete.
 fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((provider, id)) = allowed(parameters, "delete") else {
         return none();
@@ -1004,6 +1076,24 @@ fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
         fields.push(("defaultMergeMethodEnumId", Value::string(method)));
+    }
+    if parameters.contains_key("pipelinesEnabled") {
+        let enabled = text(parameters, "pipelinesEnabled");
+        match enabled.as_deref() {
+            None | Some("N") => {}
+            Some("Y") => {
+                if crate::ci::queue::is_storage(facade, &id)?
+                    && !crate::ci::service::pools::operator("turning pipelines on for a drive or a wiki space")
+                {
+                    return none();
+                }
+            }
+            Some(_) => {
+                add_error("pipelinesEnabled is Y, N or empty");
+                return none();
+            }
+        }
+        fields.push(("pipelinesEnabled", opt(enabled)));
     }
     let branch = text(parameters, "branch").map(|branch| branch.trim_start_matches("refs/heads/").to_string());
     if let Some(branch) = &branch {
@@ -1142,7 +1232,7 @@ fn rule_value(rule: &BranchRule) -> Value {
 
 /// `get#GitBranchRules`: the branch rules of a repository that name a ref (all of them without one), and what they
 /// ask together. Out: `ruleList`, `protected`, `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals`,
-/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`.
+/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
 fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = viewable(parameters) else {
         return none();
@@ -1188,10 +1278,13 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             });
         }
     }
-    let direct = text(parameters, "refName").is_none_or(|name| {
-        let full = full_ref(&name, text(parameters, "refType").as_deref());
-        rules::check_direct(&found, &full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
+    let full = text(parameters, "refName").map(|name| full_ref(&name, text(parameters, "refType").as_deref()));
+    let direct = full.as_ref().is_none_or(|full| {
+        rules::check_direct(&found, full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
     });
+    let merger = full
+        .as_ref()
+        .is_none_or(|full| rules::check_merger(&found, full, &rules::current_user_in).is_ok());
     Ok(out([
         ("ruleList", Value::List(found.iter().map(rule_value).collect())),
         ("protected", Value::Bool(!found.is_empty())),
@@ -1218,6 +1311,7 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Value::List(methods.unwrap_or_default().iter().map(Value::string).collect()),
         ),
         ("mayPushDirectly", Value::Bool(direct)),
+        ("mayMerge", Value::Bool(merger)),
     ]))
 }
 
@@ -1591,7 +1685,7 @@ fn queue_webhook_push(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let mut commits = Vec::new();
         let mut total = 0;
         if let Some(new) = new.as_deref().filter(|_| event == "push") {
-            let range = provider.compare(&id, old.as_deref().unwrap_or(""), new, None, false, None, false);
+            let range = provider.compare(&id, old.as_deref().unwrap_or(""), new, None, Compare::default());
             if let (Some(_), Ok(Some(compared))) = (&old, &range) {
                 total = compared.ahead;
                 commits = compared.commits.iter().rev().take(20).rev().cloned().collect();
@@ -1760,9 +1854,11 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
 
 /// Whether a webhook may go to `url`, as a mirror's URL is checked: https, or http only with `git-server`
 /// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
-/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
+/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`. A
+/// query is allowed, as some receivers take their key in it: it is kept as the rest of the address is, in clear and read
+/// by the repository's maintainers, and left out of logs and messages.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
-    crate::server::smart_http::check_url(url, crate::setting("webhook-private-network") == "true")
+    crate::server::smart_http::check_webhook_url(url, crate::setting("webhook-private-network") == "true")
 }
 
 /// The most webhooks a repository has, when `git-server` `max-webhooks` does not say.
@@ -1810,13 +1906,13 @@ fn shown_remote_url(row: &EntityValue, id: &str) -> Value {
 }
 
 /// POST a webhook's body. The status, or why it was not sent.
-fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
+pub(crate) fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
     webhook_url_allowed(url).map_err(|why| format!("{}: {why}", moqui_lib::http::redacted(url)))?;
     let private = crate::setting("webhook-private-network") == "true";
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
     let client = moqui_lib::http::RestClient::new()
-        .deny_internal_addresses(!private)
+        .private_network(private)
         .timeout(WEBHOOK_TIMEOUT)
         .max_response_bytes(64 * 1024)
         .truncate_body(true)
@@ -1901,7 +1997,11 @@ fn send_webhook_delivery(parameters: &Parameters, facade: &EntityFacade) -> Out 
     let body = field(&message, "messageText").unwrap_or_else(|| "{}".into());
     let url = field(&webhook, "url").unwrap_or_default();
     drop(_rows);
-    match deliver(&url, &event, &message_id, field(&webhook, "secret").as_deref(), &body) {
+    let sent = match webhook.secret_text("secret") {
+        Ok(secret) => deliver(&url, &event, &message_id, secret.as_deref(), &body),
+        Err(err) => Err(err.to_string()),
+    };
+    match sent {
         Ok(status) => {
             record_attempt(facade, &webhook_id, &status.to_string());
             if (200..300).contains(&status) {
@@ -2113,7 +2213,8 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
 
 /// `GitReviewServices.merge#MergeRequest`: merge an open merge request by its method (the one given, else its own,
 /// else the repository's default) once the target's branch rules are met: the approvals (of the head, when stale
-/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on the head, a method they allow. Needs update on the
+/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on
+/// the head, a method they allow, and where they ask for no approval a caller of their push group. Needs update on the
 /// repository. The merge request becomes merged with the target's new head; the source branch is deleted when asked
 /// (a refusal there is a message, the merge stands); webhooks get a merge_request event.
 fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -2208,7 +2309,8 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
     }
-    let found = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?;
+    let target_ref = format!("refs/heads/{target}");
+    let found = rules::rules_for(facade, &id, &target_ref)?;
     let dismiss = found.iter().any(|rule| rule.dismiss_stale_approvals);
     let approvals = counted_approvals(facade, &id, &row, dismiss.then(|| head.to_string()).as_deref())?.len();
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
@@ -2222,7 +2324,9 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
         method.enum_id(),
         u32::try_from(approvals).unwrap_or(u32::MAX),
         &successful,
-    ) {
+    )
+    .and_then(|()| rules::check_merger(&found, &target_ref, &rules::current_user_in))
+    {
         add_error(format!(
             "merge request !{} cannot merge yet: {reason}",
             field(&row, "mergeRequestNum").unwrap_or_default()
@@ -2385,6 +2489,33 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// Many receivers take their token in the address's query: no message shows it (this one stops at the internal
+    /// address).
+    #[test]
+    fn a_refused_webhook_does_not_show_its_query() {
+        let refused = deliver("https://127.0.0.1:9/hook?token=t0ken", "push", "1", None, "{}").unwrap_err();
+        assert!(
+            refused.contains("internal address") && !refused.contains("t0ken"),
+            "{refused}"
+        );
+    }
+
+    /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.
+    #[test]
+    fn a_visitors_comparison_takes_a_slot_that_another_gives_back() {
+        let comparisons = Arc::new(VisitorComparisons::new(2));
+        let first = comparisons.take(Duration::ZERO).expect("a free slot");
+        let _second = comparisons.take(Duration::ZERO).expect("a free slot");
+        assert!(comparisons.take(Duration::ZERO).is_none());
+        let waiting = {
+            let comparisons = Arc::clone(&comparisons);
+            std::thread::spawn(move || comparisons.take(Duration::from_secs(10)).is_some())
+        };
+        drop(first);
+        assert!(waiting.join().unwrap());
+        assert!(comparisons.take(Duration::ZERO).is_some());
     }
 
     /// Two statuses of one context made in the same millisecond: the later by its sequenced id is the latest, though

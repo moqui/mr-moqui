@@ -112,6 +112,19 @@ pub enum Request {
         #[serde(skip)]
         images: Vec<Vec<u8>>,
     },
+    /// From [`crate::MAKES_IMAGES`] on. `options` are the script's (`width`, `height`, `steps`, `seed`).
+    GenerateImage {
+        prompt: String,
+        options: Value,
+        /// The files of the images to edit (the payload); none makes a new image.
+        #[serde(skip)]
+        images: Vec<Vec<u8>>,
+    },
+    /// From [`crate::MAKES_IMAGES`] on. `options` are the script's (`width`, `height`, `frames`, `seed`).
+    GenerateVideo {
+        prompt: String,
+        options: Value,
+    },
 }
 
 /// A part of a response that streams.
@@ -126,6 +139,18 @@ pub enum Chunk {
     },
     Token {
         token: Value,
+    },
+    /// How far an image or a video is (`{step, steps, stage}`).
+    Step {
+        step: Value,
+    },
+    /// The next frames of a video, their RGB bytes frame by frame and row by row the payload.
+    Pictures {
+        frames: u32,
+        width: u32,
+        height: u32,
+        #[serde(skip)]
+        pixels: Vec<u8>,
     },
 }
 
@@ -151,6 +176,22 @@ pub enum Response {
     Info(Value),
     Generated {
         tokens: usize,
+        stopped: bool,
+        result: Value,
+    },
+    /// An image, `width` by `height`, its RGB bytes row by row the payload: none where it was stopped. `result` is the
+    /// rest of what the script gave (the seed, the steps, its times).
+    Image {
+        #[serde(skip)]
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+        stopped: bool,
+        result: Value,
+    },
+    /// A video, whose frames went before it ([`Chunk::Pictures`]). `result` is what the script gave (its size, the seed, its
+    /// times).
+    Video {
         stopped: bool,
         result: Value,
     },

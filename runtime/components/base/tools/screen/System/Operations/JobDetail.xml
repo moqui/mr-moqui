@@ -28,11 +28,12 @@ along with this software (see the LICENSE.md file). If not, see
     directly, as the Service Jobs screen this one replaced did: any field of the job, any parameter, the users notified, and
     a run now on this thread's pool. No owner registration, bound or review applies there, so each of its transitions
     carries raw() as its condition and an app that shows this screen takes in only saveJob and runJob. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Job" default-menu-include="false">
     <parameter name="jobName" required="true"/>
 
-    <transition name="saveJob">
+    <transition name="saveJob" method="post">
         <actions>
             <service-call name="org.moqui.admin.OperationServices.store#Job" out-map="done"
                     in-map="{jobName:jobName, expectedRevision:expectedRevision, cronExpression:cronExpression, paused:paused, priority:priority,
@@ -49,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="jobName"/></default-response>
         <error-response url="."><parameter name="jobName"/></error-response>
     </transition>
-    <transition name="runJob">
+    <transition name="runJob" method="post">
         <actions>
             <service-call name="org.moqui.admin.OperationServices.execute#Recovery" out-map="done"
                     in-map="{targetKind:'ServiceJob', action:'retry', targetId:jobName, expectedRevision:expectedRevision, reason:reason,
@@ -67,42 +68,53 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="updateJob">
+    <transition name="updateJob" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.job.ServiceJob"/>
         <default-response url="."/>
     </transition>
-    <transition name="createJobParameter">
+    <transition name="createJobParameter" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.service.job.ServiceJobParameter"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateJobParameter">
+    <transition name="updateJobParameter" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.job.ServiceJobParameter"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteJobParameter">
+    <transition name="deleteJobParameter" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.service.job.ServiceJobParameter"/>
         <default-response url="."/>
     </transition>
-    <transition name="createJobUser">
+    <!-- the terminal's "Confirm it is you" (askInForm): the password, and the code, posted -->
+    <transition name="confirmSignIn" method="post" begin-transaction="false" authz-action="update">
+        <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
+        <actions>
+            <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                    out-map="reauthOut" transaction="force-new"/>
+            <check-errors/>
+            <if condition="reauthOut.codeNeeded"><message type="warning">${reauthOut.codeText}</message></if>
+        </actions>
+        <default-response url="."/>
+    </transition>
+    <transition name="createJobUser" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.service.job.ServiceJobUser"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateJobUser">
+    <transition name="updateJobUser" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.job.ServiceJobUser"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteJobUser">
+    <transition name="deleteJobUser" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.service.job.ServiceJobUser"/>
         <default-response url="."/>
     </transition>
-    <transition name="runJobNow">
+    <transition name="runJobNow" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <actions><script>ec.service.job(jobName).run()</script></actions>
         <default-response url="."/>
@@ -118,6 +130,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="jobName"/><order-by field-name="parameterName"/></entity-find>
             <entity-find entity-name="moqui.service.job.ServiceJobUserDetail" list="userDetailList">
                 <econdition field-name="jobName"/><order-by field-name="username"/></entity-find>
+        </if>
+        <!-- a change of a job that imports a data snapshot, or a start of it, asks for a recent sign-in, whatever writes it
+            (Security.eecas.xml SnapshotImportJob*): a browser's forms ask before they are sent (recent-auth), a terminal's
+            can not and has a form for it -->
+        <set field="asksRecentAuth" from="UserSecurityChecks.jobAsksRecentAuth(jobName)"/>
+        <set field="askInForm" from="false"/>
+        <if condition="mount.raw &amp;&amp; asksRecentAuth &amp;&amp; sri.getRenderMode() === 'tui'">
+            <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="recentAuth"/>
+            <set field="askInForm" from="!recentAuth.recent"/>
         </if>
         <service-call name="org.moqui.admin.OperationServices.get#Job" out-map="found" transaction="force-new" ignore-error="true"
                 in-map="{jobName:jobName}"/>
@@ -193,6 +214,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <container-dialog id="Run_${offer.action}" button-text="${offer.label}" icon="sym_o_play_arrow" width="600"
                                         title="${offer.label}: ${job.jobName}">
                                     <label type="p" text="${offer.consequence}"/>
+                                    <!-- hemp: tools:outline/JobsAndTopics#e14wl -->
                                     <form-single name="JobExecution" transition="runJob" map="offer.values">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -212,6 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Configuration"/>
                     <box-body>
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
                         <form-list name="JobFacts" list="facts" skip-form="true" paginate="false">
                             <field name="label"><default-field title=""><display/></default-field></field>
                             <field name="value"><default-field title=""><display/></default-field></field>
@@ -219,7 +242,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="m-muted q-mt-sm" condition="job.readOnlyReason" text="${job.readOnlyReason}."/>
                         <section name="JobConfigurationSection" condition="configurable">
                             <widgets>
-                                <form-single name="JobConfiguration" transition="saveJob" map="configValues">
+                                <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
+                                <form-single name="JobConfiguration" transition="saveJob" map="configValues" recent-auth="${asksRecentAuth}">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                     <field name="cronExpression">
@@ -257,7 +281,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Parameters"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!parameters.length" text="It runs with its service's defaults."/>
-                        <form-list name="JobParameters" list="parameters" transition="saveJob" paginate="false">
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
+                        <form-list name="JobParameters" list="parameters" transition="saveJob" paginate="false" recent-auth="${asksRecentAuth}">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                         <field name="parameterName"><default-field><hidden/></default-field></field>
@@ -289,6 +314,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="AddRecipientSection" condition="job.recipientsEditable"><widgets>
                         <container-dialog id="AddRecipientDialog" button-text="Add a recipient" icon="sym_o_person_add" width="500">
                             <label type="p" text="A recipient is told when a run ends with an error, with the run's errors, parameters and results, so only an account that holds ${job.recipientPermission} may be one."/>
+                            <!-- hemp: tools:outline/JobsAndTopics#etata -->
                             <form-single name="AddRecipient" transition="saveJob" map="recipientValues">
                                         <field name="jobName"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -306,6 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 text="A recipient receives a failed run's notification only with a setting of their own on the Service Job Error topic (Notification topics): its default is not to notify."/>
                         <label type="p" style="m-muted" condition="!job.recipientsEditable &amp;&amp; job.registered &amp;&amp; !job.recipientPermission"
                                 text="Its owner registered nobody as its recipients here."/>
+                        <!-- hemp: tools:outline/JobsAndTopics#etata -->
                         <form-list name="JobNotifications" list="recipients" skip-form="true" paginate="false">
                             <field name="name"><default-field title="User"><display text="${name} (${username})"/></default-field></field>
                             <field name="stateText"><default-field title="Notifications"><display/></default-field></field>
@@ -329,13 +356,28 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Instance administrator" type="h6" style="q-mt-md q-mb-none"/>
                 <label type="p" style="text-caption m-muted"
                         text="The job's records, changed directly: no owner registration, bound or review applies. Use the parts above where they offer the change."/>
+                <section name="ConfirmSignInSection" condition="askInForm"><widgets>
+                    <label type="p" text="This job imports a data snapshot: a change of it needs a sign-in of the last five minutes."/>
+                    <label condition="recentAuth.method !== 'password'" type="p" style="m-muted"
+                            text="Confirm it is you: your account signs in through its provider, so do this in a browser."/>
+                    <container-dialog id="ConfirmSignInDialog" button-text="Confirm it is you" condition="recentAuth.method === 'password'">
+                        <form-single name="ConfirmSignIn" transition="confirmSignIn">
+                            <field name="jobName"><default-field><hidden/></default-field></field>
+                            <field name="password"><default-field title="Your password"><password size="30"/></default-field></field>
+                            <field name="code"><default-field title="Authentication code" tooltip="Only for an account with a second factor">
+                                <text-line size="10"/></default-field></field>
+                            <field name="submitButton"><default-field title="Confirm"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                </widgets></section>
                 <container-row><row-col md="6">
                     <container-box><box-header title="All settings"/><box-toolbar>
-                        <link url="runJobNow" text="Run directly now" icon="sym_o_play_arrow" parameter-map="{jobName:jobName}"
+                        <link url="runJobNow" text="Run directly now" icon="sym_o_play_arrow" parameter-map="{jobName:jobName}" recent-auth="${asksRecentAuth}"
                                 confirmation="Run ${jobName} now with its current parameters, whatever its schedule and state?"/>
                     </box-toolbar><box-body>
                         <label type="p" style="m-muted" text="Last run: ${runLock?.lastRunTime ? ec.l10n.format(runLock.lastRunTime, '') : 'none recorded'}"/>
-                        <form-single name="ServiceJobForm" map="serviceJob" transition="updateJob">
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
+                        <form-single name="ServiceJobForm" map="serviceJob" transition="updateJob" recent-auth="${asksRecentAuth}">
                             <field name="jobName"><default-field><display/></default-field></field>
                             <auto-fields-entity entity-name="moqui.service.job.ServiceJob" field-type="edit" include="nonpk"/>
                             <field name="description"><default-field><text-line size="60"/></default-field></field>
@@ -360,7 +402,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </row-col><row-col md="6">
                     <container-box><box-header title="All parameters"/><box-toolbar>
                         <container-dialog id="AddParameterDialog" button-text="Add parameter">
-                            <form-single name="CreateJobParameter" transition="createJobParameter">
+                            <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
+                            <form-single name="CreateJobParameter" transition="createJobParameter" recent-auth="${asksRecentAuth}">
                                 <field name="jobName"><default-field><hidden/></default-field></field>
                                 <field name="parameterName"><default-field title="Name"><text-line size="30"/></default-field></field>
                                 <field name="parameterValue"><default-field title="Value"><text-line size="60"/></default-field></field>
@@ -368,12 +411,14 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </container-dialog>
                     </box-toolbar><box-body>
-                        <form-list name="UpdateJobParameter" transition="updateJobParameter" list="jobParameterList" paginate="false">
+                        <!-- hemp: tools:outline/JobsAndTopics#e3mpn -->
+                        <form-list name="UpdateJobParameter" transition="updateJobParameter" list="jobParameterList" paginate="false"
+                                recent-auth="${asksRecentAuth}">
                             <field name="jobName"><default-field><hidden/></default-field></field>
                             <field name="parameterName"><default-field title="Name"><display/></default-field></field>
                             <field name="parameterValue"><default-field title="Value"><text-line size="40"/></default-field></field>
                             <field name="submitButton"><default-field title="Update"><submit/></default-field></field>
-                            <field name="deleteLink"><default-field title=""><link url="deleteJobParameter" text="Delete" btn-type="danger"
+                            <field name="deleteLink"><default-field title=""><link url="deleteJobParameter" text="Delete" btn-type="danger" recent-auth="${asksRecentAuth}"
                                     confirmation="Delete the parameter ${parameterName} of ${jobName}?"
                                     parameter-map="{jobName:jobName, parameterName:parameterName}"/></default-field></field>
                         </form-list>
@@ -381,6 +426,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                     <container-box><box-header title="Users notified"/><box-toolbar>
                         <container-dialog id="AddUserDialog" button-text="Add user">
+                            <!-- hemp: tools:outline/JobsAndTopics#etata -->
                             <form-single name="CreateJobUser" transition="createJobUser">
                                 <field name="jobName"><default-field><hidden/></default-field></field>
                                 <field name="userId"><default-field title="User">
@@ -392,6 +438,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </container-dialog>
                     </box-toolbar><box-body>
+                        <!-- hemp: tools:outline/JobsAndTopics#etata -->
                         <form-list name="UpdateJobUser" transition="updateJobUser" list="userDetailList" paginate="false">
                             <field name="jobName"><default-field><hidden/></default-field></field>
                             <field name="userId">

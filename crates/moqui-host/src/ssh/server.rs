@@ -47,7 +47,9 @@
 //! While the server runs (plans/archive/Runtime-Config.md §3.4, §8.4) the listener registry starts, stops and binds it again
 //! and applies the settings above in place ([`super::intake`]); each new connection, login and channel reads them.
 //! Sessions still at the sign-in dialog end when the dialog is no longer offered. Signed-in sessions stay, but one
-//! signed in by a password opens no new channel once the access mode no longer takes passwords.
+//! signed in by a password opens no new channel once the access mode no longer takes passwords, and one whose key or
+//! app password was ended, whose account password was changed (by password or in the dialog; the same when the account
+//! was signed out everywhere), or whose account was closed, opens none and is ended within [`CREDENTIAL_CHECK`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -81,6 +83,9 @@ const MAX_CHANNEL_TEXT: usize = 256;
 pub(super) const IDLE: Duration = Duration::from_secs(600);
 /// How long a connection has from accept to a successful login.
 const PREAUTH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often an open connection's credential and account are checked, as the web sockets check theirs
+/// (`crate::notws`): one whose key or app password has ended closes within it.
+const CREDENTIAL_CHECK: Duration = Duration::from_secs(60);
 /// The most characters of a client's user name a log line keeps.
 const MAX_LOGGED_NAME: usize = 64;
 /// The most characters of a failed login's reason a log line keeps.
@@ -295,6 +300,9 @@ struct Slot {
     dialog_started: AtomicBool,
     /// The dialog logged in ([`DialogLogin::done`](crate::term::DialogLogin::done)).
     dialog_done: AtomicBool,
+    /// The user logged in, by key or password or in the dialog, and what they logged in with, which the connection is
+    /// rechecked by.
+    signed_in: std::sync::Mutex<Option<(String, Credential)>>,
 }
 
 impl Slot {
@@ -311,6 +319,7 @@ impl Slot {
             dialog: AtomicBool::new(false),
             dialog_started: AtomicBool::new(false),
             dialog_done: AtomicBool::new(false),
+            signed_in: std::sync::Mutex::default(),
         })
     }
 
@@ -388,6 +397,15 @@ impl Slot {
         self.session.load(Ordering::Acquire)
     }
 
+    /// Who logged in and with what; none before, and for the cluster's connection.
+    fn signed_in(&self) -> Option<(String, Credential)> {
+        moqui_lib::sync::lock(&self.signed_in).clone()
+    }
+
+    fn note_sign_in(&self, username: &str, credential: Credential) {
+        *moqui_lib::sync::lock(&self.signed_in) = Some((username.to_string(), credential));
+    }
+
     /// Let in with no user and its dialog not logged in yet: at the sign-in dialog.
     fn at_dialog(&self) -> bool {
         self.dialog.load(Ordering::SeqCst) && !self.dialog_done.load(Ordering::Acquire)
@@ -429,8 +447,9 @@ impl crate::term::DialogLogin for SlotLogin {
         }
     }
 
-    fn done(&self) {
+    fn done(&self, username: &str, standing: moqui_core::user::PasswordStanding) {
         if let Some(slot) = self.slot.upgrade() {
+            slot.note_sign_in(username, Credential::Password(standing));
             slot.dialog_logged_in();
         }
     }
@@ -528,6 +547,26 @@ async fn dialog_closed(slot: &Slot, mut dialog_off: watch::Receiver<bool>) {
     }
 }
 
+/// Resolves when what the connection logged in with has ended, or its account was closed, asked each
+/// [`CREDENTIAL_CHECK`], for a login in the dialog as for one by key or password; never for one with no user or the
+/// cluster's. A pool that is busy or a read that fails is not an
+/// end.
+async fn credential_ended(slot: &Slot, factory: &std::sync::Weak<ExecutionContextFactory>) {
+    loop {
+        tokio::time::sleep(CREDENTIAL_CHECK).await;
+        let Some((username, credential)) = slot.signed_in() else {
+            continue;
+        };
+        let live = on_pool(factory, move |factory| {
+            Ok(moqui_core::user::account_open(&username)? && credential_live(factory, &username, &credential)?)
+        })
+        .await;
+        if matches!(live, Ok(false)) {
+            return;
+        }
+    }
+}
+
 /// Serve one connection from `peer` to `intake`'s server in a task of its own with `configs`' settings for the access
 /// mode it sees now, until `stop` ends it, or close it when too many wait to log in. `via_edge`: a tunnel stream an
 /// edge link handed over, `peer` the client the edge node names. `bind`: the bind that took it, which counts it.
@@ -589,6 +628,7 @@ pub(super) fn serve_connection<S>(
         git_protocol: HashMap::new(),
     };
     let dialog_off = intake.dialog_off.subscribe();
+    let factory = std::sync::Weak::clone(&intake.shared.factory);
     tokio::spawn(async move {
         // The version exchange waits on the client too, so the login deadline covers it, and the bind's stop ends
         // it as it ends a session, so a stop does not wait on a client that sends nothing.
@@ -621,6 +661,13 @@ pub(super) fn serve_connection<S>(
                             "SSH connection from {peer} at the sign-in dialog ended: the dialog is no longer offered"
                         );
                         let reason = "the sign-in dialog is closed".to_string();
+                        let _ = handle.disconnect(russh::Disconnect::ByApplication, reason, String::new()).await;
+                    }
+                    () = credential_ended(&slot, &factory) => {
+                        tracing::info!(
+                            "SSH connection from {peer} ended: the key or password it logged in with, or its account, has ended"
+                        );
+                        let reason = "the login has ended".to_string();
                         let _ = handle.disconnect(russh::Disconnect::ByApplication, reason, String::new()).await;
                     }
                     result = session => {
@@ -718,13 +765,53 @@ struct Permissions {
     git: bool,
 }
 
-/// How a user logged in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoginBy {
-    Key,
-    Password,
-    /// An app password ([`Connection::by_app_password`]).
-    AppPassword,
+/// What a user logged in with, for the checks of an open connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Credential {
+    /// The SHA-256 fingerprint of the `UserSshKey`.
+    Key(String),
+    /// The account password, by what it was when it was checked.
+    Password(moqui_core::user::PasswordStanding),
+    /// The stored hash of the app password ([`Connection::by_app_password`]).
+    AppPassword(String),
+}
+
+/// Whether `credential` still logs `username` in: the key is an active one of the account, the app password is not
+/// revoked and the device key it was made for, if any, has not ended, the account password was not changed nor the
+/// account signed out everywhere since ([`moqui_core::user::PasswordStanding::holds`]).
+fn credential_live(
+    factory: &ExecutionContextFactory,
+    username: &str,
+    credential: &Credential,
+) -> Result<bool, CoreError> {
+    let hash = match credential {
+        Credential::Password(standing) => return standing.holds(username),
+        Credential::Key(fingerprint) => return key_belongs_to(factory, fingerprint, username),
+        Credential::AppPassword(hash) => hash,
+    };
+    let _authz =
+        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
+    let facade = factory
+        .entity()
+        .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
+    let Some(row) = facade
+        .find("moqui.security.UserAppPassword")?
+        .eq("passwordHash", Value::string(hash))
+        .one()?
+    else {
+        return Ok(false);
+    };
+    if row.get("revokedDate").and_then(millis).is_some() {
+        return Ok(false);
+    }
+    let text = |field: &str| {
+        row.get(field)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let device_key = text("deviceLoginKey");
+    Ok(device_key.is_empty()
+        || moqui_core::user::login_key_user_by_hash(&device_key)?.is_some_and(|user_id| user_id == text("userId")))
 }
 
 /// What a login by app password is told when it asks for anything but SFTP to the drives.
@@ -733,13 +820,15 @@ const DRIVES_ONLY: &str = "an app password opens the drives over SFTP only; log 
 /// Log `username` in with `secret` from `client_ip`, on a request worker: an app password, the device password SFTP to
 /// the drives takes, before the account password; refused for an account that needs a second factor, which SSH does
 /// not take.
-fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Permissions, LoginBy), CoreError> {
+fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Permissions, Credential), CoreError> {
     let by_app_password = moqui_core::user::looks_like_app_password(secret)
         && moqui_core::user::with_client_ip(client_ip, || {
             moqui_core::user::login_app_password(username, secret, "ssh")
         })
         .is_ok();
+    let mut standing = None;
     if !by_app_password {
+        standing = moqui_core::user::PasswordStanding::of(username)?;
         // a failed app password try notes a refusal of its own: the account password decides whether one is counted
         let _ = moqui_core::web::take_auth_failure();
         moqui_core::user::with_client_ip(client_ip, || moqui_core::user::login_user(username, secret))?;
@@ -756,12 +845,13 @@ fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Perm
     {
         return Err(CoreError::new("a second factor is required, which SSH does not take"));
     }
-    let by = if by_app_password {
-        LoginBy::AppPassword
+    let credential = if by_app_password {
+        let key = moqui_core::user::app_password_key(secret);
+        Credential::AppPassword(moqui_core::user::hash_login_key(&key)?)
     } else {
-        LoginBy::Password
+        Credential::Password(standing.ok_or_else(|| CoreError::new("the account has no password"))?)
     };
-    Ok((ssh_permissions()?, by))
+    Ok((ssh_permissions()?, credential))
 }
 
 fn ssh_permissions() -> Result<Permissions, CoreError> {
@@ -775,10 +865,14 @@ fn ssh_permissions() -> Result<Permissions, CoreError> {
 /// The SSH permissions of `username` now, read again at each channel request (SEC-FIL-11), so a permission taken away
 /// refuses what an open connection asks for next; `None` for an account that is gone or may no longer sign in
 /// (disabled, locked, terminated, a display account, a password change due: [`moqui_core::user::account_may_sign_in`],
-/// which changes nothing).
-fn permissions_of(factory: &ExecutionContextFactory, username: &str) -> Result<Option<Permissions>, CoreError> {
+/// which changes nothing), and when `credential`, what the connection logged in with, has ended.
+fn permissions_of(
+    factory: &ExecutionContextFactory,
+    username: &str,
+    credential: &Credential,
+) -> Result<Option<Permissions>, CoreError> {
     // read only: an internal login would reset the account's failed-login count at every request (SEC-FIL-11)
-    if !moqui_core::user::account_may_sign_in(username)? {
+    if !moqui_core::user::account_may_sign_in(username)? || !credential_live(factory, username, credential)? {
         return Ok(None);
     }
     let _authz =
@@ -894,14 +988,19 @@ impl Connection {
         self.git_protocol.remove(&channel);
     }
 
-    /// Read the user's SSH permissions again ([`permissions_of`]) before a channel request is answered: false, with
-    /// none kept, when the account may no longer sign in (an app password's login too) or the read fails; a login by
-    /// app password keeps no permission either way.
+    /// Read the user's SSH permissions again ([`permissions_of`]) before a channel is opened or a request on it
+    /// answered: false, with none kept, when the account may no longer sign in, what it logged in with (a key, a
+    /// password or an app password) has ended, or the read fails; a login by app password or in the dialog, whose
+    /// connection has `apps` only, keeps no permission either way. A connection with no user, or the cluster's, has none
+    /// to read.
     async fn refresh_permissions(&mut self) -> bool {
-        let Some(username) = self.username.clone() else {
+        let Some((username, credential)) = self.slot.signed_in() else {
             return true;
         };
-        let read = on_pool(&self.shared.factory, move |factory| permissions_of(factory, &username)).await;
+        let read = on_pool(&self.shared.factory, move |factory| {
+            permissions_of(factory, &username, &credential)
+        })
+        .await;
         let read = read.unwrap_or_else(|err| {
             tracing::warn!(
                 "SSH permissions of a connection from {} not read: {}",
@@ -916,13 +1015,16 @@ impl Connection {
             shell: false,
             git: false,
         };
-        let Permissions { sftp, shell, git } = read.filter(|_| !self.by_app_password).unwrap_or(none);
+        let Permissions { sftp, shell, git } = read
+            .filter(|_| !self.by_app_password && self.username.is_some())
+            .unwrap_or(none);
         self.can_sftp = sftp;
         self.can_shell = shell;
         self.can_git = git;
         if !signs_in {
             tracing::info!(
-                "SSH connection from {}: its account may no longer sign in; refused",
+                "SSH connection from {}: its account may no longer sign in, or the key or password it logged in with has \
+                 ended; refused",
                 self.peer
             );
         }
@@ -931,8 +1033,8 @@ impl Connection {
 
     /// Let the user in, with what the permissions allow; every user gets `apps`, but for a login by app password, which
     /// gets the drives over SFTP only.
-    fn accept(&mut self, username: &str, permissions: Permissions, by: LoginBy) -> Auth {
-        let by_app_password = by == LoginBy::AppPassword;
+    fn accept(&mut self, username: &str, permissions: Permissions, credential: Credential) -> Auth {
+        let by_app_password = matches!(credential, Credential::AppPassword(_));
         let Permissions { sftp, shell, git } = if by_app_password {
             Permissions {
                 sftp: false,
@@ -953,7 +1055,8 @@ impl Connection {
         tracing::info!("SSH login of {username} from {}", self.peer);
         self.username = Some(username.to_string());
         self.logged_in_at = Some(std::time::Instant::now());
-        self.by_password = by != LoginBy::Key;
+        self.by_password = !matches!(credential, Credential::Key(_));
+        self.slot.note_sign_in(username, credential);
         self.by_app_password = by_app_password;
         self.can_sftp = sftp;
         self.can_shell = shell;
@@ -1055,6 +1158,7 @@ impl Connection {
                 size: pty.size.subscribe(),
                 label: format!("SSH apps from {}", self.peer),
                 client_ip: self.peer.ip().to_string(),
+                via_edge: self.via_edge,
                 admission: crate::term::Admission::Take,
                 redraw: None,
                 listener: crate::term::Origin::of(Some(moqui_core::listeners::SSH_SWITCH.name)),
@@ -1172,7 +1276,7 @@ impl russh::server::Handler for Connection {
                 );
                 Ok(Auth::reject())
             }
-            Ok((permissions, by)) => Ok(self.accept(user, permissions, by)),
+            Ok((permissions, credential)) => Ok(self.accept(user, permissions, credential)),
             Err(err) => {
                 tracing::warn!(
                     "SSH password login of {} from {} failed: {}",
@@ -1232,6 +1336,7 @@ impl russh::server::Handler for Connection {
         let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
         let username = user.to_string();
         let client_ip = self.peer.ip().to_string();
+        let credential = Credential::Key(fingerprint.clone());
         let checked = on_pool(&self.shared.factory, move |factory| {
             if !key_belongs_to(factory, &fingerprint, &username)? {
                 return Err(CoreError::new(format!(
@@ -1245,7 +1350,7 @@ impl russh::server::Handler for Connection {
         })
         .await;
         match checked {
-            Ok(permissions) => Ok(self.accept(user, permissions, LoginBy::Key)),
+            Ok(permissions) => Ok(self.accept(user, permissions, credential)),
             Err(err) => {
                 tracing::warn!(
                     "SSH key login of {} from {} failed: {}",
@@ -1313,6 +1418,10 @@ impl russh::server::Handler for Connection {
                 self.peer
             );
             reply.reject(ChannelOpenFailure::ResourceShortage).await;
+            return Ok(());
+        }
+        if !self.refresh_permissions().await {
+            reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await;
             return Ok(());
         }
         self.channels.insert(channel.id(), channel);
@@ -1405,6 +1514,7 @@ impl russh::server::Handler for Connection {
             live.limits.max_file,
             held,
         )
+        .with_peer(self.peer.ip().to_string())
         .counted(OpenChannel::new(&self.sftp_open));
         russh_sftp::server::run(open.into_stream(), fs).await;
         Ok(())

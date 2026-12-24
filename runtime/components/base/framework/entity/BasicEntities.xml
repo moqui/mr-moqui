@@ -41,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========== Enumeration ========== -->
+    <!-- hemp: framework:data-statement/CommonData#d3l52 -->
     <entity entity-name="Enumeration" package="moqui.basic" use="configuration" short-alias="enums" cache="true">
         <field name="enumId" type="id" is-pk="true"/>
         <field name="enumTypeId" type="id"/>
@@ -84,6 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
         <master><detail relationship="type"/><detail relationship="parent"/><detail relationship="related"/></master>
     </entity>
+    <!-- hemp: framework:data-statement/CommonData#d3l52 -->
     <entity entity-name="EnumerationType" package="moqui.basic" use="configuration" short-alias="enumerationTypes" cache="true">
         <field name="enumTypeId" type="id" is-pk="true"/>
         <field name="description" type="text-medium" enable-localization="true"/>
@@ -165,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
 
     <!-- ========== Geo ========== -->
+    <!-- hemp: framework:data-statement/Map#dj8zy -->
     <entity entity-name="Geo" package="moqui.basic" use="configuration" short-alias="geos" cache="true">
         <field name="geoId" type="id" is-pk="true"/>
         <field name="geoTypeEnumId" type="id"/>
@@ -260,6 +263,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="GEOA"/>
         <alias-all entity-alias="GEOFR" prefix="from"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Map#dj8zy -->
     <entity entity-name="GeoPoint" package="moqui.basic" use="configuration" short-alias="geoPoints" cache="true">
         <field name="geoPointId" type="id" is-pk="true"/>
         <field name="geoPointTypeEnumId" type="id"/>
@@ -393,11 +397,13 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========== Localized ========== -->
+    <!-- hemp: framework:data-statement/CommonData#dgh1a -->
     <entity entity-name="LocalizedMessage" package="moqui.basic" use="configuration" authorize-skip="view" cache="true">
         <field name="original" type="text-medium" is-pk="true"/>
         <field name="locale" type="text-short" is-pk="true"/>
         <field name="localized" type="text-long"/>
     </entity>
+    <!-- hemp: framework:data-statement/CommonData#dgh1a -->
     <entity entity-name="LocalizedEntityField" package="moqui.basic" use="configuration" authorize-skip="view" cache="true">
         <description>A field's value in a locale for one record, named by its single primary key value. pkValue is text-short
             (63 characters; text-medium in Moqui Java), which holds any id: with three text-medium parts and the locale the key
@@ -410,6 +416,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- ========== Status ========== -->
+    <!-- hemp: framework:data-statement/CommonData#d6y7q -->
     <entity entity-name="StatusItem" package="moqui.basic" use="configuration" short-alias="statuses" cache="true">
         <field name="statusId" type="id" is-pk="true"/>
         <field name="statusTypeId" type="id"/>
@@ -449,6 +456,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="parentTypeId" related="statusTypeId"/>
         </relationship>
     </entity>
+    <!-- hemp: framework:data-statement/CommonData#d6y7q -->
     <entity entity-name="StatusFlow" package="moqui.basic" use="configuration">
         <field name="statusFlowId" type="id" is-pk="true"/>
         <field name="statusTypeId" type="id"><description>Optional. If specified uses status items with this type.</description></field>
@@ -465,6 +473,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusFlow" short-alias="flow"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
     </entity>
+    <!-- hemp: framework:data-statement/CommonData#d6y7q -->
     <entity entity-name="StatusFlowTransition" package="moqui.basic" use="configuration" cache="true">
         <field name="statusFlowId" type="id" is-pk="true"/>
         <field name="statusId" type="id" is-pk="true"/>
@@ -507,6 +516,7 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
 
     <!-- ========== Uom ========== -->
+    <!-- hemp: framework:data-statement/CommonData#d1ecd -->
     <entity entity-name="Uom" package="moqui.basic" use="configuration" short-alias="uoms" cache="true">
         <field name="uomId" type="id" is-pk="true"/>
         <field name="uomTypeEnumId" type="id"/>
@@ -558,6 +568,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="UOM" name="abbreviation"/>
         <alias entity-alias="UTE" name="typeDescription" field="description"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/CommonData#d1ecd -->
     <entity entity-name="UomConversion" package="moqui.basic" use="configuration" cache="true">
         <field name="uomConversionId" type="id" is-pk="true"/>
         <field name="uomId" type="id"/>
@@ -654,6 +665,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.basic.email -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/EmailMessageRecord#dao5o -->
     <entity entity-name="EmailMessage" package="moqui.basic.email" use="nontransactional" short-alias="emailMessages" cache="never">
         <field name="emailMessageId" type="id" is-pk="true"/>
         <field name="rootEmailMessageId" type="id">
@@ -819,6 +831,7 @@ along with this software (see the LICENSE.md file). If not, see
             <detail relationship="labels"/><detail relationship="attachments"/>
         </master>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dlb1r -->
     <entity entity-name="EmailServer" package="moqui.basic.email" use="configuration" cache="true">
         <field name="emailServerId" type="id" is-pk="true"/>
         <field name="smtpHost" type="text-medium" enable-audit-log="update"/>
@@ -902,7 +915,9 @@ along with this software (see the LICENSE.md file). If not, see
             -->
         </seed-data>
     </entity>
-    <entity entity-name="EmailServerAccessToken" package="moqui.basic.email" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dwi9l -->
+    <entity entity-name="EmailServerAccessToken" package="moqui.basic.email" use="transactional" cache="never"
+            generic-access="read">
         <description>The current OAuth access token of an EatOAuth2 EmailServer, shared by the servers of a cluster so one
             refreshes it at a time (EmailServer locked for update) and a refresh token the provider rotates is not lost.
             Not on EmailServer, which is cached and exported. Written and deleted by the framework only.</description>
@@ -914,6 +929,7 @@ along with this software (see the LICENSE.md file). If not, see
             oauth.rs digest); a row of another refresh token (a new sign-in) is not used</description></field>
         <relationship type="one" related="moqui.basic.email.EmailServer" short-alias="server"/>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dwi9l -->
     <entity entity-name="EmailOAuthProvider" package="moqui.basic.email" use="configuration" cache="true">
         <description>An OAuth 2.0 provider a mail account signs in with instead of a password (docs/interfaces/Mail-OAuth.md;
             EmailClientServices.start#OAuthSignIn, XOAUTH2 for IMAP and SMTP): its endpoints, the scopes it asks for and
@@ -944,7 +960,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authParams" type="text-medium"><description>More query parameters of the authorization request, such
             as access_type=offline&amp;prompt=consent</description></field>
         <field name="refreshParams" type="text-medium"><description>More form parameters of a refresh; {scope} is the scope</description></field>
-        <field name="issuer" type="text-medium"><description>The ID token's iss</description></field>
+        <field name="issuer" type="text-medium"><description>The ID token's iss, {tenantid} in it any tenant; with none no
+            ID token is taken</description></field>
+        <field name="keysUrl" type="text-medium"><description>Where the provider publishes the keys its ID tokens are signed
+            with (the jwks_uri of its discovery document); an ID token none of them signed, with RS256 or ES256, is
+            refused</description></field>
         <field name="addressClaims" type="text-medium"><description>The ID token (or user info) claims that may hold the
             address, comma separated, the first present wins; an email_verified of false refuses it</description></field>
         <field name="addressDomains" type="text-long"><description>The address domains of the provider's own mail, comma
@@ -971,7 +991,8 @@ along with this software (see the LICENSE.md file). If not, see
                     authorizeUrl="https://accounts.google.com/o/oauth2/v2/auth" tokenUrl="https://oauth2.googleapis.com/token"
                     revokeUrl="https://oauth2.googleapis.com/revoke" userInfoUrl="https://openidconnect.googleapis.com/v1/userinfo"
                     scope="https://mail.google.com/ openid email" mailScope="https://mail.google.com/"
-                    authParams="access_type=offline&amp;prompt=consent" issuer="https://accounts.google.com" addressClaims="email"
+                    authParams="access_type=offline&amp;prompt=consent" issuer="https://accounts.google.com"
+                    keysUrl="https://www.googleapis.com/oauth2/v3/certs" addressClaims="email"
                     addressDomains="gmail.com,googlemail.com" hostSuffixes="gmail.com,googlemail.com"
                     mxSuffixes="google.com,googlemail.com"
                     storeHost="imap.gmail.com" storePort="993" storeProtocol="imaps"
@@ -986,7 +1007,8 @@ along with this software (see the LICENSE.md file). If not, see
                     mailScope="https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
                     popScope="https://outlook.office.com/POP.AccessAsUser.All"
                     authParams="response_mode=query&amp;prompt=select_account" refreshParams="scope={scope}"
-                    issuer="https://login.microsoftonline.com/{tenantid}/v2.0" addressClaims="email,preferred_username"
+                    issuer="https://login.microsoftonline.com/{tenantid}/v2.0"
+                    keysUrl="https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys" addressClaims="email,preferred_username"
                     addressDomains="outlook.com,hotmail.com,live.com,msn.com,passport.com,windowslive.com,outlook.co.uk,hotmail.co.uk,live.co.uk,outlook.fr,hotmail.fr,live.fr,outlook.de,hotmail.de,live.de,outlook.it,hotmail.it,live.it,outlook.es,hotmail.es,live.ca,hotmail.ca,outlook.com.au,live.com.au,hotmail.com.au,outlook.jp,hotmail.co.jp,live.jp,outlook.com.br,hotmail.com.br,live.nl,hotmail.nl,outlook.be,hotmail.be,live.be,outlook.at,live.at,outlook.ie,live.ie,outlook.in,live.in,outlook.dk,live.dk,hotmail.dk,outlook.se,live.se,hotmail.se,outlook.cl,outlook.com.ar,live.com.ar,outlook.kr,outlook.sg,outlook.my,outlook.ph,outlook.co.id,outlook.co.th,outlook.com.vn,outlook.com.tr,outlook.sa,outlook.co.il,outlook.cz,outlook.sk,outlook.pt,outlook.com.gr,outlook.hu,outlook.lv,live.ru,live.cn,live.no,live.com.mx,hotmail.com.mx,live.com.pt,live.co.za"
                     hostSuffixes="office365.com,outlook.office.com,outlook.com"
                     mxSuffixes="protection.outlook.com,mx.microsoft"
@@ -998,6 +1020,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The mail client's model (org.moqui.mail.EmailClientServices). These are moqui.* entities, which entity filters
         never apply to, so every read and write of a user's mail goes through those services, which check the account's
         owner and members. -->
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dlb1r -->
     <entity entity-name="EmailAccount" package="moqui.basic.email" use="transactional" cache="never">
         <description>A mail account of a user or an organization: the user's Internal account (EakInternal, one per user,
             made on first use, with no server and no EmailMessage rows: internal messages live with the app, such as
@@ -1119,6 +1142,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="MSG" name="emailAccountId"/>
         <alias entity-alias="MSG" name="totalBytes" field="messageSize" function="sum"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dyccq -->
     <entity entity-name="EmailAccountUser" package="moqui.basic.email" use="transactional" cache="never">
         <description>A member of a shared account (or another user an account is shared with) and what they may do:
             EapRead reads the mail and marks it read, EapSend also sends from the account and files its mail (drafts,
@@ -1146,6 +1170,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Manage" enumId="EapManage" enumTypeId="EmailAccountPermission" sequenceNum="3"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dmezx -->
     <entity entity-name="EmailIdentity" package="moqui.basic.email" use="transactional" cache="never">
         <description>An address an account sends as, with its name, reply-to and signature.</description>
         <field name="emailIdentityId" type="id" is-pk="true"/>
@@ -1167,6 +1192,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Above the quote" enumId="EspAboveQuote" enumTypeId="EmailSignaturePlacement" sequenceNum="2"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dlb1r -->
     <entity entity-name="EmailFolder" package="moqui.basic.email" use="transactional" cache="never">
         <description>A folder of an account. Every account but the Internal one has an Inbox, Drafts, Sent, Archive, Junk and
             Trash folder, made with it; the sync maps the server's folders onto them by kind. The remote fields are the
@@ -1198,7 +1224,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="storeFailUid" type="number-integer"><description>The lowest new UID whose message could not be
             stored here, which the next sync starts from; empty when none failed</description></field>
         <field name="storeFailCount" type="number-integer"><description>In how many syncs the store of storeFailUid
-            failed: at five it is skipped (logged and in the account's lastSyncError) and the sync moves past it; reset
+            failed: at five it is skipped (logged and in the account's lastSyncError) and the sync moves past it. Also in how
+            many a file of it outlasted the malware scanner: at three it is stored with a note in the file's place. Reset
             when the folder's UIDVALIDITY changes</description></field>
         <field name="storeFailError" type="text-long"><description>Why the store of storeFailUid failed last</description></field>
         <field name="sequenceNum" type="number-integer"/>
@@ -1247,6 +1274,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.basic.email.EmailFolder"/>
         <index name="EMAIL_RCHG_ACCT"><index-field name="emailAccountId"/><index-field name="createdDate"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/EmailMessageRecord#d90kn -->
     <entity entity-name="EmailUserState" package="moqui.basic.email" use="transactional" cache="false">
         <description>A user's mail change cursor (EmailClientServices.get#MailChanges), made by the user's first read of
             it: only a user who has one gets EmailUserChange rows, so a user with no syncing client keeps no log. The row is
@@ -1296,6 +1324,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EMAIL_UCHG_SEQ"><index-field name="userId"/><index-field name="changeSeq"/></index>
         <index name="EMAIL_UCHG_THREAD"><index-field name="userId"/><index-field name="rootEmailMessageId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/EmailMessageRecord#dz2bm -->
     <entity entity-name="EmailLabel" package="moqui.basic.email" use="transactional" cache="never">
         <field name="emailLabelId" type="id" is-pk="true"/>
         <field name="emailAccountId" type="id"/>
@@ -1336,6 +1365,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="remoteUid" entity-alias="EMR"/>
         <alias name="remoteUidl" entity-alias="EMR"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/EmailMessageRecord#dz2bm -->
     <entity entity-name="EmailMessageLabel" package="moqui.basic.email" use="transactional" cache="never">
         <field name="emailMessageId" type="id" is-pk="true"/>
         <field name="emailLabelId" type="id" is-pk="true"/>
@@ -1345,6 +1375,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.email.EmailLabel" short-alias="label"/>
         <index name="EMAIL_MSG_LABEL"><index-field name="emailLabelId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/EmailMessageRecord#dg92j -->
     <entity entity-name="EmailMessageAttachment" package="moqui.basic.email" use="transactional" cache="never">
         <description>A file of a message, its content at a resource location (a DbResource file for mail the client stores,
             under dbresource://email/).</description>
@@ -1359,6 +1390,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.email.EmailMessage" short-alias="message"/>
         <index name="EMAIL_MSG_ATTACH"><index-field name="emailMessageId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#d8z2n -->
     <entity entity-name="EmailRule" package="moqui.basic.email" use="transactional" cache="never">
         <description>A user's rule for received mail: its conditions are EmailRuleCondition rows, matched all or any by
             matchAllEnumId, and its actions EmailRuleAction rows, each in order. Rules run in sequenceNum order on the
@@ -1394,6 +1426,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <!-- How often a rule matched, apart from the rule: each run of the rules writes it, under a lock of the rule's row so two
         runs at once count both, and the rule row is written only by its owner (plans/archive/Data-Model-Review.md D4, fault T7). -->
+    <!-- hemp: framework:data-statement/EmailAccountRecord#d8z2n -->
     <entity entity-name="EmailRuleCondition" package="moqui.basic.email" use="transactional" cache="never">
         <description>A condition of a rule (EmailRule), in conditionSeq order, written by
             EmailClientServices.store#EmailRuleLines: fieldCode from, to, cc, subject, body, hasAttachment, listId, size, or
@@ -1409,6 +1442,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no foreign key: a rule is deleted by its account's delete, a merge or a clean-up without it -->
         <relationship type="one-nofk" related="moqui.basic.email.EmailRule" short-alias="rule"/>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#d8z2n -->
     <entity entity-name="EmailRuleAction" package="moqui.basic.email" use="transactional" cache="never">
         <description>An action of a rule (EmailRule), in actionSeq order, written by
             EmailClientServices.store#EmailRuleLines: actionCode moveToFolder, addLabel, markRead, flag, forwardTo, delete,
@@ -1437,6 +1471,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no foreign key: a rule is deleted by its account's delete, a merge or a clean-up without it -->
         <relationship type="one-nofk" related="moqui.basic.email.EmailRule"/>
     </entity>
+    <!-- hemp: framework:data-statement/EmailAccountRecord#dr5ac -->
     <entity entity-name="EmailOutOfOffice" package="moqui.basic.email" use="transactional" cache="never">
         <description>An account's automatic reply: sent by the receiver while not disabled and between the dates, once per sender
             in replyOncePerDays; internalBodyHtml, when set, to senders of the user's own organization (its users, the
@@ -1504,6 +1539,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="ownerUserId" related="userId"/></relationship>
         <index name="EMAIL_SEARCH_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/EmailMessageRecord#df24n -->
     <entity entity-name="EmailTemplate" package="moqui.basic.email" use="configuration" short-alias="emailTemplates" cache="true">
         <field name="emailTemplateId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -1534,7 +1570,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailTemplateId" type="id" is-pk="true"/>
         <field name="fileName" type="text-medium" is-pk="true"/>
         <field name="attachmentLocation" type="text-medium">
-            <description>ResourceFacade location for attachment content or screen (if screenRenderMode specified)</description></field>
+            <description>The component location of the attachment's screen (if screenRenderMode is specified), or of a
+            file in a component's template or screen folder (component://name/template/terms.pdf); no other place is attached.</description></field>
         <field name="screenPath" type="text-medium"><description>
             Alternative to attachmentLocation as a location for the screen rendered on its own. If specified is used to
             determine the screen by path from the root screen looked up using the webappName and webHostName values from EmailTemplate.
@@ -1559,6 +1596,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.basic.print -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/FormsAndPrint#d7jip -->
     <entity entity-name="NetworkPrinter" package="moqui.basic.print" use="configuration">
         <field name="networkPrinterId" type="id" is-pk="true"/>
         <field name="serverHost" type="text-medium"/>
@@ -1575,6 +1613,7 @@ along with this software (see the LICENSE.md file). If not, see
             back: an instance administrator allows a printer on the instance's own network, where most are, with Y.
             Empty: as N on a production instance, as Y on another.</description></field>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#d7jip -->
     <entity entity-name="PrintJob" package="moqui.basic.print" use="nontransactional" short-alias="printJobs" cache="never">
         <field name="printJobId" type="id" is-pk="true"/>
         <field name="statusId" type="id" enable-audit-log="true"/>
@@ -1636,6 +1675,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.basic.client: what a client that queues requests offline relies on (plans/archive/Mobile-Desktop.md MD5) -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/EdgeNode#dccak -->
     <entity entity-name="ClientUpload" package="moqui.basic.client" use="transactional" cache="never">
         <description>A file a client sends in chunks (ClientSyncServices.upload#Chunk), named by the client's own uploadId,
             so an upload cut off goes on from the bytes the server holds (get#UploadStatus). Each chunk is kept under

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Correspondent write to each other by mail"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity mail of Communicate. How a message is sent and what comes back is in
+        framework:story/Mail. docs/tools/Comms.md.</description>
+    <activity id="a62ah" actors="framework:Correspondent">
+        <action>writes to the user or to an address the user shares</action>
+    </activity>
+    <activity id="avy4b" actors="framework:User">
+        <action>sees which conversations wait for their answer</action>
+    </activity>
+    <activity id="axpst" actors="framework:User">
+        <action>answers the sender or everyone, or forwards the message</action>
+    </activity>
+    <activity id="aqy2a" actors="framework:User">
+        <action>writes a new message, under the name and address it is to come from</action>
+    </activity>
+    <activity id="a3qbw" actors="framework:User">
+        <action>adds files, or a link to one that is too large</action>
+    </activity>
+    <activity id="amop2" actors="framework:User">
+        <condition>If they write the same often</condition>
+        <action>uses a text written before</action>
+    </activity>
+    <activity id="a5qki" actors="framework:User">
+        <action>leaves a message unfinished and finishes it later</action>
+    </activity>
+    <activity id="azm1q" actors="framework:User">
+        <action>sends the message, now or at a time they choose</action>
+    </activity>
+    <activity id="a2p64" actors="framework:User">
+        <condition>If it was sent by mistake</condition>
+        <action>takes the message back within seconds</action>
+    </activity>
+    <activity id="apbs7" actors="framework:User">
+        <condition>If it could not be sent</condition>
+        <action>corrects the message and sends it again</action>
+    </activity>
+</process-story>

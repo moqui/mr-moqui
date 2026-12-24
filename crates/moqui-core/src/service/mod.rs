@@ -28,6 +28,7 @@ pub mod bucket;
 pub mod call;
 mod call_media;
 mod chat;
+pub use chat::outside_rooms as chat_outside_rooms;
 pub mod chat_bridge;
 pub mod chat_command;
 pub mod chat_expiry;
@@ -61,7 +62,7 @@ mod idle;
 #[cfg(feature = "image")]
 mod images;
 #[cfg(feature = "image")]
-pub(crate) use images::decode_limited as decode_image;
+pub(crate) use images::decode_at as decode_image;
 pub mod http_fixtures;
 pub mod info;
 mod initial_admin;
@@ -74,6 +75,8 @@ mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
 pub mod model_image;
+mod operator;
+pub use operator::call_as_operator;
 pub mod optional;
 mod outbox;
 pub mod overlay;
@@ -114,13 +117,13 @@ pub(crate) mod web_push;
 
 pub use call::is_service_defined;
 pub use call::{
-    async_call, call, call_future, register_callback, register_on_end, start_future, sync, ServiceCallback,
+    async_call, call, call_future, register_callback, register_on_end, start_future, sync, OnEnd, ServiceCallback,
     ServiceFuture,
 };
 pub use define::load_definitions;
 pub use define::{
-    check, configured_service_files, lint, reload as reload_definitions, reload_parsed as reload_parsed_definitions,
-    ReloadPhases, ServiceReload,
+    check, check_with_notes, configured_service_files, lint, reload as reload_definitions,
+    reload_parsed as reload_parsed_definitions, ReloadPhases, ServiceReload,
 };
 pub use define::{input_hints, input_rules, merge_param, ClientRule};
 pub use eca::{run_data_file_service, run_matched_eca, schedule_feed_receive, search_not_up};
@@ -136,7 +139,7 @@ pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
-    agent_room, caps, check_serve_caps, spare_connections, transfer_readers, transfer_workers, RequestPool,
+    agent_room, caps, check_serve_caps, outside, spare_connections, transfer_readers, transfer_workers, RequestPool,
     RequestPoolStatus,
 };
 #[cfg(test)]
@@ -145,13 +148,14 @@ pub(crate) use rest::install;
 #[doc(hidden)]
 pub use rest::install as install_rest;
 pub(crate) use rest::openapi_document;
+pub(crate) use recent_auth::{assert_job_change, job_asks, StartConfirmed};
 pub use rest::reload_roots as reload_rest_roots;
 pub use rest::{key_scopes as rest_key_scopes, resolve_service as resolve_rest_service, root_resource_infos, run};
 pub use rest::{operation_decision as rest_operation_decision, operation_permitted as rest_operation_permitted};
 pub use rest::{rest_operations, RestOp, RestRuns};
 pub use seca::run_seca_rules;
 pub(crate) use security_checks::{
-    assert_document_condition, assert_document_expression, assert_document_template,
+    assert_document_condition, assert_document_expression, assert_document_template, assert_form_attribute,
     assert_privileged_group_membership, assert_sealed_group_membership, assert_sealed_permission_grant,
     assert_stored_expression, assert_stored_template, assert_translation, membership_ends_sooner, privileged_groups,
     protected_grants, sealed_permissions,

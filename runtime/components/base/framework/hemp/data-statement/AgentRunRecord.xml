@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Agent run" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="d3st0">
+        <text>Agent Run is of one agent for one user, in a conversation or by itself, and has its steps, tokens and
+            cost.</text>
+        <link type="designs" ref="story/AgentWork#alv21"/>
+        <link type="designs" ref="story/AgentWork#aqdt9"/>
+        <link type="designs" ref="story/AgentWork#a289l"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentConversation"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentRun"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentRunStep"/>
+    </statement>
+    <statement id="djbd9">
+        <text>Agent Run has its tool calls, each with what was asked and what came of it.</text>
+        <link type="designs" ref="story/AgentWork#azfn6"/>
+        <link type="designs" ref="story/AgentWork#aqdt9"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentToolCall"/>
+    </statement>
+    <statement id="dtmpb">
+        <text>Tool call can need an approval, which has what was shown, who decided and why.</text>
+        <link type="designs" ref="story/AgentWork#a642u"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentApproval"/>
+    </statement>
+    <statement id="dulwk">
+        <text>Agent Run can have scores, by a scorer or a person.</text>
+        <link type="designs" ref="story/AgentWork#ar1qy"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentScore"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentScorer"/>
+        <link type="implements" artifact="entity:moqui.agent.AgentExperiment"/>
+    </statement>
+</data-concept>

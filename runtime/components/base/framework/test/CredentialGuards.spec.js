@@ -11,7 +11,7 @@
 // crates/moqui-core/src/service/user_keys_tests.rs, an authenticator code taken once in screen/tests/authc.rs.
 // Run: ./moq test framework --spec CredentialGuards
 const USER = "org.moqui.impl.UserServices."
-const PASSWORD = "Guard-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 const OWNER = "CREDGUARD_SPEC_OWNER"
 const OTHER = "CREDGUARD_SPEC_OTHER"
 const ADMIN = "CREDGUARD_SPEC_ADMIN"
@@ -78,6 +78,7 @@ spec({
                 account.update()
                 ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()
                 ec.entity.find("moqui.security.UserPasswordHistory").condition("userId", userId).deleteAll()
+                ec.entity.find("moqui.security.UserAppPassword").condition("userId", userId).deleteAll()
             }
             // the services as a screen grants them, to every spec user
             if (one("moqui.security.UserGroup", {userGroupId: USERS_GROUP}) == null) {
@@ -179,12 +180,15 @@ feature("another account's factors need ADMIN_IDENTITY_MANAGE and a recent sign-
         // after confirming who they are, the same actions go through
         const adminConfirmed = confirm()
         const adminCodes = call("create#SingleUseAuthcCodes", {userId: OTHER, numberOfCodes: 2})
+        make("moqui.security.UserAppPassword", {appPasswordId: OTHER + "_APP", userId: OTHER, name: "Mail", scope: "dav",
+            passwordHash: "guard-spec-app", createdDate: ec.user.nowTimestamp, revokedDate: null})
         const otherPassword = call("update#Password", {userId: OTHER, oldPassword: "-", newPassword: "Admin-set-9!", newPasswordVerify: "Admin-set-9!"})
         const ownByAdmin = call("update#Password", {userId: ADMIN, oldPassword: "not-it", newPassword: "Taken-9!x", newPasswordVerify: "Taken-9!x"})
         return {notYours, notYoursInfo, notYoursEnd, totpKept: inDate(TOTP), info, staleCodes, stalePassword, staleUnchanged, adminConfirmed,
             adminCodes, heldCodes, heldEnd, heldKept: inDate(TOTP + "_S"),
             heldPassword, sealedUnchanged: passwordIs(SEALED, PASSWORD), heldEmail,
             sealedEmail: one("moqui.security.UserAccount", {userId: SEALED}).emailAddress, otherPassword, otherSet: passwordIs(OTHER, "Admin-set-9!"),
+            otherAppEnded: one("moqui.security.UserAppPassword", {appPasswordId: OTHER + "_APP"}).revokedDate != null,
             ownByAdmin, adminUnchanged: passwordIs(ADMIN, PASSWORD)}
     },
     then(r) {
@@ -211,6 +215,8 @@ feature("another account's factors need ADMIN_IDENTITY_MANAGE and a recent sign-
         r.sealedEmail == "credguard.spec.sealed@example.com"
         r.otherPassword.updateSuccessful == true
         r.otherSet
+        // an administrator's change ends the account's keys and app passwords
+        r.otherAppEnded
         // an administrator's own password needs the old one, as anyone's
         r.ownByAdmin.updateSuccessful != true
         r.adminUnchanged
@@ -263,6 +269,44 @@ feature("another account's sign-in fields, and enabling or disabling it, need AD
         r.ownerDisabled == "Y"
         r.enabled.errors == ""
         r.ownerEnabled == "N"
+    }
+})
+
+feature("one's own name, locale and username are one's own to change; an administrator sets an end date and address rule", {
+    when() {
+        const account = () => one("moqui.security.UserAccount", {userId: OTHER})
+        const before = account()
+        ec.user.logoutUser()
+        signIn(ADMIN)
+        // an end date with seconds, which a form shows and posts without them
+        const byAdmin = call("update#UserAccount", {userId: OTHER, terminateDate: "2099-12-31 17:30:45", ipAllowed: "*", requirePasswordChange: "N"})
+        const decided = account()
+        ec.user.logoutUser()
+        signIn(OTHER)
+        // the user's form posts what it shows beside what the user changed
+        const own = call("update#UserAccount", {userId: OTHER, locale: "en_GB", timeZone: "Europe/London", username: "credguard.spec.other2",
+            terminateDate: "2099-12-31 17:30", ipAllowed: "*", requirePasswordChange: "", disabled: "N", emailAddress: before.emailAddress})
+        const changed = account()
+        ec.user.logoutUser()
+        signIn(ADMIN)
+        const back = call("update#UserAccount", {userId: OTHER, username: before.username, locale: "", timeZone: "", terminateDate: "", ipAllowed: ""})
+        const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*"})
+        call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
+        const restored = account()
+        return {byAdmin, decided, own, changed, back, ownByAdmin, restored, username: before.username}
+    },
+    then({byAdmin, decided, own, changed, back, ownByAdmin, restored, username}) {
+        byAdmin.errors == ""
+        decided.ipAllowed == "*"
+        own.errors == ""
+        changed.locale == "en_GB"
+        changed.username == "credguard.spec.other2"
+        String(changed.terminateDate) == String(decided.terminateDate)
+        back.errors == ""
+        ownByAdmin.errors == ""
+        restored.username == username
+        restored.terminateDate == null
+        restored.ipAllowed == null
     }
 })
 
@@ -345,7 +389,7 @@ feature("a session changes its own email address or provider link only after a r
         afterAdminRefusal == "guard-other-new@example.com"
         nameOnly.errors == ""
         emailRefused.errors.includes("Confirm it is you")
-        linkRefused.errors.includes("Confirm it is you")
+        linkRefused.errors.includes("An account administrator changes that")
         afterRefusal.emailAddress == before.emailAddress
         afterRefusal.externalUserId == before.externalUserId
         confirmed.reauthenticated == true

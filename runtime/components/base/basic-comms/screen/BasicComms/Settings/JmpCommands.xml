@@ -18,12 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
     whose result is a SIP account sets the number's JMP trunk from it. The command's last answer is kept in the web
     session (jmpCommand), so a step runs once, in its transition, and a reload shows it again. Reached from Settings,
     Chat, JMP. -->
+<!-- hemp: basic-comms:outline/ChatApps -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="JMP account" default-menu-include="false">
 
     <parameter name="chatBridgeId" required="true"/>
 
-    <transition name="startCommand">
+    <transition name="startCommand" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.JmpServices.run#Command').parameters({chatBridgeId, node, action: 'execute'}).call() || {}
             if (!ec.message.hasError()) ec.web.sessionAttributes.put('jmpCommand', JSON.stringify(Object.assign({chatBridgeId, node}, out)))
@@ -31,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
         <error-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
     </transition>
-    <transition name="stepCommand">
+    <transition name="stepCommand" method="post">
         <actions><script><![CDATA[
             const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
             if (kept.chatBridgeId !== chatBridgeId || !kept.sessionId) {
@@ -49,12 +50,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.message.hasError()) {
                 ec.web.sessionAttributes.put('jmpCommand', JSON.stringify(Object.assign({chatBridgeId, node: kept.node}, out)))
                 if (out.voiceTrunkId) ec.message.addMessage(ec.l10n.localize('Your number\'s JMP trunk now has this SIP account'), 'success')
+                if (out.trunkRefused) ec.message.addMessage(ec.l10n.localize('This SIP account was not set as your number\'s trunk: ask an administrator to add it'), 'warning')
             }
         ]]></script></actions>
         <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
         <error-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
     </transition>
-    <transition name="closeCommand">
+    <transition name="closeCommand" method="post">
         <actions><script>ec.web.sessionAttributes.remove('jmpCommand')</script></actions>
         <default-response url="." parameter-map="{chatBridgeId:chatBridgeId}"/>
     </transition>
@@ -67,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
             ec.message.clearErrors()
             listText = !listOut.reasonCode ? '' : listOut.reasonCode === 'notConnected'
                 ? L('JMP\'s commands could not be listed: this server is not signed in to your XMPP account just now; try again in a minute')
+                : listOut.reasonCode === 'bridgeDisabled' ? L('JMP\'s commands could not be listed: the number\'s bridge is disabled')
                 : L('JMP\'s commands could not be listed: the number\'s texts come through this server\'s XMPP federation, which must be on and reach JMP')
             const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
             running = kept.chatBridgeId === chatBridgeId ? kept : null
@@ -94,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="${statusText}" style="text-body2"/>
                 <section name="Instructions" condition="instructionText"><widgets><label type="p" text="${instructionText}" style="text-caption"/></widgets></section>
                 <section name="Notes" condition="noteText"><widgets><label type="p" text="${noteText}" style="text-body2"/></widgets></section>
+                <!-- hemp: basic-comms:outline/ChatApps#eobip -->
                 <form-list name="CommandFields" list="fieldRows" transition="stepCommand" multi="true" skip-form="false" paginate="false">
                     <field name="chatBridgeId" from="chatBridgeId"><default-field><hidden/></default-field></field>
                     <field name="stepAction" from="stepAction"><default-field><hidden/></default-field></field>
@@ -118,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <container-box><box-header title="Commands"/><box-body>
             <section name="ListRefused" condition="listText"><widgets><label type="p" text="${listText}" style="text-caption m-muted"/></widgets></section>
+            <!-- hemp: basic-comms:outline/ChatApps#eobip -->
             <form-list name="JmpCommandList" list="commandList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Command"><display style="text-weight-medium"/></default-field></field>
                 <field name="runLink"><default-field title="">

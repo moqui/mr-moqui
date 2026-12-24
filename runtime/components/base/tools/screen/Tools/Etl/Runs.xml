@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The latest ETL runs, newest first (get#EtlRuns): the user's own, or everyone's with DATABASE_ADMIN; mappingId for one
     mapping's. -->
+<!-- hemp: tools:outline/EtlMappings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Runs" default-menu-index="2">
 
@@ -40,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-body>
                 <label text="${runsError}" type="p" style="text-negative" condition="runsError"/>
                 <label text="No runs." type="p" style="m-muted" condition="!runsError &amp;&amp; !runList.length"/>
+                <!-- hemp: tools:outline/EtlMappings#e3qi7 -->
                 <form-list name="RunList" list="runList" skip-form="true" paginate="false">
                     <field name="runId"><default-field title="Run"><link url="../Run" text="${runId}" link-type="anchor" parameter-map="{runId: runId}"/></default-field></field>
                     <field name="mappingId"><default-field title="Mapping"><display/></default-field></field>

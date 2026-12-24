@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Run a scheduled job" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/logic/Services.md.</description>
+    <link type="designs" ref="story/JobsAndServices#auu33"/>
+    <link type="designs" ref="story/JobsAndServices#a9us9"/>
+    <link type="designs" ref="story/JobsAndServices#aj5a6"/>
+    <link type="designs" ref="story/JobsAndServices#alppi"/>
+    <link type="designs" ref="story/JobsAndServices#aan56"/>
+    <link type="designs" ref="story/JobsAndServices#a60ga"/>
+    <link type="implements" artifact="service:org.moqui.admin.OperationServices.store#Job"/>
+    <link type="implements" artifact="service:org.moqui.admin.OperationServices.apply#JobRecovery"/>
+    <link type="implements" artifact="service:org.moqui.admin.OperationServices.find#JobRuns"/>
+    <link type="implements" artifact="service:org.moqui.impl.ServiceServices.clean#ServiceJobRun"/>
+    <trigger>A job's time comes, or someone runs it.</trigger>
+    <step id="tfo9n"><text>Take the job's lock, so one server of the cluster runs it.</text></step>
+    <step id="tpnti"><text>Call its service with the job's values and no user, also when someone asked for the run;
+        a run an application starts for a user is made as that user.</text></step>
+    <step id="tywwi"><text>Record the run with its result, its messages and its errors, and the items that
+        failed.</text></step>
+    <step id="thdho"><text>Tell the job's topic and the users who follow it.</text></step>
+    <step id="tn5sw"><text>Delete runs older than the days to keep.</text></step>
+</process-outline>

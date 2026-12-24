@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Forms, workbooks and print jobs" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dd588">
+        <text>Form of the database has fields, options and dates, and its answers.</text>
+        <link type="implements" artifact="entity:moqui.screen.form.DbForm"/>
+        <link type="implements" artifact="entity:moqui.screen.form.DbFormField"/>
+        <link type="implements" artifact="entity:moqui.screen.form.FormResponse"/>
+    </statement>
+    <statement id="dcf4k">
+        <text>Custom Field of an entity has a key, a label, a type, its options, the screens and record types it is for, and
+            the groups that see or change it.</text>
+        <link type="implements" artifact="entity:moqui.entity.CustomField"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldOption"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldScreen"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldRecordType"/>
+        <link type="implements" artifact="entity:moqui.entity.CustomFieldUserGroup"/>
+    </statement>
+    <statement id="d0ug6">
+        <text>Workbook has its sheets and each edit of them.</text>
+        <link type="designs" ref="story/PrintAndConvert#a9g2v"/>
+        <link type="implements" artifact="entity:moqui.calc.CalcDocumentHead"/>
+        <link type="implements" artifact="entity:moqui.calc.CalcDocumentEdit"/>
+    </statement>
+    <statement id="d7jip">
+        <text>Print Job is of one document to one printer, and has its state.</text>
+        <link type="designs" ref="story/PrintAndConvert#a83io"/>
+        <link type="designs" ref="story/PrintAndConvert#amejr"/>
+        <link type="implements" artifact="entity:moqui.basic.print.PrintJob"/>
+        <link type="implements" artifact="entity:moqui.basic.print.NetworkPrinter"/>
+    </statement>
+    <statement id="dho00">
+        <text>Import has its rows, each with its check and its outcome.</text>
+        <link type="designs" ref="story/PrintAndConvert#a3pf0"/>
+        <link type="implements" artifact="entity:moqui.server.TransferBatch"/>
+        <link type="implements" artifact="entity:moqui.server.TransferItem"/>
+    </statement>
+</data-concept>

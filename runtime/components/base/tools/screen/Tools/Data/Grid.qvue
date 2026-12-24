@@ -332,7 +332,7 @@ module.exports = {
             return filters.length ? { filters } : null;
         },
         async columnsForLayout(source, layout) {
-            const current = await this.call('gridColumns', this.sourceParams());
+            const current = await this.call('gridColumns', this.sourceParams(), 'POST');
             if (!current || source.type !== 'entity' || !layout) return current;
             // A saved layout can still name a retired column, even if only as a filter or sort.
             const saved = new Set([...layout.columns || [], ...layout.filters || [], ...layout.sort || []]
@@ -348,7 +348,7 @@ module.exports = {
             // Fetch the same fields on initial load and conflict reload, including saved columns.
             const entity = this.source.type === 'entity';
             const names = entity ? this.columnMeta.map((column) => column.name) : [];
-            return this.call('gridRows', this.sourceParams({ ...params, columnsJson: JSON.stringify(names) }), entity ? 'POST' : undefined);
+            return this.call('gridRows', this.sourceParams({ ...params, columnsJson: JSON.stringify(names) }), 'POST');
         },
         open(source, layout) {
             // a workbook of another source is closed; in Calc the new source opens as one once its columns are known
@@ -484,18 +484,22 @@ module.exports = {
             loaded.then(() => this.calcOpenWith({ workbookLocation: location }));
         },
         // ---- the grid ----
+        // Tabulator takes a string from a formatter as HTML: a value, a title and a list's label go to it as a text node
+        // (for the list, an element)
         tabulatorColumn(column) {
             const vm = this;
             const def = { title: column.title || column.name, field: column.name, headerSort: !column.encrypted, headerFilter: column.encrypted || column.type === 'binary' ? false : 'input',
                 headerMenu: () => vm.headerMenu(column), resizable: true };
             if (def.headerFilter) def.headerFilterParams = { elementAttributes: { 'aria-label': (moqui.l10n?.localize('Filter by {field}') || 'Filter by {field}').replace('{field}', () => def.title) } };
             if (column.type === 'number') { def.hozAlign = 'right'; def.cssClass = 'm-grid-numeric'; }
-            def.formatter = (cell) => vm.formatCell(cell, column);
+            def.titleFormatter = () => document.createTextNode(String(def.title));
+            def.formatter = (cell) => document.createTextNode(vm.formatCell(cell, column));
             if (this.saveEntity && column.editable && !column.encrypted && column.editor) {
                 // a date-time comes as epoch milliseconds: its own editor over datetime-local, which commits nothing unchanged
                 def.editor = column.editor === 'datetime' ? vm.dateTimeEditor : column.editor;
                 if (column.editor === 'list') {
                     def.editorParams = { autocomplete: true, filterRemote: true, allowEmpty: !column.notNull, listOnEmpty: true,
+                        itemFormatter: (label) => { const item = document.createElement('span'); item.textContent = label == null ? '' : String(label); return item; },
                         valuesLookup: (cell, term) => moqui.request(vm.url('gridLookup'), { params: { entityName: vm.saveEntity, field: column.field || column.name,
                             term: term || '' } }).then((result) => ((result.json && result.json.options) || []).map((option) => ({ label: option.label, value: option.value })),
                             () => []) };
@@ -914,7 +918,7 @@ module.exports = {
         currentSort() { return this.grid ? this.grid.getSorters().map((item) => ({ field: item.field, dir: item.dir })) : []; },
         countRows() {
             this.counting = true;
-            this.call('gridCount', this.sourceParams({ filterJson: JSON.stringify(this.currentFilters()) })).then((out) => {
+            this.call('gridCount', this.sourceParams({ filterJson: JSON.stringify(this.currentFilters()) }), 'POST').then((out) => {
                 if (out) this.countText = this.rowsText(out.count);
             }).finally(() => { this.counting = false; });
         },

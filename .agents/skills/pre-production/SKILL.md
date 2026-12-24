@@ -15,9 +15,12 @@ notes, and the entity compatibility of step 4) and `./moq release-test` (`releas
 acceptance suite: ask the user before each run. Steps 1, 7 and 10, and the soak tests of step 6, stay by hand.
 
 1. **The tree.** Clean working trees, every repository at the release's commits: `./moq git-status`, and
-   `./moq component-get` for the components `addons.xml` names.
+   `./moq component-get` for the components `addons.xml` names. Its libraries were updated for this release
+   ([SECURITY.md](../../../SECURITY.md#vulnerable-dependencies)): `cargo update`, and `./moq outdated-js` with
+   `./moq update-js --all`, in commits of their own before the rest of this list.
 2. **The lints**: `cargo lint`, `cargo lint-min`, `scripts/check-packages.sh`.
-3. **The regression suite**: `./moq test-all`.
+3. **The regression suite**: `./moq test-all`, and `./moq test-limits` (on macOS its server listens on the machine's own
+   network address and closes every connection from another; it stops with an error when it cannot show that).
 4. **Mixed versions** ([Build-Test, Entity compatibility](../../../docs/Build-Test.md#entity-compatibility)):
    `./moq compat-check` (the model against each release frozen in `compatibility/<version>/`; "no snapshot yet" passes
    only until a release is tagged) and `./moq old-writers --prior <the prior release's moqui>` (release-test fails
@@ -37,7 +40,11 @@ acceptance suite: ask the user before each run. Steps 1, 7 and 10, and the soak 
    `release` pipeline does. A release's ML helper has candle's Vulkan: on Linux and Windows a `glslc` must
    be installed (release-test refuses to start without one). The helpers' downloads (`moqui-ml-helper-<version>-<os>-
    <arch>-<kind>` with their `.sha256`) are built on each system they are for, the CUDA ones with `--ml-helper cuda`
-   ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)).
+   ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)). Before the tag, move the two mr-moqui
+   revisions in `helpers/mr-gpl-helper/Cargo.toml` to the commit being released and build it alone, so that its own
+   source builds what is shipped; then tag it with the add-ons. `./moq release-archives` refuses a component or helper
+   that is not a clean clone at the tag, and with `--sign` signs `SHA256SUMS`
+   ([Build-Test, Release archives](../../../docs/Build-Test.md#release-archives)).
 9. **The source release**: produce the offline source archive from the clean release tag. Verify the unpacked artifact in the network-disabled release job with `./moq build --offline --release` and `./moq test-framework`.
 10. **The upgrade**: boot the target runtime's conf once (a retired `default-property`, a `${}` in an attribute or a
    renamed attribute refuses the start, naming each and its replacement), check its names with `moqui conf env`, and

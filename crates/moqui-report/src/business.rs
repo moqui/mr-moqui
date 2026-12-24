@@ -91,7 +91,7 @@ fn document_groups(ec: &ExecutionContext, document: &str) -> Result<Vec<String>,
 /// Refused unless every group that reads `document` is the steward's to widen (SEC-TLS-92, [`may_widen`]): one they
 /// belong to by a membership of their own (never the implicit `ALL_USERS`), or one whose widen artifact their own grant
 /// holds; `ADMIN` reads everything already. A field added to the document, of its own entity or a related one, is read by all
-/// of them from the index.
+/// of them from the index, and so are the rows that a condition no longer keeps out.
 fn check_readers_own(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     let mut others = 0;
     for group in document_groups(ec, document)? {
@@ -101,8 +101,9 @@ fn check_readers_own(ec: &ExecutionContext, document: &str) -> Result<(), Error>
     }
     if others > 0 {
         return Err(fail(format!(
-            "document {document} is read by {others} group(s) that are not yours to widen; a field is added to it by a \
-             steward who belongs to, or holds the widen grant of, every group that reads the document"
+            "document {document} is read by {others} group(s) that are not yours to widen; a field is added to it, and a \
+             condition of it changed or removed, by a steward who belongs to, or holds the widen grant of, every group \
+             that reads the document"
         )));
     }
     Ok(())
@@ -181,27 +182,44 @@ fn check_document_steward(ec: &ExecutionContext, id: &str, document: &str, chang
 /// The rows that name the fields and the conditions of its document a dataset added: entity and the id they hold.
 const ADDED_FIELDS: (&str, &str) = ("moqui.report.BusinessDatasetField", "fieldSeqId");
 const ADDED_CONDITIONS: (&str, &str) = ("moqui.report.BusinessDatasetCondition", "conditionSeqId");
-/// The fields or conditions of its document a dataset added, the only ones its steward changes or removes.
-fn added_ids(ec: &ExecutionContext, id: &str, (entity_name, field): (&str, &str)) -> Result<BTreeSet<String>, Error> {
+/// The fields or conditions of `document` a dataset added, the only ones its steward changes or removes. The ids count
+/// within a document, so a row says which: one of a document the dataset read before is nothing of this one.
+fn added_ids(
+    ec: &ExecutionContext,
+    id: &str,
+    document: &str,
+    (entity_name, field): (&str, &str),
+) -> Result<BTreeSet<String>, Error> {
     let rows = metadata(ec, || {
-        entity(ec)?.find(entity_name)?.eq("datasetId", Value::string(id)).list()
+        entity(ec)?
+            .find(entity_name)?
+            .eq("datasetId", Value::string(id))
+            .eq("dataDocumentId", Value::string(document))
+            .list()
     })?;
     Ok(rows
         .iter()
         .filter_map(|row| row.get(field).and_then(Value::as_str).map(str::to_owned))
         .collect())
 }
-/// Make the rows of a saved dataset `ids`.
+/// Make the rows of a saved dataset `ids` of `document`.
 fn save_added(
     ec: &ExecutionContext,
     id: &str,
+    document: &str,
     (entity_name, field): (&str, &str),
     ids: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let facade = entity(ec)?;
     metadata(ec, || {
         let stored = facade.find(entity_name)?.eq("datasetId", Value::string(id)).list()?;
-        let named = |row: &moqui_core::entity::EntityValue| row.get(field).and_then(Value::as_str).map(str::to_owned);
+        let named = |row: &moqui_core::entity::EntityValue| {
+            let of_document = row.get("dataDocumentId").and_then(Value::as_str) == Some(document);
+            row.get(field)
+                .and_then(Value::as_str)
+                .filter(|_| of_document)
+                .map(str::to_owned)
+        };
         for row in stored
             .iter()
             .filter(|row| named(row).is_none_or(|seq| !ids.contains(&seq)))
@@ -215,7 +233,21 @@ fn save_added(
             let mut row = facade.make_value(entity_name)?;
             row.set("datasetId", Value::string(id));
             row.set(field, Value::string(seq));
+            row.set("dataDocumentId", Value::string(document));
             row.create(&facade)?;
+        }
+        Ok(())
+    })
+}
+/// Forget what a dataset added: it reads another document now, or is gone.
+fn forget_added(ec: &ExecutionContext, id: &str) -> Result<(), Error> {
+    let facade = entity(ec)?;
+    metadata(ec, || {
+        for (entity_name, _) in [ADDED_FIELDS, ADDED_CONDITIONS] {
+            facade
+                .find(entity_name)?
+                .eq("datasetId", Value::string(id))
+                .delete_all()?;
         }
         Ok(())
     })
@@ -307,7 +339,7 @@ pub(super) fn check_governed(ec: &ExecutionContext, id: &str, body: &Json, docum
 /// A dataset definition saved through `save#Definition` (or copied, restored, imported or pulled): a business dataset whose body
 /// changed, or one saved new over an id whose admission is left from a deleted definition, returns to review, so the source,
 /// time field and scope that were admitted are the ones read. The steward's own operations revise through `store#BusinessDataset`,
-/// which decides admission itself.
+/// which decides admission itself. The fields and conditions the dataset added stay its own while it reads the same document.
 pub(super) fn definition_saved(
     ec: &ExecutionContext,
     id: &str,
@@ -316,6 +348,9 @@ pub(super) fn definition_saved(
 ) -> Result<(), Error> {
     if previous.is_some_and(|previous| previous == body) {
         return Ok(());
+    }
+    if previous.is_none_or(|previous| previous["documentType"] != body["documentType"]) {
+        forget_added(ec, id)?;
     }
     let Some(mut row) = admission_row(ec, id)? else {
         return Ok(());
@@ -335,8 +370,10 @@ pub(super) fn definition_saved(
     tracing::info!(target: "moqui.report.audit", dataset = id, "business dataset definition changed; returned to review");
     Ok(())
 }
-/// A deleted definition's admission goes with it, so a later definition of the same id starts in review.
+/// A deleted definition's admission goes with it, so a later definition of the same id starts in review, and what it added
+/// to its document is no dataset's to change.
 pub(super) fn definition_deleted(ec: &ExecutionContext, id: &str) -> Result<(), Error> {
+    forget_added(ec, id)?;
     let facade = entity(ec)?;
     metadata(ec, || {
         facade
@@ -768,9 +805,7 @@ pub fn create_business_dataset(
         row.set(field, Value::Null);
     }
     save_admission(ec, &row, creating)?;
-    for added in [ADDED_FIELDS, ADDED_CONDITIONS] {
-        save_added(ec, id, added, &BTreeSet::new())?;
-    }
+    forget_added(ec, id)?;
     let saved = definitions::read(ec, id)?;
     Ok(output(json!({"dataset": describe(ec, &saved)?})))
 }
@@ -901,18 +936,19 @@ pub fn index_business_dataset(
     ))
 }
 
-/// A field's name in the document: its alias, or the last part of its path.
+/// A field's name in the document: its alias, or by its path.
 fn field_alias(row: &moqui_core::entity::EntityValue) -> String {
     let path = row.get("fieldPath").and_then(Value::as_str).unwrap_or("");
     row.get("fieldNameAlias")
         .and_then(Value::as_str)
         .filter(|alias| !alias.is_empty())
-        .map_or_else(|| path.rsplit(':').next().unwrap_or(path).to_owned(), str::to_owned)
+        .map_or_else(|| moqui_core::entity::document::default_field_name(path), str::to_owned)
 }
 fn plain_name(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
-/// A field path a steward may add: relationship and field names only, never an expression, and no secret field.
+/// A field path a steward may add: relationship and field names only, never an expression, a secret field, or a key of a
+/// json field, whose readers are decided by the service that defines it.
 fn plain_path(path: &str) -> bool {
     let parts: Vec<&str> = path.split(':').collect();
     parts.len() <= 6
@@ -959,7 +995,8 @@ fn consumers_naming(ec: &ExecutionContext, id: &str, names: &BTreeSet<String>) -
 }
 
 /// The document's definition is read afresh and checked after a change, so a path that does not resolve is refused, and so is
-/// an encrypted entity field anywhere in it: the index would hold it decrypted for every reader of the dataset.
+/// an encrypted entity field, or a custom field limited to groups, anywhere in it: the index would hold it for every reader
+/// of the dataset.
 fn recompile(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     let _metadata = ec.disable_authz();
     let facade = search::current()?;
@@ -970,7 +1007,8 @@ fn recompile(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     let entities = entity(ec)?;
     let info = moqui_core::entity::document::document_info(&entities, document)
         .map_err(|error| fail(format!("document {document} does not resolve: {error}")))?;
-    // the document leaves an encrypted field out (SEC-DAT-02); a dataset refuses it, so its steward sees why
+    // the document leaves an encrypted field and a limited custom one out (SEC-DAT-02); a dataset refuses it, so its steward
+    // sees why
     let mut encrypted = info.omitted.clone();
     let mut failure = None;
     info.walk(|_, node| {
@@ -993,7 +1031,7 @@ fn recompile(ec: &ExecutionContext, document: &str) -> Result<(), Error> {
     }
     if !encrypted.is_empty() {
         return Err(fail(format!(
-            "an encrypted field is not a dataset field: {}",
+            "an encrypted field, or a custom field limited to groups, is not a dataset field: {}",
             encrypted.join(", ")
         )));
     }
@@ -1025,7 +1063,7 @@ pub fn store_business_dataset_fields(
     let document = text(&definition["body"], "documentType", "").to_owned();
     check_document_steward(ec, id, &document, true)?;
     // a field the dataset did not add (the document's own, another dataset's) is not changed or removed here
-    let mut added = added_ids(ec, id, ADDED_FIELDS)?;
+    let mut added = added_ids(ec, id, &document, ADDED_FIELDS)?;
     let facade = entity(ec)?;
     let existing: Vec<_> = metadata(ec, || {
         facade
@@ -1178,7 +1216,7 @@ pub fn store_business_dataset_fields(
     })?;
     admission.set("fieldsChangedDate", moqui_core::user::now_value());
     save_admission(ec, &admission, creating)?;
-    save_added(ec, id, ADDED_FIELDS, &added)?;
+    save_added(ec, id, &document, ADDED_FIELDS, &added)?;
     recompile(ec, &document)?;
     let saved = definitions::read(ec, id)?;
     Ok(output(json!({"dataset": describe(ec, &saved)?})))
@@ -1201,7 +1239,7 @@ pub fn store_business_dataset_conditions(
     let document = text(&definition["body"], "documentType", "").to_owned();
     check_document_steward(ec, id, &document, true)?;
     // a condition the dataset did not add (a Tools one, another dataset's) is not changed or removed here (SEC-TLS-92)
-    let mut added = added_ids(ec, id, ADDED_CONDITIONS)?;
+    let mut added = added_ids(ec, id, &document, ADDED_CONDITIONS)?;
     let facade = entity(ec)?;
     let names: BTreeSet<String> = metadata(ec, || {
         facade
@@ -1239,6 +1277,10 @@ pub fn store_business_dataset_conditions(
             return Err(fail(format!(
                 "condition {seq} of {document} was not added by dataset {id}; it is changed where it was made"
             )));
+        }
+        // a condition changed or removed may let rows back into the index every reader group of the document reads
+        if current.is_some() {
+            check_readers_own(ec, &document)?;
         }
         if change["remove"] == true || change["remove"] == "true" {
             if let Some(current) = current {
@@ -1324,7 +1366,7 @@ pub fn store_business_dataset_conditions(
     })?;
     admission.set("fieldsChangedDate", moqui_core::user::now_value());
     save_admission(ec, &admission, creating)?;
-    save_added(ec, id, ADDED_CONDITIONS, &added)?;
+    save_added(ec, id, &document, ADDED_CONDITIONS, &added)?;
     recompile(ec, &document)?;
     let saved = definitions::read(ec, id)?;
     Ok(output(json!({"dataset": describe(ec, &saved)?})))

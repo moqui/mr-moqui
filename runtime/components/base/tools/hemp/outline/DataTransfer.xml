@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Imports, exports and backups" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Data.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Data/Imports.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Data/ImportDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Data/Exports.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Data/DataExport.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Data/Backups.xml"/>
+    <section id="sc14n" title="Imports">
+        <element id="e7376" kind="table" label="Imports">
+            <shows>each import with its target, file, state, rows and who made it</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/MoveData#a5tsi"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Imports.xml#ImportFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Imports.xml#ImportList"/>
+        </element>
+        <element id="eaol8" kind="table" label="Import targets">
+            <shows>what can be imported, what applying it does, and where it is done</shows>
+            <interaction>one chosen</interaction>
+            <response>its wizard opens in the application that owns it</response>
+            <link type="designs" ref="story/MoveData#a5tsi"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Imports.xml#ImportTargets"/>
+        </element>
+        <element id="e31mn" kind="table" label="Summary, Results">
+            <shows>each row with its values, its result, the reason and what was made</shows>
+            <interaction>narrowed to the rows that need attention; All results CSV or Error CSV chosen</interaction>
+            <link type="designs" ref="story/MoveData#a2la6"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/ImportDetail.xml#ImportSummary"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/ImportDetail.xml#ImportResults"/>
+        </element>
+        <element id="e49hl" kind="form" label="Retry failed rows">
+            <interaction>all failed rows or some of them chosen</interaction>
+            <response>they are taken in again, each on its own</response>
+            <link type="designs" ref="story/MoveData#a324e"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a3pf0"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/ImportDetail.xml#RetryImportItems"/>
+        </element>
+    </section>
+    <section id="s8qij" title="Exports">
+        <element id="ee3r1" kind="table" label="Exports">
+            <shows>each export and each delivery of a report or an alert, its state and who made it; never the
+                file</shows>
+            <link type="designs" ref="story/MoveData#aeyib"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Exports.xml#ExportFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Exports.xml#ExportList"/>
+        </element>
+        <element id="ed3kk" kind="form" label="Export data">
+            <shows>the fields the user may read, and before the export how many rows it is</shows>
+            <interaction>a target, its limits and its fields chosen; Export confirmed</interaction>
+            <response>the file comes to the browser</response>
+            <link type="designs" ref="story/MoveData#ahfsq"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Exports.xml#ExportTargets"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/DataExport.xml#ExportSelection"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/DataExport.xml#ExportFields"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/DataExport.xml#ExportReview"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/DataExport.xml#ExportElsewhere"/>
+        </element>
+    </section>
+    <section id="srvcc" title="Backups">
+        <element id="efs0g" kind="form" label="Coverage">
+            <shows>whether the database is covered, the last run and success, what is not in a backup, and the
+                archives kept; restoring is done on the server</shows>
+            <link type="designs" ref="story/MoveData#anm18"/>
+            <link type="designs" ref="framework:story/Operate#ake75"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupCoverage"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupNotIncluded"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupArchives"/>
+        </element>
+        <element id="epvbv" kind="button" label="Back up now">
+            <interaction>confirmed with a reason</interaction>
+            <response>the whole instance is backed up, not more often than the limit allows</response>
+            <link type="designs" ref="story/MoveData#a5g1m"/>
+            <link type="designs" ref="framework:story/Operate#ake75"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Data/Backups.xml#BackupNow"/>
+        </element>
+    </section>
+</screen-outline>

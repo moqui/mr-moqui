@@ -17,6 +17,8 @@ Recorded in [Parity-Diffs](../../../../../../plans/Parity-Diffs.md) (P9-06 and t
   where Java says "Session token required" or "Session token does not match".
 - An anonymous `/notws` upgrade is 401; Java accepts it and ignores the null user. So the foreign-origin proof uses a
   logged-in session, with the same session opening it from the server's own origin as the control.
+- `/status` answers whom `/health` and `/metrics` answer, and everyone else 404. A request from loopback with a forwarding
+  header is one that a proxy passed on, so it is not this machine's; Java ignores the header and answers it.
 - The origin is compared whole, scheme, host and port; Java compares the host only. So the server's host on another
   port or scheme is refused: 401 for CORS (V3WebFrontend > v5.0.0-3.4.2: the server's host on #which is a foreign
   origin ...) and 403 for `/notws` (V4ApiWebService > v5.0.0-4.4.2: a /notws upgrade from the server's host on #which
@@ -54,9 +56,9 @@ are Java Assist checks and out of scope.
 | `test_echopath_extra_path_is_html_escaped` | ported: SecurityScreens > A01 the sample echopath screen is not served (the screen is gone, SEC-RTE-89)
 | `test_fop_without_login_is_not_a_pdf` | ported: SecurityScreens > A01 FOP of a screen without a login is not a PDF
 | `test_email_tracking_unknown_id_returns_png` | ported: SecurityScreens > A01 an unknown email tracking id returns the 1x1 PNG |
-| `test_status_from_loopback_is_json` | ported: SecurityStatus > A01 /status from loopback is JSON
-| `test_status_x_forwarded_for_does_not_grant_access_from_spoofed_loopback` | ported: SecurityStatus > A01 X-Forwarded-For does not grant a spoofed loopback on /status
-| `test_status_forwarded_for_header_does_not_hide_loopback` | ported: SecurityStatus > A01 Forwarded does not hide /status from loopback
+| `test_status_from_loopback_is_json` | ported: SecurityAccess > A01 /status from loopback is JSON |
+| `test_status_x_forwarded_for_does_not_grant_access_from_spoofed_loopback` | ported: SecurityAccess > A01 /status answers a request a proxy passed on with X-Forwarded-For as /health does: not found |
+| `test_status_forwarded_for_header_does_not_hide_loopback` | ported: SecurityAccess > A01 /status answers a request a proxy passed on with Forwarded as /health does: not found |
 | `test_login_form_action_is_login_path` | ported: SecurityScreens > A01 the login form posts to the login path
 | `test_static_path_dotdot_does_not_escape` | ported: SecurityAccess > A01 a static path with .. does not serve screen XML |
 | `test_view_only_cannot_run_service_run_over_http` | ported: V8Authorization > v5.0.0-8.3.1: a user who may view Tools is refused a service run posted directly

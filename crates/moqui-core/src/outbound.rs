@@ -23,6 +23,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use moqui_lib::error::Error;
+#[cfg(feature = "http")]
+use moqui_lib::outbound_limits::Limits;
 use moqui_lib::sync::InstallSlot;
 
 /// The methods `remote-rest` sends, those of Java's `RestClient.Method`.
@@ -109,6 +111,27 @@ pub fn deny_private_network(allow_private_network: &str) -> bool {
     }
 }
 
+/// Refuse a stored row's `url` whose host is not on the deployer's list (`resource-facade@outbound-hosts`), whatever
+/// its `allowPrivateNetwork`: with `Y` its request goes on the client of the conf's own addresses, which has no list.
+///
+/// # Errors
+///
+/// A URL that does not parse, or a host that is not on the list.
+pub fn check_listed(url: &str) -> Result<(), Error> {
+    if !moqui_lib::net::outbound_limited() {
+        return Ok(());
+    }
+    let refusal = match moqui_lib::net::url_parts(url) {
+        Some(parts) => moqui_lib::net::outbound_refusal(
+            parts.host.as_deref().unwrap_or_default(),
+            parts.port.unwrap_or_default(),
+            Some(url),
+        ),
+        None => Some("the URL does not parse".to_string()),
+    };
+    refusal.map_or(Ok(()), |refusal| Err(Error::new(refusal)))
+}
+
 /// Sends a request on the host's transport. A transport failure is an error; an HTTP error status is
 /// a [`Response`].
 pub trait HttpSender: Send + Sync {
@@ -116,6 +139,40 @@ pub trait HttpSender: Send + Sync {
 }
 
 static SENDER: InstallSlot<dyn HttpSender> = InstallSlot::new();
+
+/// Have the guard against internal addresses hold what it covers to `resource-facade@outbound-hosts`, and every request
+/// this process sends to the limits beside it, each read as it is at each request.
+pub(crate) fn install_conf() {
+    moqui_lib::net::install_outbound_hosts(|| crate::context::conf_env::setting("resource-facade@outbound-hosts"));
+    #[cfg(feature = "http")]
+    moqui_lib::outbound_limits::install(|| limits_of(&crate::context::conf_env::setting));
+}
+
+/// The limits the conf gives (`setting` reads one of its settings). One that is not a number is the shipped one, with a
+/// warning the first time it is seen, never no limit.
+#[cfg(feature = "http")]
+fn limits_of(setting: &dyn Fn(&str) -> String) -> Limits {
+    use std::{collections::BTreeSet, sync::Mutex};
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let limit = |name: &str, shipped: usize| {
+        let name = format!("resource-facade@outbound-{name}");
+        let text = setting(&name);
+        text.trim().parse().unwrap_or_else(|_| {
+            let warning = format!("{name} \"{text}\" is not a number: the limit is {shipped}");
+            let mut warned = moqui_lib::sync::lock(&WARNED);
+            // a few, however often the setting is changed
+            if warned.len() < 16 && warned.insert(warning.clone()) {
+                tracing::warn!("{warning}");
+            }
+            shipped
+        })
+    };
+    Limits {
+        max_uri_length: limit("max-uri-length", Limits::SHIPPED.max_uri_length),
+        max_header_bytes: limit("max-header-bytes", Limits::SHIPPED.max_header_bytes),
+        max_connections: limit("max-connections", Limits::SHIPPED.max_connections),
+    }
+}
 
 /// Use `sender` for every outbound call in this process.
 pub fn install_http_sender(sender: Arc<dyn HttpSender>) {
@@ -724,6 +781,69 @@ mod http_tests {
         };
         let refused = send_default(metadata).unwrap_err();
         assert!(refused.message().contains("link-local address"), "{refused}");
+    }
+
+    /// ASVS 4.2.5, 13.2.6: a limit of the conf that is not a number is the shipped one, never none; 0 is none, as the conf
+    /// says. The shipped ones are the conf's.
+    #[test]
+    fn an_outbound_limit_that_is_not_a_number_is_the_shipped_one() {
+        use moqui_lib::outbound_limits::Limits;
+        for bad in ["", "16k", "-1", "1e3"] {
+            assert_eq!(super::limits_of(&|_| bad.to_string()), Limits::SHIPPED, "{bad}");
+        }
+        assert_eq!(super::limits_of(&|_| " 0 ".to_string()), Limits::default());
+        let conf = std::fs::read_to_string(crate::context::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+        for (name, shipped) in [
+            ("max-uri-length", Limits::SHIPPED.max_uri_length),
+            ("max-header-bytes", Limits::SHIPPED.max_header_bytes),
+            ("max-connections", Limits::SHIPPED.max_connections),
+        ] {
+            assert!(conf.contains(&format!("outbound-{name}=\"{shipped}\"")), "{name}");
+        }
+    }
+
+    /// ASVS 1.3.6: with `resource-facade@outbound-hosts` set, a request whose address a user or a row gave
+    /// (`deny_internal`) goes to a listed host alone, and to a listed one only when it is not internal; one to an address
+    /// of the conf's is not held to it. With no list any public address is taken.
+    #[test]
+    fn a_request_under_the_guard_goes_only_to_a_listed_host() {
+        super::install_conf();
+        let refusal = |hosts: &str, url: &str, deny_internal| {
+            let context = crate::context::ExecutionContextFactory::test_context_in(
+                &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+                crate::service::ServicePools::idle(),
+                crate::context::framework_dir(),
+            );
+            let _entered = context.enter();
+            let request = Request {
+                method: Method::Get,
+                url: url.to_string(),
+                headers: Vec::new(),
+                body: None,
+                timeout: Some(std::time::Duration::from_secs(2)),
+                deny_internal,
+            };
+            send_default(request).map(|_| ()).unwrap_err().message().to_string()
+        };
+        let unlisted = "is not one of the hosts";
+        // refused before any lookup: the name does not exist
+        let denied = refusal("api.example.com", "https://other.invalid/x", true);
+        assert!(
+            denied.contains(unlisted) && denied.contains("other.invalid"),
+            "{denied}"
+        );
+        // the controls: no list, a listed host (its lookup fails, or it is an internal address), and a request the guard
+        // does not cover
+        for (hosts, url, deny) in [
+            ("", "https://other.invalid/x", true),
+            ("*.invalid", "https://other.invalid/x", true),
+            ("127.0.0.1:1", "http://127.0.0.1:1/x", true),
+            ("api.example.com", "http://127.0.0.1:1/x", false),
+        ] {
+            let tried = refusal(hosts, url, deny);
+            assert!(!tried.contains(unlisted), "{hosts} {url}: {tried}");
+        }
+        assert!(refusal("127.0.0.1:1", "http://127.0.0.1:1/x", true).contains("internal address"));
     }
 
     /// [`super::open`]'s transport with `deny_internal` refuses an internal address before any socket, whether it

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Tools home" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The first screen of Tools, with the counts of artifacts it leads to.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Home.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/ArtifactStats.xml"/>
+    <section id="sohs1" title="Home">
+        <element id="egjpd" kind="label" label="The instance">
+            <shows>which instance and database this is, what the user may do in Tools, and a warning on a production
+                instance</shows>
+            <link type="designs" ref="story/LookUpDefinitions#a85lj"/>
+        </element>
+        <element id="ejgsc" kind="form" label="Open an entity, Open a service">
+            <interaction>a part of a name typed and one chosen; for an entity, its records or its
+                definition</interaction>
+            <response>the records, the entity or the service opens &gt; outline/DataGrid</response>
+            <link type="designs" ref="story/LookUpDefinitions#a8czj"/>
+            <link type="designs" ref="story/LookUpDefinitions#azv4d"/>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Home.xml#JumpEntity"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Home.xml#JumpService"/>
+        </element>
+        <element id="e6f67" kind="link" label="Entities, Services, Screens and the database">
+            <shows>how many there are of each, whether the tables were checked, and the size of the database</shows>
+            <response>the screen of the one followed opens</response>
+            <link type="designs" ref="story/LookUpDefinitions#a85lj"/>
+        </element>
+        <element id="e2fxy" kind="table" label="Pick up where you left off, Running and recent">
+            <shows>what the user had open last, and the jobs, transfers and load tests that run or ended lately</shows>
+            <response>the one followed opens</response>
+            <link type="designs" ref="story/LookUpDefinitions#a85lj"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Home.xml#LeftOffList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Home.xml#RunningList"/>
+        </element>
+    </section>
+    <section id="seik7" title="Artifact summary">
+        <element id="e3du2" kind="table" label="Entities, Services, Screens">
+            <shows>the number of artifacts by package, and of screens by application</shows>
+            <link type="designs" ref="story/LookUpDefinitions#ahkih"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/ArtifactStats.xml#EntityInfoList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/ArtifactStats.xml#ServiceInfoList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/ArtifactStats.xml#ScreenInfoList"/>
+        </element>
+    </section>
+</screen-outline>

@@ -1799,7 +1799,7 @@
                 if(board)reads.push(path+"/board"+suffix);
                 if(room)reads.push(path+"/room"+suffix);
                 if(meeting)reads.push(app+"/Calls/callState"+suffix);
-                const replies=await Promise.all(reads.map(url=>root.fetch(url,{credentials:"same-origin",redirect:"error",
+                const replies=await Promise.all(reads.map(url=>moqui.fetchHere(url,{credentials:"same-origin",
                     headers:{"X-Moqui-Client-Modes":"qvue,qjs","Accept":"text/html,application/json"}})));
                 if(sequence!==call.followSequence || !state.following)return;
                 if(replies.some(r=>!r.ok || r.status===205 || r.headers.has("X-Redirect-To")))throw new Error();
@@ -4850,6 +4850,13 @@
             post(name, params) {
                 return moqui.request(this.base + "/" + name, { method: "POST", params }).then((result) => result.json || {});
             },
+            // the guest's own answer to a notice; why one is not taken now is shown
+            answer(name) {
+                return this.post(name, { credential: this.credential }).then((json) => {
+                    if (json.errors && moqui.notifyMessages) moqui.notifyMessages([], json.errors);
+                    return json;
+                });
+            },
             startPreview() {
                 call.getMedia(this.video).then((stream) => { this.preview = stream; });
             },
@@ -4897,20 +4904,20 @@
                         upload:async (wikiPageId,blob,filename)=>{
                             const form=new FormData();
                             form.append("credential",this.credential);form.append("wikiPageId",wikiPageId);form.append("attachmentFile",blob,filename);
-                            const response=await fetch(this.base+"/uploadBoardFile",{method:"POST",body:form,redirect:"error"});
+                            const response=await moqui.fetchHere(this.base+"/uploadBoardFile",{method:"POST",body:form});
                             if(!response.ok)throw Error(t("Could not attach image"));
                             return response.json();
                         }
                     },
                     iceServers: () => this.post("iceServers", { credential: this.credential }),
-                    recording: (name) => this.post(name, { credential: this.credential }),
-                    transcript: (name) => this.post(name, { credential: this.credential }) })
+                    recording: (name) => this.answer(name),
+                    transcript: (name) => this.answer(name) })
                     .catch(() => { this.phase = "ended"; });
                 // the names in the call, now and then (a guest hears of no one by push)
                 this.poll = setInterval(() => this.checkState(), 5000);
             },
             recAction(name) {
-                this.post(name, { credential: this.credential }).then(() => this.post("recordingState", { credential: this.credential }))
+                this.answer(name).then(() => this.post("recordingState", { credential: this.credential }))
                     .then((json) => call.noteRecording(this.callSessionId, json), () => null);
             },
             leave() {

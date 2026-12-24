@@ -185,6 +185,7 @@ fn attention_step_timings() {
             attn_mask: None,
             causal: Causal::BottomRight,
             scale: None,
+            half: false,
         };
         let attention = micros(n, &mut || {
             scaled_dot_product_attention(&q, &k, &k, &opts).expect("attention");

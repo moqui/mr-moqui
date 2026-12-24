@@ -195,15 +195,19 @@ feature("a resource at warning is listed with its number, resources first, then 
         }
         // the service's script over a startup report's listeners, get#Listeners' answer and get#SelfSignedCertificate's
         let hostApp = null
+        // the encrypted values in a format of Moqui Java get#EncryptedFieldStatus counts, and whether the conf reads them
+        let javaValues = 0, readJava = "false"
         const run = (reported, listeners, selfSigned) => {
             const answer = (name) => name === "org.moqui.admin.ReadinessServices.get#Readiness" ? readiness
                 : name === "org.moqui.admin.ListenerServices.get#Listeners" ? listeners
-                : name === "org.moqui.admin.CertificateServices.get#SelfSignedCertificate" ? (selfSigned || {inUse: false}) : {}
+                : name === "org.moqui.admin.CertificateServices.get#SelfSignedCertificate" ? (selfSigned || {inUse: false})
+                : name === "org.moqui.impl.EntityServices.get#EncryptedFieldStatus" ? {oldFormatTotal: javaValues} : {}
             const state = {
                 ec: {
                     factory: {
                         getStatusMap: () => status,
-                        getConfValue: (selector) => selector === "instance@host-app" ? hostApp : null,
+                        getConfValue: (selector) => selector === "instance@host-app" ? hostApp
+                            : selector === "entity-facade@crypt-read-java" ? readJava : null,
                         getStartupReport: () => ({listeners: reported, integrations: [{name: "PDF", state: "off", detail: "no Chromium found"}]}),
                         workerPool: {activeCount: 3, maximumPoolSize: 22, queue: {size: () => 0, remainingCapacity: () => 100}}
                     },
@@ -256,11 +260,25 @@ feature("a resource at warning is listed with its number, resources first, then 
             listener("SSH", "0.0.0.0:2222", null, Object.assign({reachable: true}, more))]})
         const openSsh = sshKeys(run(served, withSsh({openPublic: true})))
         const keySsh = sshKeys(run(served, withSsh({openPublic: false})))
+        // HTTPS from the network with no limits on its clients, which nobody decided on (SEC-WEB-201)
+        const limitKeys = (more) => byKey(Array.from(run(served, {running: true, listenerList: [listener("HTTP", null),
+            listener("HTTPS", "0.0.0.0:8443", null, Object.assign({reachable: true}, more)), listener("SSH", null)]}).items || []), "limitsOff")
+        const unlimited = limitKeys({limitsOff: true})
+        const limited = limitKeys({limitsOff: false})
+        // values in a format of Moqui Java: refused as shipped, and read while a migration's setting is on
+        const oldKeys = () => byKey(Array.from(run(served, httpsOn).items || []), "oldFormatFields")
+        javaValues = 3
+        const refusedValues = oldKeys()
+        readJava = "true"
+        const migrating = oldKeys()
+        javaValues = 0
+        const migrated = oldKeys()
         return {items, keys: items.map((item) => item.key).join(","), logged: firstLogged, checkedDate: state.checkedDate,
             acmeUntil: ec.l10n.format(acmeExpiry, "yyyy-MM-dd"), sshOnly, proxied, desktop, hosted, notRunning, selfSigned, gaveWay,
-            openSsh, keySsh}
+            openSsh, keySsh, unlimited, limited, refusedValues, migrating, migrated}
     },
-    then({items, keys, logged, checkedDate, acmeUntil, sshOnly, proxied, desktop, hosted, notRunning, selfSigned, gaveWay, openSsh, keySsh}) {
+    then({items, keys, logged, checkedDate, acmeUntil, sshOnly, proxied, desktop, hosted, notRunning, selfSigned, gaveWay, openSsh, keySsh, unlimited, limited,
+        refusedValues, migrating, migrated}) {
         // the resources first, the critical one before the warning; then the others, the critical one first
         keys == "disk,memory,certificates,acmeRenewal,startup,listenerFailed,spec.failed,publicHttp,spec.owner,spec.warning"
         items[0].severity == "critical"
@@ -323,6 +341,14 @@ feature("a resource at warning is listed with its number, resources first, then 
         selfSigned[0].link == "/apps/system/Certificates"
         selfSigned[0].text.startsWith("HTTPS serves the self-signed certificate this server made")
         gaveWay.length == 0
+        // encrypted values this server does not read are critical, and name the setting; ones a migration reads are a warning
+        refusedValues.length == 1
+        refusedValues[0].severity == "critical"
+        refusedValues[0].text.startsWith("3 values of encrypted fields are in a format of Moqui Java or in plain text, which this server does not read: set entity-facade@crypt-read-java (for plain text crypt-read-plain) to true")
+        migrating.length == 1
+        migrating[0].severity == "warning"
+        migrating[0].text.includes("run org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set entity-facade@crypt-read-java to false")
+        migrated.length == 0
         // SSH open to anyone who reaches it is a warning linked to Services and ports, naming the ways out; not with access key
         openSsh.length == 1
         openSsh[0].severity == "warning"
@@ -330,6 +356,11 @@ feature("a resource at warning is listed with its number, resources first, then 
         openSsh[0].text.startsWith("SSH at 0.0.0.0:2222 lets anyone who reaches it to its sign-in dialog")
         openSsh[0].text.includes("login or key")
         keySsh.length == 0
+        unlimited.length == 1
+        unlimited[0].severity == "warning"
+        unlimited[0].link == "/apps/system/Security/WebProtection"
+        unlimited[0].text.startsWith("HTTPS at 0.0.0.0:8443 limits no client")
+        limited.length == 0
         // the item that failed is named in the log and the rest came back
         logged == "System attention item systemMessages failed: Error: the spec's failure"
         checkedDate != null

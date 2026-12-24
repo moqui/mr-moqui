@@ -58,7 +58,7 @@ browser.port = opts.devtools + 1  # a3.peer
 desktop = w.Page(opts.devtools + 2, False)  # a3.droid on "the desktop"
 third = w.Page(opts.devtools + 3, False)  # a3.third
 
-PASSWORD = "A3Droid1!!"
+PASSWORD = "Copper-quartz-44!"
 PHONE_USER = "a3.droid"
 SERVER = f"http://localhost:{opts.relay}"
 HOST = f"http://127.0.0.1:{opts.server}"

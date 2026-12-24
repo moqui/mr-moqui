@@ -137,6 +137,7 @@ the user services call.
 | `loginKeyKind` | The kind of login key this request's user signed in with (the `api_key` or `login_key` header, or `loginUserKey`), read from its `UserLoginKey`: `device` (a device's key, `deviceName`), `token` (an access token, `description`, or a key made for git alone, which only git over HTTP and the REST resources that declare `key-scope` `git` take: `scope` `git`), `session` (a `getLoginKey` key) or `scoped` (a key for one service, `scope`, which only that service's login and the REST resources that declare its `key-scope` take; such a key, and a token, sign in their request alone, never the web session); null for a password, cookie or any other login. For this request only: the session's next request by cookie has none |
 | `loginKeyId` | The id of that `UserLoginKey`, with `loginKeyKind`: its stored hash, as `get#UserDeviceKeys` names a device (`loginKey`), never the key itself; null for any other login, and for this request only. A location share records the device it is sent from by it ([Maps, Live location](../tools/Maps.md#live-location)) |
 | `agentId` | The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. Chat leaves an agent's reads out of encrypted rooms and rooms with outside members by it (`find#AgentHiddenRooms`) |
+| `agentAtWork` | Whose agent's work this is: `agentId`, or `_NA_` where the session is narrowed by what the user turned off for agents and no agent is named; null for a person's own work, by an access token too. For a change that an agent may not make in passing, as the words of its commits |
 | `userAccount` | The signed-in `UserAccount` as a map, without its credential and lockout columns; null with nobody |
 | `locale`, `setLocale(locale)` | The locale the user chose (the session's, from the account), else the request's `Accept-Language`, else the system's (`defaultLocale`, also for a job or any work with no browser); setting saves it on the signed-in user's account. Null or empty clears it |
 | `timeZone`, `setTimeZone(zone)` | The session's time zone (an IANA name), the user's own, else the system's (`defaultTimeZone`); setting saves it on the account. An unknown zone is an error |
@@ -154,7 +155,7 @@ the user services call.
 | `isInGroup(userGroupId)` | Whether the user is in the group |
 | `isPermissionWithheld(userPermissionId)` | Whether the session's user turned the permission off for agents in Assist settings and this session is narrowed so (an agent's run): `hasPermission` is false for it then, and a screen can say why it hides an action the user holds. False outside a narrowing and for a permission that restricts (never withheld) |
 | `withheldArtifactGroupIds()` | The artifact groups the session's user turned off for agents in Assist settings, when this session is narrowed so (an agent's run), as a list in id order; empty outside a narrowing. The framework leaves their allow and always-allow records out of the user's checks (a deny stays), so code that reads `ArtifactAuthz` records itself leaves the same ones out |
-| `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, or holds through a current group a sealed permission the user lacks), or null when they may |
+| `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, in a group only the holders of a permission assign (its `CapabilityBundle`'s `delegablePermissionId`) that the user neither holds nor is in the group for, or holds through a current group a sealed permission the user lacks; a member of `ADMIN` passes the second), or null when they may |
 | `getUserGroupIdSet(userId)` | The group ids of the current user, or of the user given, as a list (so it works as the value of an `in` condition) |
 | `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one |
 | `getVisitUserId()` | The user of the visit, which a later login in the same visit does not change |
@@ -162,18 +163,23 @@ the user services call.
 | `endVisit(visitId)` | Ends another session of the signed-in user; how many web sessions ended. An error for the current visit or another user's |
 | `getClientIp()` | The request's client address; empty outside a request |
 | `loginUser(username, password)` | Whether the user is logged in. A failure adds its message to `ec.message` and returns false; false with no message when a second factor is still needed |
-| `internalLoginUser(username, secondFactorVerified)` | Logs the user in without a password; a failure is a message and false. A job's login borrows the account: it leaves `UserAccount.hasLoggedOut` as it is (a person's sign-in, a second factor's code, clears it). `secondFactorVerified` true, from a screen that has just verified the second factor's code of a sign-in whose password this session checked, makes it a strong sign-in (the vault's wrapped key needs one) |
+| `internalLoginUser(username, secondFactorVerified)` | Logs the user in without a password; a failure is a message and false. A job's login borrows the account: it leaves `UserAccount.hasLoggedOut` as it is (a person's sign-in, a second factor's code, clears it). A user who was narrowed in this context (an access token's scope, what they turned off for agents) is as narrow again; any other is whole. `secondFactorVerified` true, from a screen that has just verified the second factor's code of a sign-in whose password this session checked, makes it a strong sign-in (the vault's wrapped key needs one); with no such sign-in waiting any more it signs nobody in |
 | `loginUserKey(loginKey, scope)` | Whether the login key logged its user in; a key that does not adds an error message. With `scope` (`git`), a key made for that scope logs in too, as that scope's own login takes it, and a key of another scope does not: Smithy's Forgejo API signs in its access tokens so |
 | `loginAnonymousIfNoUser()` | With nobody logged in the session becomes anonymous; whether this call did that |
 | `logoutUser()` | Logs out; true unless it failed. It marks the account `hasLoggedOut`, which ends its sessions in every browser |
 | `logoutLocal()` | Ends this context's login only (Java's `logoutLocal`), writing nothing to the account: the end of a job's `internalLoginUser`, so the person's own sessions go on; true unless it failed |
 | `getLoginKey(expireHours)` | A new login key (an API key) of the signed-in user; an error with nobody signed in |
 | `passwordRules` | The password policy of the conf: `{minLength, minDigits, minOthers}` |
-| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange}` |
+| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, sentCodeMinutes, sentCodesPerHour, phoneCodes}` |
 | `hashPassword(password)` | A new argon2 password hash |
 | `passwordsMatch(plain, stored, hashType, salt, base64)` | Whether the plain text matches a stored hash, argon2 or a legacy digest; an empty stored hash never matches |
-| `checkOldPassword(userId, oldPassword)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, one check at a time): true when it is the current password or the reset password while in date. A null or unknown user, a locked or terminated account and a wrong password are all false and take as long; a wrong one counts as a failed login |
+| `checkOldPassword(userId, oldPassword)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, `ipAllowed`, one check at a time): `password` when it is the current password, `resetPassword` when it is a reset password in date, else null. A null or unknown user, a locked or terminated account, an address not allowed and a wrong password are all null and take as long; a wrong one counts as a failed login |
+| `preAuthenticated(step)` | The user this web session may take the step for by what it proved in the last ten minutes, while the account's password is the same and its access was not ended: `{userId, username, proof}`, else null. `enrol` (thirty minutes) is the first code of the factor a recovery sets up. `signIn` is the code that finishes a sign-in (`proof` `signIn`: its password was checked); `passwordChange` the code that stands in for the old password (`signIn`, `password` or `resetPassword`). The session attributes `moquiPreAuthcUsername` and `moquiAuthcFactorRequired` only name the user and say what a form shows |
+| `keepPasswordProof(userId, proof)` | Keep in the session what `checkOldPassword` answered, for the code `update#Password` asks for next |
 | `checkCountedCode(userId, code)` | A second factor's code that stands in for a login (`validate#UserAuthcFactorCode` with `countFailure`), behind the same gate: the id of the factor it verified (`compare#UserAuthcFactorCode`), else null. A null or unknown user and a terminated account are null; a still disabled account is counted and its code not checked; no more of the user's codes are compared at once than the failures the account has left, and one past them is counted and not compared; a wrong code counts as a failed login. Each refusal is noted for the web protection |
+| `checkCountedRecoveryCode(userId, code, siteId)` | The code of a recovery of a lost second factor ([Factor-Recovery](../security/Factor-Recovery.md)), behind the gate of `checkCountedCode` and counted as a failed login when wrong: the recovery's id, else null. `siteId` is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in |
+| `operatorUid()` | The system user of the `moqui operator` command that runs this service, else null: a job, a queued call or a request has none, though nobody is signed in there and authorization is off as well. For a service that only the operator on the server may use |
+| `openFactorEnrolment(userId)` | Once a recovery's code was taken, the session's sign-in of that account, which waits for its second factor, becomes the setting up of a new one (`preAuthenticated("enrol")`); an error when no sign-in of it waits |
 | `takeFactorCode(factorId, step)` | Take a factor's code once (`compare#UserAuthcFactorCode`): with no `step` a single-use code ends only while it has not ended; with a `step` (`totpCodeStep`'s) an authenticator factor keeps it only while its last step taken is before it. One conditional update in the caller's transaction, so of two right submissions of one code only one takes it; a caller that rolls back gives the code back. True when this call took it |
 | `countFailedLogin(userId)` | Count a failed login of the account as a wrong password is counted (`increment#UserAccountFailedLogins`): committed at once, failures counted at once each counted, and past `loginRules.maxFailures` the account locks for `disableMinutes` |
 | `accountMaySignIn(username)` | Whether the account may sign in now, read as the sign-in core reads it for a credential that is not the password: not disabled for good, not past its `terminateDate`, not a display account, no password change owed; a lock window of the password does not stop it (Sealed-Secrets §3.6). It changes nothing. For a protocol that checks its own credential (XMPP), so the disable and the end date are read one way on every path |
@@ -181,7 +187,13 @@ the user services call.
 | `canonicalUsername(username)` | The username's canonical form: Unicode NFKC, trimmed, case folded. Every sign-in finds the account by it (`UserAccount.canonicalUsername`), and no two accounts have one form ([Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)). Changes nothing |
 | `initialAdminLocal` | Whether this request comes from this machine (a loopback peer straight to the listener, no proxy's forwarding header), so the first administrator's form needs no setup secret |
 | `initialAdminAllowed(setupSecret)` | Whether this request may create the first administrator: `initialAdminLocal`, or `setupSecret` is the one-time secret the server wrote to its startup log while no account exists (dashes, spaces and case aside) |
-| `singleUseCodeHash(code)` | The stored form of a single-use code |
+| `passwordRefused(password, userId)` | Why the password may not become the account's, as the message to show, or null: common or breached, a name of the account, the host or the organization in it (`user-facade/password@screen`), or a word of `@refuse-words`. The length and character minimums are `passwordRules`. For a new password only, never a sign-in |
+| `secondFactorRequired(userId)` | Whether the user signs in with a second factor (`get#UserAuthcFactorRequired`): they have one, or are in a group with `requireAuthcFactor` (`signInFactors(userId).required`) |
+| `signInFactors(userId)` | What a sign-in asks for after the password: `{required, factorIds, accountEmail}`. `factorIds` are the factors whose code is taken; with none, `accountEmail` is whether the account has an address a code can be sent to ([the rule](../security/Sign-In-Pathways.md#which-factor-a-sign-in-asks-for)) |
+| `singleUseCodeHash(code)` | The stored form of a single-use code that was sent |
+| `printedCodeHashes(codes)` | The stored forms of a batch of printed codes, in their order: argon2id with one random salt for the batch |
+| `matchSingleUseCode(code, storedHashes)` | The index of the stored single-use code (`UserAuthcFactor.factorOption`) the code is, or -1; one argon2 hash for each batch of printed codes among them |
+| `codeAttempt()` | The digest of what a sent code belongs to, which it keeps (`UserAuthcFactor.attemptHash`) and is taken in alone: the attempt of a session that proved a password and waits for the code (`preAuthenticated`), the session of a signed-in user, or the login key of a request signed in by one |
 | `randomCode(width)` | A random number of `width` digits (6) as text, zero padded |
 | `randomString(length)` | Random URL-safe text of the length |
 | `serverGrant(purpose, subject, ttlSeconds)` | A token for the subject, valid `ttlSeconds` (3600; at most 7 days), keyed by a key the server derives for the purpose from its own secret (`webapp-list/webapp[webroot]/session-config@cookie-key`), which no script reads: to sign a value handed to a client (a page's nonce) where `ec.resource.makeGrant` would need a key of the script's own. An error with no purpose or no server secret |
@@ -351,7 +363,7 @@ Change sets, version notes and change logs are described in
 | `getLastChange(location)` | `{isFile, size, versionName, date, userId, note}` of a file or directory; null when nothing is there |
 | `getChildChanges(location)` | The same for each entry of a directory, with `name` |
 | `getChangeLog(location, limit)` | The versions under a location, newest first (100): `{versionName, previousVersionName, versionDate, userId, note, paths}` |
-| `getTreeSize(location)` | The bytes under a location |
+| `getTreeSize(location, maxMillis)` | The bytes under a location. More than a million files and directories throw, so a quota is never judged by part of a tree; with `maxMillis` (a page that shows the size) that is null, as is a tree not counted in that time |
 | `getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: `{kind, id, size, tag}` with `kind` `git-lfs` (an LFS object's oid; a map archive in git must be one), `git-object`, `content-blob` or `digest` (a small `dbresource://` file's SHA-256), and `tag` the strong tag the content is sent with (`sha256-...`, `git-...`); null for a file on disk or nothing there |
 | `restoreVersion(location, versionName, note)` | Writes a version back as the newest; the new version's name |
 | `getVersionBytes(location, versionName)` | The bytes of a version, or null |
@@ -365,8 +377,8 @@ Change sets, version notes and change logs are described in
 | `releaseProtectedContent(contentUseId, use)` | Release only this use after its retention date. Shared blobs remain until no longer referenced. |
 | `digestText(text, algorithm)` | The digest of text's UTF-8 bytes, lower-case hex (`sha256` by default, or `sha1`) |
 | `hmac(key, message, encoding)` | HMAC-SHA256 of the message with a secret key (both as UTF-8), lower-case hex, or unpadded URL-safe base64 with `base64url`: the same for the same key and message (a keyed derivation; `makeGrant` for a token that expires); refused without a key |
-| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location, refusing output over `maxBytes` (4 GB) |
-| `extractArchive(source, target, limits)` | Unpacks an archive under a location, within the limits |
+| `gunzip(source, target, maxBytes)` | Unpacks a gzip file to a location; past `maxBytes` (4 GB) it writes nothing |
+| `extractArchive(source, target, limits)` | Unpacks a tar, gzipped or not, under a location. One past `limits` (`maxEntries`, `maxBytes`) is an error and nothing is written |
 | `writeZip(target, entries)` | A zip of the files at the entries' locations (`[{path, location, stored}]`), each deflated, or with `stored` true as it is (a file already compressed, such as a map archive): `{count, size, failures: [{path, error}]}` |
 | `writeTarGz(target, entries)` | A `.tar.gz` of entries |
 | `extractText(location, cacheKey, maxChars, cacheOnly)` | The text of a PDF, workbook, text file, DOCX, ODT, PPTX, ODP, RTF or EPUB (100000 characters), kept under `runtime://tmp/file-text` by the key; `""` when it has none; null with `cacheOnly` when not extracted yet. PDF and Office document cache entries include the document reader byte limit and character count. A workbook contributes visible sheets only. If no spreadsheet slot is free, the call throws and keeps nothing |
@@ -394,7 +406,7 @@ timestamp. Omitting it retains the use indefinitely. Retention on reads and rele
 | `isValidGs1CheckDigit(text)` | Whether the last digit is the GS1 check digit of the rest |
 | `xslFoTransform(document, xslt, out, contentType)` | The PDF bytes of an `html-print` document (old name `xsl-fo`), a `Uint8Array`. `xslt` must be null and `out` is ignored. Throws when this server has no PDF engine, but not in a service that a data file of type `demo` calls: there an error is logged and a page that says it was not printed comes back |
 | `markdownHtml(text, base)` | CommonMark as HTML, not sanitized; relative link and image destinations resolved against `base` when given. A markdown `javascript:`, `vbscript:` or link `data:` destination is written as `#` |
-| `makeThumbnail(source, target, maxSize)` | Writes a PNG thumbnail of an image, no side over `maxSize` (256): `{width, height, contentType}`; null when the bytes are not an image |
+| `makeThumbnail(source, target, maxSize)` | Writes a PNG thumbnail of an image, no side over `maxSize` (256): `{width, height, contentType}`; null when the file is not an image, or is past the image services' limits (64 megapixels, 183 MiB) |
 | `makeStickerThumbnail(source, target, maxSide, thumbSize)` | A chat sticker's picture checked before it is decoded: its format from its bytes (PNG, GIF or WebP only), its sides from its header (none over `maxSide`, 512), then decoded within 16 MiB and its still PNG thumbnail (`thumbSize`, 128) written: `{format, contentType, width, height, thumbWidth, thumbHeight}`, or `{reasonCode: badType or tooLarge, format, width, height}` |
 | `makePdfPreview(source, target, maxSize)` | Writes page 1 of a PDF as a PNG (1024): `{width, height, pages, contentType}`; null when the engine is missing, the PDF exceeds the document reader byte limit or it cannot open |
 | `imageAvailable` | Whether this build can read images |
@@ -515,9 +527,10 @@ context.
 | `disableTarpit()` | No hit of this execution context is counted against a tarpit until `enableTarpit()`. Returns whether it was already disabled |
 | `enableTarpit()` | Counts hits again |
 | `setAnonymousAuthorizedAll()`, `setAnonymousAuthorizedView()` | What runs under the top frame is authorized for an anonymous user, for every action or for view |
-| `runAsSystem(body)` | `body()` with no user and authorization off, in a fresh execution context that shares the transaction; the caller's user and authorization come back after. Only a service's own code may call it ([Attack-Surface](../security/Attack-Surface-Web.md#the-system-scope)) |
+| `runAsSystem(body)` | `body()` with no user and authorization off, in a fresh execution context that shares the transaction; the caller's user and authorization come back after. A login of the caller in `body` is as narrow as the caller is (an access token's scope, what they turned off for agents); of another user, whole. Only a service's own code may call it ([Attack-Surface](../security/Attack-Surface-Web.md#the-system-scope)) |
+| `runAsLogin(username, body)` | `body()` logged in as the user, in a fresh execution context that shares the transaction, with authorization on whatever the caller disabled and nothing inherited from the artifacts above (an `anonymous-all` service's grant); what narrows the caller's session (what its user turned off for agents, a narrow credential's scope) narrows it too. For work on a user's behalf, in a job or a person's request: the caller's own session is not touched. Throws an `AuthenticationRequired` error (its `moquiErrorKind`) when the user cannot log in, and `body` does not run. The shared map is the scope's own, so return what the caller needs of it. Only a service's own code may call it, as `runAsSystem`; `body` itself is under no service, so what only a service's own code may do (`runAsSystem`) goes in a service it calls |
 | `runAsUser(location, body)` | `body()` as the current user with authorization on, whatever disabled it, with the screen at `location` checked for all actions and pushed under it |
-| `getFindFiltersForUser(entityName)` | The `EntityFilter` records that apply to a find on the entity; null when none do |
+| `getFindFiltersForUser(entityName)` | The `EntityFilter` records that apply to a find on the entity, those of an included set with that set's id; null when none do. A record held through a relationship (`filter-through`) has none of its own |
 
 ```js
 const already = ec.artifactExecution.disableAuthz()
@@ -549,9 +562,14 @@ Records by entity name: finds, values, lists, conditions, and the data loader an
 | `setVector(entityName, pk, fieldName, value)` | Sets the vector of one row of a field with no `embed-from`: an array of numbers, text to embed, or null to clear. `pk` is a map, or the one value of a one-key entity. True when the row was there. Needs update authorization |
 | `embedPendingVectors({entityName, fieldName, limit})` | One round of the vector fill job, as `[{entityName, fieldName, read, embedded, unchanged, empty, failed, skipped, error}]`; with no field named, every framework-filled field that is available |
 | `vectorBacklog({entityName, fieldName})` | How many rows wait for the fill job, as `[{entityName, fieldName, pending}]` |
+| `addJsonKeyIndex(entityName, fieldName)` | Makes the index for the ranges and the order of one key of a `type="json"` field (`customFields.weight:number-decimal`) while the table is written to. True when it is there; false when the database did not make it, which is logged. An error with a transaction open: call it from a service with `transaction="ignore"` registered on commit ([Custom-Fields.md](../data/Custom-Fields.md#indexes)) |
+| `getCustomFields(entityName, all)` | The custom fields defined for an entity that the user sees, ended ones too, in the order they are shown; with `all` every one, for what a service does of itself and shows nobody ([Custom-Fields.md](../data/Custom-Fields.md#definitions)): `customFieldId`, `name` (`customFields.weight`), `key`, `typedKey`, `label`, `help`, `type`, `required`, `defaultValue`, `minValue`, `maxValue`, `maxLength`, `showInList`, `isFilter`, `isIndexed`, `typeFieldName`, `recordTypes`, `screens`, `options` (`{value, label, ended}`), `maySee`, `mayChange`, `ended`, `record` (`{entityName, text}` of a user or party) |
+| `getCustomFieldEntityNames()` | The entities that have `customFields`, no views: what a custom field may be of |
+| `customFieldAuditCondition(entityName)` | A condition for a find of `EntityAuditLog` that leaves out the changes of the custom fields the user does not see, those with no definition among them, of one entity or a list of them; null when they see them all. For every list of an entity's changes: `find.condition(ec.entity.customFieldAuditCondition("mantle.order.OrderHeader"))` |
+| `dropJsonKeyIndex(entityName, fieldName)` | Drops that index; true when it is gone. As above, not with a transaction open |
 | `conditionFactory`, `getConditionFactory()` | The condition factory ([Conditions](#conditions)) |
 | `getDataDocuments(dataDocumentId, condition, fromUpdateStamp, thruUpdateStamp)` | The documents of a `DataDocument`, as plain objects; the condition is one of the factory or a map of alias to value |
-| `getEntityDataDocument()` | Java's `EntityDataDocument`: `getDataDocuments(id, condition, from, thru)`, `writeDocumentsToFile(path, ids, condition, from, thru, pretty)`, `writeDocumentsToDirectory(...)`, `writeDocumentsToWriter(writer, ...)`; each write gives the count |
+| `getEntityDataDocument()` | Java's `EntityDataDocument`: `getDataDocuments(id, condition, from, thru)`, `unheldEntityName(id)` (the entity in the document whose records no entity filter holds to the user's organizations, so they read no row of its view; null when there is none), `writeDocumentsToFile(path, ids, condition, from, thru, pretty)`, `writeDocumentsToDirectory(...)`, `writeDocumentsToWriter(writer, ...)`, and `writeUserDocumentsToWriter(writer, ...)`, the rows the user's own find reads (the entity filters of the running artifact), where the others read every row; each write gives the count |
 | `getValueListFromPlainMap(graph, entityName)` | A graph of plain maps flattened to a list of unpersisted values, inheriting keys and skipping read-only relationships |
 | `makeDataLoader()`, `makeDataWriter()` | The builders [below](#data-loader-and-writer) |
 | `startTxCacheDb(hold)` | Enters the transaction cache on this thread; `hold` must be true (writes never reach the database). A second start while one is active is an error |
@@ -573,15 +591,30 @@ the row. The entries of a map (`condition({...})`, the context of an `entity-fin
 than the key are left out, as Java's simple map: code passes a key map with more in it. Write a scope check beside a
 full key as `condition(field, value)`, never in the key's map.
 
+A key of a `type="json"` field is a name wherever a field is one here: `customFields.severity`, or with the type it
+compares as `customFields.weight:number-decimal` ([Custom-Fields.md](../data/Custom-Fields.md#reading-one-key)). A value
+that selected it holds it as `customFields.weight`. In a map of conditions a name of the field that is not a key is left
+out as any unknown name is; alone it is an error. The field itself is a map no condition compares, so a value for it is an
+error either way; the context (`condition(ec.context)`) and a search form's input leave it out.
+
+A name in a map (`condition({...})`) that is not a field of the entity is left out by a read: `one()`, `list()`, `count()`
+and the rest. **A bulk change refuses it**: `deleteAll`, `updateAll` and `purge`, and `entity-delete-by-condition`, throw an
+error that names the entity and the names before a row is read, as a mistyped name would take every row. The context and a
+search form's input hold names of their own, so theirs say nothing; a bulk change by one of those is refused when none of
+the entity's fields is in it and the find has no other condition, or when it has a value for a json field itself
+(`customFields`), which a read leaves out. `find(entity).deleteAll()`, with no condition asked for, takes every row. An
+entity-auto `delete#` with `*` in its key goes by the fields and the keys of a json field (`customFields.severity`) given,
+and is refused when names the entity does not have are all that is given beside the key.
+
 | Member | |
 |---|---|
 | `condition(field, value)` | The field equals the value; a null value is `IS NULL`. Replaces an earlier `condition(field, value)` or map entry for the field |
 | `condition(field, operator, value)` | A comparison; the operators are [below](#conditions). An unknown one is an error |
-| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it); beside the whole primary key, `one()` leaves out the entries on other fields |
+| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it), a name that is no field left out by a read and refused by a bulk change; beside the whole primary key, `one()` leaves out the entries on other fields. A list is an error: make one condition of it with `makeCondition(list)` |
 | `condition(condition)` | A condition of the factory; null is skipped |
 | `conditionToField(field, operator, toField)` | One field against another |
 | `conditionDate(fromField, thruField, moment)` | Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it |
-| `havingCondition(condition)` | A condition on an aggregate alias of a view entity; null is skipped |
+| `havingCondition(condition)` | A condition on aggregate aliases of a view entity, one of the factory or a map; null is skipped |
 | `searchFormMap(inputs, defaultParameters, skipFields, defaultOrderBy, alwaysPaginate, genericInput)` | The conditions, order and page a search form's inputs give (`name`, `name_op`, `name_not`, `name_ic`, `name_from`, `name_thru`, `orderByField`, `pageIndex`, `pageSize`); what it applied is put in the context. The inputs take no condition or order on a password field, nor an order on an encrypted field or a `skipFields` one; an encrypted field takes only an `equals`, and none at all with `genericInput` (a find whose entity the request named) |
 | `searchFormInputs(inputFieldsMapName, defaultOrderBy, alwaysPaginate)` | `searchFormMap` over the context, or over the map of that name in it |
 | `searchFormInputs(inputFieldsMapName, defaultParameters, defaultOrderBy, alwaysPaginate)` | The same with default parameters |
@@ -647,7 +680,7 @@ records may be a second object over the same record, its fields shared, so compa
 | Member | |
 |---|---|
 | `get(field)` | The field, a localized field in the user's locale; a relationship name gives the related value or list; null for any other name |
-| `set(field, value)` | Sets the field, converting text to the field's type; returns the value |
+| `set(field, value)` | Sets the field, converting text to the field's type; returns the value. A `type="json"` field takes the keys of the map given and keeps its others, a null one goes; a key compared as a number or a date is named with its type, `{"weight:number-decimal": "2.50"}`, which checks the value and stores it in one form ([Custom-Fields.md](../data/Custom-Fields.md#writing)); a change inside the map it holds is no change |
 | `setString(field, value)`, `setBytes(field, value)` | `set` |
 | `setFields(fields, setIfEmpty, namePrefix, pks)` | Sets the entity's fields from a map or another value: empty values too with `setIfEmpty`; from names with the prefix; `pks` true for the key fields only, false for the others, null for all |
 | `setAll(fields)` | `setFields(fields, true, null, null)` |
@@ -664,6 +697,7 @@ records may be a second object over the same record, its fields shared, so compa
 | `isFieldSet(name)` | Whether the value holds the field, null or not |
 | `isFieldModified(name)`, `isModified()` | Whether the field, or any field, changed since the value was read or last written |
 | `isFieldGiven(name)` | Whether the code holding the value set the field, to what it held or not: each field held on a value not read, each one set since on one read. In an entity ECA rule, whether the write's caller gave it, not the update filling it in from the stored row |
+| `isUnreadable(name)` | Whether the field is encrypted and could not be decrypted, so it reads as a placeholder. Ask before a secret is used: nothing is compared with, signed with or sent a value that did not open |
 | `getOriginalDbValue(name)` | What the field held when the value was read or last written |
 | `getPrimaryKeys()` | The primary key fields as a map |
 | `getPrimaryKeysString()` | The primary key values joined by `::` |
@@ -801,8 +835,8 @@ ec.entity.find("moqui.agent.AgentConversation")
 | Member | |
 |---|---|
 | `makeCondition(field, operator, value, orNull, ignoreCase)` | A comparison; with `orNull` the field may also be null; with `ignoreCase` text compares without regard to case |
-| `makeCondition(left, joinOperator, right)` | Two conditions joined: `makeCondition(a, "or", b)` |
-| `makeCondition(conditions, joinOperator, mapOperator, mapJoinOperator)` | A list joined (`and`). A map in the list is its entries compared with `mapOperator` (`equals`) and joined by `mapJoinOperator` (`and`) |
+| `makeCondition(left, joinOperator, right)` | Two conditions joined: `makeCondition(a, "or", b)`. A map as the right side is its entries as equals conditions; null is skipped |
+| `makeCondition(conditions, joinOperator, mapOperator, mapJoinOperator)` | A list joined (`and`). A map or a record in the list is its entries compared with `mapOperator` (`equals`) and joined by `mapJoinOperator` (`and`); null is skipped, and anything else is an error |
 | `makeCondition(fields, operator, joinOperator)` | The entries of a map compared with `operator` (`equals`) and joined by `joinOperator` (`and`) |
 | `makeConditionToField(field, operator, toField)` | One field against another |
 | `makeConditionDate(fromField, thruField, moment, ignoreIfEmpty, ignore)` | From and thru date fields that cover the moment, or now; null when ignored |
@@ -845,15 +879,18 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `componentNameList(names)` | Only the data files of these components |
 | `defaultValues(values)` | Field values for records that do not set them |
 | `csvEntityName(name)`, `csvFieldNames(names)`, `csvDelimiter(char)`, `csvCommentStart(char)`, `csvQuoteChar(char)` | How CSV text is read; the field names are for text with no header line |
-| `transactionTimeout(seconds)` | The timeout of the load's transaction |
+| `transactionTimeout(seconds)` | The timeout of each of the load's transactions |
 | `useTryInsert(flag)` | Accepted and not used |
 | `onlyCreate(flag)` | Leave records that are there as they are |
 | `dummyFks(flag)` | Create a dummy record for a foreign key that points nowhere |
 | `disableEntityEca(flag)`, `disableAuditLog(flag)`, `disableFkCreate(flag)`, `disableDataFeed(flag)` | Switch each off for the load's own writes: not for another thread's, and back on when the load ends. Under `disableEntityEca` the `UserSecurityChecks` rules still run |
 | `messageNoActionFiles(flag)` | With false, no message for a file that had nothing to load |
-| `restrictSensitiveEntities(flag)` | Refuse records of the entities a request may not name |
-| `protectUserAccounts(flag)` | With `restrictSensitiveEntities`, also refuse a `UserAccount` record that sets a password field (`currentPassword`, `passwordSalt` and the rest), or that changes an identity field (`username`, `emailAddress`, `disabled` and the rest) of an account that is there; a new account may set those. Tools' Data Load sets it, the seed and component loads do not |
-| `load(messages, failures)` | Loads; the number of records. The messages are added to an array given. As Java, the load sets the caller's transaction aside and loads each text and file in a transaction of its own. A file or location that fails (a directory's file included) is logged, named in the messages and added to a `failures` array given as `{location, reason}`, and the next one loads. A text that fails loads nothing and throws: the message names the text, the record (`Could not store moqui.basic.Enumeration [enumId=X]`) and the database's reason |
+| `restoreSnapshot(flag)` | The import of a data snapshot ([Database](../tools/Database.md#export-and-snapshots)): the load goes on past a record it cannot store and counts it in the failures; it leaves out the entities a snapshot does not bring, runs no service element, replaces no row of a history and lowers no sequence. It commits as it goes |
+| `restrictSensitiveEntities(flag)` | Refuse records of the entities no generic write takes (`WebUtilities.isGenericWriteRefused`), service elements, and a `UserAccount` record that sets a password field (`currentPassword`, `passwordSalt` and the rest) or changes an identity field (`username`, `emailAddress`, `disabled` and the rest) of an account that is there; a new account may set those. Tools' Data Load sets it, the seed and component loads do not |
+| `protectUserAccounts(flag)` | With `restrictSensitiveEntities`, false takes a changed identity field of an account that is there after all; true is what a restricted load does without it |
+| `confirmDemoData(flag)` | With true, demo data loads on an instance whose purpose is production too. Without it `load` throws there when the load has demo data: the message names the demo accounts, whose passwords are published, and nothing loads |
+| `demoDataWarning()` | That message ahead of the load, to show and have confirmed; null when there is nothing to confirm |
+| `load(messages, failures, skipped)` | Loads; the number of records. The messages are added to an array given. As Java, the load sets the caller's transaction aside and loads each text and file in a transaction of its own. A file or location that fails (a directory's file included) is logged, named in the messages and added to a `failures` array given as `{location, reason}`, and the next one loads. A text that fails loads nothing and throws: the message names the text, the record (`Could not store moqui.basic.Enumeration [enumId=X]`) and the database's reason. With `restoreSnapshot` there is also a failure for each entity with records that did not load (or service named by an element), with how many in `records` and the first of them named in its reason, and `skipped` gets the entities left out by rule, as `{entityName, records, reason}` |
 | `check()`, `check(messages)` | Compares the data with the database and writes nothing: the messages of what did not match, or with an array the fields checked |
 | `checkInfo()`, `checkInfo(diffInfoList, messages)` | A row for each record not found and each field that did not match, or with arrays the fields checked |
 | `list()`, `list(messages, failures)` | The values of the records the data has, with nothing written; a location that fails is in the arrays given, as for `load` |
@@ -877,6 +914,7 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `directory(path)` | Writes a file for each entity into a directory; the number of records |
 | `zipFile(filenameWithinZip, zipFilename)`, `zipDirectory(pathWithinZip, zipFilename)` | The same into a zip file |
 | `text()` | The data as text |
+| `getLeftOut()` | What the file or text written last is without, as a sentence to show, or null: values of encrypted fields that are not in this server's format, which a full backup (its user holds `ADMIN_BACKUP_DOWNLOAD`) cannot carry. The file is written all the same, so say it |
 
 ```js
 const messages = [], failures = []
@@ -914,7 +952,10 @@ These serve the Tools screens and generic services.
 
 An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `tableName`, `groupName`,
 `pkFieldNames`, `allFieldNames`, `prettyName`, `entityInfo`). Its `entityInfo` includes the boolean flags
-`deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists.
+`deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists. `filterParents` lists the records
+that hold this one for the entity filters (`relationship@filter-through`), each `{entityName, through, empty}`, or is
+null when a mark does not lead to one record. `memberEntities` lists a view's members, each `{entityAlias, entityName,
+optional, aggregated, fieldNames}` with the member's own fields that the view has an alias of (none with a function), or is null.
 
 | Member | |
 |---|---|
@@ -963,7 +1004,7 @@ Service calls, jobs and the HTTP client.
 | `throwOnError(flag)` | A failed call throws an error with its kind, in place of error messages |
 | `optional(flag)` | An optional call: `call()` answers `{out, failure}`, `failure` null when it worked, else `{kind, code, reason}` (kind `refusal`, `unauthorized`, `authenticationRequired`, `fault` or `skipped`). It runs in a transaction of its own and takes its errors back; with errors standing it does not run and they stay ([JS-Service-Scripts, An optional call](JS-Service-Scripts.md#an-optional-call)) |
 | `noRememberParameters()` | The artifact hit of the call does not keep its parameters |
-| `generic(flag)` | The call is a generic tool's, of a service a request names (Tools › Service Run; a `ServiceJob`'s run is one too): an entity-auto write, nested records included, of an entity no generic write takes (`WebUtilities.isGenericWriteRefused`; a secret-config one but for a member of `ADMIN`), or of a `UserAccount` that sets a password field or changes an existing account's identity field, fails and writes nothing, as Service REST refuses it. A defined service runs as any call does |
+| `generic(flag)` | The call is a generic tool's, of a service a request names (Tools › Service Run; a `ServiceJob`'s run is one too): an entity-auto write of an entity no generic write takes (`WebUtilities.isGenericWriteRefused`; a secret-config one but for a member of `ADMIN`), or of a `UserAccount` that sets a password field or changes an existing account's identity field, fails and writes nothing, as Service REST refuses it. A defined service runs as any call does |
 | `distribute(flag)` | Accepted; the call runs on this server |
 | `getServiceName()` | The name set |
 | `getCurrentParameters()` | The parameters set so far |
@@ -1005,6 +1046,7 @@ A future:
 | `parameters(map)`, `parameter(name, value)` | Its parameters |
 | `registerOnCommit()` | The service runs asynchronously when the transaction commits |
 | `registerOnRollback()` | The service runs asynchronously when the transaction rolls back |
+| `runOnCommit()` | The service runs on this thread as soon as the transaction has committed, before the caller goes on, in a context and a transaction of its own as an async call does. The messages it adds go to `ec.message`; its failure is logged and is no error of the caller's, whose change is committed. For work that follows a change and must not undo it, of which the user is told with the change |
 
 `ec.service.job(jobName)` runs a `ServiceJob` outside its schedule:
 
@@ -1204,7 +1246,9 @@ empty, and a send needs a request.
 | `reservedPaths` | The first path segments the framework reserves on every host, an array of text as written (`Login`): the host's own routes (`git`, `ci`, `dav`, `mcp`, `assist`, `.well-known`...), the framework's screens and its sign-in, token and asset paths, whether or not this binary's features serve them now, and after them the first segment of each servlet the conf's `webroot` webapp declares, enabled or not (the default conf's `search` and `dashboard`, a component's web script such as PASS's `trk` and `trk-o`), since a servlet answers on every host. `ci` and `.well-known` are in it though the host uses only some of their sub-paths (`reservedSubPaths`): an app keeps the names that own everything under them (a repository group, a mount, a handle) off every one of these, since `/ci/runner` would shadow a group `ci`'s `runner`, comparing without case where its names are. There with no request too ([Attack-Surface](../security/Attack-Surface-Routes.md#host-routes-and-servlets)) |
 | `reservedSubPaths` | The sub-paths the host uses of `ci` and `.well-known`, `segment/sub-path` (`ci/runner`, `.well-known/caldav`, `.well-known/carddav`, `.well-known/agent-card.json`, `.well-known/mcp.json`, `.well-known/ai-catalog.json`, `.well-known/oauth-protected-resource`, `.well-known/oauth-authorization-server`). A site page's route or redirect stays off these and the wholly reserved segments (`reservedPaths` without `ci` and `.well-known`), and may take the rest: `/.well-known/security.txt`, `/ci` |
 | `servesFrameworkScreens` | Whether this request's host serves the framework's screens (`/qapps`, `/Login`, the apps) beside its root's own: false on a site of its own whose `root-screen` refuses them or leaves `framework-routes` unset ([Run-Deploy](../Run-Deploy.md#several-sites-by-host-name)), where a link to an app goes to the webapp's own host (`getWebappRootUrl(true)`); true with no request |
+| `mayReadStatus` | Whether the status routes (`/status`, `/health`, `/metrics`) answer this request: one made on this machine with no proxy in between, or by an address in `webapp-list/webapp[webroot]@status-ips` ([Run-Deploy](../Run-Deploy.md)); false with no request |
 | `rotateSession()` | Gives the browser a new session id after authentication, keeping the session's state |
+| `renewSession()` | Starts the browser's session over, as a logout does: a new session id and token, no user, and none of the session's attributes, messages or screen history; only the visitor stays. For a frontend whose sign-in is another server's (a remote PASS deployment), when its visitor signs out |
 | `declineSession()` | Sends this response no session: no session or visitor cookie and no session token ([Attack-Surface](../security/Attack-Surface-Web.md#pages-without-a-session)) |
 | `noteAuthFailure()` | This request tried a credential that was not valid, one the script checks itself (a wrong client secret): the web protection counts it toward the client address's `auth-failure` ban, as a wrong password ([Attack-Surface](../security/Attack-Surface-Web.md)). Nothing outside a request |
 | `getPageMessages()` | The messages, errors and validation errors for the page, the saved ones first: each `{message, typeString}`, a validation error also with `field` and `form` |
@@ -1213,7 +1257,7 @@ empty, and a send needs a request.
 | `getFieldValidationErrors(fieldName)` | The validation errors of one field, of the submit that led here and of this request |
 | `saveScreenLastInfo(path)` | Remembers the current screen path, or the one given, so a login can go back to it |
 | `getScreenHistory()` | The pages the user got in `html`, newest first: `[{name, url, urlNoParams}]` |
-| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists. With errors in the message facade they are added as `errors`, and the status is 400 when the request was refused (errors added with `addError` or `addValidationError`) and 500 when anything failed (a service body that threw, a database error, a timeout) ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
+| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists, without the `customFields` map of any of them, as an answer does not know whose limits apply: send the list of a service that calls `get#CustomFieldValues` ([Custom-Fields.md](../data/Custom-Fields.md#the-values-of-a-record)). An entity value's encrypted field is sent as `<field>IsSet`, true or false, and its password fields are left out, as in the answer of a service by REST; a reader who may have the value gets it from a map the script makes after its own check, and so does one who may have it masked, as a text set on the record itself is sent as `<field>IsSet` too. One the script empties on the record is left out. A row of the audit log is sent without its old and new value when the find did not select `changedFieldName`, except to a user who holds `CUSTOM_FIELD_ADMIN`: they may be of a custom field the user does not see. With errors in the message facade they are added as `errors`, and the status is 400 when the request was refused (errors added with `addError` or `addValidationError`) and 500 when anything failed (a service body that threw, a database error, a timeout) ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `sendJsonError(status, message)` | A JSON error response |
 | `sendError(errorCode, message, throwable)` | An error response as HTML, JSON or plain text, by the request's `Accept` |
 | `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment. With errors in the message facade the errors go instead, with the status `sendJsonResponse` gives them |
@@ -1271,7 +1315,7 @@ is `documentType` (one id, a comma separated list or a list) or `indexName`.
 |---|---|
 | `search(options)` | `{indexName, documentType, query, queryString, filter, sort, offset, limit, highlight, rank, consistency, freshTimeout}` gives `{hits: [{documentId, id, score, body, highlights}], total, totalRelation}`. `retrieval: "hybrid"` or `"semantic"` with `text`, `k`, `weights`, `fuzzyBelow` and `qualityBoost` fuses branches |
 | `aggregate(options)` | `{documentType, filter, aggs, consistency, freshTimeout}` gives a result by aggregation name |
-| `parseQuery(text)` | A query tree from a query string |
+| `parseQuery(text)` | A query tree from a query string. Its words (`{text: {terms, fields, match}}`, as `near` and `fuzzy`) look in `fields`: `"all"`, a list of names, or `{not: [names]}`, every field but those and their child lists, which then neither match nor score (what the user may not see) |
 | `elasticQuery(mapOrJson)` | A query tree from an Elasticsearch query |
 | `indexDocuments(documents)` | Indexes a list of documents; the count |
 | `getDocument(documentType, id)` | A document, or null |
@@ -1367,18 +1411,22 @@ ec.makeNotificationMessage().topic("OrderApproved").userIds([salesRepUserId])
 
 Model calls of app code. `ec.llm` is there only in a build with the `llm` feature (`ec.factory.hasFeature("llm")`).
 A model call is refused while a transaction is open, unless its options give `allowInTransaction: true` (`complete`,
-`stream`, `summarize`, `classify`, `extract` and `embed` take it), which suspends the transaction for the call and cuts the
+`stream`, `summarize`, `classify`, `extract`, `embed` and `generateImage` take it), which suspends the transaction for the call and cuts the
 call to the time the transaction has left.
 
 | Member | |
 |---|---|
 | `isEnabled()` | Whether model calls are enabled |
-| `complete(options)` | One completion: `{prompt, system, messages, model, feature, tier, schema, schemaName, reasoning, maxOutput, timeoutSeconds, allowInTransaction}` gives `{text, json, modelId, finish, inputTokens, cachedInputTokens, outputTokens, cost, callIds}`. The model is `model`, else the binding of `feature`, else a model of `tier`. With `schema` (a JSON schema) the reply is parsed and checked into `json`. A call that ends without an answer throws |
+| `complete(options)` | One completion: `{prompt, system, messages, model, feature, tier, schema, schemaName, reasoning, maxOutput, timeoutSeconds, allowInTransaction, localOnly, logContent}` gives `{text, json, modelId, finish, inputTokens, cachedInputTokens, outputTokens, cost, callIds}`. The model is `model`, else the binding of `feature`, else a model of `tier`. With `schema` (a JSON schema) the reply is parsed and checked into `json`. With `localOnly: true` only an endpoint marked local takes it; with `logContent: false` the content log keeps no text of it. A call that ends without an answer throws |
 | `stream(options, onText)` | `complete` with the text as it comes: the same options and result, and `onText(textSoFar)` called on the calling thread each time the model sends more of the text. A retry, the nudge of an empty reply or the re-ask of a reply that does not follow the schema starts the text again. `onText` returning `false` stops the call: the result is the text so far, `finish: "canceled"` and `json: null`. `onText` throwing stops the call, and the error is thrown. With `allowInTransaction`, `onText` runs while the transaction is suspended, so what it writes is not in that transaction |
+| `estimate(options)` | What a call would take, with none made: `{model, feature, tier, localOnly, text, inputTokens, maxOutput}` gives `{modelId, modelName, isLocal, contextWindow, inputTokens, cost}`. `inputTokens` is an estimate of `text`, added to a count given as `inputTokens`; `cost` is with all of `maxOutput` written, and null for a model with no prices. Throws when no model can take the call |
+| `inAgentRun()` | Whether an agent's run made this call, by a tool of it, and no person or job: for a service that no agent may use |
+| `untrusted(from, text)` | Text of others (a mail, a message of a conversation) as a prompt should have it: `<untrusted from="...">...</untrusted>`, with what looks like our own marks inside made harmless. Say in `system` that what it holds is data |
 | `embed(texts, options)` | One vector per text, in the order of `texts` (a list, or one string), from the model's `/v1/embeddings`: `{model, feature, allowInTransaction}` gives `{vectors, dimension, modelId, modelName}`. The model is `model`, else the binding of `feature`. A text that is blank, or not a string or a number, throws, naming its index. An empty list returns no vectors and does not call the model. A call that cannot embed throws |
 | `summarize(text, options)` | A summary; `options` `{maxWords, allowInTransaction}` |
 | `classify(text, labels, options)` | One of the labels; `options` `{allowInTransaction}` |
 | `extract(text, fields, options)` | A value for each field of `{name: description}`, from the text, or from `file`: an image or a PDF (a receipt, an invoice, a scan); `options` `{file, pages, allowInTransaction}`. See below |
+| `generateImage(options, onStep)` | An image for the current user, who needs the `ImageGenerate` permission, by the model bound to the `image` feature: `{prompt, width, height, seed, images, purpose, timeoutSeconds, allowInTransaction}` gives `{image, mediaType, width, height, seed, steps, modelName, providerLabel, local, truncated}`. `image` is the bytes of a PNG that says a model made it. A side is 256 to 2048 pixels in steps of 16. `images`, a `Uint8Array` or up to four, are changed as the prompt says: the first is the one changed, whose shape the image has when no size is given. A model that changes none refuses them. `onStep(step, steps)`, when given, is called on the calling thread as a built-in model goes; returning `false` stops it, and the result is `null`. A refusal throws. `org.moqui.agent.ImageServices.generate#Image` is the same as a service, which answers `reasonCode` instead |
 | `startRun(agentId, text)` | Starts a background agent run as the current user; its run id |
 
 **`extract` with a file.** `file` is one of these, at most 20 MB:
@@ -1451,8 +1499,9 @@ that does not carry over.
 - **Entity values.** `==` on two values is identity; use `equals`. `update()` writes only the fields that changed since
   the value was read or last written.
 - **Finds.** A find can run more than once. `fetchSize` and `maxRows` are accepted and not used; `resultSetConcurrency`
-  is accepted and an iterator is read only. Operators are names, not enum constants. The data loader's `useTryInsert`
-  is accepted and not used.
+  is accepted and an iterator is read only. `deleteAll`, `updateAll` and `purge` refuse a name in a `condition(map)` that
+  the entity does not have, which Java leaves out there as in a read. Operators are names, not enum constants. The data
+  loader's `useTryInsert` is accepted and not used.
 - **`ec.web`** exists outside a web request, with null and empty reads, where Java's `ec.web` is null. Test
   `ec.web.request`, not `ec.web`, to tell whether there is a request.
 - **`ec.context`.** A name reads and writes as a property, and a context name wins over a method of the same name, so
@@ -1486,14 +1535,14 @@ Members Moqui Java does not have.
 |---|---|
 | `ec` | `search`, `llm` |
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
-| `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
+| `ec.user` | `agentAtWork`, `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `preAuthenticated`, `keepPasswordProof`, `checkCountedCode`, `checkCountedRecoveryCode`, `operatorUid`, `openFactorEnrolment`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `passwordRefused`, `secondFactorRequired`, `signInFactors`, `printedCodeHashes`, `matchSingleUseCode`, `codeAttempt`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
-| `ec.artifactExecution` | `runAsSystem`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
-| `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
+| `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
+| `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`, `addJsonKeyIndex`, `dropJsonKeyIndex`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
 | `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `addPropertyParameter`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`; response `bytes` |
 | `ec.screen` | `render(options)`, `renderBytes`, `isRenderModeBinary`, `staticReport`, `getTransitionInfo`; a screen test's `header`, `clientModes`, `withStaticData`, `agent`, and a result's `status`, `headers`, `header` |
-| `ec.web` | `rotateSession`, `declineSession`, `noteAuthFailure`, `getPageMessages`, `request.bodyText`, `request.bodyBytes`, `request.headerPairs`, `response.write`, `response.forward` |
+| `ec.web` | `rotateSession`, `renewSession`, `declineSession`, `noteAuthFailure`, `getPageMessages`, `request.bodyText`, `request.bodyBytes`, `request.headerPairs`, `response.write`, `response.forward` |
 | `ec.factory` | `hasFeature`, `getStartupReport`, `getInstanceId`, `getThreadList` |
 | `ec.makeNotificationMessage()` | `reason`, `reasonEnumId`, `record`, `recordEntityName`, `recordId`, `actorUserId`, `appName` |
 

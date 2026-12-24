@@ -16,13 +16,14 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.git.GitServices (docs/data/Revision-Management.md), the storage of a db one with its collection and check,
     Git LFS, its clone URLs, branches and tags, recent commits, and the log of its updates (pushes, fetches, imports)
     with the outcome of their gitECA rules (docs/interfaces/Git-Hosting.md). -->
+<!-- hemp: tools:outline/GitRepositories -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Git Repository" default-menu-include="false">
 
     <parameter name="repositoryId" required="true"/>
 
     <!-- an empty access token leaves the stored one; clearAccessToken removes it -->
-    <transition name="updateGitRepository">
+    <transition name="updateGitRepository" method="post">
         <actions>
             <set field="updateMap" from="Object.assign({}, ec.web.parameters)"/>
             <!-- the path is set#GitRepositoryPath's alone: it keeps the key, the checks and the redirect -->
@@ -33,22 +34,22 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="fetchGitRepository"><service-call name="org.moqui.git.GitServices.fetch#GitRepository"/>
+    <transition name="fetchGitRepository" method="post" begin-transaction="false"><service-call name="org.moqui.git.GitServices.fetch#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="initGitRepository"><service-call name="org.moqui.git.GitServices.init#GitRepository"/>
+    <transition name="initGitRepository" method="post"><service-call name="org.moqui.git.GitServices.init#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="exportGitRepository"><service-call name="org.moqui.git.GitServices.export#GitRepository"/>
+    <transition name="exportGitRepository" method="post"><service-call name="org.moqui.git.GitServices.export#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="importGitRepository"><service-call name="org.moqui.git.GitServices.import#GitRepository"/>
+    <transition name="importGitRepository" method="post"><service-call name="org.moqui.git.GitServices.import#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="gcGitRepository"><service-call name="org.moqui.git.GitServices.gc#GitRepositories"/>
+    <transition name="gcGitRepository" method="post"><service-call name="org.moqui.git.GitServices.gc#GitRepositories"/>
         <default-response url="."/></transition>
-    <transition name="fsckGitRepository"><service-call name="org.moqui.git.GitServices.fsck#GitRepository"/>
+    <transition name="fsckGitRepository" method="post"><service-call name="org.moqui.git.GitServices.fsck#GitRepository"/>
         <default-response url="."/></transition>
-    <transition name="setupGitLfs"><service-call name="org.moqui.git.GitServices.setup#GitLfs"/>
+    <transition name="setupGitLfs" method="post"><service-call name="org.moqui.git.GitServices.setup#GitLfs"/>
         <default-response url="."/></transition>
     <!-- run the gitECA post events of an update again -->
-    <transition name="rerunGitUpdate">
+    <transition name="rerunGitUpdate" method="post">
         <service-call name="update#moqui.resource.GitUpdate" in-map="{updateId:updateId, ecaStatus:'pending', lastError:null}"/>
         <actions><service-call name="org.moqui.git.GitServices.process#GitUpdate" in-map="{updateId:updateId}"/></actions>
         <default-response url="."/></transition>
@@ -83,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-row>
             <row-col lg="6">
+                <!-- hemp: tools:outline/GitRepositories#e5j26 -->
                 <form-single name="GitRepositoryForm" map="gitRepository" transition="updateGitRepository">
                     <field name="repositoryId"><default-field title="ID"><display/></default-field></field>
                     <field name="rootLocation" from="rootLocation"><default-field title="Location"><display/></default-field></field>
@@ -90,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="repositoryKind"><default-field title="Kind"><display/></default-field></field>
                     <field name="branch"><default-field tooltip="main when empty"><text-line size="20"/></default-field></field>
                     <field name="localPath"><default-field title="Local Path"
-                            tooltip="The bare repository of a local or remote kind; relative to the runtime directory unless absolute, runtime/git/ID when empty">
+                            tooltip="The bare repository of a local or remote kind: a name under runtime/git, or a path under a root the conf lists; runtime/git/ID when empty">
                         <text-line size="50"/></default-field></field>
                     <field name="remoteUrl"><default-field title="Remote URL"><text-line size="60"/></default-field></field>
                     <field name="username"><default-field><text-line size="30"/></default-field></field>
@@ -102,6 +104,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="fetchIntervalMinutes"><default-field title="Fetch Every (minutes)"
                             tooltip="For a remote repository: fetch#AllGitRepositories fetches it when this long has passed; never when empty">
                         <text-line size="6"/></default-field></field>
+                    <field name="pipelinesEnabled"><default-field title="Pipelines"
+                            tooltip="Whether pushes run the pipelines of ci.xml; when empty they do, but not for a drive's or wiki space's repository">
+                        <drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                     <field name="headCommitId" from="repositoryState?.headCommitId"><default-field title="Head"><display/></default-field></field>
                     <field name="lastFetchDate" from="repositoryState?.lastFetchDate"><default-field title="Last Fetch"><display/></default-field></field>
                     <field name="lastFetchError" from="repositoryState?.lastFetchError"><default-field title="Fetch Error"><display/></default-field></field>
@@ -120,6 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 type="p"/>
                     </widgets></section>
                     <section name="DbActions" condition="isDb"><widgets>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="ExportGitRepository" transition="exportGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="targetPath"><default-field title="Export To"
@@ -127,6 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <text-line size="40"/></default-field></field>
                             <field name="submitButton"><default-field title="Export"><submit/></default-field></field>
                         </form-single>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="ImportGitRepository" transition="importGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="source"><default-field title="Import From"
@@ -136,6 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                         <label text="Storage: ${repositoryState?.objectCount ?? '?'} objects, ${repositoryState?.storedBytes != null ? Math.round(repositoryState?.storedBytes / 1024) + ' KiB' : '? bytes'} after the last collection${repositoryState?.lastGcDate ? ' (' + ec.l10n.format(repositoryState?.lastGcDate, 'yyyy-MM-dd HH:mm') + ': ' + (repositoryState?.lastGcResult ?? '') + ')' : ''}"
                                 type="p"/>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="GcGitRepository" transition="gcGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="dryRun" from="'true'"><default-field title="Dry Run"
@@ -146,6 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="fsckGitRepository" text="Check Objects" parameter-map="{repositoryId:repositoryId}"/>
                     </widgets></section>
                     <section name="LfsActions" condition="!isRemote"><widgets>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="SetupGitLfs" transition="setupGitLfs">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="patterns"><default-field title="Keep in Git LFS"
@@ -168,6 +177,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-row>
             <row-col lg="5">
                 <label text="Branches and Tags" type="h5"/>
+                <!-- hemp: tools:outline/GitRepositories#eqo46 -->
                 <form-list name="GitRefList" list="refList" skip-form="true">
                     <field name="shortName"><default-field title="Name"><display/></default-field></field>
                     <field name="refType"><default-field title="Type"><display/></default-field></field>
@@ -178,6 +188,7 @@ along with this software (see the LICENSE.md file). If not, see
             </row-col>
             <row-col lg="7">
                 <label text="Recent Commits" type="h5"/>
+                <!-- hemp: tools:outline/GitRepositories#eqo46 -->
                 <form-list name="GitCommitList" list="commitList" skip-form="true">
                     <field name="shortId"><default-field title="Commit"><display/></default-field></field>
                     <field name="summary"><default-field><display/></default-field></field>
@@ -188,6 +199,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container-row>
 
         <label text="Updates" type="h5"/>
+        <!-- hemp: tools:outline/GitRepositories#eqo46 -->
         <form-list name="GitUpdateList" list="updateRows" transition="rerunGitUpdate">
             <field name="updateId"><default-field title="ID"><display/></default-field></field>
             <field name="updateDate"><default-field title="Date"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>

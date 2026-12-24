@@ -4,6 +4,7 @@
     location"): how many location shares are on now, how many of them have a guest link or a chat link, and how many end
     within the hour, from org.moqui.maps.LocationServices.get#LiveShareCounts. Numbers only, read only: no share's owner,
     label, audience, link or position is read here, and no row leads to a share. -->
+<!-- hemp: tools:outline/MonitorOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Live location" default-menu-index="20" default-menu-group="Health" menu-image="sym_o_share_location" menu-image-type="icon">
     <actions><script><![CDATA[
         const counts = ec.service.sync().name('org.moqui.maps.LocationServices.get#LiveShareCounts').call() || {}
@@ -18,6 +19,7 @@
     <widgets>
         <label text="Live location shares" type="h4"/>
         <label text="How many people share where they are now. These are counts only: a share's owner, audience, link and position are read by its owner and the people it is shared with, never here. A share with a guest link and a chat link is in both counts." type="p"/>
+        <!-- hemp: tools:outline/MonitorOverview#e3oou -->
         <form-list name="LiveShareCounts" list="countList" skip-form="true">
             <field name="name"><default-field title=""><display/></default-field></field>
             <field name="value"><default-field title=""><display/></default-field></field>

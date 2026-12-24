@@ -226,7 +226,8 @@ fn render(call: &mut Call<'_>) -> Result<Ret, HostError> {
         {
             render = render.screens_only(true);
         }
-        let output = render.render().map_err(|err| HostError::message(err.message()))?;
+        // with its kind, so a script can tell a refusal from a failure
+        let output = render.render().map_err(HostError::Context)?;
         let mut result = indexmap::IndexMap::default();
         result.insert("status".to_string(), Value::I32(i32::from(output.status)));
         result.insert(

@@ -16,9 +16,10 @@
 //! attribute expressions of XML files), which `moqui lint --screens` does not read (docs/dev/JS-Types-Tooling.md):
 //!
 //! - `unmarked-refusal` ([`refusals`], Big-Reviews1 2.5): an error in every component; none are left.
-//! - `find-map-unknown-field` and `find-map-pk-drops` ([`find_maps`], Big-Reviews1 2.8): errors everywhere. A baseline
-//!   (`--baseline FILE`) holds the ones there are, by rule, file, entity and keys (no line, so an edit above one does not
-//!   make it new); a new one fails, and one fixed is counted as retired, for its entry to be removed.
+//! - `find-map-unknown-field`, `bulk-map-unknown-field` and `find-map-pk-drops` ([`find_maps`], Big-Reviews1 2.8):
+//!   errors everywhere. A baseline (`--baseline FILE`) holds the ones there are, by rule, file, entity and keys (no line,
+//!   so an edit above one does not make it new); a new one fails, and one fixed is counted as retired, for its entry to be
+//!   removed.
 //! - `script-lib-copy` ([`library_copies`], Big-Reviews1 5.2): a local copy of a function of the framework's script
 //!   library (`ScriptLib.js`) in a server script, an error everywhere; the copies there were are a baseline built in
 //!   (`crates/moqui-devkit/script-lint-baseline/library-copies.txt`) that only shrinks, and an entry whose copy is gone
@@ -265,7 +266,16 @@ fn lint_with<'e>(
         for site in sites {
             let keys = site.keys.join(",");
             let detail = if site.rule == find_maps::UNKNOWN_FIELD {
-                format!("{} has no field {keys}: condition(map) leaves the key out", site.entity)
+                format!(
+                    "{} has no field {keys} a condition compares: condition(map) leaves the key out, or refuses a json \
+                     field given whole",
+                    site.entity
+                )
+            } else if site.rule == find_maps::BULK_UNKNOWN_FIELD {
+                format!(
+                    "{} has no field {keys}: the bulk delete or update by this map is refused",
+                    site.entity
+                )
             } else {
                 format!(
                     "{}: one() with the whole primary key leaves out {keys} of the map; use condition(field, value)",
@@ -401,9 +411,9 @@ const MAX_BYTES: u64 = 1 << 20;
 ///
 /// # Errors
 ///
-/// None today: a file that cannot be read is logged and passed over.
+/// Returns an error when one of the roots cannot be read. A file that cannot is logged and passed over.
 pub fn lint_tree(components: &Path, roots: &[PathBuf], entities: &dyn Entities) -> Result<Report, Error> {
-    let (mut report, read) = lint_files(components, roots, entities);
+    let (mut report, read) = lint_files(components, roots, entities)?;
     // an entry is checked when its file was read, or is gone from under a root the run read
     let covered = |entry: &str| {
         let file = entry.rsplit_once(' ').map_or(entry, |(file, _)| file);
@@ -415,12 +425,13 @@ pub fn lint_tree(components: &Path, roots: &[PathBuf], entities: &dyn Entities) 
 }
 
 /// The findings of every file under `roots`, no baseline applied, and the names of the files read.
-fn lint_files(components: &Path, roots: &[PathBuf], entities: &dyn Entities) -> (Report, BTreeSet<String>) {
-    let mut files = Vec::new();
-    let mut seen = BTreeSet::new();
-    for root in roots {
-        walk(root, &mut seen, &mut files);
-    }
+fn lint_files(
+    components: &Path,
+    roots: &[PathBuf],
+    entities: &dyn Entities,
+) -> Result<(Report, BTreeSet<String>), Error> {
+    let enters = |name: &str| !name.starts_with('.') && !SKIPPED.contains(&name);
+    let mut files = crate::walk::project_files(roots, &enters, &linted)?;
     files.sort();
     files.dedup();
     let named = |file: &Path| {
@@ -465,7 +476,17 @@ fn lint_files(components: &Path, roots: &[PathBuf], entities: &dyn Entities) -> 
         report.findings.extend(findings);
     }
     let read = texts.into_iter().map(|(name, _, _)| name).collect();
-    (report, read)
+    Ok((report, read))
+}
+
+/// Whether the lint reads the file `path`: a script or an XML file, not a hidden, minified, generated or very large one.
+fn linted(path: &Path) -> bool {
+    let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    !name.starts_with('.')
+        && (name.ends_with(".js") || name.ends_with(".xml"))
+        && !name.ends_with(".min.js")
+        && !name.ends_with(".generated.js")
+        && std::fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_BYTES)
 }
 
 /// Leaves out the library copies `known` holds, and names its entries that a file the run read (or should have, by its
@@ -490,41 +511,6 @@ fn apply_library_baseline(report: &mut Report, known: &BTreeSet<String>, covered
             .is_none_or(|entry| !known.contains(entry))
     });
     report.library_known = before - report.findings.len();
-}
-
-fn walk(dir: &Path, seen: &mut BTreeSet<PathBuf>, files: &mut Vec<PathBuf>) {
-    // a linked component is read once, by the first path that reaches it
-    let Ok(real) = dir.canonicalize() else {
-        return;
-    };
-    if !seen.insert(real) {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') {
-            continue;
-        }
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if meta.is_dir() {
-            if !SKIPPED.contains(&name.as_ref()) {
-                walk(&path, seen, files);
-            }
-        } else if meta.len() <= MAX_BYTES
-            && (name.ends_with(".js") || name.ends_with(".xml"))
-            && !name.ends_with(".min.js")
-            && !name.ends_with(".generated.js")
-        {
-            files.push(path);
-        }
-    }
 }
 
 #[cfg(test)]

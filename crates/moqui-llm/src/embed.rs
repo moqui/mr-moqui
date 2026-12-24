@@ -138,9 +138,32 @@ pub(crate) fn post(
     cancel: &CancelToken,
     max: usize,
 ) -> Result<Option<Posted>, ProviderError> {
+    let body = serde_json::to_vec(body)
+        .map_err(|error| ProviderError::new(ErrorClass::BadRequest, format!("the request body: {error}")))?;
+    post_body(target, url, body, "application/json", limits, cancel, max)
+}
+
+/// [`post`] of a body of `content_type`.
+pub(crate) fn post_body(
+    target: &Target,
+    url: &str,
+    body: Vec<u8>,
+    content_type: &str,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+    max: usize,
+) -> Result<Option<Posted>, ProviderError> {
     let started = Instant::now();
-    let Some((status, headers, stream)) = provider::open_json(target, url, body, "application/json", limits, cancel)?
-    else {
+    let opened = provider::open_body(
+        target,
+        url,
+        bytes::Bytes::from(body),
+        content_type,
+        "application/json",
+        limits,
+        cancel,
+    )?;
+    let Some((status, headers, stream)) = opened else {
         return Ok(None);
     };
     let first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
@@ -159,6 +182,57 @@ pub(crate) fn post(
             format!("the response of the model server did not end in time ({end:?})"),
         )),
     }
+}
+
+/// A file part of a form.
+pub(crate) struct FormFile<'a> {
+    pub field: &'a str,
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub bytes: &'a [u8],
+}
+
+/// A multipart form of `fields` and `files`, and its `Content-Type`, with a boundary that is in none of them (so no text
+/// of a caller's can end a part or start one).
+pub(crate) fn multipart_form(fields: &[(&str, String)], files: &[FormFile<'_>]) -> (String, Vec<u8>) {
+    let mut serial = moqui_ml_api::serial();
+    let boundary = loop {
+        let boundary = format!("moqui-form-{serial:016x}");
+        let inside = |bytes: &[u8]| {
+            bytes
+                .windows(boundary.len())
+                .any(|window| window == boundary.as_bytes())
+        };
+        if !files.iter().any(|file| inside(file.bytes)) && !fields.iter().any(|(_, value)| inside(value.as_bytes())) {
+            break boundary;
+        }
+        serial = serial.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    };
+    let mut body = Vec::with_capacity(files.iter().map(|file| file.bytes.len() + 256).sum::<usize>() + 1024);
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    for FormFile {
+        field,
+        name,
+        media_type,
+        bytes,
+    } in files
+    {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\n\
+                 Content-Type: {media_type}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
 /// The usage of an embeddings response: its `prompt_tokens` (or `total_tokens`) as input.

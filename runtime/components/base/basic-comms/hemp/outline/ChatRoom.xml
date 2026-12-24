@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Room details and settings" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The room menu and the side pane of a room on the Chat screen (outline/Chat names the screen). What
+        a user may change depends on whether they are a member, moderator or owner.</description>
+    <section id="skqeh" title="Details">
+        <element id="evrqv" kind="table" label="People">
+            <shows>the members with their role, also people of other networks</shows>
+            <interaction>Add people, a role changed, Take out</interaction>
+            <response>the room says what changed</response>
+            <link type="designs" ref="story/TalkInRooms#apxld"/>
+            <link type="designs" ref="story/TalkInRooms#ay3n4"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+        </element>
+        <element id="erib4" kind="button" label="Invite back">
+            <shows>under the members, to the room's owner and moderators: the people of other XMPP servers who were taken out</shows>
+            <interaction>Invite back chosen for one of them</interaction>
+            <response>they are sent an invitation and may join again; the join is theirs</response>
+            <link type="designs" ref="story/TalkInRooms#apxld"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#inviteBack:post"/>
+        </element>
+        <element id="ebknu" kind="table" label="Media, Files, Voice, Links, Pinned, Search in the room">
+            <shows>what was sent, by kind, and the messages that hold searched words; in an encrypted room only what
+                this device can read</shows>
+            <interaction>a file or link opened, or its message gone to</interaction>
+            <link type="designs" ref="story/TalkInRooms#amwt1"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/ChatTui.xml#ChatTuiLinkList"/>
+        </element>
+        <element id="eqgeo" kind="table" label="Boards">
+            <shows>the room's boards</shows>
+            <link type="designs" ref="story/DrawOnBoards#a6jmy"/>
+            <link type="designs" ref="story/DrawOnBoards#ae808"/>
+            <link type="target" ref="outline/Boards"/>
+        </element>
+        <element id="ev9ny" kind="form" label="Person card">
+            <shows>the person's addresses on each network</shows>
+            <interaction>Rename, Add, Not this person, or Undo my changes</interaction>
+            <response>the change is the user's own; nobody else sees it</response>
+            <link type="designs" ref="story/TalkInRooms#amz9e"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#renamePerson:post"/>
+            <link type="implements" artifact="transition:component://basic-comms/screen/BasicComms/Chat.xml#separatePerson:post"/>
+        </element>
+    </section>
+    <section id="stau7" title="The user's own choices">
+        <element id="ehcq3" kind="form" label="Notify me of, Mute, Leave the room">
+            <interaction>all messages, mentions only or nothing; the room muted, pinned, archived or left</interaction>
+            <response>when its last owner leaves, another member becomes the owner</response>
+            <link type="designs" ref="story/TalkInRooms#a9htr"/>
+            <link type="designs" ref="framework:story/Notify#a92f3"/>
+        </element>
+        <element id="e5ij8" kind="button" label="Block, Report spam, Not spam">
+            <response>the conversation goes to Spam and blocked, or comes back from there</response>
+            <link type="designs" ref="story/TalkInRooms#ar9be"/>
+            <link type="designs" ref="story/CallsAndVoicemail#ayew3"/>
+            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="designs" ref="framework:story/Chat#avwwg"/>
+        </element>
+    </section>
+    <section id="s12ss" title="Room settings">
+        <element id="eoplz" kind="form" label="Room settings">
+            <interaction>name, topic, who may see and join it, whether calls are encrypted or written down; the room
+                archived</interaction>
+            <link type="designs" ref="story/TalkInRooms#apxld"/>
+        </element>
+        <element id="e3ez1" kind="table" label="Invite links, Join requests">
+            <shows>the links in force with how often each was used, and who asks to join</shows>
+            <interaction>a link made with its end and number of people, or revoked; a request approved or
+                refused</interaction>
+            <link type="designs" ref="story/TalkInRooms#apxld"/>
+            <link type="designs" ref="framework:story/Chat#aq6g2"/>
+        </element>
+        <element id="eiqkq" kind="form" label="Disappearing messages">
+            <interaction>a time chosen</interaction>
+            <response>messages written from then on are deleted after it, for everyone</response>
+            <link type="designs" ref="story/EncryptedChat#aip1t"/>
+            <link type="designs" ref="framework:story/Chat#a1863"/>
+        </element>
+        <element id="eos5a" kind="form" label="Bridge to another network">
+            <shows>the networks the room is joined to, which way messages go, and whether it works</shows>
+            <interaction>a network's room chosen, the way and what goes over; End</interaction>
+            <response>messages go over from then on; not offered in an encrypted room</response>
+            <link type="designs" ref="story/TalkInRooms#aa477"/>
+            <link type="designs" ref="framework:story/Chat#a4w0d"/>
+            <link type="designs" ref="framework:story/Chat#al4um"/>
+        </element>
+    </section>
+</screen-outline>

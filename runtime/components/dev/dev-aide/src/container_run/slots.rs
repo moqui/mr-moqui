@@ -37,7 +37,8 @@ use super::{folder, LocalEngine, LABEL_USER};
 pub const NAME_PREFIX: &str = "moqui-agent-build-";
 /// The label that makes a volume a slot: the top of the main tree that it is for.
 pub const LABEL_BUILDS: &str = "moqui.devaide.builds";
-/// The label that says where the runtime of its server is.
+/// The label that says where the runtime of its server is, for whoever looks at the engine's volumes: no server removes
+/// another's by it.
 pub const LABEL_RUNTIME_DIR: &str = "moqui.devaide.runtime-dir";
 /// How long a slot that nobody builds in stays.
 const KEPT_UNUSED: Duration = Duration::from_secs(14 * 24 * 3600);
@@ -220,29 +221,23 @@ pub(super) fn disk_of(mountpoint: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The slots on `host`: those of the server of `runtime`, and those of any other.
-fn all_slots(host: &DockerHost, runtime: &Path) -> Result<(Vec<VolumeInfo>, Vec<VolumeInfo>), String> {
-    let found = host
-        .list_volumes(&[LABEL_BUILDS.to_string()])
-        .map_err(|err| err.to_string())?;
-    let (key, server) = (super::runtime_key(runtime), super::server_id());
-    let has = |volume: &VolumeInfo, label: &str, value: &String| volume.labels.get(label) == Some(value);
-    Ok(found
-        .into_iter()
-        // an engine that reads no filter lists every volume
-        .filter(|volume| volume.labels.contains_key(LABEL_BUILDS))
-        .partition(|volume| has(volume, super::LABEL_RUNTIME, &key) && has(volume, super::LABEL_SERVER, &server)))
+/// Whether a volume is of the server of `runtime`: it has the labels of both. Any other's is not this one's to remove,
+/// whether its runtime is there or not.
+pub(super) fn is_own(volume: &VolumeInfo, runtime: &Path) -> bool {
+    let has = |label: &str, value: String| volume.labels.get(label) == Some(&value);
+    has(super::LABEL_RUNTIME, super::runtime_key(runtime)) && has(super::LABEL_SERVER, super::server_id())
 }
 
 /// The slots of the server of `runtime` on `host`.
 fn slots(host: &DockerHost, runtime: &Path) -> Result<Vec<VolumeInfo>, String> {
-    all_slots(host, runtime).map(|(own, _)| own)
-}
-
-/// Whether the server of a slot is no more, as of a checkout or a test's runtime that was deleted: its runtime is not there.
-pub(super) fn left_behind(volume: &VolumeInfo) -> bool {
-    let dir = volume.labels.get(LABEL_RUNTIME_DIR).map(Path::new);
-    dir.is_some_and(|dir| dir.is_absolute() && matches!(dir.try_exists(), Ok(false)))
+    let found = host
+        .list_volumes(&[LABEL_BUILDS.to_string()])
+        .map_err(|err| err.to_string())?;
+    Ok(found
+        .into_iter()
+        // an engine that reads no filter lists every volume
+        .filter(|volume| volume.labels.contains_key(LABEL_BUILDS) && is_own(volume, runtime))
+        .collect())
 }
 
 /// Empty a slot that nothing holds, by removing its volume.
@@ -350,14 +345,13 @@ pub(crate) fn any_moqui(runtime: &Path) -> bool {
 }
 
 /// Empty the slots nobody has now that take more than `most_bytes`, were not built in for [`KEPT_UNUSED`], have no record, or
-/// are more than `most`; those of a server whose runtime was deleted; and delete the records of those that are gone. One that
-/// does not go is logged.
+/// are more than `most`, and delete the records of those that are gone. One that does not go is logged. Another server's stay.
 pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path, most: usize, most_bytes: u64) {
     let _one = lock(&GIVING);
     let (mut there, mut known) = (Vec::new(), true);
     for engine in engines {
         let host: &Arc<DockerHost> = &engine.host;
-        let (found, others) = match all_slots(host, runtime) {
+        let found = match slots(host, runtime) {
             Ok(found) => found,
             Err(err) => {
                 tracing::warn!("Dev AIDE: the build slots on {} were not listed: {err}", engine.name());
@@ -365,14 +359,6 @@ pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path, most: usize, most_b
                 continue;
             }
         };
-        for volume in others.iter().filter(|volume| left_behind(volume)) {
-            if let Err(err) = host.remove_volume(&volume.name) {
-                tracing::warn!(
-                    "Dev AIDE: the build slot {} of a deleted runtime stays: {err}",
-                    volume.name
-                );
-            }
-        }
         if found.is_empty() {
             continue;
         }

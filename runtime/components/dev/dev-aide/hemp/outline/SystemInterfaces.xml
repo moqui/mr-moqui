@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="System Interfaces" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Technical Design › System Interface (plans/Dev-HEMP.md §7.4): a component's system-to-system
-        interactions, each with its format, transport and fields mapped to the data model, the activities it designs and
-        the service or REST path it became.</description>
+    <description>Technical Design › System Interface: a component's system-to-system interactions, each with its
+        format, transport and fields mapped to the data model, the activities it designs and the service or REST path it
+        became.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Links.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces/Built.xml"/>
@@ -43,6 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#FieldRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/SystemInterfaces.xml#updateField:any"/>
             <link type="designs" ref="story/TechnicalDesign#azxj7"/>
+            <link type="designs" ref="story/Implement#anbte"/>
+            <link type="designs" ref="story/Implement#ak9e9"/>
         </element>
         <element id="efbih" kind="form" label="Maps to">
             <shows>the entity fields a field carries: the interface's data mapping</shows>

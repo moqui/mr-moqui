@@ -357,13 +357,9 @@ fn a_tcp_command_told_later_takes_tcp_in_and_offers_the_candidate() {
     let browser: SocketAddr = "127.0.0.1:5001".parse().unwrap();
     let ice_tcp: SocketAddr = "127.0.0.1:10001".parse().unwrap();
     // a DTLS record by its first byte, which the SFU counts as received whichever peer takes it
-    let datagram = || Command::TcpIn {
-        from: browser,
-        data: vec![22; 20],
-    };
+    let datagram = vec![22; 20];
 
-    d.command(datagram());
-    assert_eq!(d.sfu.stats().received, 0, "no ICE-TCP yet: not taken");
+    assert!(!d.tcp_frames(), "no ICE-TCP yet");
     d.frame(route(1), ROOM, "A", 1, "", &json!({"rtc":"join","sdp":browser_offer()}));
     let early = answered_candidates(&take_sent(), 1);
     assert!(
@@ -371,12 +367,15 @@ fn a_tcp_command_told_later_takes_tcp_in_and_offers_the_candidate() {
         "{early:?}"
     );
 
+    let (send, frames) = std::sync::mpsc::sync_channel(4);
     d.command(Command::Tcp {
         addr: ice_tcp,
         streams: Arc::default(),
+        frames,
     });
-    assert_eq!(d.tcp.as_ref().map(|(addr, _)| *addr), Some(ice_tcp));
-    d.command(datagram());
+    assert_eq!(d.tcp.as_ref().map(|(addr, ..)| *addr), Some(ice_tcp));
+    send.send(super::tcp::Frame::for_test(browser, datagram)).unwrap();
+    d.tcp_frames();
     assert_eq!(d.sfu.stats().received, 1, "the ICE-TCP datagram reaches the SFU");
     d.frame(route(2), ROOM, "B", 1, "", &json!({"rtc":"join","sdp":browser_offer()}));
     let late = answered_candidates(&take_sent(), 2);

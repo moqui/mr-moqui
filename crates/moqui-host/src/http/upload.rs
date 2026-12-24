@@ -21,6 +21,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use moqui_core::resource::malware;
+
 use super::{admission, BodyRefused, HttpState, ListenLimits};
 use crate::guard::Event;
 
@@ -29,12 +31,15 @@ const UPLOAD_FEED: usize = 1024 * 1024;
 
 /// A `multipart/form-data` body read as it arrives, up to `limit` bytes: its fields, and its files in memory or (past
 /// 256 KiB) spooled to `runtime/tmp/upload`. Each chunk must come within `webapp-list/webapp[webroot]/web-protection/requests@upload-idle-timeout`.
-/// `_slot` is the upload's place among those arriving ([`Uploads::take`]), held while it is read.
+/// With a malware scanner set, each file has been scanned when this returns, or the first one refused: no request worker
+/// waits for the scanner. `client` is whom it comes from. `_slot` is the upload's place among those arriving
+/// ([`Uploads::take`]), held until then.
 pub(crate) async fn read_multipart(
     state: &HttpState,
     body: axum::body::Body,
     limit: usize,
     content_type: &str,
+    client: IpAddr,
     _slot: UploadSlot,
 ) -> Result<moqui_core::web::multipart::Parsed, BodyRefused> {
     use futures_util::StreamExt as _;
@@ -83,7 +88,13 @@ pub(crate) async fn read_multipart(
             fed.map_err(refused)?;
         }
         if done {
-            return reader.finish().map_err(refused);
+            let parsed = reader.finish().map_err(refused)?;
+            if parsed.files.is_empty() {
+                return Ok(parsed);
+            }
+            return crate::scan::scanned(&owner_of(client), parsed, |parsed, round| parsed.scan(round))
+                .await
+                .map_err(|err| BodyRefused::Failed(err.to_string()));
         }
     }
 }
@@ -91,13 +102,15 @@ pub(crate) async fn read_multipart(
 /// A body that is one file (a DAV `PUT`) read as it arrives, up to `limit` bytes, as an upload's file part is: in
 /// memory up to 256 KiB, then spooled to `runtime/tmp/upload`, never held whole (SEC-FIL-04). Each chunk must come
 /// within `webapp-list/webapp[webroot]/web-protection/requests@upload-idle-timeout`. A body refused or cut short leaves no file.
-/// Its sender's credentials held before it is read, so it is an upload with a user, counted only in the totals.
+/// Its sender's credentials held before it is read, so it is an upload with a user, counted only in the totals. It is
+/// scanned as [`read_multipart`]'s files are.
 pub(crate) async fn read_to_spool(
     state: &HttpState,
     body: axum::body::Body,
     limit: usize,
     file_name: &str,
     content_type: &str,
+    client: IpAddr,
 ) -> Result<moqui_core::web::multipart::UploadedFile, BodyRefused> {
     use futures_util::StreamExt as _;
     use moqui_core::web::multipart::{BodySpool, MultipartError, Spool};
@@ -143,9 +156,17 @@ pub(crate) async fn read_to_spool(
             fed.map_err(refused)?;
         }
         if done {
-            return spool.finish(file_name, content_type).map_err(refused);
+            let file = spool.finish(file_name, content_type).map_err(refused)?;
+            return crate::scan::scanned(&owner_of(client), file, |file, round| file.scan(round))
+                .await
+                .map_err(|err| BodyRefused::Failed(err.to_string()));
         }
     }
+}
+
+/// Whom a client's scans are counted for.
+fn owner_of(client: IpAddr) -> String {
+    malware::owner_of_address(&client.to_string())
 }
 
 /// The uploads arriving now on a listener set ([`HttpState::uploads`]): all of them, and by client, an IPv6 one by its

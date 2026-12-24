@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <entity-facade-xml type="seed-initial">
   <moqui.service.job.ServiceJob jobName="public_account_cleanup" description="Remove expired public account challenges and rate buckets" serviceName="org.moqui.public.AccountServices.cleanup#ExpiredChallenges" cronExpression="0 0 * * * ?" paused="N" errorHistoryOnly="Y"/>
+  <!-- the notices, codes and ends of the recoveries of a lost second factor; a server that was down catches up -->
+  <moqui.service.job.ServiceJob jobName="factor_recoveries" description="Go on with the recoveries of lost second factors: notices, codes, ends" serviceName="org.moqui.impl.FactorRecoveryServices.run#FactorRecoveries" cronExpression="0 0/10 * * * ?" paused="N" errorHistoryOnly="Y"/>
 </entity-facade-xml>

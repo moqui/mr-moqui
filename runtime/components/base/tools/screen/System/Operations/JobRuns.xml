@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     numbers among its results; a run that ended without an error while its results count failed items is "ended with failed
     items", never a success. A run opens JobRunDetail. No message, result text or parameter is listed, and a job run carries no
     organization. Reading needs ADMIN_OPERATION_VIEW, checked by the service. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Job runs" default-menu-index="2" menu-image="sym_o_history" menu-image-type="icon">
     <parameter name="jobName"/>
@@ -69,6 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="Job runs are not available to you."/>
         <section name="RunsSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/JobsAndTopics#ekvpc -->
                 <form-single name="RunFind" transition="." map="findValues">
                     <field name="jobName"><default-field title="Job" tooltip="A job's whole name"><text-line size="36"/></default-field></field>
                     <field name="state">
@@ -84,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="text-caption text-warning" condition="periodFrom != null &amp;&amp; found?.fromDate &amp;&amp; periodFrom &lt; Date.parse(found.fromDate)"
                         text="Only the last ${found.rangeDays} days of this period are shown, from ${ec.l10n.format(found.fromDate, 'yyyy-MM-dd')}."/>
                 <label type="p" style="m-muted" condition="!runs.length" text="No run matches."/>
+                <!-- hemp: tools:outline/JobsAndTopics#ekvpc -->
                 <form-list name="RunList" list="runs" skip-form="true" paginate="true">
                     <field name="jobRunId">
                         <default-field title="Run">

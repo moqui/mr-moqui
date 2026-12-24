@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.call.CallServices, which checks the participant or the room. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/Call#dnhv8 -->
     <entity entity-name="CallSession" package="moqui.call" use="transactional" cache="never">
         <description>A call. A direct call (CskDirect) rings its callee until answered, declined, timed out or canceled; a
             group call (CskGroup, a room's call or several users') is active from its start and the invited join it. statusId
@@ -128,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/Call#dmoc8 -->
     <entity entity-name="CallParticipant" package="moqui.call" use="transactional" cache="never">
         <description>A person in a call: a local user (CikLocal), and later a guest (CikGuest) or a phone party (CikPhone).
             Being a participant grants only what the call allows (its media and its controls), not room membership.
@@ -144,6 +146,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="admissionStatusId" type="id"/>
         <field name="admittedDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
+        <field name="leftRoomDate" type="date-time"><description>When they were taken out of the call (CasRevoked) because they
+            are no longer a member of its room (leave#RoomCalls): a member of the room again, they may join again. Empty for one the
+            call's host removed.</description></field>
         <field name="assistDirector" type="text-indicator"><description>Y: a host switched this member on in the call's
             people list, so their spoken requests to their own assistant are heard (Assist in calls,
             plans/archive/Machine-Learning.md §2.8, D39; set#CallAssistDirector). A host always directs; a guest never.</description></field>
@@ -183,6 +188,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/Call#dmoc8 -->
     <entity entity-name="CallLeg" package="moqui.call" use="transactional" cache="never">
         <description>One way a participant is in a call. A web leg (CltWeb) is a browser; guest, desk-phone and phone legs
             come later. statusId keeps the outcome: ClsOffered (ringing), ClsAnswered (in the call: answered, or joined),
@@ -323,11 +329,13 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="openedByUserId" related="userId"/></relationship>
         <index name="CALL_BOARD_PAGE"><index-field name="wikiPageId"/><index-field name="closedDate"/></index>
     </entity>
-    <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/Call#dpdnf -->
+    <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never" generic-access="read">
         <description>A link to a meeting, for people with no account (W3): /call/&lt;token&gt;. Only the token's hash is kept
             (the token is shown once, when the link is made). policyEnumId: ClpLobby, a guest waits until someone in the call
-            admits them; ClpLink, a guest comes straight in. Opening the link starts its meeting (a CallSession with this
-            callLinkId) when none is going. A revoked or expired link takes no one, and revoking it removes its guests.</description>
+            admits them; ClpLink, a guest comes straight in (into a meeting no guest was removed from or turned away from). Opening the link starts its meeting (a CallSession with this
+            callLinkId) when none is going. A revoked or expired link takes no one, nor does one whose owner's account is disabled or ended;
+            revoking it removes its guests.</description>
         <field name="callLinkId" type="id" is-pk="true"/>
         <field name="tokenHash" type="text-medium"/>
         <field name="name" type="text-medium"/>
@@ -360,7 +368,8 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="CallGuest" package="moqui.call" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/Call#dmoc8 -->
+    <entity entity-name="CallGuest" package="moqui.call" use="transactional" cache="never" generic-access="read">
         <description>A person in a call with no login, by a call link: their name and a short-lived credential (only its
             hash), which their page sends in the first frame of its own socket (/callws), never in a URL. The credential
             reaches only this call's signaling; it ends at credentialExpireDate, or when the guest or the link is revoked.</description>
@@ -401,6 +410,7 @@ along with this software (see the LICENSE.md file). If not, see
         logged per leg (CallNoticeConsent). Reached only through org.moqui.call.CallRecordingServices, which checks who
         may record and read (CallRecordings.js). -->
 
+    <!-- hemp: framework:data-statement/Call#dmhrq -->
     <entity entity-name="CallRecording" package="moqui.call" use="transactional" cache="never">
         <description>A recording of a call, started by ownerUserId (a host of the call). kindEnumId: CrkPerTrack (each
             track and the mixed audio) or CrkMixed (the mixed audio only). statusId: CrsRecording, CrsPaused (pauseReason:
@@ -482,6 +492,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/Call#dmhrq -->
     <entity entity-name="CallRecordingTrack" package="moqui.call" use="transactional" cache="never">
         <description>One track of a recording: a leg's microphone, camera, screen or screen audio (callLegId, source), or
             the mixed audio of the call (trackKindEnumId CrtMix, no leg). codec is opus or vp8, contentType audio/ogg or
@@ -589,6 +600,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/Call#dmp0f -->
     <entity entity-name="CallNoticeConsent" package="moqui.call" use="transactional" cache="never">
         <description>A notice one leg got of what is kept of its call, and its answer (plans/archive/data-model-review/Framework-Comms.md
             3.7). noticeKindEnumId: CnkRecording, the recording's (callRecordingId; recordingScope, what is recorded,
@@ -802,6 +814,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_ASSIST_LOOK_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/Call#dmcub -->
     <entity entity-name="CallTranscript" package="moqui.call" use="transactional" cache="never">
         <description>Text transcribed from a call's audio: a live caption kept by the media node (callSessionId and
             callLegId: with calls/captions@store, or while the call's hosts keep a transcript and that leg allows it, then

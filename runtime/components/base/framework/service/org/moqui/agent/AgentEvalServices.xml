@@ -73,6 +73,7 @@
         <out-parameters><parameter name="scoreId"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AgentEval.js').execute('review',context))</script></actions>
     </service>
+    <!-- hemp: framework:process/EvaluateAgents -->
     <service verb="start" noun="Experiment" allow-remote="false" transaction="ignore">
         <description>Runs the current version of a dataset through agentId (default the dataset's agent; each item and
             trial an AgentRun on the job surface as the current user, so the agent must serve job and the user needs
@@ -86,6 +87,7 @@
         <out-parameters><parameter name="experimentId"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AgentEval.js').execute('start',context))</script></actions>
     </service>
+    <!-- hemp: framework:process/EvaluateAgents -->
     <service verb="advance" noun="Experiments" allow-remote="false" transaction="ignore">
         <description>For each running experiment (or experimentId): reads the runs that ended, calls service targets, scores
             the outputs with the dataset's scorers, and ends the experiment when every result is done. A job each minute,
@@ -99,6 +101,7 @@
         <in-parameters><parameter name="experimentId" required="true"/></in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AgentEval.js').execute('cancel',context))</script></actions>
     </service>
+    <!-- hemp: framework:process/EvaluateAgents -->
     <service verb="score" noun="LiveRuns" allow-remote="false" transaction="ignore">
         <description>Scores a samplingRate share of the completed runs of each agent a scorer is attached to (source
             AgssLive). A job each five minutes.</description>

@@ -10,7 +10,8 @@
  *   that the push service dropped is made again.
  * - enable(): from the user's click only. Asks the browser's permission, subscribes with the server's VAPID key
  *   (/WebPush/status) and stores the subscription (/WebPush/store).
- * - disable() and beforeLogout(): end the browser's subscription and forget it on the server (/WebPush/delete).
+ * - disable(): end the browser's subscription and forget it on the server (/WebPush/delete).
+ * - endHere(): end the browser's subscription alone, once the user has signed out.
  *
  * Without push (a browser tab on iOS, which pushes only to a web app added to the Home Screen; an old browser; a server
  * without the web-push feature) the toggle still turns on desktop notifications while a page is open, and says why push
@@ -244,15 +245,12 @@
                 })
         },
 
-        // Before the logout link is followed: end this browser's subscription. Bounded, so a slow network does not hold
-        // the logout; the server also deletes the visit's subscriptions when it logs out.
-        beforeLogout() {
+        // Once the server has signed the user out: this browser's subscription ends, so the next user of the device gets none
+        // of this user's pushes. The server deleted those the visit stored, and drops an older one at its next push, which the
+        // push service answers as gone.
+        endHere() {
             setWanted(false)
-            const work = current().then(subscription => {
-                if (!subscription) return null
-                return forget(subscription.endpoint).then(() => subscription.unsubscribe().catch(() => null))
-            })
-            return Promise.race([work, new Promise(resolve => setTimeout(resolve, 1500))]).catch(() => null)
+            return current().then(subscription => subscription && subscription.unsubscribe().catch(() => null))
         }
     }
     moqui.push = push

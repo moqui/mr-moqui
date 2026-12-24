@@ -221,7 +221,7 @@ impl Session {
 
     // ---- value urls ----
 
-    /// A field changed: a display whose value url depends on it asks again, and an empty text line whose default does.
+    /// A field changed: a display whose value url depends on it asks again, and a text line or text area whose default does.
     pub(super) fn refresh_values(&mut self, name: &str) {
         let targets: Vec<ValueTarget> = self
             .index
@@ -246,6 +246,12 @@ impl Session {
                     ))
                 }
                 Widget::TextLine {
+                    default_url,
+                    default_parameters,
+                    depends_on,
+                    ..
+                }
+                | Widget::TextArea {
                     default_url,
                     default_parameters,
                     depends_on,
@@ -299,8 +305,8 @@ impl Session {
     }
 
     /// A value url's answer: a list or `{options}` whose first entry has `label` and `value`, an object with them, or
-    /// plain text. A display shows the label and posts the value; a text line takes the text as its value when the
-    /// user has not typed one.
+    /// plain text. A display shows the label and posts the value; a text line takes the text as its value; a text area
+    /// does when it is empty or still has the text it was given before.
     pub(super) fn value_reply(&mut self, field: &str, result: Result<serde_json::Value, LinkError>) {
         let value = match result {
             Ok(value) => value,
@@ -344,6 +350,16 @@ impl Session {
             }
             Some(Widget::TextLine { .. }) if !plain.is_empty() => {
                 self.set_buffer(field, crate::model::clean_text(&plain));
+            }
+            Some(Widget::TextArea { .. }) => {
+                let now = self.edits.get(field).to_string();
+                if now.is_empty() || self.given_text.get(field) == Some(&now) {
+                    let text = crate::model::clean_text(&plain);
+                    self.given_text.insert(field.to_string(), text.clone());
+                    if text != now {
+                        self.set_buffer(field, text);
+                    }
+                }
             }
             _ => {}
         }

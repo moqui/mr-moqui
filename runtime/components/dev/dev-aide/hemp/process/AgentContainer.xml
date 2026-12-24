@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Run an agent's specs and commands in a container" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/DelegateToAgents#al27i"/>
+    <link type="designs" ref="story/DelegateToAgents#aujib"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#AgentContainer"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.sweep#ContainerRuns"/>
+    <link type="code" file="src/container_run/agent.rs"/>
+    <link type="code" file="src/container_run/tree.rs"/>
+    <link type="code" file="src/agent/specs.rs"/>
+    <trigger>An agent runs specs or a command.</trigger>
+    <step id="tgaf5"><text>Copy the files git lists of the framework and the components needed, the conversation's
+        worktrees in place of their main trees; leave out settings, secrets and repositories' own data.</text></step>
+    <step id="tq3ve"><text>Where no container runs for agents, run specs on this machine as the server's user, one
+        run at a time, once the developer approved the changed files; run no command.</text></step>
+    <step id="tcegt"><text>Start a container with no network, a read-only system, a user that is not root and the
+        limits of the settings; a run past the count waits.</text></step>
+    <step id="tl831"><text>Run the command and answer its result, what it printed and the files it
+        changed.</text></step>
+    <step id="tw7ak"><text>Bring back, as a change set to approve, only the changed files the agent named and only
+        plain text of the tree.</text></step>
+    <step id="t42g0"><text>Delete the container and its tree; a job removes what a stopped server left.</text></step>
+</process-outline>

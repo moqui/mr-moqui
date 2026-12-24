@@ -115,6 +115,7 @@ pub(super) static WEB: HostClass = HostClass {
         method!("ec.web", "getHostName", [OptBool], get_host_name),
         method!("ec.web", "getResourceDistinctValue", [], get_resource_distinct_value),
         method!("ec.web", "rotateSession", [], rotate_session),
+        method!("ec.web", "renewSession", [], renew_session),
         method!("ec.web", "declineSession", [], decline_session),
         method!("ec.web", "noteAuthFailure", [], note_auth_failure),
     ],
@@ -130,6 +131,7 @@ pub(super) static WEB: HostClass = HostClass {
         method!("ec.web", "reservedPaths", [], reserved_paths),
         method!("ec.web", "reservedSubPaths", [], reserved_sub_paths),
         method!("ec.web", "servesFrameworkScreens", [], serves_framework_screens),
+        method!("ec.web", "mayReadStatus", [], may_read_status),
     ],
     hidden: &[
         method!("ec.web", "sendError", [Int, OptText, OptText], send_error),
@@ -183,26 +185,37 @@ fn map_value(entries: std::collections::BTreeMap<String, Value>) -> Value {
 }
 
 /// A value for a JSON response with its entity values and lists as plain maps and lists, at any depth, as Java's Jackson
-/// writes them (`sendJsonResponse(enumList)` sends the rows, not "<object>").
-fn json_plain(value: Value) -> Value {
+/// writes them (`sendJsonResponse(enumList)` sends the rows, not "<object>"), without the fields `reader` leaves out. What
+/// leaves names out of an answer ([`crate::entity::custom_fields::strip_custom_fields`]) looks in maps, so it comes after
+/// this.
+pub(crate) fn json_plain(value: Value, reader: &mut crate::script::AnswerReader) -> Value {
     match value {
         Value::Object(_) => {
-            if let Some(map) = crate::script::value_map(&value) {
-                return Value::Map(map.into_iter().map(|(key, item)| (key, json_plain(item))).collect());
+            if let Some(map) = reader.map(&value) {
+                return json_plain(Value::Map(map), reader);
             }
             match crate::script::value_items(&value) {
-                Some(items) => Value::List(items.into_iter().map(json_plain).collect()),
+                Some(items) => json_plain(Value::List(items), reader),
                 None => value,
             }
         }
-        Value::Map(entries) => Value::Map(entries.into_iter().map(|(key, item)| (key, json_plain(item))).collect()),
-        Value::List(items) => Value::List(items.into_iter().map(json_plain).collect()),
+        Value::Map(entries) => Value::Map(
+            entries
+                .into_iter()
+                .map(|(key, item)| (key, json_plain(item, reader)))
+                .collect(),
+        ),
+        Value::List(items) => Value::List(items.into_iter().map(|item| json_plain(item, reader)).collect()),
         other => other,
     }
 }
 
 fn send_json_response(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::web::send_json_response(json_plain(call.value_or_null(0)));
+    let body = crate::entity::custom_fields::strip_custom_fields(json_plain(
+        call.value_or_null(0),
+        &mut crate::script::AnswerReader::default(),
+    ));
+    crate::web::send_json_response(body);
     Ok(Ret::Undefined)
 }
 
@@ -470,6 +483,12 @@ fn rotate_session(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Undefined)
 }
 
+/// Start the browser's session over as a logout does: a new id and token, no user, and none of its attributes.
+fn renew_session(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::session::renew_after_logout().map_err(HostError::Context)?;
+    Ok(Ret::Undefined)
+}
+
 /// Send this request's response with no session cookie or token (impl-commerce F86): see
 /// [`crate::user::session::decline_session`].
 fn decline_session(_call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -520,6 +539,15 @@ fn serves_framework_screens(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     let factory = super::factory()?;
     let host = crate::web::host_name(false);
     Ok(Value::Bool(crate::screen::info::host_serves_framework_screens(&factory, &host)).into())
+}
+
+/// Whether the status routes answer this request ([`crate::web::status`]): one made on this machine, or by an address of
+/// the webroot's `status-ips`. False with no request.
+fn may_read_status(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let factory = super::factory()?;
+    let allowed =
+        crate::web::current_request().is_some_and(|request| crate::web::status::request_allowed(&factory, &request));
+    Ok(Value::Bool(allowed).into())
 }
 
 fn session_token(_call: &mut Call<'_>) -> Result<Ret, HostError> {

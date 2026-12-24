@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Analyst and Report Recipient bring figures to the people who need them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md, Report delivery.</description>
+    <activity id="a3rb9" actors="Analyst">
+        <condition>If one dashboard is not enough</condition>
+        <action>puts several together as one report</action>
+    </activity>
+    <activity id="ahyyq" actors="Analyst">
+        <action>reviews the report as it will go out</action>
+    </activity>
+    <activity id="an35h" actors="Analyst">
+        <action>records when the report goes out, and in which format</action>
+    </activity>
+    <activity id="ald41" actors="Analyst">
+        <action>chooses the recipients among those who may read exactly what they read themselves</action>
+    </activity>
+    <activity id="au6jk" actors="Analyst">
+        <condition>If someone needs it at once</condition>
+        <action>sends the report now</action>
+    </activity>
+    <activity id="aftm3" actors="framework:ReportRecipient">
+        <action>receives the report, and opens it with what they may read now</action>
+    </activity>
+    <break/>
+    <activity id="aovif" actors="Analyst">
+        <action>reviews for each recipient whether the report was sent, and why not</action>
+    </activity>
+    <activity id="aotg3" actors="Analyst">
+        <condition>If a delivery failed</condition>
+        <action>sends it to that recipient again</action>
+    </activity>
+    <activity id="ainrh" actors="Analyst">
+        <condition>If it is not known whether it arrived</condition>
+        <action>asks the recipient, and records what happened</action>
+    </activity>
+    <activity id="ao4nb" actors="Analyst">
+        <condition>If it is not wanted for a time</condition>
+        <action>pauses the schedule, and resumes it</action>
+    </activity>
+    <break/>
+    <activity id="anlw9" actors="Analyst">
+        <condition>If a screen on a wall is to show them</condition>
+        <action>has dashboards shown there in turn</action>
+    </activity>
+</process-story>

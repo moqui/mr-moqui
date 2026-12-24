@@ -30,6 +30,7 @@
 //!   manager restart or the token's 15 minutes end them.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -220,11 +221,14 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
             row.set("linkKeyHash", Value::string(key_fingerprint));
             row.set("linkBundleKey", Value::string(moqui_vault::text::hex(bundle_key)));
             row.set("linkPairedDate", moqui_core::user::now_value());
+            // the new key may link from wherever it is
+            row.set("linkMoveDate", moqui_core::user::now_value());
             // a new link key: what the old one's links proved or offered is not this one's (M6)
             row.set("linkSignPublic", Value::Null);
             row.update(facade)?;
             let mut parts = Parts::new(&id);
             parts.set("linkState", Value::string("paired"));
+            parts.set("linkMember", Value::Null);
             parts.set("approverSet", Value::string(approvers_json(&approvers)));
             for name in [
                 "unsealProofKey",
@@ -237,6 +241,7 @@ pub fn pair(facade: &EntityFacade, secret: &str, key_fingerprint: &str, bundle_k
                 parts.set(name, Value::Null);
             }
             parts.store(facade)?;
+            tell_key(facade, &id, key_fingerprint)?;
             tracing::info!("Manager link: AppInstance {id} paired with link key {key_fingerprint}");
             Ok(Ok(Paired {
                 app_instance_id: id,
@@ -279,6 +284,56 @@ pub fn linked(facade: &EntityFacade, key_fingerprint: &str) -> Result<Option<Lin
         environment_id: field(&row, "environmentId"),
         bundle_key: moqui_vault::text::unhex(&field(&row, "linkBundleKey")).unwrap_or_default(),
     }))
+}
+
+/// Whether `key_fingerprint` is the link key pinned for `instance_id` now: no longer once the link was revoked, or the
+/// instance paired again, on any cluster member.
+pub fn is_pinned(facade: &EntityFacade, instance_id: &str, key_fingerprint: &str) -> Result<bool, LibError> {
+    if key_fingerprint.is_empty() {
+        return Ok(false);
+    }
+    let _authz = authz_off();
+    let row = find(facade, INSTANCE_PAIRING)?
+        .eq("appInstanceId", Value::string(instance_id))
+        .select_field("linkKeyHash")
+        .one()?;
+    Ok(row.is_some_and(|row| field(&row, "linkKeyHash") == key_fingerprint))
+}
+
+/// Tell this server and the other members of its cluster which link key `instance_id` has from the commit of the
+/// running transaction on (empty: none), so each closes a link of another one (`moqui_core::notify::INSTANCE_LINK`). A
+/// notice that cannot be sent is logged: a link's key is read again at its heartbeats and before each command.
+fn tell_key(facade: &EntityFacade, instance_id: &str, key_fingerprint: &str) -> Result<(), LibError> {
+    let message = moqui_core::notify::TopicMessage {
+        origin_id: moqui_core::notify::origin_id().to_string(),
+        message_id: String::new(),
+        body: json!({ "appInstanceId": instance_id, "linkKeyHash": key_fingerprint }),
+    };
+    let (sender, id) = (facade.clone(), instance_id.to_string());
+    let send = move || {
+        if let Err(err) = moqui_core::cluster::publish(&sender, moqui_core::notify::INSTANCE_LINK, &message) {
+            tracing::error!("Manager link: the change of AppInstance {id}'s link key was not told: {err}");
+        }
+    };
+    let tx = facade.transactions_for(INSTANCE_PAIRING)?;
+    if tx.in_transaction() {
+        tx.on_commit(send)?;
+    } else {
+        send();
+    }
+    Ok(())
+}
+
+/// The fingerprints of every pinned link key, which [`linked`] finds an instance by.
+pub fn pinned_keys(facade: &EntityFacade) -> Result<Vec<String>, LibError> {
+    let _authz = authz_off();
+    let rows = find(facade, INSTANCE_DETAIL)?.select_field("linkKeyHash").list()?;
+    Ok(rows
+        .values()
+        .iter()
+        .map(|row| field(row, "linkKeyHash"))
+        .filter(|key| !key.is_empty())
+        .collect())
 }
 
 /// The instance's row with its observed, pairing and seal fields (`AppInstanceDetail`, read only: an extension's
@@ -424,15 +479,57 @@ pub fn store_approvers(facade: &EntityFacade, instance_id: &str, set: &ApproverS
     parts.store(facade)
 }
 
-/// Write what the link says of `instance_id`: its link state (linked, down, revoked), its seal state when known, and
-/// when; a failure is logged, since the link goes on either way.
-pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, seal_state: Option<&str>, address: &str) {
+/// [`note_state`] of a link that is up with the key `key_fingerprint`; false, and nothing written, when that key is no
+/// longer pinned for the instance (a revoke or a pairing since). A row that does not read is logged and the link goes on:
+/// its key is asked again at the next call.
+pub fn note_linked(
+    facade: &EntityFacade,
+    instance_id: &str,
+    key_fingerprint: &str,
+    seal_state: &str,
+    address: &str,
+) -> bool {
+    let _authz = authz_off();
+    let noted = facade
+        .transactions_for(INSTANCE_PAIRING)
+        .and_then(|tx| {
+            tx.run(TransactionAttribute::UseOrBegin, None, || -> Result<bool, LibError> {
+                // under the lock a revoke and a pairing take, so "linked" is never written over theirs
+                let pinned = find(facade, INSTANCE_PAIRING)?
+                    .eq("appInstanceId", Value::string(instance_id))
+                    .for_update(true)
+                    .one()?
+                    .is_some_and(|row| field(&row, "linkKeyHash") == key_fingerprint);
+                if pinned {
+                    note_state(facade, instance_id, "linked", Some(seal_state), address);
+                }
+                Ok(pinned)
+            })
+        });
+    noted.unwrap_or_else(|err| {
+        tracing::error!("Manager link: the link state of AppInstance {instance_id} was not written: {err}");
+        true
+    })
+}
+
+/// Write what the link says of `instance_id`: its link state (linked, down, revoked), with the cluster member that holds
+/// it while it is linked (this one), its seal state when known, and when; a failure is logged, since the link goes on
+/// either way.
+pub(crate) fn note_state(
+    facade: &EntityFacade,
+    instance_id: &str,
+    link_state: &str,
+    seal_state: Option<&str>,
+    address: &str,
+) {
     let _authz = authz_off();
     let written = (|| -> Result<(), LibError> {
         let row = instance(facade, instance_id)?;
         let mut parts = Parts::new(instance_id);
         parts.set("linkState", Value::string(link_state));
         parts.set("linkCheckedDate", moqui_core::user::now_value());
+        let holder = (link_state == "linked").then(|| moqui_core::cluster::member_id(facade));
+        parts.set("linkMember", holder.flatten().map_or(Value::Null, Value::string));
         if !address.is_empty() {
             parts.set("linkAddress", Value::string(address));
         }
@@ -455,6 +552,93 @@ pub fn note_state(facade: &EntityFacade, instance_id: &str, link_state: &str, se
     crate::monitor::mark_changed();
 }
 
+/// Write that `instance_id`'s link is down, the one its holder last noted at `noted_at` (epoch millis); false when the
+/// row is no longer that link's (another cluster member noted a newer one, it paired again or was revoked), and is left
+/// as it is.
+pub fn note_down(facade: &EntityFacade, instance_id: &str, noted_at: i64) -> bool {
+    let own = {
+        let _authz = authz_off();
+        instance(facade, instance_id).map(|row| {
+            let state = field(&row, "linkState");
+            let checked = row.get("linkCheckedDate").and_then(moqui_core::user::value_millis);
+            state == "unknown" || (state == "linked" && checked.is_none_or(|checked| checked <= noted_at))
+        })
+    };
+    // a row that did not read: the write below says why
+    let own = own.unwrap_or(true);
+    if own {
+        note_state(facade, instance_id, "down", None, "");
+    }
+    own
+}
+
+/// Where an instance last linked from, as its row says: written by whichever cluster member holds its link, so it holds
+/// on every member and over a restart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastLink {
+    /// The address, when it has linked.
+    pub address: Option<IpAddr>,
+    /// Milliseconds since that link went down (or its state was lost with a restart), or since the last heartbeat of
+    /// the cluster member that held it, when that one is gone; none while the row says it is up.
+    pub down_millis: Option<i64>,
+    /// Its next link may come from a new address: an operator confirmed the move, or it paired, in the last
+    /// `manage@address-confirm-hours`.
+    pub move_allowed: bool,
+}
+
+/// [`LastLink`] of `instance_id`.
+pub fn last_link(facade: &EntityFacade, instance_id: &str) -> Result<LastLink, LibError> {
+    let _authz = authz_off();
+    let row = instance(facade, instance_id)?;
+    let now = moqui_core::user::now_millis();
+    let down_millis = if field(&row, "linkState") == "linked" {
+        let holder = field(&row, "linkMember");
+        if holder.is_empty() {
+            None
+        } else {
+            moqui_core::cluster::member_gone_millis(facade, &holder)?
+        }
+    } else {
+        let since = row.get("linkCheckedDate").and_then(moqui_core::user::value_millis);
+        Some(since.map_or(i64::MAX, |since| now.saturating_sub(since).max(0)))
+    };
+    let confirmed = row.get("linkMoveDate").and_then(moqui_core::user::value_millis);
+    Ok(LastLink {
+        address: field(&row, "linkAddress").parse().ok(),
+        down_millis,
+        move_allowed: confirmed.is_some_and(|given| move_open(given, now, confirm_hours())),
+    })
+}
+
+/// The hours an unused confirmation of a move holds, `manage@address-confirm-hours`: 24, or for one that is no number;
+/// 0 for no end.
+fn confirm_hours() -> i64 {
+    moqui_core::context::conf_env::setting("manage@address-confirm-hours")
+        .trim()
+        .parse::<u32>()
+        .map_or(24, i64::from)
+}
+
+/// Whether a confirmation given at `given` still holds at `now` (epoch millis) when it holds for `hours`.
+pub(crate) fn move_open(given: i64, now: i64, hours: i64) -> bool {
+    hours == 0 || now.saturating_sub(given) < hours * 3_600_000
+}
+
+/// Let `instance_id`'s next link come from a new address, on whichever member it reaches (`allowed`), until the
+/// confirmation's end ([`confirm_hours`]), or take that back once a link used it.
+pub fn allow_move(facade: &EntityFacade, instance_id: &str, allowed: bool) -> Result<(), LibError> {
+    let _authz = authz_off();
+    instance(facade, instance_id)?;
+    let mut parts = Parts::new(instance_id);
+    let when = if allowed {
+        moqui_core::user::now_value()
+    } else {
+        Value::Null
+    };
+    parts.set("linkMoveDate", when);
+    parts.store(facade)
+}
+
 /// Note that `instance_id` took its bootstrap bundle.
 pub fn note_bootstrap(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
     let _authz = authz_off();
@@ -465,7 +649,8 @@ pub fn note_bootstrap(facade: &EntityFacade, instance_id: &str) -> Result<(), Li
 }
 
 /// Revoke `instance_id`'s link: its link key is no longer pinned, so a link of it is refused until it pairs again with
-/// a new code. INSTANCE_ADMIN and the environment's group.
+/// a new code, and at the commit the member that holds one closes it ([`tell_key`]). INSTANCE_ADMIN and the environment's
+/// group.
 pub fn revoke(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
     let row = instance(facade, instance_id)?;
     check_caller(facade, &row)?;
@@ -476,9 +661,20 @@ pub fn revoke(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> 
     parts.set("pairingTokenExpireDate", Value::Null);
     parts.set("linkKeyHash", Value::Null);
     parts.set("linkBundleKey", Value::Null);
+    parts.set("linkMoveDate", Value::Null);
     parts.set("linkState", Value::string("revoked"));
+    parts.set("linkMember", Value::Null);
     parts.set("linkCheckedDate", moqui_core::user::now_value());
-    parts.store(facade)?;
+    let tx = facade.transactions_for(INSTANCE_PAIRING)?;
+    tx.run(TransactionAttribute::UseOrBegin, None, || -> Result<(), LibError> {
+        // the pairing's row first, as a pairing and a link's note take it
+        find(facade, INSTANCE_PAIRING)?
+            .eq("appInstanceId", Value::string(instance_id))
+            .for_update(true)
+            .one()?;
+        parts.store(facade)?;
+        tell_key(facade, instance_id, "")
+    })?;
     drop_bundle(instance_id);
     // its transit refuses it from now on (the key is not pinned), and no share waits for it (M6)
     crate::shares::drop_relay(facade, instance_id);

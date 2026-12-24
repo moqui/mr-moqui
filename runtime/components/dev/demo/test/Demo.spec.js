@@ -40,14 +40,16 @@ const viewOnlyAuthz = [
     "GitRepositoriesADMIN", "REPORT_GIT_SYNC_ADMIN", "REPORT_CONTACT_ADMIN", "TOOLS_DATABASE_LOAD_ADMIN", "AIDE_PROJECTS_ADMIN",
     "MAPS_ADMIN_ADMIN", "AdminListenerServicesADMIN",
 ]
+// turned into a Deny for ADMIN: what a visitor would read of the others
+const deniedAuthz = ["SELF_AUDIT_ADMIN"]
 // ended for ADMIN (data/DemoSecurityData.xml)
 const endedPermissions = [
     "SearchRemote", "DashboardRemote", "ADMIN_PASSWORD", "SSH_SFTP", "SSH_GIT", "MONITOR_INGEST", "REPORT_SAVE_LOCATION",
     "MONITOR_RECOVER", "MONITOR_RECOVER_ADMIN", "MONITOR_SETTINGS", "MONITOR_PRIVATE_NETWORK",
     "ADMIN_ACCESS_MANAGE", "ADMIN_IDENTITY_MANAGE", "ADMIN_IDENTITY_GLOBAL", "ADMIN_BACKUP_RUN", "ADMIN_BACKUP_DOWNLOAD",
-    "ADMIN_CONNECTION_MANAGE", "ADMIN_TRANSFER_RUN", "ADMIN_SETTINGS_MANAGE", "ADMIN_OPERATION_MANAGE", "ADMIN_CONSTITUTION_GLOBAL",
+    "ADMIN_CONNECTION_MANAGE", "ADMIN_TRANSFER_RUN", "ADMIN_SETTINGS_MANAGE", "ADMIN_OPERATION_MANAGE", "ADMIN_CONSTITUTION_GLOBAL", "CUSTOM_FIELD_ADMIN",
     "AgentAdmin", "AgentSkillAuthor", "ChatBridgeAdmin", "CHAT_COMMAND", "ChatStickerAdmin", "VoiceAdmin", "PushHealthAdmin", "GIT_CI_ADMIN", "GIT_REPOSITORY_ADMIN", "WIKI_ANY_HTML", "MONITOR_EVAL_RUN",
-    "MONITOR_REPLAY", "EMAIL_ACCOUNT_HOSTED", "DRIVE_OWNER_CHANGE", "EMAIL_ACCOUNT_OWNER_CHANGE", "REPORT_OWNER_CHANGE",
+    "MONITOR_REPLAY", "ImageGenerate", "VideoGenerate", "EMAIL_ACCOUNT_HOSTED", "DRIVE_OWNER_CHANGE", "EMAIL_ACCOUNT_OWNER_CHANGE", "REPORT_OWNER_CHANGE",
 ]
 // what ADMIN keeps on a demo server, as the base seed grants it: the apps a visitor browses and changes (Comms, CalcGrid,
 // Dashboards, reports), the Admin app's views and the Assist drawer. A grant the base
@@ -66,12 +68,13 @@ const allowedPermissions = [
     "ADMIN_OPERATION_VIEW", "ADMIN_OVERVIEW_VIEW", "ADMIN_SETTINGS_VIEW", "ADMIN_TRANSFER_VIEW", "AIDE_READ", "AgentUse",
     "MONITOR_EVAL", "MONITOR_INCIDENT", "REST_SCHEMA",
 ]
-// the ADMIN grants of the base components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
-function baseSeedAdminGrants() {
+// the ADMIN grants of the components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
+function seedAdminGrants(components) {
     const authz = new Set(), permissions = new Set()
-    for (const component of ["framework", "tools", "webroot", "basic-comms"]) {
+    const filesOf = (dir) => Array.from(dir.getDirectoryEntries() || []).flatMap((ref) => ref.isDirectory() ? filesOf(ref) : [ref])
+    for (const component of components) {
         const dir = ec.resource.getLocationReference("component://" + component + "/data")
-        for (const ref of Array.from(dir.getDirectoryEntries() || [])) {
+        for (const ref of filesOf(dir)) {
             if (!String(ref.getFileName()).endsWith(".xml")) continue
             const root = MNode.parse(ref.getLocation())
             if (!root || !["seed", "seed-initial"].includes(root.attribute("type"))) continue
@@ -158,12 +161,18 @@ feature("the security rows are the demo's", {
     expect() {
         const authz = ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", viewOnlyAuthz)
             .disableAuthz().list()
+        const denied = ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", deniedAuthz)
+            .disableAuthz().list()
         const permissions = ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "ADMIN")
             .condition("userPermissionId", "in", endedPermissions).disableAuthz().list()
         const advanced = ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "ADMIN_ADV")
             .condition("userId", JOHN).disableAuthz().list()
         authz.length == viewOnlyAuthz.length
         authz.every((row) => row.authzActionEnumId == "AUTHZA_VIEW")
+        denied.length == deniedAuthz.length
+        denied.every((row) => row.authzTypeEnumId == "AUTHZT_DENY" && row.authzActionEnumId == "AUTHZA_ALL")
+        !ec.artifactExecution.isPermittedOwn("component://tools/screen/System/SelfAudit.xml", "AT_XML_SCREEN", "view")
+        !ec.artifactExecution.isPermittedOwn("org.moqui.agent.SelfAuditServices.start#SelfAudit", "AT_SERVICE", "all")
         permissions.length == endedPermissions.length
         permissions.every((row) => row.thruDate != null)
         advanced.length == 1
@@ -172,13 +181,33 @@ feature("the security rows are the demo's", {
 })
 
 feature("the base seed's ADMIN grants are each ended or allowed", {
-    when() { return baseSeedAdminGrants() },
+    when() { return seedAdminGrants(["framework", "tools", "webroot", "basic-comms"]) },
     then({ authz, permissions }) {
         // the files were read
         authz.includes("TOOLS_APP_ADMIN")
         permissions.includes("ADMIN_PASSWORD")
-        authz.filter((id) => !viewOnlyAuthz.includes(id) && !allowedAuthz.includes(id)).join(", ") == ""
+        authz.filter((id) => !viewOnlyAuthz.includes(id) && !deniedAuthz.includes(id) && !allowedAuthz.includes(id)).join(", ") == ""
         permissions.filter((id) => !endedPermissions.includes(id) && !allowedPermissions.includes(id)).join(", ") == ""
+    },
+})
+
+// The add-ons the project's demo server loads give ADMIN far more; those checked out here are read (SEC-DEV-202).
+feature("the add-ons' ADMIN grants are each known", {
+    when() {
+        const known = ec.resource.script("component://demo/test/AddonGrants.js")
+        const loaded = Object.keys(ec.factory.getComponentBaseLocations())
+        const problems = []
+        for (const component of Object.keys(known.authz).concat(Object.keys(known.permissions)).filter((name, at, all) => all.indexOf(name) == at)) {
+            if (!loaded.includes(component)) continue
+            const { authz, permissions } = seedAdminGrants([component])
+            const unknown = authz.filter((id) => !(known.authz[component] || []).includes(id))
+                .concat(permissions.filter((id) => !(known.permissions[component] || []).includes(id) && !endedPermissions.includes(id)))
+            if (unknown.length) problems.push(`${component}: ${unknown.join(", ")}`)
+        }
+        return { problems }
+    },
+    then({ problems }) {
+        problems.join("; ") == ""
     },
 })
 
@@ -271,17 +300,17 @@ feature("another user still changes their own password", {
     when() {
         ec.artifactExecution.disableAuthz()
         try {
-            call(USER_SERVICES + "create#UserAccount", { username: "demo.spec.other", newPassword: "Other-pass-1",
-                newPasswordVerify: "Other-pass-1", emailAddress: "demo.spec.other@example.com" })
+            call(USER_SERVICES + "create#UserAccount", { username: "demo.spec.other", newPassword: "Lantern-quartz-41!",
+                newPasswordVerify: "Lantern-quartz-41!", emailAddress: "demo.spec.other@example.com" })
         } finally {
             ec.artifactExecution.enableAuthz()
         }
         logout()
-        login("demo.spec.other", "Other-pass-1")
-        const errors = errorsOf(USER_SERVICES + "update#Password", { oldPassword: "Other-pass-1",
-            newPassword: "Other-pass-2", newPasswordVerify: "Other-pass-2" })
+        login("demo.spec.other", "Lantern-quartz-41!")
+        const errors = errorsOf(USER_SERVICES + "update#Password", { oldPassword: "Lantern-quartz-41!",
+            newPassword: "Harbour-quartz-49!", newPasswordVerify: "Harbour-quartz-49!" })
         logout()
-        login("demo.spec.other", "Other-pass-2")
+        login("demo.spec.other", "Harbour-quartz-49!")
         const userId = ec.user.userId
         logout()
         login("john.doe")
@@ -320,33 +349,155 @@ feature("the demo's conf turns on the Login screen's Test Login", {
     },
 })
 
-// Every visitor is John Doe, who reads every entity: a visit is stored without its visitor's address, when it is made and
-// when the address is written again, and no request trace, which has the address, is stored.
+// Every visitor is John Doe, who reads every entity: a record that has its visitor's address is stored without it, when it
+// is made and when the address is written again; no request trace, which has the address, is stored, and the log has none.
 feature("no visitor's address is kept", {
     when() {
+        const records = [
+            ["moqui.server.Visit", "visitId", ["clientIpAddress", "clientHostName"], { initialLocale: "en" }],
+            ["moqui.security.ArtifactAuthzFailure", "failureId", ["clientIpAddress"], { artifactName: "DemoSpec" }],
+            ["moqui.terminal.TerminalSession", "terminalSessionId", ["clientIp"], { username: "demo.spec" }],
+            ["moqui.resource.GitUpdate", "updateId", ["remoteAddress"], { source: "push" }],
+        ]
         ec.artifactExecution.disableAuthz()
         try {
-            const visit = ec.entity.makeValue("moqui.server.Visit")
-            visit.setFields({ clientIpAddress: "203.0.113.77", clientHostName: "203.0.113.77", initialLocale: "en" }, true, null, null)
-            visit.setSequencedIdPrimary()
-            visit.create()
-            const stored = () => ec.entity.find("moqui.server.Visit").condition("visitId", visit.visitId).useCache(false).one()
-            const created = stored()
-            const again = stored()
-            again.clientIpAddress = "203.0.113.78"
-            again.update()
-            const updated = stored()
-            stored().delete()
-            return { created, updated }
+            const wrong = records.filter(([entityName, key, fields, others]) => {
+                const row = ec.entity.makeValue(entityName)
+                row.setFields(Object.assign({}, others, ...fields.map((name) => ({ [name]: "203.0.113.77" }))), true, null, null)
+                row.setSequencedIdPrimary()
+                row.create()
+                const stored = () => ec.entity.find(entityName).condition(key, row[key]).useCache(false).one()
+                const created = stored()
+                const again = stored()
+                for (const name of fields) again[name] = "203.0.113.78"
+                again.update()
+                const updated = stored()
+                stored().delete()
+                const hidden = fields.every((name) => created[name] == "hidden" && updated[name] == "hidden")
+                const kept = Object.keys(others).every((name) => created[name] == others[name])
+                return !hidden || !kept
+            })
+            return { wrong: wrong.map(([entityName]) => entityName).join(", ") }
         } finally {
             ec.artifactExecution.enableAuthz()
         }
     },
-    then({ created, updated }) {
-        created.clientIpAddress == "hidden"
-        created.clientHostName == "hidden"
-        created.initialLocale == "en"
-        updated.clientIpAddress == "hidden"
+    then({ wrong }) {
+        wrong == ""
         ec.factory.getConfValue("telemetry@enabled") == "false"
+        ec.factory.getConfValue("logging@client-address") == "false"
+    },
+})
+
+// The public sites (README.md): what a visitor gives for them is a seed, and anything else is not used (SEC-DEV-201).
+feature("a public post is generated from its seed, never from what was typed", {
+    when() {
+        const text = ec.resource.script("component://demo/service/demo/PublicText.js")
+        const made = (body, more) => {
+            const parameters = { input: Object.assign({ body, siteId: "S" }, more) }
+            text.generate(parameters, { drop: ["attachmentIds"] })
+            return parameters.input
+        }
+        const typed = "Visit https://phish.example.com now"
+        return {
+            seven: made("demo-post:7"), again: made("demo-post:7"), eight: made("demo-post:8"),
+            typed: made(typed, { title: typed, attachmentIds: ["A"] }),
+            sneaky: made("demo-post:7 " + typed), large: made("demo-post:9999999999"),
+            shown: text.post(7),
+            // a form's fields each ask for the page's post: the seed submitted, else one new seed for them all
+            given: ec.context.push({ demoSpecBody: "demo-post:7" }) ?? null,
+            form: text.shown(ec.context, "demoSpecBody").body, popped: ec.context.pop() ?? null,
+            page: [1, 2].map(() => text.shown(ec.context, "demoSpecOther").value),
+            known: [text.post(7).body, `<p>${text.post(8).body}</p>\n`, text.post(9).title].every(text.generated),
+            unknown: [typed, text.post(7).body + typed, "Demo post: amber badger phish"].some(text.generated),
+            seeds: new Set(Array.from({ length: 200 }, (_, seed) => text.post(seed).body)).size,
+        }
+    },
+    then({ seven, again, eight, typed, sneaky, large, shown, form, page, known, unknown, seeds }) {
+        seven.body == again.body
+        seven.body == shown.body
+        shown.value == "demo-post:7"
+        seven.body != eight.body
+        seven.siteId == "S"
+        ;/^This is a demo post from the MR Moqui demo server\. Its words to know it by: [a-z]+ [a-z]+ [a-z]+\.$/.test(typed.body)
+        ;/^Demo post: [a-z]+ [a-z]+ [a-z]+$/.test(typed.title)
+        typed.attachmentIds == null
+        !sneaky.body.includes("phish")
+        large.body.startsWith("This is a demo post")
+        form == shown.body
+        page[0] == page[1]
+        known
+        !unknown
+        seeds > 190
+    },
+})
+
+// The rules on the add-ons' services and records, for those loaded here.
+feature("a visitor changes nothing the public sites show", {
+    when() {
+        const REFUSED = ec.resource.script("component://demo/service/demo/PublicText.js").REFUSED
+        const loaded = (name) => ec.service.getServiceDefinition(name) != null
+        const refused = [
+            ["mantle.public.SiteServices.publish#SitePage", {}],
+            ["mantle.public.ThemeServices.publish#Theme",
+                { themeId: "X", siteId: "X", validationHash: "X", expectedActiveRevision: 1, operationKey: "X" }],
+            ["mantle.public.ThemeServices.create#ThemePreview", { themeId: "X", siteId: "X" }],
+            ["mantle.public.ThemeServices.publish#SiteNavigation", {}],
+            ["mantle.product.StoreMerchandisingServices.publish#StoreProduct", { productStoreId: "X", productId: "X", action: "publish" }],
+            ["mantle.product.StoreMerchandisingServices.decide#Review", { productReviewId: "X", statusId: "PrApproved" }],
+            ["mantle.forum.ForumServices.store#Category", { input: {} }],
+            ["mantle.smithy.SmithyIssueServices.ensure#Issue", { workEffortId: "X" }],
+            ["mantle.smithy.SmithyServices.create#Repository", { input: {} }],
+        ].filter(([name]) => loaded(name))
+        const wrong = refused.map(([name, parameters]) => [name, errorsOf(name, parameters)])
+            .filter(([, errors]) => errors != REFUSED).map(([name, errors]) => `${name}: ${errors}`)
+        // a product's name: free until a store publishes it, as the demo data's store does its own (where that is loaded)
+        let hidden = null, shown = null, listed = null, stock = null
+        if (loaded("create#mantle.product.Product")) {
+            ec.artifactExecution.disableAuthz()
+            try {
+                const { productId } = ec.service.sync().name("create#mantle.product.Product")
+                    .parameters({ productName: "Demo spec", productTypeEnumId: "PtAsset" }).call()
+                hidden = errorsOf("update#mantle.product.Product", { productId, productName: "Demo spec 2" })
+                const row = ec.entity.find("mantle.product.store.ProductStoreProduct").disableAuthz().limit(1).list()[0]
+                if (row) {
+                    listed = row.productId
+                    shown = errorsOf("update#mantle.product.Product", { productId: listed, productName: "Visit phish.example.com" })
+                    // and what no visitor reads there still changes
+                    stock = errorsOf("update#mantle.product.Product", { productId: listed, requireInventory: "Y" })
+                }
+            } finally {
+                ec.artifactExecution.enableAuthz()
+            }
+        }
+        // the community's rows, whatever writes them: a post takes a generated text alone
+        const rows = {}
+        const topic = loaded("mantle.forum.ForumServices.publish#Post") &&
+            ec.entity.find("mantle.forum.ForumTopic").disableAuthz().limit(1).list()[0]
+        if (topic) {
+            const event = (body) => errorsOf("update#mantle.party.communication.CommunicationEvent",
+                { communicationEventId: topic.rootCommEventId, body })
+            const profile = ec.entity.find("mantle.public.PublicSiteProfile").condition("siteId", topic.siteId).disableAuthz().list()[0]
+            ec.artifactExecution.disableAuthz()
+            try {
+                rows.typed = event("Visit phish.example.com")
+                rows.generated = event(ec.resource.script("component://demo/service/demo/PublicText.js").post(7).body)
+                rows.category = errorsOf("update#mantle.marketing.contact.ContactList",
+                    { contactListId: topic.contactListId, contactListName: "Visit phish.example.com" })
+                rows.profile = errorsOf("update#mantle.public.PublicSiteProfile",
+                    { siteId: topic.siteId, partyId: profile.partyId, displayName: "Visit phish.example.com" })
+            } finally {
+                ec.artifactExecution.enableAuthz()
+            }
+        }
+        return { wrong, hidden, shown, listed, stock, topic, rows, REFUSED }
+    },
+    then({ wrong, hidden, shown, listed, stock, topic, rows, REFUSED }) {
+        wrong.join("; ") == ""
+        !hidden
+        !listed || shown.includes(REFUSED)
+        !stock
+        !topic || [rows.typed, rows.category, rows.profile].every((errors) => errors.includes(REFUSED))
+        !rows.generated
     },
 })

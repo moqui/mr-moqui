@@ -29,7 +29,9 @@
 //!
 //! The TCP and TLS connections are bounded ([`StreamLimits`], plans/archive/High-Level-Review.md HL-031): at most
 //! `max_connections` at once and `per_source` from one source (an IPv6 /64 is one); one must send a whole message
-//! (after its TLS handshake) within `handshake`, and one with nothing read or written for `idle` is closed; and what
+//! (after its TLS handshake) within `handshake`, have a relay allocated, which its credential is proven for, within
+//! `allocate`, and hold one of the `max_unproven` places until then, `unproven_per_source` of them from one source; and
+//! one with nothing read or written for `idle` is closed; and what
 //! waits to be written to a client is at most `max_queued` messages, past which the client is not reading and its
 //! connection is closed (its allocations end with it, as on any close). A client that sends faster than the server
 //! takes its messages waits on its own connection, since the server's queue is bounded. A task never blocks: a write
@@ -48,7 +50,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use moqui_lib::source_guard::SourceSlots;
+use moqui_lib::source_guard::{SourceSlot, SourceSlots};
 use moqui_lib::sync::lock;
 use moqui_rtc::turn::{frame_len, Turn, TurnConfig, TurnOutput};
 use moqui_rtc::Proto;
@@ -89,6 +91,11 @@ pub(crate) struct StreamLimits {
     pub per_source: usize,
     /// How long a connection has to send its first whole message, its TLS handshake included.
     pub handshake: Duration,
+    /// How long a connection has, from its open, until the server allocates it a relay.
+    pub allocate: Duration,
+    /// Of `max_connections`, those with no relay allocated yet, and those of them from one source.
+    pub max_unproven: usize,
+    pub unproven_per_source: usize,
     /// How long a connection may go with nothing read or written.
     pub idle: Duration,
     /// The messages waiting to be written to one client; one more closes its connection.
@@ -101,6 +108,10 @@ impl Default for StreamLimits {
             max_connections: 512,
             per_source: 16,
             handshake: Duration::from_secs(10),
+            // the TLS handshake and four messages, on a slow network
+            allocate: Duration::from_secs(20),
+            max_unproven: 256,
+            unproven_per_source: 10,
             // an allocation is refreshed within its 10-minute lifetime, and media keeps a busy one going
             idle: Duration::from_secs(10 * 60),
             max_queued: 512,
@@ -394,6 +405,7 @@ enum In {
         listen: SocketAddr,
         remote: SocketAddr,
         tx: mpsc::Sender<Vec<u8>>,
+        unproven: Arc<Unproven>,
     },
     Closed {
         listen: SocketAddr,
@@ -409,6 +421,34 @@ enum In {
     Live(Box<TurnLive>),
 }
 
+/// A client's connection as the loop knows it: what is written to it, and whether it holds a relay yet.
+type Stream = (mpsc::Sender<Vec<u8>>, Arc<Unproven>);
+
+/// A connection's place among those with no relay allocated yet ([`StreamLimits::max_unproven`]), until it has one.
+struct Unproven {
+    slot: Mutex<Option<SourceSlot>>,
+    proven: AtomicBool,
+}
+
+impl Unproven {
+    fn new(slot: SourceSlot) -> Self {
+        Unproven {
+            slot: Mutex::new(Some(slot)),
+            proven: AtomicBool::new(false),
+        }
+    }
+
+    /// The server allocated the connection a relay, which it does only for a proven credential.
+    fn prove(&self) {
+        self.proven.store(true, Ordering::Release);
+        lock(&self.slot).take();
+    }
+
+    fn is_proven(&self) -> bool {
+        self.proven.load(Ordering::Acquire)
+    }
+}
+
 /// The TURN listeners, their tasks on the edge runtime and the thread of the server. [`TurnNode::shut`], or dropping it,
 /// stops them.
 pub(crate) struct TurnNode {
@@ -418,6 +458,7 @@ pub(crate) struct TurnNode {
     stop_streams: watch::Sender<bool>,
     stopped: watch::Receiver<bool>,
     slots: SourceSlots,
+    unproven: SourceSlots,
     limits: StreamLimits,
     runtime_dir: PathBuf,
     accepts: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -549,6 +590,7 @@ impl TurnNode {
             tx: self.tx.clone(),
             stop: self.stopped.clone(),
             slots: self.slots.clone(),
+            unproven: self.unproven.clone(),
             limits: self.limits,
         };
         lock(&self.accepts).push(runtime.spawn(accept(listener, tls, streams)));
@@ -641,6 +683,7 @@ pub(crate) fn start(runtime_dir: &Path, s: &TurnBind, live: &TurnLive) -> Result
         stop_streams,
         stopped,
         slots: SourceSlots::new(s.limits.max_connections, s.limits.per_source),
+        unproven: SourceSlots::new(s.limits.max_unproven, s.limits.unproven_per_source),
         limits: s.limits,
         runtime_dir: runtime_dir.to_path_buf(),
         accepts: Mutex::new(Vec::new()),
@@ -726,7 +769,7 @@ fn run(
     let mut listen_udp: Option<SocketAddr> = None;
     // by the address the server reports (the public one), the socket bound on `bind`
     let mut relays: HashMap<SocketAddr, UdpSocket> = HashMap::new();
-    let mut streams: HashMap<(SocketAddr, SocketAddr), mpsc::Sender<Vec<u8>>> = HashMap::new();
+    let mut streams: HashMap<(SocketAddr, SocketAddr), Stream> = HashMap::new();
     let mut cursor = relay_start(range);
     let mut buf = vec![0u8; 2_048];
     let mut next = Instant::now();
@@ -741,8 +784,13 @@ fn run(
             busy = true;
             match message {
                 In::Stream { from, listen, data } => turn.handle_client(now, Proto::Tcp, from, listen, &data),
-                In::Opened { listen, remote, tx } => {
-                    streams.insert((listen, remote), tx);
+                In::Opened {
+                    listen,
+                    remote,
+                    tx,
+                    unproven,
+                } => {
+                    streams.insert((listen, remote), (tx, unproven));
                 }
                 In::Closed { listen, remote } => {
                     streams.remove(&(listen, remote));
@@ -804,7 +852,7 @@ fn run(
                         }
                     } else if let Some(socket) = relays.get(&from) {
                         let _ = socket.send_to(&data, to);
-                    } else if let Some(tx) = streams.get(&(from, to)) {
+                    } else if let Some((tx, _)) = streams.get(&(from, to)) {
                         match tx.try_send(data) {
                             Ok(()) => {}
                             // the client does not read what it is sent: dropping its sender closes the connection
@@ -828,6 +876,9 @@ fn run(
                     let reported = bound.as_ref().map(|(_, addr)| SocketAddr::new(public_ip, addr.port()));
                     if let (Some((socket, _)), Some(reported)) = (bound, reported) {
                         relays.insert(reported, socket);
+                        if let Some((_, unproven)) = streams.get(&(listen, client)).filter(|_| proto == Proto::Tcp) {
+                            unproven.prove();
+                        }
                     }
                     turn.relay_allocated(now, listen, proto, client, family, reported.ok_or(()));
                 }
@@ -896,6 +947,7 @@ struct Streams {
     tx: SyncSender<In>,
     stop: watch::Receiver<bool>,
     slots: SourceSlots,
+    unproven: SourceSlots,
     limits: StreamLimits,
 }
 
@@ -937,13 +989,13 @@ async fn accept(listener: TcpListener, tls: Option<TlsAcceptor>, streams: Stream
                 continue;
             }
         };
-        let Ok(slot) = streams.slots.take(remote.ip()) else {
+        let (Ok(slot), Ok(unproven)) = (streams.slots.take(remote.ip()), streams.unproven.take(remote.ip())) else {
             tracing::debug!("TURN: a connection from {remote} closed: too many from there or in all");
             continue;
         };
         let (tls, streams) = (tls.clone(), streams.clone());
         tokio::spawn(async move {
-            connection(stream, listen, remote, tls, streams).await;
+            connection(stream, listen, remote, tls, streams, Arc::new(Unproven::new(unproven))).await;
             drop(slot);
         });
     }
@@ -957,6 +1009,7 @@ async fn connection(
     remote: SocketAddr,
     tls: Option<TlsAcceptor>,
     streams: Streams,
+    unproven: Arc<Unproven>,
 ) {
     let _ = stream.set_nodelay(true);
     let opened = Instant::now();
@@ -967,6 +1020,7 @@ async fn connection(
             listen,
             remote,
             tx: out_tx,
+            unproven: Arc::clone(&unproven),
         },
     )
     .await
@@ -980,6 +1034,7 @@ async fn connection(
         tx: &streams.tx,
         limits: streams.limits,
         opened,
+        unproven: &unproven,
     };
     match tls {
         Some(acceptor) => {
@@ -1009,6 +1064,7 @@ struct Link<'a> {
     tx: &'a SyncSender<In>,
     limits: StreamLimits,
     opened: Instant,
+    unproven: &'a Unproven,
 }
 
 /// One TCP or TLS client: its stream split into messages for the server, and what the server sends it written back,
@@ -1025,12 +1081,16 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let mut spoke = false;
     let mut active = link.opened;
     loop {
-        // the first whole message is due within the handshake deadline, and something read or written within idle
+        // the first whole message is due within the handshake deadline, a relay within the allocate one, and something
+        // read or written within idle
         let idle_end = active + link.limits.idle;
-        let deadline = if spoke {
+        let allocate_end = link.opened + link.limits.allocate;
+        let deadline = if !spoke {
+            idle_end.min(link.opened + link.limits.handshake)
+        } else if link.unproven.is_proven() {
             idle_end
         } else {
-            idle_end.min(link.opened + link.limits.handshake)
+            idle_end.min(allocate_end)
         };
         tokio::select! {
             () = stopped(stop) => return,
@@ -1074,8 +1134,14 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 active = Instant::now();
             }
             () = tokio::time::sleep_until(deadline.into()) => {
-                if spoke || Instant::now() >= idle_end {
+                if spoke && link.unproven.is_proven() && Instant::now() < idle_end {
+                    // the relay came while the deadline for it was waited for
+                    continue;
+                }
+                if Instant::now() >= idle_end {
                     tracing::debug!("TURN: {} was idle for {:?}", link.remote, link.limits.idle);
+                } else if spoke {
+                    tracing::debug!("TURN: {} had no relay allocated within {:?}", link.remote, link.limits.allocate);
                 } else {
                     tracing::debug!("TURN: {} sent no message within {:?}", link.remote, link.limits.handshake);
                 }

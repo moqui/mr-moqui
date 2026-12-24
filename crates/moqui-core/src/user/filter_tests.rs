@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use moqui_db::sql::Condition;
+use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::object::Value;
 
 use super::super::session;
@@ -48,9 +48,19 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="toProductId" entity-alias="TO" field="productId"/>
         <alias name="toOwnerPartyId" entity-alias="TO" field="ownerPartyId"/>
     </view-entity>
+    <view-entity entity-name="ProductCount" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="ownerCount" entity-alias="PROD" field="ownerPartyId" function="count"/>
+        <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
+    </view-entity>
     <entity entity-name="ProductBook" package="test.product">
         <field name="productId" type="id" is-pk="true"/>
         <field name="organizationPartyId" type="id" is-pk="true"/>
+    </entity>
+    <entity entity-name="ProductPlan" package="test.product">
+        <field name="planId" type="id" is-pk="true"/>
+        <field name="ownerPartyId" type="id"/>
+        <field name="planName" type="text-short"/>
     </entity>
     <view-entity entity-name="ProductBooks" package="test.product">
         <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook"/>
@@ -68,6 +78,39 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <alias name="organizationPartyId" entity-alias="BOOK" field="organizationPartyId"/>
         <alias name="ownerPartyId" entity-alias="PROD" field="ownerPartyId"/>
     </view-entity>
+    <view-entity entity-name="ProductCounts" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="heldProductId" entity-alias="PROD" field="productId" default-select="false"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+        <alias name="productCount" entity-alias="PROD" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductTotals" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="ownerPartyId" entity-alias="PROD"/>
+        <alias name="productCount" entity-alias="PROD" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductPairCounts" package="test.product">
+        <member-entity entity-alias="FROM" entity-name="test.product.Product"/>
+        <member-entity entity-alias="TO" entity-name="test.product.Product" join-from-alias="FROM">
+            <key-map field-name="ownerPartyId" related="productId"/></member-entity>
+        <alias name="fromProductId" entity-alias="FROM" field="productId"/>
+        <alias name="fromCount" entity-alias="FROM" field="productId" function="count"/>
+        <alias name="toCount" entity-alias="TO" field="productId" function="count"/>
+    </view-entity>
+    <view-entity entity-name="ProductShared" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <alias name="productId" entity-alias="PROD"/>
+        <alias name="ownerPartyId" entity-alias="PROD" type="id" default-select="false">
+            <complex-alias expression="CAST('_NA_' AS VARCHAR(40))"/></alias>
+    </view-entity>
+    <view-entity entity-name="ProductFirstBook" package="test.product">
+        <member-entity entity-alias="PROD" entity-name="test.product.Product"/>
+        <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook" join-from-alias="PROD" join-optional="true"
+                sub-select="true">
+            <key-map field-name="productId"/></member-entity>
+        <alias name="productId" entity-alias="PROD"/>
+        <alias name="firstOrganizationId" entity-alias="BOOK" field="organizationPartyId" function="min"/>
+    </view-entity>
 </entities>
 "#;
 
@@ -80,8 +123,22 @@ fn apply_entity_filters_returns_the_same_condition() {
 }
 
 #[test]
+fn the_log_lists_the_first_values_of_a_filter_and_counts_the_rest() {
+    let ids = |count: usize| {
+        (0..count)
+            .map(|index| format!("ID{index:03}"))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(super::listed(&ids(2)), "ID000,ID001");
+    let many = super::listed(&ids(super::MAX_LISTED + 1500));
+    assert!(many.starts_with("ID000,ID001,"));
+    assert!(many.ends_with("ID019 and 1500 more"));
+}
+
+#[test]
 fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     let (facade, _model_dir) = product_facade();
+    let model = facade.shared_model();
     let map = |pairs: Vec<(&str, Value)>| -> std::collections::BTreeMap<String, Value> {
         pairs.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
     };
@@ -105,6 +162,7 @@ fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     let condition = facade
         .with_entity("test.product.Product", |entity, _, _| {
             super::map_conditions(
+                &model,
                 entity,
                 "test.product.Product",
                 super::Relation::Direct,
@@ -121,6 +179,20 @@ fn a_filter_map_joins_a_list_of_maps_with_their_own_comparisons() {
     assert!(!text.contains("_join") && !text.contains("_list"), "{text}");
     assert_eq!(super::comparison_enum("!=").unwrap(), "ENTCO_NOT_EQUALS");
     assert!(super::comparison_enum("sounds-like").is_err());
+}
+
+fn product_map<'m>(
+    model: &'m std::sync::Arc<moqui_db::model::EntityModel>,
+    map: &'m std::collections::BTreeMap<String, Value>,
+) -> super::MapOf<'m> {
+    super::MapOf {
+        model,
+        entity_name: "test.product.Product",
+        map,
+        join_or: false,
+        comparison: "",
+        empties: false,
+    }
 }
 
 /// SEC-DAT-11: on a view with two members of the filter's entity (an invoice's from and to parties) each member is held
@@ -142,16 +214,10 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
         ),
     ]
     .into();
+    let model = facade.shared_model();
     let condition = facade
         .with_entity("test.product.ProductPair", |entity, _, _| {
-            super::conditions_for(
-                entity,
-                "test.product.Product",
-                &filter,
-                (false, ""),
-                false,
-                &Default::default(),
-            )
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
         })
         .unwrap();
     let held = |alias: &str| {
@@ -167,17 +233,24 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
     // one member of the entity: the map as it is
     let single = facade
         .with_entity(VIEW, |entity, _, _| {
-            super::conditions_for(
-                entity,
-                "test.product.Product",
-                &filter,
-                (false, ""),
-                false,
-                &Default::default(),
-            )
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
         })
         .unwrap();
     assert_eq!(single, Some(held("ownerPartyId")));
+}
+
+/// A view that counts a field and also names it is held by the field, not by its count.
+#[test]
+fn a_view_that_counts_a_field_is_held_by_the_field() {
+    let (facade, _model_dir) = product_facade();
+    let filter = [("ownerPartyId".to_string(), Value::string("ME"))].into();
+    let model = facade.shared_model();
+    let condition = facade
+        .with_entity("test.product.ProductCount", |entity, _, _| {
+            super::conditions_for(entity, &product_map(&model, &filter), false, &Default::default())
+        })
+        .unwrap();
+    assert_eq!(condition, Some(Condition::equals("ownerPartyId", Value::string("ME"))));
 }
 
 /// A member filtered through another (`filter-through`, a shared header listed through its organization records) is held
@@ -187,11 +260,12 @@ fn a_view_with_two_members_of_the_filters_entity_holds_each_member_to_the_map() 
 fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_members_filter() {
     let (facade, _model_dir) = product_facade();
     let filter: std::collections::BTreeMap<String, Value> = [("ownerPartyId".to_string(), Value::string("ME"))].into();
-    let books: std::collections::BTreeSet<String> = ["test.product.ProductBook".to_string()].into();
-    let on = |view: &str, filtered: &std::collections::BTreeSet<String>| {
+    let books: std::collections::BTreeSet<&str> = ["test.product.ProductBook"].into();
+    let model = facade.shared_model();
+    let on = |view: &str, filtered: &std::collections::BTreeSet<&str>| {
         facade
             .with_entity(view, |entity, _, _| {
-                super::conditions_for(entity, "test.product.Product", &filter, (false, ""), false, filtered)
+                super::conditions_for(entity, &product_map(&model, &filter), false, filtered)
             })
             .unwrap()
     };
@@ -202,11 +276,101 @@ fn a_member_filtered_through_another_keeps_its_own_filter_only_without_that_memb
     assert_eq!(on("test.product.Product", &books), own);
 }
 
+/// A view that counts the records of a filtered field counts those the filter lets through: the condition is on the view's
+/// plain alias of the field, and on the member's own column when the count is its only alias. It is never on the count,
+/// which a find refuses, nor left out, with a set that allows a missing alias either.
+#[test]
+fn a_count_of_a_filtered_field_is_of_the_records_the_filter_lets_through() {
+    let (facade, _model_dir) = product_facade();
+    let model = facade.shared_model();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for id in ["P1", "P2", "P3"] {
+        create(
+            &facade,
+            "test.product.Product",
+            &[("productId", id), ("ownerPartyId", "ORG1")],
+        );
+    }
+    let held = Value::List(vec![Value::string("P1"), Value::string("P3")]);
+    let filter: std::collections::BTreeMap<String, Value> = [("productId".to_string(), held.clone())].into();
+    for (view, field) in [
+        ("test.product.ProductCounts", FieldRef::new("heldProductId")),
+        ("test.product.ProductTotals", FieldRef::aliased("PROD", "productId")),
+    ] {
+        for allow_missing in [false, true] {
+            let condition = facade
+                .with_entity(view, |entity, _, _| {
+                    super::conditions_for(
+                        entity,
+                        &product_map(&model, &filter),
+                        allow_missing,
+                        &Default::default(),
+                    )
+                })
+                .unwrap()
+                .unwrap_or_else(|| panic!("{view} is not filtered"));
+            let Value::List(ids) = &held else { unreachable!() };
+            assert_eq!(condition, Condition::is_in(field.clone(), ids.clone()), "{view}");
+            let rows = facade.find(view).unwrap().condition(condition).list().unwrap();
+            let counts: Vec<String> = rows
+                .iter()
+                .map(|row| moqui_lib::object::to_plain_string(row.get("productCount").unwrap()))
+                .collect();
+            assert_eq!(counts, ["2"], "{view}");
+        }
+    }
+}
+
+/// Only an aggregate of the find itself is left without the condition, on each member of the filtered entity alone. A
+/// constant that a view gives the filter to compare takes it, and so does a column that a sub-select computes, which leaves
+/// out the rows whose first record is another's.
+#[test]
+fn a_filter_is_kept_off_an_alias_only_when_the_find_aggregates_it() {
+    let (facade, _model_dir) = product_facade();
+    let model = facade.shared_model();
+    let held = |field: FieldRef| Condition::is_in(field, vec![Value::string("ME"), Value::string("_NA_")]);
+    let on = |view: &str, filter_entity: &str, field: &str| {
+        let ids = Value::List(vec![Value::string("ME"), Value::string("_NA_")]);
+        let filter: std::collections::BTreeMap<String, Value> = [(field.to_string(), ids)].into();
+        facade
+            .with_entity(view, |entity, _, _| {
+                let map = super::MapOf {
+                    entity_name: filter_entity,
+                    ..product_map(&model, &filter)
+                };
+                super::conditions_for(entity, &map, false, &Default::default())
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        on("test.product.ProductShared", "test.product.Product", "ownerPartyId"),
+        Some(held(FieldRef::new("ownerPartyId")))
+    );
+    assert_eq!(
+        on(
+            "test.product.ProductFirstBook",
+            "test.product.ProductBook",
+            "organizationPartyId"
+        ),
+        Some(held(FieldRef::new("firstOrganizationId")))
+    );
+    assert_eq!(
+        on("test.product.ProductPairCounts", "test.product.Product", "productId"),
+        Some(Condition::and(vec![
+            held(FieldRef::new("fromProductId")),
+            held(FieldRef::aliased("TO", "productId"))
+        ]))
+    );
+}
+
 /// SEC-DAT-11: a filter term an `allowMissingAlias` set leaves out of a find on a view with no alias for its field is
 /// logged, naming the view, the entity and the field; a set that does not allow it is an error.
 #[test]
 fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
     let (facade, _model_dir) = product_facade();
+    let model = facade.shared_model();
     let filter: std::collections::BTreeMap<String, Value> =
         [("privateOwnerTermField".to_string(), Value::string("someone"))].into();
     let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -215,6 +379,7 @@ fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
         facade
             .with_entity(VIEW, |entity, _, _| {
                 super::map_conditions(
+                    &model,
                     entity,
                     "test.product.Product",
                     super::Relation::Member,
@@ -233,6 +398,7 @@ fn a_filter_term_left_out_for_a_missing_alias_is_logged() {
     );
     let refused = facade.with_entity(VIEW, |entity, _, _| {
         super::map_conditions(
+            &model,
             entity,
             "test.product.Product",
             super::Relation::Member,
@@ -570,6 +736,32 @@ fn a_profile_frame_gives_its_filters_to_finds_below_whatever_else_the_user_holds
         crate::script::eval_condition("ec.user.context.runs === 2").unwrap(),
         "the next find asks again"
     );
+
+    // a map that cannot be evaluated closes the find, and who asks is told of it once
+    {
+        let _guard = context.disable_authz();
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_BROKEN"),
+                ("entityFilterSetId", "TEST_PROFILE_ORG"),
+                ("entityName", "test.product.ProductBook"),
+                ("filterMap", "({ productId: noSuchName.of })"),
+            ],
+        );
+    }
+    super::begin_closed_filters();
+    super::apply_entity_filters("test.product.ProductBook", None).expect("a term that matches nothing");
+    super::apply_entity_filters("test.product.ProductBook", None).expect("a term that matches nothing");
+    let closed = super::end_closed_filters();
+    assert_eq!(closed.len(), 1, "{closed:?}");
+    assert_eq!(closed[0].entity_name, "test.product.ProductBook");
+    super::apply_entity_filters("test.product.ProductBook", None).expect("a term that matches nothing");
+    assert!(
+        super::end_closed_filters().is_empty(),
+        "none is kept that nobody asked for"
+    );
     context.pop().unwrap();
     context.user_context().clear();
 
@@ -679,6 +871,195 @@ fn a_withheld_filtered_grant_keeps_its_filters() {
         "withheld, the filtered grant's filters still apply"
     );
     crate::user::withhold::set_withheld(None);
+
+    clear_context_stack();
+    session::reset_session();
+}
+
+/// A write is held to the filters of the grant that authorizes it as a find is, as `write-filters` says: a user of two
+/// organizations writes the rows of either, and with `refuse` a row of another is refused as one the user is not
+/// authorized for. With `log` the write goes on, with `off` no filter is read, and with authorization off, as in a
+/// system job, no write is held.
+#[test]
+fn a_write_is_held_to_the_entity_filters_as_the_conf_says() {
+    session::reset_session();
+    clear_context_stack();
+    let runtime = temp_dir("filter-write-runtime");
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let factory = {
+        let _lock = crate::user::session::cookie_property_lock();
+        ExecutionContextFactory::boot_with_framework(runtime.path(), &framework).expect("boot")
+    };
+    let mode = |mode: &str| write_mode(&factory, mode);
+    let (facade, _model_dir) = product_facade();
+    factory.set_entity(facade.clone());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    session::set_user("write-user", "write-user");
+    let product = |id: &str, owner: &str| {
+        let mut value = facade.make_value("test.product.Product").unwrap();
+        value.set("productId", Value::string(id));
+        value.set("ownerPartyId", Value::string(owner));
+        value
+    };
+    {
+        let _guard = context.disable_authz();
+        for name in [
+            "test.product.Product",
+            "test.product.ProductBook",
+            "test.product.ProductPlan",
+        ] {
+            create(
+                &facade,
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", "TEST_WRITE"),
+                    ("artifactName", name),
+                    ("artifactTypeEnumId", "AT_ENTITY"),
+                ],
+            );
+        }
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthz",
+            &[
+                ("artifactAuthzId", "TEST_WRITE_AUTHZ"),
+                ("userGroupId", "ALL_USERS"),
+                ("artifactGroupId", "TEST_WRITE"),
+                ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                ("authzActionEnumId", "AUTHZA_ALL"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilterSet",
+            &[("entityFilterSetId", "TEST_WRITE_ORG")],
+        );
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_WRITE_ORG_A"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+                ("entityName", "test.product.Product"),
+                ("filterMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
+        // the plans the user finds are listed by id, so what they may create is said apart
+        create(
+            &facade,
+            "moqui.security.EntityFilter",
+            &[
+                ("entityFilterId", "TEST_WRITE_ORG_B"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+                ("entityName", "test.product.ProductPlan"),
+                ("filterMap", "({ planId: filterPlanIds })"),
+                ("writeMap", "({ ownerPartyId: filterOrgIds })"),
+            ],
+        );
+        create(
+            &facade,
+            "moqui.security.ArtifactAuthzFilter",
+            &[
+                ("artifactAuthzId", "TEST_WRITE_AUTHZ"),
+                ("entityFilterSetId", "TEST_WRITE_ORG"),
+            ],
+        );
+        product("P9", "ORG9").create(&facade).unwrap();
+    }
+    context.user_context().insert(
+        "filterOrgIds".to_string(),
+        Value::List(vec![Value::string("ORG1"), Value::string("ORG2")]),
+    );
+    let refused = |result: Result<(), moqui_lib::error::Error>| {
+        let err = crate::context::Error::from(result.expect_err("outside the filters"));
+        assert_eq!(err.kind(), crate::context::ErrorKind::Unauthorized, "{err}");
+        let text = err.to_string();
+        assert!(
+            text.contains("write-user") && text.contains("test.product.Product"),
+            "{text}"
+        );
+        assert!(!text.contains("ORG9"), "nothing of the row: {text}");
+    };
+    // a stored row outside the filters is one that is not there
+    let absent = |id: &str, operation: &str, result: Result<(), moqui_lib::error::Error>| {
+        assert_eq!(
+            result.expect_err("no such row for the user").to_string(),
+            format!("Tried to {operation} a value that does not exist [test.product.Product: productId={id}]")
+        );
+    };
+
+    // the user's own rows, created, changed and moved between their organizations, stored and deleted
+    mode("refuse");
+    let mut own = product("P1", "ORG1");
+    own.create(&facade).unwrap();
+    own.set("ownerPartyId", Value::string("ORG2"));
+    own.update(&facade).unwrap();
+    product("P1", "ORG1").create_or_update(&facade).unwrap();
+    product("P2", "ORG2").create_or_update(&facade).unwrap();
+    own.delete(&facade).unwrap();
+    assert_eq!(facade.find("test.product.Product").unwrap().delete_all().unwrap(), 1);
+    // an entity no filter names
+    create(
+        &facade,
+        "test.product.ProductBook",
+        &[("productId", "P1"), ("organizationPartyId", "ORG9")],
+    );
+
+    // a row of another organization, before or after the write
+    refused(product("P3", "ORG9").create(&facade));
+    for id in ["P9", "P8"] {
+        absent(id, "update", product(id, "ORG1").update(&facade));
+        absent(id, "delete", product(id, "ORG9").delete(&facade));
+    }
+    product("P4", "ORG1").create(&facade).unwrap();
+    refused(product("P4", "ORG9").update(&facade));
+
+    // a filter that lists the user's rows by id: a new one is held to its write map, a stored one to the list
+    let plan = |id: &str, owner: &str| {
+        let mut value = facade.make_value("test.product.ProductPlan").unwrap();
+        value.set("planId", Value::string(id));
+        value.set("ownerPartyId", Value::string(owner));
+        value
+    };
+    let find_plan = || facade.find("test.product.ProductPlan").unwrap().list().unwrap().len();
+    let listed = |ids: &[&str]| {
+        context.user_context().insert(
+            "filterPlanIds".to_string(),
+            Value::List(ids.iter().map(|id| Value::string(*id)).collect()),
+        );
+    };
+    listed(&["L0"]);
+    plan("L1", "ORG1").create(&facade).unwrap();
+    assert!(plan("L2", "ORG9").create(&facade).is_err());
+    let rename = || {
+        let mut value = facade.make_value("test.product.ProductPlan").unwrap();
+        value.set("planId", Value::string("L1"));
+        value.set("planName", Value::string("Autumn"));
+        value.update(&facade)
+    };
+    assert_eq!(
+        rename().expect_err("not in the list").to_string(),
+        "Tried to update a value that does not exist [test.product.ProductPlan: planId=L1]"
+    );
+    assert_eq!(find_plan(), 0);
+    listed(&["L1"]);
+    rename().unwrap();
+    assert_eq!(find_plan(), 1);
+
+    // authorization off, as in a system job
+    {
+        let _guard = context.disable_authz();
+        product("P3", "ORG9").create(&facade).unwrap();
+        product("P3", "ORG9").delete(&facade).unwrap();
+    }
+
+    mode("log");
+    product("P3", "ORG9").create(&facade).unwrap();
+    product("P3", "ORG9").delete(&facade).unwrap();
+    mode("off");
+    product("P3", "ORG9").create(&facade).unwrap();
+    product("P3", "ORG9").delete(&facade).unwrap();
 
     clear_context_stack();
     session::reset_session();
@@ -858,7 +1239,12 @@ fn seed(facade: &EntityFacade) {
     );
 }
 
-fn create(facade: &EntityFacade, name: &str, fields: &[(&str, &str)]) {
+/// `write-filters` for this factory alone: a setting of the process would reach the tests that run beside.
+pub(super) fn write_mode(factory: &ExecutionContextFactory, mode: &str) {
+    factory.set_conf_overlay([(super::WRITE_FILTERS.to_string(), mode.to_string())].into());
+}
+
+pub(super) fn create(facade: &EntityFacade, name: &str, fields: &[(&str, &str)]) {
     let mut value = facade.make_value(name).unwrap();
     for (field, text) in fields {
         value.set(*field, Value::string(*text));
@@ -892,6 +1278,11 @@ fn has_in(condition: &Condition, field: &str, expected: &[&str]) -> bool {
 }
 
 fn product_facade() -> (EntityFacade, TempDir) {
+    facade_with(PRODUCT_XML)
+}
+
+/// An in-memory database of the framework's entities and those of `entities`, an entity file.
+pub(super) fn facade_with(entities: &str) -> (EntityFacade, TempDir) {
     let root = temp_dir("product-fw");
     let entity_dir = root.path().join("entity");
     let conf_dir = root.path().join("conf");
@@ -911,7 +1302,7 @@ fn product_facade() -> (EntityFacade, TempDir) {
         }
         moqui_lib::fs_link::link(&entry.path(), &entity_dir.join(entry.file_name())).unwrap();
     }
-    std::fs::write(entity_dir.join("TestProductAuthz.xml"), PRODUCT_XML).unwrap();
+    std::fs::write(entity_dir.join("TestFilterEntities.xml"), entities).unwrap();
     (open_mem(root.path()), root)
 }
 
@@ -919,10 +1310,10 @@ fn open_mem(framework_dir: &Path) -> EntityFacade {
     crate::testing::open_at(framework_dir)
 }
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -933,7 +1324,7 @@ impl Drop for TempDir {
     }
 }
 
-fn temp_dir(label: &str) -> TempDir {
+pub(super) fn temp_dir(label: &str) -> TempDir {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

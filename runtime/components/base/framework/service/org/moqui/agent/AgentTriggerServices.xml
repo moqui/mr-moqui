@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     to the AgentInbox notification topic. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/FireTrigger -->
     <service verb="store" noun="AgentTrigger" type="rust" location="moqui_llm::trigger::store_agent_trigger"
             transaction="ignore">
         <description>Create or change a trigger (AgentAdmin) and keep what fires it: the cron job, paused while the trigger
@@ -47,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="triggerId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/FireTrigger -->
     <service verb="fire" noun="AgentTrigger" type="rust" location="moqui_llm::trigger::fire_agent_trigger"
             authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>Fire a trigger now (its cron job, a closed batch window, or an admin's Fire now): a run of its agent
@@ -70,6 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="triggerId" required="true"/></in-parameters>
     </service>
 
+    <!-- hemp: framework:process/FireTrigger -->
     <service verb="receive" noun="TriggerDocuments" type="rust" location="moqui_llm::trigger::receive_trigger_documents"
             authenticate="anonymous-all" allow-remote="false">
         <description>The receive service of the AgentTriggers data feed: each document becomes an event of the triggers on

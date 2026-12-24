@@ -106,6 +106,7 @@ mod git_storage;
 mod grant_periods;
 mod import_evidence;
 mod jingle;
+mod json_fields;
 mod lan_reach;
 #[cfg(feature = "devtools")]
 mod landing;
@@ -115,6 +116,7 @@ mod load_feed;
 mod lock_then_insert;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod lsp;
+mod malware_scan;
 mod manage_link;
 mod managed_sealed_start;
 mod mantle_search;
@@ -161,6 +163,7 @@ mod server_restart;
 mod sim_steps;
 #[cfg(feature = "sip")]
 mod sip;
+mod slow_request;
 mod smtp;
 #[cfg(feature = "devtools")]
 mod spec_runs;

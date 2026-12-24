@@ -376,10 +376,11 @@
                 if (!readOnly) w("<input" + A({ type: "hidden", name: fnm(n), value: html, form: owner() }) + ">");
                 return;
             }
-            w("<textarea" + A({
+            const byDefault = at(n, "default-transition") ? Object.assign(remote(n, at(n, "default-transition")), { "data-default": true }) : null;
+            w("<textarea" + A(Object.assign({
                 name: fnm(n), id: fid(n), cols: at(n, "cols") || null, rows: at(n, "rows") || "3", "data-wide": at(n, "cols") ? null : true,
                 readonly: at(n, "read-only") === "true", maxlength: at(n, "maxlength") || null, title: tip(n), form: owner()
-            }) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
+            }, byDefault)) + ">" + e(sri.getFieldValueString(n)) + "</textarea>");
         };
 
         const password = (n) => {
@@ -753,6 +754,7 @@
                     passThrough: at(n, "pass-through-parameters") === "true", badge: at(n, "badge"), tooltip: at(n, "tooltip"),
                     confirmation: at(n, "confirmation"), style: at(n, "style"), urlNoparam: at(n, "url-noparam") === "true",
                     load: at(n, "dynamic-load-id"), target: at(n, "target-window"), btnType: at(n, "btn-type"), linkType: at(n, "link-type"),
+                    recentAuth: xn(at(n, "recent-auth")) === "true",
                     disableCondition: at(n, "disable-condition"), disableMessage: at(n, "disable-message"),
                     // a btn-type with ${ can differ by row, so it is expanded each time
                     btn: at(n, "btn-type").indexOf("${") >= 0 ? undefined : btnAttr(n)
@@ -828,7 +830,7 @@
                 return "<a" + A({
                     href: load ? parts.url.getUrlWithParams() : href, id: formId || null, target: l.target || null,
                     "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null,
-                    accesskey: accessKey(n)
+                    "data-recent-auth": l.recentAuth && parts.url.isTransition() ? true : null, accesskey: accessKey(n)
                 }) + ">" + body + "</a>";
             }
             if (!formId) return "";
@@ -849,7 +851,8 @@
             const background = at(n, "background-submit") === "true" || !!(reload || hide || message);
             let out = "<form" + A({
                 method: "post", action: parts.url.url, name: formId || null, id: formId || null, target: at(n, "target-window") || null,
-                "data-bg": background ? true : null, "data-reload": reload, "data-msg": message, "data-hide": hide
+                "data-bg": background ? true : null, "data-reload": reload, "data-msg": message, "data-hide": hide,
+                "data-recent-auth": linkOf(n).recentAuth ? true : null
             }) + ">" +
                 "<input" + A({ type: "hidden", name: "moquiSessionToken", value: token() }) + ">";
             Object.keys(params).forEach((key) => { out += "<input" + A({ type: "hidden", name: key, value: params[key] === null || params[key] === undefined ? "" : params[key] }) + ">"; });
@@ -913,7 +916,7 @@
 
         const dialogOpen = (n, id, text, extra) => {
             const iconClass = at(n, "icon") || "fa fa-share";
-            // a container-dialog's tooltip is the button's title
+            // a dialog's tooltip is the button's title
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             return "<button" + A({
                 type: "button", id: id + "-button", "data-dialog": id, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,
@@ -1104,7 +1107,7 @@
                     "data-bg": at(n, "background-submit") === "true" ? true : null, "data-reload": xn(at(n, "background-reload-id")) || null,
                     "data-msg": at(n, "background-message") || null, "data-hide": xn(at(n, "background-hide-id")) || null,
                     "data-exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? "true" : null,
-                    "data-focus": at(n, "focus-field") || null
+                    "data-focus": xn(at(n, "focus-field")) || null, "data-recent-auth": xn(at(n, "recent-auth")) === "true" ? true : null
                 }) + ">" + hiddenInput("moquiFormName", at(n, "name")) + hiddenInput("moquiSessionToken", token());
                 const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
                 if (stamp) out += hiddenInput("lastUpdatedStamp", stamp);
@@ -1330,7 +1333,8 @@
                     hiddenInput("moquiSessionToken", token()) + (ec.context.get("formListFindId") ? hiddenInput("formListFindId", ec.context.get("formListFindId")) : "") +
                     Object.keys(hiddenMap).map((key) => hiddenInput(key, hiddenMap[key])).join("") + "<fieldset>");
                 w('<div class="field"><span class="label"></span><div class="widget"><button type="button" data-clear="' + e(cfg.headerFormId) + '">' + e(L("Clear Parameters")) + "</button></div></div>");
-                const orderable = (cfg.summaryFields || cols.flat()).filter((f) => f.orderBy);
+                // a field its hide condition hides is not offered to order by either
+                const orderable = (cfg.summaryFields || cols.flat()).filter((f) => f.orderBy && !(f.hide && f.hide()));
                 if (orderable.length) {
                     lib("tom-select");
                     w('<div class="field"><label for="' + e(cfg.headerFormId) + '_orderBySelect">' + e(L("Order By")) + '</label><div class="widget"><select multiple id="' + e(cfg.headerFormId) + '_orderBySelect" data-ts="select" data-orderby="' + e(cfg.headerFormId) + '_orderByField">' +
@@ -1341,7 +1345,8 @@
                 }
                 st.owner = cfg.headerFormId;
                 st.fieldForm = cfg.headerFormId;
-                (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find) f.dialogField(); });
+                // nor to find by
+                (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find && !(f.hide && f.hide())) f.dialogField(); });
                 // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md).
                 // headerSubmit is the header-field's alone: submit falls back to the default-field, a row's submit.
                 const findFields = cfg.summaryFields || cols.flat();
@@ -1498,7 +1503,7 @@
             if (!(multi || skipForm) && info.count > 0) {
                 // the inputs every row's form has, written once (the token and the list's hidden parameters do not change)
                 const rowInputs = hiddenInput("moquiSessionToken", token()) + hiddenInputs();
-                const rowAction = a1("method", "post") + a1("action", listUrl.url) + ">" + rowInputs;
+                const rowAction = a1("method", "post") + a1("action", listUrl.url) + (xn(at(n, "recent-auth")) === "true" ? " data-recent-auth" : "") + ">" + rowInputs;
                 for (let i = 0; i < info.count; i++) {
                     sri.startFormListRow(info, i);
                     try {
@@ -2573,7 +2578,7 @@
         "range-find": widget("rangeFind", false),
         "reset": resetMacro,
         "submit": submitMacro,
-        "text-area": widget("textArea", false),
+        "text-area": widget("textArea", true),
         "text-find": widget("textFind", false),
         "text-line": widget("textLine", true),
         "scan-input": widget("scanInput", true)

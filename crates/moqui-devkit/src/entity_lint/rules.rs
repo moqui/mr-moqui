@@ -49,7 +49,7 @@ fn field_rules(report: &mut Report, entity: &EntityDefinition, field: &FieldDefi
             _ => {}
         }
     }
-    if name.ends_with("Json") && ty != "text-very-long" {
+    if name.ends_with("Json") && !matches!(ty, "text-very-long" | "json") {
         reject("bounded-json");
     }
     if name.ends_with("Ids") && matches!(ty, "text-medium" | "text-short") {
@@ -269,6 +269,46 @@ pub(super) fn check_inheritance(report: &mut Report, source: &str, target: &str)
     }
 }
 
+/// Whether a field of this name lets whoever knows its value, or wrote the row, act as someone: the hash or text of a
+/// token, a code, a PIN or a password, or the user something runs as.
+fn is_credential_field(name: &str) -> bool {
+    const HASHED: &[&str] = &[
+        "token",
+        "code",
+        "pin",
+        "password",
+        "credential",
+        "capability",
+        "verifier",
+        "refresh",
+        "returnkey",
+    ];
+    matches!(
+        name,
+        "token" | "accessToken" | "sessionToken" | "refreshToken" | "publishToken" | "keyHash" | "runAsUserId"
+    ) || name.strip_suffix("Hash").is_some_and(|stem| {
+        let stem = stem.to_ascii_lowercase();
+        HASHED.iter().any(|end| stem.ends_with(end))
+    })
+}
+
+/// An entity that holds a credential says what the generic tools may do with it: by one of the lists of `sensitive.rs`,
+/// or by its `generic-access`, `any` where the row lets nobody in.
+fn check_generic_access(report: &mut Report, entity: &EntityDefinition) {
+    if entity.generic_access.is_some()
+        || sensitive::is_generic_write_refused(&entity.full_name)
+        || sensitive::is_user_account_entity(&entity.full_name)
+    {
+        return;
+    }
+    if let Some(field) = entity.fields.iter().find(|field| is_credential_field(&field.name)) {
+        report.errors.insert(format!(
+            "credential-without-generic-access {}.{}",
+            entity.full_name, field.name
+        ));
+    }
+}
+
 fn check_references(report: &mut Report, model: &EntityModel, index: &MemoryIndex) {
     let mut referenced = BTreeSet::new();
     let mut deprecated = BTreeSet::new();
@@ -410,6 +450,7 @@ pub(super) fn lint(model: &EntityModel, index: &MemoryIndex) -> Report {
         for field in &entity.fields {
             field_rules(&mut report, entity, field);
         }
+        check_generic_access(&mut report, entity);
         for rel in entity
             .relationships
             .iter()

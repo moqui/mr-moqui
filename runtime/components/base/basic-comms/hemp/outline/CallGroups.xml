@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Voice: groups, menus, queues and hours" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's Voice pages for where a call to the organization goes, and what is an unwanted
+        text.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/RingGroups.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/IvrMenus.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Queues.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Schedules.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/System/Voice/Spam.xml"/>
+    <section id="slkr6" title="Whom a call reaches">
+        <element id="eq5fh" kind="table" label="Ring groups">
+            <interaction>the people of a group, the way they are rung, and where the call goes when nobody
+                answers</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#amkuz"/>
+            <link type="designs" ref="framework:story/CallRouting#a2eee"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#GroupList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#NewGroup"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#EditGroup"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#MemberList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#AddMember"/>
+        </element>
+        <element id="e1l9a" kind="form" label="The voicemail of a group">
+            <response>the members hear the messages left for the group</response>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#azzt0"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#GroupVoicemail"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/RingGroups.xml#GroupGreeting"/>
+        </element>
+        <element id="e29fa" kind="table" label="IVR menus">
+            <interaction>what each key leads to</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#ahlml"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#MenuList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#NewMenu"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#EditMenu"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#OptionList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#AddOption"/>
+        </element>
+        <element id="ep3sc" kind="form" label="Prompt">
+            <interaction>a sound file uploaded, or a text written to be spoken</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#ahlml"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#UploadPrompt"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#SpeakPrompt"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#UploadOptionPrompt"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/IvrMenus.xml#SpeakOptionPrompt"/>
+        </element>
+        <element id="eq1of" kind="table" label="Queues">
+            <interaction>the agents, who of them is called first, how long a caller waits, and where the call goes
+                then</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#ayhv0"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#QueueList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#NewQueue"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#EditQueue"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#AgentList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#AddAgent"/>
+        </element>
+        <element id="e32lk" kind="form" label="Hold music and position prompt">
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#ayhv0"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#UploadAudio"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Queues.xml#SpeakPositionPrompt"/>
+        </element>
+    </section>
+    <section id="salag" title="When">
+        <element id="epm9f" kind="table" label="Schedules">
+            <shows>whether each is open now</shows>
+            <interaction>the hours of the week and the days that differ</interaction>
+            <link type="designs" ref="story/ConnectNetworks#aq6lj"/>
+            <link type="designs" ref="framework:story/CallRouting#a8fgx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#ScheduleList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#NewSchedule"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#EditSchedule"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#RuleList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Schedules.xml#NewRule"/>
+        </element>
+    </section>
+    <section id="sgy8c" title="Unwanted texts">
+        <element id="ey6nf" kind="form" label="Spam filter, Rules">
+            <shows>the rules a text is judged by</shows>
+            <interaction>a rule added or turned off</interaction>
+            <link type="designs" ref="story/ConnectNetworks#a1dws"/>
+            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#SpamFilter"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#Rules"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#NewRule"/>
+        </element>
+        <element id="erpfq" kind="table" label="Votes">
+            <shows>what is known of numbers, from users' reports and by hand</shows>
+            <link type="designs" ref="story/ConnectNetworks#a1dws"/>
+            <link type="designs" ref="framework:story/Chat#ady7s"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#Votes"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/System/Voice/Spam.xml#NewVote"/>
+        </element>
+    </section>
+</screen-outline>

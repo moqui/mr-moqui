@@ -1281,3 +1281,25 @@ fn a_sheets_undo_finds_its_own_sheet_after_anothers() {
         assert_eq!(names(room), ["Orders", "Two", "Bob", "Bob2"]);
     }
 }
+
+/// A stored workbook opens with its conditional formats, which its first calculation draws: a room bounds them and sets
+/// the time limit in between.
+#[test]
+fn the_first_calculation_draws_the_rules_of_a_stored_workbook() {
+    let mut base = fill::new_model("Sheet1").unwrap();
+    base.set_user_input(0, 1, 1, "5".to_string()).unwrap();
+    let rule: moqui_core::workbook::ironcalc::base::cf_types::CfRuleInput =
+        serde_json::from_value(cell_is("GreaterThan", "1", "#FFC7CE")).unwrap();
+    base.add_conditional_formatting(0, "A1:A3", rule).unwrap();
+    base.evaluate();
+    let shown = |model: &moqui_core::workbook::ironcalc::base::Model<'_>| {
+        serde_json::to_string(&model.get_extended_style_for_cell(0, 1, 1).unwrap()).unwrap()
+    };
+    let drawn = shown(&base);
+    let mut opened = fill::open_stored(&base.to_bytes()).unwrap();
+    assert_eq!(opened.workbook.worksheets[0].conditional_formatting.len(), 1);
+    assert_ne!(shown(&opened), drawn, "not drawn yet");
+    opened.evaluate();
+    assert_eq!(shown(&opened), drawn);
+    assert!(drawn.contains("FFC7CE"), "{drawn}");
+}

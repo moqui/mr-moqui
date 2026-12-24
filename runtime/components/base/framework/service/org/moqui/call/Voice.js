@@ -32,6 +32,7 @@ const CALL_HANDLING = 'component://framework/service/org/moqui/call/CallHandling
 const IVR = 'component://framework/service/org/moqui/call/Ivr.js'
 const PARTICIPANT = 'moqui.call.CallParticipant'
 const SMS = 'component://framework/service/org/moqui/call/Sms.js'
+const JMP = 'component://framework/service/org/moqui/chat/Jmp.js'
 
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
@@ -493,11 +494,37 @@ function syncPairRooms(phoneNumber, deleted) {
   ec.resource.script(SMS).execute('syncNumberRooms', { phoneNumber, deleted: deleted === true })
 }
 
+/**
+ * J3: a number whose row was before may have passed from the person it was routed to, or to another bridge: their own JMP
+ * bridge ends with it (Jmp.js numberPassed). The administrator is told, also of a trunk that is a JMP account and stays.
+ */
+function jmpNumberPassed(before, deleted) {
+  if (!before) return
+  const fromUserId = before.routeTypeEnumId === 'PnrUser' && !blank(before.routeId) ? before.routeId : null
+  const number = deleted || !fromUserId ? null : one(NUMBER, { phoneNumber: before.phoneNumber })
+  const passed = !!number && !(number.routeTypeEnumId === 'PnrUser' && number.routeId === fromUserId)
+  const trunk = passed && !blank(number.voiceTrunkId) && number.voiceTrunkId === before.voiceTrunkId
+    ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null
+  if (trunk && trunk.providerProfileEnumId === 'VppJmp') {
+    ec.message.addMessage(ec.resource.expand(ec.l10n.localize('The number keeps its trunk ${name}, a JMP account that was set up before: its calls go through that account until you choose another trunk'),
+      '', { name: trunk.name || trunk.voiceTrunkId }), 'warning')
+  }
+  if (blank(before.messagingBridgeId)) return
+  const out = ec.resource.script(JMP).execute('numberPassed', { phoneNumber: before.phoneNumber, fromUserId,
+    chatBridgeId: before.messagingBridgeId, deleted: deleted === true })
+  if (out && out.ended && !deleted) {
+    ec.message.addMessage(ec.l10n.localize('The number\'s texts went through its last person\'s own JMP account, which is disconnected now: its next person connects theirs in Settings, Chat'), 'warning')
+  }
+}
+
 function receive(p) {
   const pol = policy()
   const to = toE164(p.toNumber, pol.homeCountryCode)
   const number = to ? one(NUMBER, { phoneNumber: to }) : null
   if (!number || (p.voiceTrunkId && number.voiceTrunkId && number.voiceTrunkId !== p.voiceTrunkId)) return { reasonCode: 'notFound' }
+  // a number's own trunk brings that number's calls alone, also to a number with no trunk
+  const own = blank(p.voiceTrunkId) ? null : one(TRUNK, { voiceTrunkId: p.voiceTrunkId })?.ownPhoneNumber
+  if (!blank(own) && own !== number.phoneNumber) return { reasonCode: 'notFound' }
   // J5: a Jingle call only to a number whose calls are by its JMP bridge, and only from that bridge's gateway
   if (yes(p.jingle) && jingleGateway(number) !== String(p.fromDomain || '').trim().toLowerCase()) return { reasonCode: 'notFound' }
   // the voicemail access number (V2): the caller gives a box number and its PIN
@@ -628,7 +655,9 @@ function dialForward(p) {
   if (outToday > pol.maxCallsPerDay) return refused('dailyLimit')
   const fromNumber = toE164(p.fromNumber, pol.homeCountryCode)
   const number = fromNumber ? one(NUMBER, { phoneNumber: fromNumber }) : null
-  const trunk = number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : enabledTrunks()[0]
+  // a number with no trunk goes by an administrator's: another number's own trunk carries that number alone
+  const trunk = number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId })
+    : enabledTrunks().find((t) => blank(t.ownPhoneNumber))
   if (!trunk || trunk.disabled === 'Y') return refused('noTrunk')
   const session = one(SESSION, { callSessionId: p.callSessionId })
   if (!session?.mediaNodeId) return refused('voiceUnavailable')
@@ -968,7 +997,7 @@ function engineConfig() {
         algorithms: algorithms.length ? algorithms : ['SHA-256', 'MD5'], register: trunk.isRegister === 'Y',
         inboundAddresses: list(trunk.inboundAddresses), emergencyCapable: trunk.emergencyCapable === 'Y',
         fromDomain: trunk.fromDomain || null, profile: one('moqui.basic.Enumeration', { enumId: trunk.providerProfileEnumId })?.enumCode || 'generic',
-        inboundDigest: PBX_PROFILES.includes(trunk.providerProfileEnumId),
+        inboundDigest: PBX_PROFILES.includes(trunk.providerProfileEnumId), ownPhoneNumber: trunk.ownPhoneNumber || null,
       })
     } catch (err) {
       ec.logger.error(`Voice trunk ${trunk.voiceTrunkId} left out of the SIP engine, its credentials do not read: ${err && err.message ? err.message : err}`)
@@ -1206,17 +1235,28 @@ function trunkPresets() {
 
 /**
  * Internal (JmpServices.apply#SipAccount, J7; its caller checked the number is the user's own): the SIP account of the
- * JMP number phoneNumber as its trunk: the JMP trunk the number has changed (or a new one), profile JMP with its
- * preset, registering with username and password at host:port, and the number's trunk set to it.
+ * JMP number phoneNumber as its trunk, profile JMP with its preset, registering with username and password at host:port,
+ * and the number's trunk set to it. The number's own trunk (ownPhoneNumber) is changed or made. A JMP trunk an
+ * administrator made for this number alone keeps its settings and takes the account's new username and password while it
+ * is at the same host and port. A number on another provider's trunk is refused (otherTrunk): that is an administrator's. A
+ * trunk an administrator disabled stays disabled.
  */
 function storeJmpTrunk(p) {
-  const number = one(NUMBER, { phoneNumber: p.phoneNumber })
+  // the number, then its trunk, is the order everywhere (storeNumber, deleteNumber)
+  const number = find(NUMBER).condition('phoneNumber', p.phoneNumber).forUpdate(true).one()
   if (!number) return refuse('notFound', 'No such number')
   const current = blank(number.voiceTrunkId) ? null : one(TRUNK, { voiceTrunkId: number.voiceTrunkId })
-  const keep = current && current.providerProfileEnumId === 'VppJmp' ? current.voiceTrunkId : null
-  const out = saveTrunk(Object.assign({}, PROFILE_PRESETS.VppJmp, { voiceTrunkId: keep, name: 'JMP ' + p.phoneNumber,
-    providerProfileEnumId: 'VppJmp', host: p.host, port: p.port || PROFILE_PRESETS.VppJmp.port, username: p.username,
-    password: p.password, disabled: 'N' }))
+  if (current && current.providerProfileEnumId !== 'VppJmp') {
+    return refuse('otherTrunk', 'This number\'s calls go by another provider\'s trunk: ask an administrator')
+  }
+  const port = p.port || PROFILE_PRESETS.VppJmp.port
+  const own = one(TRUNK, { ownPhoneNumber: number.phoneNumber })
+  const sameHost = current && String(current.host || '').trim().toLowerCase() === p.host.toLowerCase() && Number(current.port) === Number(port)
+  const alone = current && find(NUMBER).condition('voiceTrunkId', current.voiceTrunkId).count() === 1
+  const out = current && blank(current.ownPhoneNumber) && sameHost && alone
+    ? saveTrunk({ voiceTrunkId: current.voiceTrunkId, username: p.username, password: p.password })
+    : saveTrunk(Object.assign({}, PROFILE_PRESETS.VppJmp, { voiceTrunkId: own ? own.voiceTrunkId : null, name: 'JMP ' + p.phoneNumber,
+      providerProfileEnumId: 'VppJmp', host: p.host, port, username: p.username, password: p.password }), number.phoneNumber)
   if (out.reasonCode) return out
   if (number.voiceTrunkId !== out.voiceTrunkId) {
     number.set('voiceTrunkId', out.voiceTrunkId)
@@ -1249,7 +1289,7 @@ function trunkView(trunk) {
     credentialsUnreadable: !!auth.unreadable, isRegister: trunk.isRegister || 'N', emergencyCapable: trunk.emergencyCapable || 'N',
     inboundAddresses: trunk.inboundAddresses || null, fromDomain: trunk.fromDomain || null, disabled: trunk.disabled || 'N',
     statusId: state.statusId, statusText: status?.description || null, lastError: state.lastError,
-    lastStatusDate: ms(state.lastStatusDate),
+    lastStatusDate: ms(state.lastStatusDate), ownPhoneNumber: trunk.ownPhoneNumber || null,
   }
 }
 
@@ -1265,8 +1305,11 @@ function storeTrunk(p) {
   return saveTrunk(p)
 }
 
-/** A trunk made or changed with storeTrunk's checks, whoever asks (the caller decided they may). */
-function saveTrunk(p) {
+/**
+ * A trunk made or changed with storeTrunk's checks, whoever asks (the caller decided they may). ownPhoneNumber: the number
+ * whose person a new trunk is set up by (storeJmpTrunk), kept through later changes; none for an administrator's.
+ */
+function saveTrunk(p, ownPhoneNumber) {
   let trunk = blank(p.voiceTrunkId) ? null : find(TRUNK).condition('voiceTrunkId', p.voiceTrunkId).forUpdate(true).one()
   if (!blank(p.voiceTrunkId) && !trunk) return refuse('notFound', 'Trunk not found')
   const pick = (key, fallback) => (p[key] !== undefined && p[key] !== null ? p[key] : trunk ? trunk[key] : fallback)
@@ -1329,6 +1372,7 @@ function saveTrunk(p) {
   if (!trunk) {
     trunk = ec.entity.makeValue(TRUNK)
     trunk.setSequencedIdPrimary()
+    if (ownPhoneNumber) trunk.set('ownPhoneNumber', ownPhoneNumber)
     trunk.setFields(fields, true, null, null)
     trunk.create()
     if (fields.disabled === 'Y') {
@@ -1364,6 +1408,20 @@ function deleteTrunk(p) {
   trunk.delete()
   reloadEngines()
   return {}
+}
+
+/**
+ * The own trunk of number (its row) removed when the number is no longer who set it up's to call by: it is routed elsewhere,
+ * goes by another trunk (voiceTrunkId, its new one) or is removed. True when the number was still on it.
+ */
+function dropOwnTrunk(number, voiceTrunkId, routeKept) {
+  const own = one(TRUNK, { ownPhoneNumber: number.phoneNumber })
+  if (!own || (routeKept && own.voiceTrunkId === voiceTrunkId)) return false
+  const wasOn = find(NUMBER).condition('voiceTrunkId', own.voiceTrunkId).updateAll({ voiceTrunkId: null }) > 0
+  find(TRUNK_STATE).condition('voiceTrunkId', own.voiceTrunkId).deleteAll()
+  own.delete()
+  reloadEngines()
+  return wasOn
 }
 
 function findNumbers() {
@@ -1404,7 +1462,11 @@ function storeNumber(p) {
   const pol = policy()
   const phoneNumber = toE164(p.phoneNumber, pol.homeCountryCode)
   if (!phoneNumber) return refuse('badNumber', 'That is not a phone number')
-  if (!blank(p.voiceTrunkId) && !one(TRUNK, { voiceTrunkId: p.voiceTrunkId })) return refuse('notFound', 'Trunk not found')
+  const asked = blank(p.voiceTrunkId) ? null : one(TRUNK, { voiceTrunkId: p.voiceTrunkId })
+  if (!blank(p.voiceTrunkId) && !asked) return refuse('notFound', 'Trunk not found')
+  if (asked && !blank(asked.ownPhoneNumber) && asked.ownPhoneNumber !== phoneNumber) {
+    return refuse('ownTrunk', 'That trunk is another number\'s own account and carries that number alone; choose another')
+  }
   const routeTypeEnumId = blank(p.routeTypeEnumId) ? 'PnrUser' : p.routeTypeEnumId
   if (!['PnrUser', 'PnrRingGroup', 'PnrIvr', 'PnrQueue', 'PnrVoicemail'].includes(routeTypeEnumId)) {
     return refuse('notSupported', 'A number rings a user, a ring group, an IVR menu or a queue, or is the voicemail access number')
@@ -1464,24 +1526,31 @@ function storeNumber(p) {
     if (!['PcbTrunk', 'PcbBridge'].includes(callsBy)) return refuse('badCallsBy', 'A number\'s calls are by its trunk or by its JMP bridge')
     fields.callsByEnumId = callsBy === 'PcbTrunk' ? null : callsBy
   }
-  const row = one(NUMBER, { phoneNumber })
+  const row = find(NUMBER).condition('phoneNumber', phoneNumber).forUpdate(true).one()
+  const routeKept = !!row && row.routeTypeEnumId === routeTypeEnumId && (row.routeId || null) === fields.routeId
   const callsByBridge = (fields.callsByEnumId !== undefined ? fields.callsByEnumId : row?.callsByEnumId) === 'PcbBridge'
   const bridgeId = fields.messagingBridgeId !== undefined ? fields.messagingBridgeId : row?.messagingBridgeId
   if (callsByBridge && !isJmpBridge(blank(bridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: bridgeId }))) {
     return refuse('notJmp', 'Calls by the bridge need the number\'s texts through a JMP bridge')
   }
+  const before = row ? { phoneNumber, routeTypeEnumId: row.routeTypeEnumId, routeId: row.routeId, messagingBridgeId: row.messagingBridgeId,
+    voiceTrunkId: row.voiceTrunkId } : null
+  let trunkCleared = false
   if (row) {
     row.setFields(fields, true, null, null)
     row.update()
+    // the trunk its person set up from their own account goes with them
+    trunkCleared = dropOwnTrunk(row, fields.voiceTrunkId, routeKept)
   } else {
     const created = ec.entity.makeValue(NUMBER)
     created.setFields(Object.assign({ phoneNumber }, fields), true, null, null)
     created.create()
   }
+  jmpNumberPassed(before)
   // its route or its bridge may have changed: who its texts reach
   if (row) syncPairRooms(phoneNumber)
   fallbackChanged(phoneNumber)
-  return { phoneNumber }
+  return { phoneNumber, trunkCleared }
 }
 
 /**
@@ -1502,13 +1571,15 @@ function homeStillNeeded(phoneNumber, nextBridgeId) {
 function deleteNumber(p) {
   const denied = notAdmin()
   if (denied) return denied
-  const row = one(NUMBER, { phoneNumber: p.phoneNumber })
+  const row = blank(p.phoneNumber) ? null : find(NUMBER).condition('phoneNumber', p.phoneNumber).forUpdate(true).one()
   if (!row) return refuse('notFound', 'Number not found')
   const homeRefusal = homeStillNeeded(row.phoneNumber, null)
   if (homeRefusal) return homeRefusal
   find(GRANT).condition('phoneNumber', row.phoneNumber).deleteAll()
+  jmpNumberPassed(row, true)
   syncPairRooms(row.phoneNumber, true)
   row.delete()
+  dropOwnTrunk(row, null, false)
   fallbackChanged(row.phoneNumber)
   return {}
 }

@@ -59,12 +59,13 @@ use super::util::{field_text, now_stamp, reserve};
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::transaction::{TransactionAttribute, TransactionManager};
+use crate::user::session::Narrowing;
 
 /// Marks a `ServiceJob` that is a queued fire-and-forget call, not a scheduled job.
 pub(crate) const QUEUE_PREFIX: &str = "ASYNC_QUEUE_";
 
-const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
-const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
+pub(super) const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
+pub(super) const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
 const JOB_RUN: &str = "moqui.service.job.ServiceJobRun";
 const JOB_LOCK: &str = "moqui.service.job.ServiceJobRunLock";
 const DEFAULT_EXPIRE_MINUTES: i64 = 1440;
@@ -146,6 +147,9 @@ pub(crate) struct JobRun {
     retries: bool,
     /// A queued run of tx rules: the rules of `service_name` run, with `parameters` and these results.
     rules: Option<QueuedRules>,
+    /// The person who started this run was asked for a recent sign-in and had one
+    /// ([`super::recent_auth::check_job_start`]), so its service does not ask again.
+    confirmed: bool,
     /// The lock this run claimed, which the worker checks it still holds before it runs. None for an explicit run.
     claim: Option<LocalClaim>,
     factory: Arc<ExecutionContextFactory>,
@@ -189,6 +193,10 @@ impl JobRun {
     /// The factory the run belongs to.
     pub(crate) fn factory(&self) -> &Arc<ExecutionContextFactory> {
         &self.factory
+    }
+
+    pub(crate) fn job_name(&self) -> &str {
+        &self.job_name
     }
 }
 
@@ -319,6 +327,11 @@ fn pass(shared: &Shared, factory: &Arc<ExecutionContextFactory>) -> Result<PassR
             continue;
         }
         let job_name = &candidate.job_name;
+        // a worker would hold it back for its own job's runs: its lock is not claimed, so it stays due
+        if shared.job_at_its_share(job_name) {
+            report.jobs_active += 1;
+            continue;
+        }
         let ready = match readiness(
             factory,
             &facade,
@@ -668,13 +681,11 @@ fn dispatch(
     if let Some(old) = &ready.reclaimed {
         end_taken_over(facade, old, now_stamp);
     }
-    // Before the worker is queued, so the count includes this row. A submit that fails keeps the row as a failed
-    // start, which counts too. A claim that lost the race returned above and does not count.
-    if history_on_error {
-        if let Err(err) = note_started(facade, &job_name) {
-            tracing::warn!(job = %job_name, error = %err, "could not count a service job run");
-        }
-    }
+    // Before the worker is queued, so the count includes this row. A call that does not read keeps the row as a failed
+    // start, which counts too; a run the queue has no room for is taken off again. A claim that lost the race returned
+    // above and does not count.
+    let counted = history_on_error && count_started(facade, &job_name);
+    let last_run_time = ready.last_run_time;
     let queued = job_name.starts_with(QUEUE_PREFIX);
     let stored_call = field_text(job, "queuedCall");
     // a stored call that does not read never will: the job is paused below, not tried again on every pass
@@ -694,7 +705,7 @@ fn dispatch(
             timeout: job_timeout(job),
             script_limit: script_limit(job),
             job_run_id: run_id.clone(),
-            last_run_time: ready.last_run_time,
+            last_run_time: last_run_time.clone(),
             delete_when_done: queued,
             caller,
             topic: Some(field_text(job, "topic")).filter(|topic| !topic.is_empty()),
@@ -702,15 +713,31 @@ fn dispatch(
             error_history_only: history_on_error,
             retries: !queued && !field_text(job, "cronExpression").is_empty(),
             rules,
+            confirmed: false,
             claim: Some(claim),
             factory: Arc::clone(factory),
         };
         if shared.submit_job(run) {
-            Ok(())
+            Ok(true)
+        } else if lock(&shared.state).stop {
+            Err(Error::new("the service job pool stopped"))
         } else {
-            Err(Error::new("the service job queue is full or the pool stopped"))
+            Ok(false)
         }
     });
+    if let Ok(false) = submitted {
+        // the queue filled since the pass looked: the job is due still, for a later pass or another member
+        tracing::info!(job = %job_name, run = %run_id, "no room in the service job queue; the job waits for a later pass");
+        // while the lock is this run's still: a member that claims the job next finds the count right
+        if counted {
+            take_back_count(facade, &job_name);
+        }
+        if let Err(err) = plan.release(&job_name, &run_id, &last_run_time) {
+            tracing::warn!(job = %job_name, run = %run_id, error = %err, "could not clear the job lock");
+        }
+        delete_run(facade, &run_id);
+        return Ok(false);
+    }
     if let Err(err) = submitted {
         // As Java's `ScheduledJobRunner`, a run that could not be started is a failed run: the lock is cleared and
         // keeps this pass's run time, and the run row records the error.
@@ -809,6 +836,17 @@ fn call_json(parameters: &BTreeMap<String, Value>, caller: &Caller, rules: Optio
             root.insert("agentFloorScope".into(), scope.clone().into());
         }
     }
+    if !caller.narrowed.is_empty() {
+        let narrowed = caller.narrowed.iter().map(|(user_id, narrowing)| {
+            let (withheld, floor_scope) = narrowing.carried();
+            serde_json::json!({
+                "userId": user_id,
+                "withheld": withheld.map(|withheld| withheld_json(withheld)),
+                "floorScope": floor_scope,
+            })
+        });
+        root.insert("narrowedCallers".into(), narrowed.collect::<Vec<_>>().into());
+    }
     if let Some(rules) = rules {
         root.insert("when".into(), rules.when.into());
         if let Some(results) = rules.results {
@@ -856,6 +894,29 @@ fn withheld_from_json(json: Option<&serde_json::Value>) -> Result<Option<Arc<cra
     Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
 }
 
+/// The users before the caller and their narrowing as [`call_json`] wrote them (`narrowedCallers`): none when missing.
+/// One that does not read is an error, as for [`withheld_from_json`].
+fn narrowed_from_json(json: Option<&serde_json::Value>) -> Result<Vec<(String, Narrowing)>, Error> {
+    let Some(json) = json else {
+        return Ok(Vec::new());
+    };
+    let malformed = || Error::new(format!("queued call has malformed narrowedCallers: {json}"));
+    let given = |entry: &serde_json::Value, name: &str| entry.get(name).filter(|value| !value.is_null()).cloned();
+    let text = |value: serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string);
+    json.as_array()
+        .ok_or_else(malformed)?
+        .iter()
+        .map(|entry| {
+            let user_id = given(entry, "userId").and_then(text).ok_or_else(malformed)?;
+            let withheld = withheld_from_json(given(entry, "withheld").as_ref())?;
+            let floor_scope = given(entry, "floorScope")
+                .map(|scope| text(scope).ok_or_else(malformed))
+                .transpose()?;
+            Ok((user_id, Narrowing::of(withheld, floor_scope)))
+        })
+        .collect()
+}
+
 /// The tx rules and their caller, as a queued call's JSON, which
 /// [`QueuedCall::parse`] reads back (the outbox's `queuedCall`, HL-025).
 pub(crate) fn rules_json(rules: &super::pool::TxRules) -> String {
@@ -890,6 +951,9 @@ impl QueuedCall {
         let withheld = withheld_from_json(json.get("agentWithheld")).inspect_err(|err| {
             tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
         })?;
+        let narrowed = narrowed_from_json(json.get("narrowedCallers")).inspect_err(|err| {
+            tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
+        })?;
         for key in ["agentFloorScope", "userName", "when"] {
             if json.get(key).is_some() && field(key).is_none_or(|value| value.is_empty()) {
                 return Err(Error::new(format!("invalid queued {key}")));
@@ -914,7 +978,7 @@ impl QueuedCall {
                 false,
             ),
             (None, Some(serde_json::Value::String(kind)))
-                if kind == "install" && user_name.is_none() && origin.is_none() =>
+                if kind == "install" && user_name.is_none() && origin.is_none() && narrowed.is_empty() =>
             {
                 (None, true)
             }
@@ -927,6 +991,7 @@ impl QueuedCall {
             caller: Caller {
                 user_name,
                 origin,
+                narrowed,
                 proof,
                 install,
             },
@@ -1069,16 +1134,19 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         return Err(Error::new("A queued call can run only as its original caller"));
     }
     let service_name = field_text(&job, "serviceName");
+    let mut confirmed = false;
     let caller =
         if user_id.is_some() || !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
             let AsyncCall::Run(call) = super::call::prepare_async(&service_name, &parameters)? else {
                 return Err(Error::new(format!("The job {job_name} failed input validation")));
             };
+            confirmed = super::recent_auth::check_job_start(&call.name, &call.parameters)?;
             parameters = call.parameters;
             call.caller
         } else {
             Caller {
                 origin: super::pool::current_origin(),
+                narrowed: ExecutionContext::with_current(super::queued_authz::narrowed_before).unwrap_or_default(),
                 ..Caller::default()
             }
         };
@@ -1092,13 +1160,9 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
     };
     // the lock's run time from before this run, given back when the run does not start
     let held = claim.as_ref().map(|_| last_run_time.clone());
-    // Before the run is queued. An inline run can finish, and remove a success row, at the next drain. A submit
-    // that fails deletes the row, so this count is one high on that path.
-    if history_on_error {
-        if let Err(err) = note_started(&facade, job_name) {
-            tracing::warn!(job = %job_name, error = %err, "could not count a service job run");
-        }
-    }
+    // Before the run is queued. An inline run can finish, and remove a success row, at the next drain. A run that is not
+    // queued is taken off again (`not_started`).
+    let counted = history_on_error && count_started(&facade, job_name);
     let pools = factory.service_pools();
     let shared = pools.shared.clone();
     let run = JobRun {
@@ -1116,6 +1180,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         error_history_only: history_on_error,
         retries: !field_text(&job, "cronExpression").is_empty(),
         rules: None,
+        confirmed,
         claim,
         factory: Arc::clone(&factory),
     };
@@ -1125,7 +1190,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         Err(run) => *run,
     };
     let Some(shared) = shared else {
-        not_started(&facade, job_name, &run_id, held.as_ref());
+        not_started(&facade, job_name, &run_id, held.as_ref(), counted);
         return Err(Error::new("service worker pool is not running"));
     };
     let run = if tx.in_transaction() {
@@ -1145,7 +1210,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
             }
             tracing::error!(job = %hook_job, run = %hook_run_id, "the service job did not start: the service worker queue is full");
             if let Some(facade) = hook_factory.entity() {
-                not_started(&facade, &hook_job, &hook_run_id, hook_held.as_ref());
+                not_started(&facade, &hook_job, &hook_run_id, hook_held.as_ref(), counted);
             }
         });
         match hooked {
@@ -1154,7 +1219,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
                 // Its claim is not committed yet: a worker would find the lock not this run's and drop the run, and the
                 // lock would stay held. It is given back, with the run row, and the run refused.
                 drop(lock(&pending).take());
-                not_started(&facade, job_name, &run_id, held.as_ref());
+                not_started(&facade, job_name, &run_id, held.as_ref(), counted);
                 return Err(Error::new(format!(
                     "could not wait for the commit to start the locked service job {job_name}: {err}"
                 )));
@@ -1170,7 +1235,7 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
         run
     };
     if !shared.submit_job(run) {
-        not_started(&facade, job_name, &run_id, held.as_ref());
+        not_started(&facade, job_name, &run_id, held.as_ref(), counted);
         return Err(Error::new("service worker queue is full"));
     }
     Ok(run_id)
@@ -1342,9 +1407,12 @@ fn run_ended(facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
     Ok(run.is_none_or(|run| run.get("endTime").is_some_and(|end| !end.is_null())))
 }
 
-/// A run that was not handed to a worker: its lock, when it took one (`held`, the run time from before), goes back and
-/// its row is removed.
-fn not_started(facade: &EntityFacade, job_name: &str, run_id: &str, held: Option<&Value>) {
+/// A run that was not handed to a worker: its count, when it was `counted`, and its lock, when it took one (`held`, the
+/// run time from before), go back and its row is removed.
+fn not_started(facade: &EntityFacade, job_name: &str, run_id: &str, held: Option<&Value>, counted: bool) {
+    if counted {
+        take_back_count(facade, job_name);
+    }
     if let Some(last_run) = held {
         let released = LockPlan::new(facade).and_then(|plan| plan.release_in_transaction(job_name, run_id, last_run));
         if let Err(err) = released {
@@ -1452,6 +1520,7 @@ pub(crate) fn run_job(job: JobRun) {
     // earlier of the two.
     let _deadline = crate::script::DeadlineGuard::new(job.script_limit);
     let _job_run = JobRunScope::enter(&job.job_run_id, &job.job_name);
+    let _confirmed = super::recent_auth::StartConfirmed::enter(job.confirmed);
     // the run's own heap peak, whatever the worker thread ran before
     let heap_peak = crate::script::HeapPeak::begin();
     let started = std::time::Instant::now();
@@ -1481,12 +1550,13 @@ pub(crate) fn run_job(job: JobRun) {
             BTreeMap::new()
         }
     };
+    let has_results = !results.is_empty();
     let (has_error, messages, errors, first_error) = {
         let messages = context.message();
         (
             !messages.errors().is_empty(),
-            clip(&messages.messages().join("\n")),
-            clip(&messages.errors().join("\n")),
+            clip(&messages.messages().join("\n"), has_results),
+            clip(&messages.errors().join("\n"), has_results),
             messages.errors().first().cloned(),
         )
     };
@@ -2048,6 +2118,38 @@ fn note_started(facade: &EntityFacade, job_name: &str) -> Result<(), Error> {
     Err(Error::new(format!("could not count a run of {job_name}")))
 }
 
+/// [`note_started`], a failure logged. Whether the run was counted.
+fn count_started(facade: &EntityFacade, job_name: &str) -> bool {
+    note_started(facade, job_name)
+        .inspect_err(|err| tracing::warn!(job = %job_name, error = %err, "could not count a service job run"))
+        .is_ok()
+}
+
+/// [`note_not_started`], a failure logged.
+fn take_back_count(facade: &EntityFacade, job_name: &str) {
+    if let Err(err) = note_not_started(facade, job_name) {
+        tracing::warn!(job = %job_name, error = %err, "could not take back the count of a service job run");
+    }
+}
+
+/// Take off the run [`note_started`] counted: it did not start.
+fn note_not_started(facade: &EntityFacade, job_name: &str) -> Result<(), Error> {
+    let plan = LockPlan::new(facade)?;
+    for _ in 0..8 {
+        let lock = facade.find(JOB_LOCK)?.eq("jobName", Value::string(job_name)).one()?;
+        let Some(count) = lock
+            .and_then(|lock| number(&lock, "runCount"))
+            .filter(|count| *count > 0)
+        else {
+            return Ok(());
+        };
+        if plan.advance_count(job_name, Some(count), count - 1)? {
+            return Ok(());
+        }
+    }
+    Err(Error::new(format!("could not change the count of {job_name}")))
+}
+
 /// Stop a repeating job that has run `repeatCount` times. True when it was stopped. `lock` is the job's lock row, as the
 /// pass read it.
 fn repeat_exhausted(
@@ -2341,8 +2443,34 @@ fn timestamp_value(millis: i64) -> Value {
     basic_convert(&Value::I64(millis), "Timestamp").value
 }
 
-fn clip(text: &str) -> String {
-    text.chars().take(TEXT_LIMIT).collect()
+/// `text`, the messages or errors of a run, as its record keeps it: at most [`TEXT_LIMIT`] characters. A longer one ends
+/// at a whole line (at a whole word, when its first line is longer than that) and a last line that says what is cut, and
+/// that the results of the run are not, when it has any.
+fn clip(text: &str, has_results: bool) -> String {
+    /// The room of the last line.
+    const CUT_LINE: usize = 100;
+    if text.chars().nth(TEXT_LIMIT).is_none() {
+        return text.to_string();
+    }
+    let most = text
+        .char_indices()
+        .nth(TEXT_LIMIT - CUT_LINE)
+        .map_or(text.len(), |(at, _)| at);
+    let (kept, _) = text.split_at(most);
+    let end = kept
+        .rfind('\n')
+        .filter(|end| *end > 0)
+        .or_else(|| kept.rfind(char::is_whitespace))
+        .unwrap_or(most);
+    let (kept, cut) = text.split_at(end);
+    let lines = cut.trim().lines().count();
+    let plural = if lines == 1 { "" } else { "s" };
+    let results = if has_results {
+        ". The results of this run are not cut"
+    } else {
+        ""
+    };
+    format!("{kept}\n(cut here: {lines} more line{plural}{results})")
 }
 
 impl Shared {
@@ -2351,21 +2479,29 @@ impl Shared {
         lock(&self.factory).upgrade()
     }
 
-    /// Room for more jobs: the job workers that are idle, less the runs already waiting for one. A pass claims a job's
-    /// lock only for a run a worker can take now, so this node does not hold the locks of jobs it cannot start while an
-    /// idle member could run them (HL-026). Java counted `job-queue-max` plus `job-pool-max`, a queue too.
+    /// Room for more jobs: the job workers that are idle, less the runs already waiting that one will take. A pass
+    /// claims a job's lock only for a run a worker can take now, so this node does not hold the locks of jobs it cannot
+    /// start while an idle member could run them (HL-026). Java counted `job-queue-max` plus `job-pool-max`, a queue
+    /// too.
     pub(crate) fn job_slots(&self) -> i64 {
         let state = lock(&self.state);
         let total = i64::try_from(self.job_workers).unwrap_or(i64::MAX);
-        let busy = i64::try_from(state.jobs_active + state.jobs.len()).unwrap_or(i64::MAX);
+        let busy = state.jobs_active + state.startable_jobs(self.runs_of_a_job());
+        let busy = i64::try_from(busy).unwrap_or(i64::MAX);
         total - busy
+    }
+
+    /// Whether the runs of `job_name` going and waiting are all the job workers take of one job: a pass leaves the job
+    /// for a later one, or another member.
+    fn job_at_its_share(&self, job_name: &str) -> bool {
+        lock(&self.state).at_its_share(job_name, self.runs_of_a_job())
     }
 
     /// Queue a job run for the job workers. False when the job queue is full or the pool stopped.
     pub(crate) fn submit_job(&self, run: JobRun) -> bool {
         {
             let mut state = lock(&self.state);
-            if state.stop || state.jobs.len() >= self.job_queue_max.max(self.job_pool_max) {
+            if state.stop || !self.job_room(&state, Some(run.job_name())) {
                 return false;
             }
             state.jobs.push_back(super::pool::JobWork::Run(Box::new(run)));

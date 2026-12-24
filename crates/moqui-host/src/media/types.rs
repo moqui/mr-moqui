@@ -145,6 +145,8 @@ pub struct MediaParams {
     pub end_ms: Option<u64>,
     pub sample_rate: Option<u32>,
     pub loudness: bool,
+    /// Words for the file's own metadata, by name; of a transcode, never of a variant.
+    pub tags: std::collections::BTreeMap<String, String>,
 }
 
 /// What a probe found, with the figures a caller shows most.
@@ -254,6 +256,8 @@ pub struct PoolStatusView {
     pub encoders: Vec<String>,
     pub hwaccels: Vec<String>,
     pub presets: Vec<String>,
+    /// It puts a transcode's `tags` into the output.
+    pub tags: bool,
     pub workers: usize,
     pub ready_workers: usize,
     pub running: usize,

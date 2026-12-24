@@ -113,7 +113,7 @@ an `http-port` waits whole.
 | `webapp`: `root-screen`, `token-route`, servlets, filters, listeners, the request and login actions, `before-shutdown` | apply |
 | `webapp`: `web-protection` rules (rate limits, bans, rules); the guard keeps its clients and their connections | apply |
 | `webapp`: `web-protection` `connections` and `requests` (listener limits) | restart |
-| `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, host and CORS attributes | live |
+| `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, absolute-hours and max-per-user, host and CORS attributes | live |
 | `webapp`: the listeners' switches, ports and addresses (`http-listen-enabled`, `http-listen-port`, `https-listen-enabled`, `https-listen-port`, `http-bind`, `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind`); the listener registry starts, stops or binds each again | apply |
 | `webapp`: the ports of generated URLs (`http-port`, `https-port`), `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `after-startup`, session `flush` and `max` | restart |
 | the switches of the services carried on the web listeners: `webapp`'s `endpoint` `enabled` (`/notws`, `/termws`, `/agentws`, an endpoint added whole), `dav-server@enabled`, `git-server@http-enabled`, `llm-facade/mcp@server-enabled`, `llm-facade/a2a@enabled`, `llm-facade/gateway@enabled`, `channels@webhooks-enabled`, `xmpp-server@websocket-enabled`; each route reads its switch on each request, and the `routes` hook ends the open sockets and streams of one turned off | apply |
@@ -186,7 +186,11 @@ and asks again with **Remove Anyway**, which moves the clone aside with its chan
 
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
-with the changes when it did not remove a working clone). Each needs the `ADMIN` group.
+with the changes when it did not remove a working clone). Each needs the `ADMIN` group, and loading data of a type other
+than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well;
+the command line (`moqui load`) and a start have no such check. On a production instance demo data also needs
+`confirmDemoData`: without it these services name the demo accounts and load nothing
+([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,
@@ -240,10 +244,22 @@ instance, a host at a loopback, private or link-local address is refused too. Si
 a fetch, as they stop every fetch. The access token is kept encrypted on the GitRepository and the
 `DeployedComponent` row. A working clone sends the token as an HTTP header and never writes it into the clone's conf.
 
+On a production instance the server looks up the name of an `ssh://` host itself and connects to the address it checked, so an
+alias of `~/.ssh/config`, or a name that only a jump host knows, is refused with that reason: give the host's own name or
+address. The host key is looked up under the name in the `known_hosts` of the server's user (`[host]:port` when the port is
+not 22). The operator's own `ssh` command for git (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`), one with a deploy
+key for example, is kept and gets `-o` options at its end, so it must take OpenSSH's. A `url.<base>.insteadOf` rule of the
+machine's git configuration does not send a fetch elsewhere. The remotes of [git repositories](../interfaces/Git-Hosting.md)
+are fetched the same way.
+
+A working clone follows a redirect of the URL, as a renamed repository has, but each address on the way is checked as the
+first is, and the token is not sent to another host: give the new URL when the repository moved to one. The other two
+storages follow none, and their error says where the URL redirects to, to store that one. Files kept in Git LFS stay as their pointers in every storage.
+
 The services are `preview#ComponentDeploy` (`url`, `branch`, `storage`, `directory`, `username`, `accessToken`),
 `deploy#Component` (`mode` now, restart or restart-now), `discard#ComponentDeploy`, `preview#ComponentUpdate` and
 `update#Component` (`mode` now or restart-now), and for a source server's deployment `deploy#AttestedComponent`
-(`attestation`, `signature`, `dataTypes`; out `componentName`, `commitId`, `deployStatus`, `deploymentId`, `report`),
+(`attestation`, `signature`; out `componentName`, `commitId`, `deployStatus`, `deploymentId`, `report`),
 below.
 
 ### Refusals and faults
@@ -283,8 +299,9 @@ deployment, [Pipelines](../interfaces/Pipelines.md#deployments)). In its conf:
 </component-deploy>
 ```
 
-and in `runtime/.env` a secret of at least 32 characters (`openssl rand -hex 32`):
-`moqui_conf__component_deploy__attestation_secret=...`. Give the same secret to the source server as its environment's
+and a secret of at least 32 characters (`openssl rand -hex 32`),
+`moqui_conf__component_deploy__attestation_secret=...`, in the server's environment (`/etc/moqui/environment` of the
+package) or kept by `moqui operator secret put`. A server whose seal is not `dev` ignores a secret in `runtime/.env`. Give the same secret to the source server as its environment's
 token, an item of the environment's operational vault (`GitCiEnvironment:<environmentId>:targetToken`, an API key whose
 `secret` field holds it; [Pipelines](../interfaces/Pipelines.md#deployments)), with this server's base URL (one of
 `public-urls`) as the environment's `targetUrl`. A server the source manages needs none of this: it is deployed to over

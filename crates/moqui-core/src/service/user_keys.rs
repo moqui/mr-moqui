@@ -249,7 +249,10 @@ fn create_access_token(
     if !super::recent_auth::require_recent_auth() {
         return Ok(BTreeMap::new());
     }
-    let token = crate::user::get_login_key(Some(days * 24.0))?;
+    // a description marks the key as an access token (the user's other login keys are sessions'), and its scope makes it
+    // git's alone
+    let description = text(parameters, "description").unwrap_or_else(|| "Access token".to_string());
+    let token = crate::user::make_access_token(days * 24.0, &description)?;
     let hashed = crate::user::hash_login_key(&token)?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let row = facade
@@ -260,16 +263,6 @@ fn create_access_token(
         .as_ref()
         .and_then(|row| row.get("thruDate").cloned())
         .unwrap_or(Value::Null);
-    // a description marks the key as an access token (the user's other login keys are sessions'), and its scope makes it
-    // git's alone
-    let description = text(parameters, "description").unwrap_or_else(|| "Access token".to_string());
-    facade
-        .find(USER_LOGIN_KEY)?
-        .eq("loginKey", Value::string(&hashed))
-        .update_all([
-            ("description".to_string(), Value::string(description)),
-            ("scope".to_string(), Value::string(crate::user::ACCESS_TOKEN_SCOPE)),
-        ])?;
     Ok(out([
         ("accessToken", Value::string(token)),
         ("tokenId", Value::string(access_token_id(&hashed))),
@@ -337,12 +330,13 @@ fn access_token_id(login_key: &str) -> String {
     digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The user's access tokens: the `UserLoginKey` rows with a description and no device (a device's key is
-/// `get#UserDeviceKeys`', a session's has no description).
+/// The user's access tokens: the `UserLoginKey` rows of the scope `git` with a description and no device (a client's own
+/// git key has one, and is `get#UserDeviceKeys`').
 fn token_rows(facade: &EntityFacade, user_id: &str) -> Result<Vec<EntityValue>, LibError> {
     let rows = facade
         .find(USER_LOGIN_KEY)?
         .eq("userId", Value::string(user_id))
+        .eq("scope", Value::string(crate::user::ACCESS_TOKEN_SCOPE))
         .condition(moqui_db::sql::Condition::is_not_null("description"))
         .condition(moqui_db::sql::Condition::is_null("deviceName"))
         .order_by("fromDate", true)
@@ -377,7 +371,8 @@ fn find_access_tokens(
 }
 
 /// `revoke#UserAccessToken`: end one of the current user's access tokens, by its `tokenId` (as `find#UserAccessTokens`
-/// gives it) or its `loginKey` (the stored hash, as `create#UserAccessToken` gives it).
+/// gives it) or its `loginKey` (the stored hash, as `create#UserAccessToken` gives it). An MCP client's access token ends
+/// its grant too, as [`revoke_device_key`] does.
 fn revoke_access_token(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -403,6 +398,8 @@ fn revoke_access_token(
         .update_all([("thruDate".to_string(), crate::user::now_value())])?;
     if updated == 0 {
         add_error("you have no such access token");
+    } else {
+        revoke_mcp_grants(facade, &user_id, &key, None)?;
     }
     Ok(BTreeMap::new())
 }
@@ -553,7 +550,7 @@ fn get_scram_credentials(
     for row in rows.iter() {
         let field = |name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
         // one made for another protocol does not sign in to XMPP (SEC-COM-21)
-        if field("scramSalt").is_empty() || !(field("scope").is_empty() || field("scope") == "xmpp") {
+        if field("scramSalt").is_empty() || field("scope") != "xmpp" {
             continue;
         }
         // the first salt is the user's; a row made with another (none should be) is left out
@@ -901,6 +898,8 @@ fn revoke_device_key(
         // (plans/archive/Location-Sharing.md §3.4)
         super::web_push::forget_device_key(facade, &key);
         crate::user::stop_key_location_shares(&key, &user_id);
+        // the command key it made for a mesh radio ends
+        super::mesh_admin::forget_device_key(facade, &key);
         // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
         crate::user::revoke_key_app_passwords(facade, &key);
     }

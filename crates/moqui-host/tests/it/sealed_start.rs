@@ -311,9 +311,9 @@ fn the_operator_socket_lists_the_listeners_and_turns_http_off_and_on() {
     drop(server);
 }
 
-/// S4 (plans/archive/Sealed-Secrets.md §4): a new runtime's `.env` and runtime directory hold no secret, the cluster's password
-/// is in `seal.json` (the template's `pgpass` moved there), and `moqui operator secret put|list|rm` keeps a secret it
-/// never prints.
+/// S4 (plans/archive/Sealed-Secrets.md §4): a new runtime's `.env` and runtime directory hold no secret, the
+/// cluster's roles' passwords are in `seal.json` (the template's `pgpass` files moved there), and `moqui operator
+/// secret put|list|rm` keeps a secret it never prints.
 fn secrets_out_of_the_runtime(seeded: &Seeded, socket: &Path) {
     use moqui_core::seal::secrets;
     let env = std::fs::read_to_string(seeded.runtime.join(".env")).unwrap_or_default();
@@ -323,19 +323,26 @@ fn secrets_out_of_the_runtime(seeded: &Seeded, socket: &Path) {
             "{name} is in .env"
         );
     }
-    assert!(
-        !seeded.cluster_dir.join("pgpass").exists(),
-        "the cluster's password left pgpass"
-    );
+    for file in ["pgpass", "pgpass-app", "pgpass-replication"] {
+        assert!(
+            !seeded.cluster_dir.join(file).exists(),
+            "the cluster's password left {file}"
+        );
+    }
     assert!(!seeded.runtime.join("db/edge_member_key").exists());
     let keeper = moqui_core::seal::keeper_of(&seeded.runtime).unwrap();
-    let mut values: Vec<String> = [secrets::CRYPT_PASS, secrets::DATASOURCE_PASSWORD]
-        .iter()
-        .map(|name| {
-            let value = keeper.bootstrap_secret(name).unwrap().expect(name);
-            String::from_utf8(value.to_vec()).unwrap()
-        })
-        .collect();
+    let mut values: Vec<String> = [
+        secrets::CRYPT_PASS,
+        secrets::DATASOURCE_PASSWORD,
+        secrets::EMBEDDED_APP_PASSWORD,
+        secrets::EMBEDDED_REPLICATION_PASSWORD,
+    ]
+    .iter()
+    .map(|name| {
+        let value = keeper.bootstrap_secret(name).unwrap().expect(name);
+        String::from_utf8(value.to_vec()).unwrap()
+    })
+    .collect();
     // the session cookie key, made into SecretValue by the first request
     let cookie_key = secrets::named(moqui_core::user::session::COOKIE_KEY).expect("the cookie key is kept");
     values.push(cookie_key.to_string());

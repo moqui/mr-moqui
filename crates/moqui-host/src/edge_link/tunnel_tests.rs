@@ -173,3 +173,16 @@ fn a_client_a_pairing_banned_is_refused_on_its_tunnel_ports() {
     // the connection itself was admitted: the ban holds only for the pairing's own
     assert!(guard.admit(banned).is_some());
 }
+
+/// One source holds at most its quarter of a tunnel port, and another still gets a place.
+#[test]
+fn a_tunnel_port_keeps_places_for_other_sources() {
+    let slots = port_slots(16);
+    let held: Vec<_> = (0..4)
+        .map_while(|_| slots.take("192.0.2.7".parse().unwrap()).ok())
+        .collect();
+    assert_eq!((held.len(), slots.per_source()), (4, 4));
+    assert!(slots.take("192.0.2.7".parse().unwrap()).is_err());
+    assert!(slots.take("192.0.2.8".parse().unwrap()).is_ok());
+    assert_eq!(port_slots(256).per_source(), 64);
+}

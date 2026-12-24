@@ -31,6 +31,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:enumeration value="view-create"/>
         </xs:restriction>
     </xs:simpleType>
+    <xs:simpleType name="generic-access-options">
+        <xs:restriction base="xs:token">
+            <xs:enumeration value="any"/>
+            <xs:enumeration value="read"/>
+            <xs:enumeration value="none"/>
+        </xs:restriction>
+    </xs:simpleType>
     <xs:simpleType name="audit-log-options">
         <xs:restriction base="xs:token">
             <xs:enumeration value="true"/>
@@ -68,6 +75,15 @@ along with this software (see the LICENSE.md file). If not, see
                     embed-from the framework fills it from those fields; without it the application sets it
                     (ec.entity.setVector). It cannot be a primary key, encrypted, not-null, localized or audited, and
                     has no default.</xs:documentation></xs:annotation>
+            </xs:enumeration>
+            <xs:enumeration value="json">
+                <xs:annotation><xs:documentation>MR Moqui: named values in one column (docs/data/Custom-Fields.md). The
+                    field's value is a map: a key is a lower-case letter, then letters and digits, at most 60; a value
+                    is text, a whole number, a decimal, a date, a date-time, Y or N, or a list of texts. A find compares,
+                    orders by and selects one key as fieldName.key, or fieldName.key:type with the type its values
+                    compare as (text by default). An update changes only the keys given, and a key given as null goes.
+                    With enable-audit-log each changed key is a row of its own. It cannot be a primary key, encrypted,
+                    not-null, localized or an audit identity, and has no default.</xs:documentation></xs:annotation>
             </xs:enumeration>
             <xs:enumeration value="binary-very-long"/>
         </xs:restriction>
@@ -165,8 +181,24 @@ along with this software (see the LICENSE.md file). If not, see
                     this entity then set this attribute to false.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="custom-fields" type="boolean" default="false">
+                <xs:annotation><xs:documentation>MR Moqui: true adds the field customFields (type="json", audited) and
+                    its gin index, for values the application's users define (docs/data/Custom-Fields.md). The column and
+                    the index take no room in a row with no custom field. An alias-all leaves the field out.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="cache" type="cache-options" default="false"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
+            <xs:attribute name="generic-access" type="generic-access-options">
+                <xs:annotation><xs:documentation>
+                    What the generic tools may do with the entity's rows: entity REST, the entity resources of Service
+                    REST, the data pages, the data load and entity sync of a request, ETL, and generic or nested
+                    entity-auto calls. any (what an entity that does not say is): read and write. read: read only, its
+                    own services write it. none: neither. For an entity whose row signs someone in, grants something,
+                    or has something done as a user. Its own services and screens, component and command line loads and
+                    a full backup are not held to it. The entity lint wants it on an entity with a credential field.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="create-only" type="boolean" default="false">
                 <xs:annotation><xs:documentation>If true values are immutable, can only be created and not updated
                     or deleted.</xs:documentation></xs:annotation>
@@ -225,8 +257,13 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="optimistic-lock" default="false" type="boolean"/>
             <xs:attribute name="no-update-stamp" default="false" type="boolean"/>
+            <xs:attribute name="custom-fields" type="boolean" default="false"/>
             <xs:attribute name="cache" default="false" type="cache-options"/>
             <xs:attribute name="authorize-skip" type="authorize-skip-options" default="false"/>
+            <xs:attribute name="generic-access" type="generic-access-options">
+                <xs:annotation><xs:documentation>Closes the entity to the generic tools further than its definition
+                    does; one that would open it is ignored, with an error in the log.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="enable-audit-log" type="audit-log-options"/>
         </xs:complexType>
     </xs:element>
@@ -357,6 +394,34 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:restriction></xs:simpleType>
             </xs:attribute>
             <xs:attribute name="title" type="name-upper"/>
+            <xs:attribute name="filter-through">
+                <xs:annotation><xs:documentation>
+                    The entity filters of the related record hold this one too, in each filter set (EntityFilterSet) with no
+                    filter of its own on this entity: a line is found and written by those who find its header. The
+                    relationship must lead to one record by its whole primary key, in the same datasource, and not back to
+                    this entity.
+                    - all: the record this names must be held by the filters, beside those of every other relationship
+                      marked all
+                    - any: one of the records the relationships marked any name must be held by them
+                    See filter-empty for a record that names none.
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="all"/>
+                    <xs:enumeration value="any"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="filter-empty" default="nobody">
+                <xs:annotation><xs:documentation>
+                    With filter-through, a record whose key fields of the relationship are empty:
+                    - nobody: found by nobody a filter set holds
+                    - shared: found by all, and written by those no filter set holds
+                    With filter-through any, a record that names none is shared when each relationship marked any says so.
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="nobody"/>
+                    <xs:enumeration value="shared"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
             <xs:attribute name="related" type="name-full" use="required"/>
             <xs:attribute name="related-entity-name" type="name-full" use="prohibited"><xs:annotation><xs:documentation>
                 Deprecated, use the related attribute</xs:documentation></xs:annotation></xs:attribute>
@@ -412,9 +477,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>
                     brin, on Postgres, keeps a small summary of each range of pages: for a large table found by a range of
                     a date its rows are written in the order of. It cannot be unique or sort a find. Elsewhere btree.
+                    gin, on Postgres, is for one type="json" field, and answers an equality on any of its keys. Elsewhere
+                    there is no index: MySQL and SQLite have none over a whole document.
                 </xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token">
-                    <xs:enumeration value="btree"/><xs:enumeration value="brin"/>
+                    <xs:enumeration value="btree"/><xs:enumeration value="brin"/><xs:enumeration value="gin"/>
                 </xs:restriction></xs:simpleType>
             </xs:attribute>
         </xs:complexType>
@@ -639,12 +706,22 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:sequence>
             <xs:attribute name="entity-alias" type="name-plain"/>
             <xs:attribute name="name" type="name-field" use="required"/>
-            <xs:attribute name="field" type="name-field"/>
+            <xs:attribute name="field" type="name-find-field">
+                <xs:annotation><xs:documentation>The member's field, the alias's name by default. customFields.weight
+                    reads one key of a type="json" field, compared as the alias's type (text by default).
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="function" type="aggregate-function"/>
             <xs:attribute name="default-select" type="boolean" default="true">
                 <xs:annotation><xs:documentation>False for an alias only compared, in a find's conditions or an entity
                     filter: a find that names no fields does not select it, so on a view with an aggregate alias it does
                     not split the groups. A find that names it selects it.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="is-pk" type="boolean">
+                <xs:annotation><xs:documentation>False for the key of a joined member that is no key of the view's rows,
+                    such as one aliased for an entity filter: a find of one row by the key fields does not ask for it. By
+                    default an alias of a member's key field is a key field of the view.
                 </xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="is-aggregate" type="boolean">
@@ -739,7 +816,7 @@ along with this software (see the LICENSE.md file). If not, see
                 The member-entity alias for field-name, if entity-condition under a member-entity (for join conditions) defaults to
                 current member-entity alias. If no entity alias specified field names are treated as view-entity aliased fields.
             </xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="field-name" type="name-field" use="required"/>
+            <xs:attribute name="field-name" type="name-find-field" use="required"/>
             <xs:attribute name="operator" default="equals" type="operator-entity"/>
             <xs:attribute name="to-entity-alias" type="name-plain"><xs:annotation><xs:documentation>
                 The member-entity alias for to-field-name, if entity-condition under a member-entity (for join conditions) defaults to

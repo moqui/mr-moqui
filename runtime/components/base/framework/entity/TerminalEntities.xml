@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     is never recorded in it; what a session shows is recorded only in a TerminalRecording (opt-in or forced by the conf,
     always shown, its owner's to play). clean#TerminalSessions removes rows older than 90 days, each day. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: framework:data-statement/TerminalRecord#d9klq -->
     <entity entity-name="TerminalSession" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -57,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
         again, the row is changed; a held session taken back after a restart reads its open rows again. By the user's id,
         never the username, which an administrator may change and give to another account (plans/archive/Data-Model-Review.md,
         fault S1). -->
+    <!-- hemp: framework:data-statement/TerminalRecord#d9klq -->
     <entity entity-name="TerminalSessionShare" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -92,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         at location under runtime/terminal/recordings/<userId>/. Only its owner (userId) plays it (get#TerminalRecording); an
         administrator lists and deletes recordings. forced Y when the conf's recording="always" made it. Removed, file and
         row, after terminal@recording-days. -->
+    <!-- hemp: framework:data-statement/TerminalRecord#d9klq -->
     <entity entity-name="TerminalRecording" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalRecordingId" type="id" is-pk="true"/>
         <field name="terminalSessionId" type="id"/>

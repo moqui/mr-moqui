@@ -76,10 +76,19 @@ fn entered() -> (EntityFacade, moqui_core::context::ExecutionContext) {
 /// [`entered`] with the conf text `conf`.
 fn entered_with(conf: &str) -> (EntityFacade, moqui_core::context::ExecutionContext) {
     let facade = moqui_core::testing::open();
-    let context = ExecutionContextFactory::test_context_in(
+    // what a mail attaches by location is a component's: the crate's testdata is one, `mail-test`
+    let component = moqui_core::context::ComponentInfo {
+        name: "mail-test".to_string(),
+        version: String::new(),
+        location: std::path::PathBuf::from(fixture("")),
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    };
+    let context = ExecutionContextFactory::test_context_with_components(
         conf,
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
+        vec![component],
     );
     context.factory().set_entity(facade.clone());
     (facade, context)
@@ -390,6 +399,52 @@ fn a_disabled_server_and_an_internal_address_are_refused_before_a_connection() {
     assert_eq!(super::delivery_outcome(&server("OUTER"), &off), "uncertain");
     // a public address written out is taken as it is: no lookup, no connection yet
     transport("OUTER").unwrap();
+}
+
+/// A mail server's host is held to the deployer's list whatever its `allowPrivateNetwork`, for sending and for
+/// reading, and the refusal names the setting: nothing was sent, and the server test says why.
+#[cfg(feature = "imap")]
+#[test]
+fn a_mail_server_off_the_outbound_list_is_refused_by_the_setting_s_name() {
+    let _lock = lock_tests();
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    let facade = moqui_core::testing::open();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for (hosts, listed) in [("mail.example.com", false), ("127.0.0.1", true)] {
+        let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+            &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        );
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        for allow in ["Y", "N"] {
+            let mut server = facade.make_value("moqui.basic.email.EmailServer").unwrap();
+            server.set("smtpHost", Value::string("127.0.0.1"));
+            server.set("smtpPort", Value::string("25"));
+            server.set("allowPrivateNetwork", Value::string(allow));
+            let sent = super::smtp_transport(&server, &super::SmtpAuth::None, None).map(|_| ());
+            let read = crate::inbound::connect_tcp("127.0.0.1", port, allow == "N").map(|_| ());
+            for outcome in [&sent, &read] {
+                let text = outcome.as_ref().err().map(ToString::to_string).unwrap_or_default();
+                assert_eq!(
+                    text.contains("resource-facade@outbound-hosts"),
+                    !listed,
+                    "{hosts} {allow}: {text}"
+                );
+                assert_eq!(outcome.is_ok(), listed && allow == "Y", "{hosts} {allow}: {text}");
+            }
+            if !listed {
+                let err = sent.unwrap_err();
+                assert_eq!(super::delivery_outcome(&server, &err), "retryable");
+                assert_eq!(
+                    super::test_failure_kind(&err.to_string()),
+                    "the host is not in resource-facade outbound-hosts"
+                );
+            }
+        }
+    }
 }
 
 /// SEC-OUT-02, SEC-MAIL-02: a server whose `allowPrivateNetwork` is not Y reaches no internal address on a production
@@ -1106,7 +1161,7 @@ fn screen_body_renders_html_and_text_and_sends_with_attachments() {
             ("bodyScreenLocation", &fixture("MailBody.xml")),
         ],
     );
-    let report = fixture("MailReport.xml");
+    let report = "component://mail-test/screen/MailReport.xml".to_string();
     let attachments: [&[(&str, &str)]; 5] = [
         &[
             ("fileName", "report-${rowName}.csv"),
@@ -1131,7 +1186,10 @@ fn screen_body_renders_html_and_text_and_sends_with_attachments() {
             ("attachmentLocation", &report),
             ("screenRenderMode", "xsl-fo"),
         ],
-        &[("fileName", "plain.txt"), ("attachmentLocation", &fixture("plain.txt"))],
+        &[
+            ("fileName", "plain.txt"),
+            ("attachmentLocation", "component://mail-test/template/plain.txt"),
+        ],
     ];
     for fields in attachments {
         let mut row = vec![("emailTemplateId", "GATE_BODY")];
@@ -1259,6 +1317,121 @@ fn screen_body_renders_html_and_text_and_sends_with_attachments() {
         .contains("Hello Ada"));
 }
 
+/// A mail attaches by location only what a component has for it: a template row or a call that names any other place, by
+/// `file:`, a plain path, `runtime:`, a way out of the folder or a component's conf, gets an error that names the
+/// attachment, and the file is not in the mail. A screen to render is a component's too.
+#[test]
+fn a_mail_attaches_no_file_of_the_server_but_a_components() {
+    let _lock = lock_tests();
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    moqui_core::service::load_definitions().unwrap();
+    smtp_server(&facade, &context, "GATE_SMTP");
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-mail-secret").unwrap();
+    let secret = dir.join("seal.json");
+    std::fs::write(&secret, "the server's secret").unwrap();
+    let secret = secret.display().to_string();
+    let send = |id: &str, location: &str, mode: &str, stored: bool| {
+        let fields = [
+            ("fileName", "terms.txt"),
+            ("attachmentLocation", location),
+            ("screenRenderMode", mode),
+        ];
+        seed(
+            &facade,
+            &context,
+            "moqui.basic.email.EmailTemplate",
+            &[
+                ("emailTemplateId", id),
+                ("emailServerId", "GATE_SMTP"),
+                ("fromAddress", "from@example.com"),
+                ("subject", "Terms"),
+            ],
+        );
+        let mut params = BTreeMap::new();
+        if stored {
+            let mut row = vec![("emailTemplateId", id)];
+            row.extend_from_slice(&fields);
+            seed(&facade, &context, "moqui.basic.email.EmailTemplateAttachment", &row);
+        } else {
+            let fields = fields.map(|(name, value)| (name, Value::string(value))).to_vec();
+            params.insert("attachments".into(), Value::List(vec![map(fields)]));
+        }
+        params.insert("emailTemplateId".into(), Value::string(id));
+        params.insert("toAddresses".into(), Value::string("to@example.com"));
+        params.insert("body".into(), Value::string("<p>Terms</p>"));
+        let sink = SinkGuard::install();
+        let answer = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailTemplate", &params).unwrap();
+        // a file that is refused is an error and the mail goes without it, a screen that is stops the mail
+        let mut errors = context.message().errors().join("\n");
+        errors.push_str(
+            &answer
+                .get("notSentReason")
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default(),
+        );
+        context.message().clear();
+        let sent = sink.sent();
+        let files: Vec<String> = sent
+            .iter()
+            .flat_map(|mail| &mail.attachments)
+            .map(|(_, _, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        (errors, files)
+    };
+    let refused = [
+        format!("file:{secret}"),
+        format!("file://{secret}"),
+        secret.clone(),
+        "runtime://.env".to_string(),
+        "runtime/conf/MoquiProductionConf.xml".to_string(),
+        format!("component://mail-test/template/../../../../../../../../../../..{secret}"),
+        "component://mail-test/MailBody.xml".to_string(),
+        "component://../framework/template/TemplateSupport.js".to_string(),
+        "component://mail-test/template/.hidden".to_string(),
+        "http://127.0.0.1:1/terms.txt".to_string(),
+        "dbresource://moqui/anothers.txt".to_string(),
+    ];
+    for (at, location) in refused.iter().enumerate() {
+        for stored in [true, false] {
+            let (errors, files) = send(&format!("REFUSED_{at}_{stored}"), location, "", stored);
+            assert!(
+                errors.contains("terms.txt") && errors.contains("component"),
+                "{location}: {errors}"
+            );
+            assert!(files.is_empty(), "{location}: {files:?}");
+        }
+    }
+    let screen = fixture("screen/MailReport.xml");
+    let (errors, files) = send("REFUSED_SCREEN", &screen, "text", false);
+    assert!(errors.contains("terms.txt") && files.is_empty(), "{errors} {files:?}");
+    // the component's own file and screen are attached
+    for (id, location, mode, text) in [
+        (
+            "TAKEN_FILE",
+            "component://mail-test/template/plain.txt",
+            "",
+            "plain attachment text",
+        ),
+        (
+            "TAKEN_SCREEN",
+            "component://mail-test/screen/MailReport.xml",
+            "text",
+            "Report all",
+        ),
+    ] {
+        let (errors, files) = send(id, location, mode, true);
+        assert!(errors.is_empty(), "{errors}");
+        assert!(files.len() == 1 && files[0].contains(text), "{files:?}");
+    }
+    // a stored message's file is one of the database's store
+    for location in [format!("file:{secret}"), "dbresource://email/../moqui/x".to_string()] {
+        let err = super::read_stored(&location, "terms.txt").unwrap_err();
+        assert!(err.message().contains("terms.txt"), "{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn screen_render_email_sends_the_rendered_screen_as_an_attachment() {
     let _lock = lock_tests();
@@ -1286,7 +1459,10 @@ fn screen_render_email_sends_the_rendered_screen_as_an_attachment() {
     log_in(&facade, &context);
     let sink = SinkGuard::install();
     let mut params = BTreeMap::new();
-    params.insert("screenLocation".into(), Value::string(fixture("MailReport.xml")));
+    params.insert(
+        "screenLocation".into(),
+        Value::string("component://mail-test/screen/MailReport.xml"),
+    );
     params.insert("screenRenderMode".into(), Value::string("csv"));
     params.insert("toAddresses".into(), Value::string("boss@example.com"));
     params.insert("title".into(), Value::string("Monthly Report"));
@@ -1339,7 +1515,10 @@ fn screen_render_email_as_xlsx_attaches_the_workbook() {
     log_in(&facade, &context);
     let sink = SinkGuard::install();
     let mut params = BTreeMap::new();
-    params.insert("screenLocation".into(), Value::string(fixture("MailList.xml")));
+    params.insert(
+        "screenLocation".into(),
+        Value::string("component://mail-test/screen/MailList.xml"),
+    );
     params.insert("screenRenderMode".into(), Value::string("xlsx"));
     params.insert("toAddresses".into(), Value::string("boss@example.com"));
     params.insert("title".into(), Value::string("Monthly Report"));
@@ -1388,7 +1567,10 @@ fn screen_render_email_as_xsl_fo_attaches_the_pdf_or_sends_without_it() {
     log_in(&facade, &context);
     let sink = SinkGuard::install();
     let mut params = BTreeMap::new();
-    params.insert("screenLocation".into(), Value::string(fixture("MailReport.xml")));
+    params.insert(
+        "screenLocation".into(),
+        Value::string("component://mail-test/screen/MailReport.xml"),
+    );
     params.insert("screenRenderMode".into(), Value::string("xsl-fo"));
     params.insert("toAddresses".into(), Value::string("boss@example.com"));
     params.insert("title".into(), Value::string("Printed"));

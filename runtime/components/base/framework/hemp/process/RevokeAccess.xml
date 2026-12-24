@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="End an account's access" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/AccessControl#a1t32"/>
+    <link type="designs" ref="story/AccessControl#arjtp"/>
+    <link type="designs" ref="story/SignIn#anb06"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.revoke#AccountAccess"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.revoke#OwnAccess"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.get#AccountCredentials"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.find#Sessions"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.revoke#Sessions"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.find#AccountFileLinks"/>
+    <link type="implements" artifact="service:org.moqui.admin.IdentityServices.end#AccountFileLinks"/>
+    <trigger>An administrator, or the user, ends an account's access.</trigger>
+    <step id="tjbn7"><text>Take each kind of access on its own: sessions on every server, login keys, app passwords,
+        SSH keys, desk phones, linked mesh radios, the account's other tokens, the file, invite and call links it made,
+        what was mailed or handed out for it and not used yet (reset passwords, codes, invitations), agents that run as the
+        user.</text></step>
+    <step id="t2uia"><text>End it; when one kind fails, name it and end the others. Name what the account set that others
+        may use and that goes on: repository mirrors and webhooks, chat bridges, shared devices of other
+        accounts.</text></step>
+    <step id="tsl1c"><text>When users end their own, leave their SSH keys and phones.</text></step>
+    <step id="tq6fw"><text>List the public file links the account made that are open, and end one or all of them when
+        asked: they go on working when the account is only disabled, where its call links stop.</text></step>
+    <step id="ti4lm"><text>Record who ended what.</text></step>
+</process-outline>

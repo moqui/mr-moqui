@@ -23,8 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
             transaction="ignore">
         <description>What the database db allows the Tools screens, and why the rest is not available ("needs the
             pg_monitor role", "pg_stat_statements is not loaded"), probed once and kept five minutes; refresh probes again.
-            features maps each of statementStats, activity, cancel, terminate, lockWaits, tableSizes, bloatExact,
-            indexUsage, indexOnline, fkLightLock, maintenance, integrity, settings, settingsEdit and backups to available
+            features maps each of statementStats, activity, cancel, terminate, lockWaits, tableSizes, indexUsage,
+            indexOnline, fkLightLock, maintenance, settings, settingsEdit and backups to available
             and reason (why not, or what limits it). backend is embedded-postgres, postgres, mysql or mariadb. available is
             false, with reason, when the database did not answer.</description>
         <in-parameters>
@@ -73,7 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- crates/moqui-tools/src/{schema,jobs,tables,activity}.rs. A refusal (not authorized, no DATABASE_ADMIN, an
         unknown group or job, bad input) is a message-facade error and no out parameters; a part that could not be read
         (a catalog view, progress) is named in reasons with the database's error, and the rest is answered. -->
-    <service verb="compare" noun="Schema" type="rust" location="moqui_tools::schema::compare_schema" transaction="ignore">
+    <service verb="compare" noun="Schema" authz-action="view" type="rust" location="moqui_tools::schema::compare_schema" transaction="ignore">
         <description>Compare the entity model with the database (EntityDbMeta::compare): missing tables, missing, extra
             and differently typed columns, missing, extra and invalid indexes, missing and extra foreign keys, and on
             Postgres foreign keys no index leads with. entityNames empty compares every entity of the group. tables lists
@@ -619,6 +619,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="options" type="List"/></out-parameters>
     </service>
+    <!-- hemp: tools:process/SaveGridRows -->
     <service verb="save" noun="DataGridChanges" type="rust" location="moqui_tools::grid_service::save_data_grid_changes"
             transaction="ignore" outside-effect="sql">
         <description>Save the grid's changes to entityName in one transaction: updates [{pk, stamp, fields}] (only the

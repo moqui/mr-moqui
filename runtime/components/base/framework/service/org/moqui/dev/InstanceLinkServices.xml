@@ -38,6 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="managerFingerprint"/><parameter name="managerUrl"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/AdoptInstance -->
     <service verb="create" noun="InstancePairingCode" type="rust"
             location="moqui_host::manage_link::services::create_instance_pairing_code" allow-remote="false" transaction="ignore">
         <description>A one-time code for an instance this manager did not make (an existing server being adopted), good
@@ -96,13 +97,15 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="confirm" noun="InstanceLinkAddress" type="rust"
             location="moqui_host::manage_link::services::confirm_instance_link_address" allow-remote="false" transaction="ignore">
-        <description>Let the instance's next link come from a new address. A link from another address than its live or
+        <description>Let the instance's next link come from a new address, whichever cluster member it reaches (kept on
+            its row until that link, or for manage@address-confirm-hours). A link from another address than its live or
             recent one is refused and told to the administrators: a holder of a stolen link key gets no command from a
             claim of unsealed (M6), but under the automatic unseal policy it would get the root key by transit.</description>
         <in-parameters><parameter name="appInstanceId" required="true"/></in-parameters>
     </service>
 
     <!-- the managed sealed start (plans/archive/Vault-Instances.md §4.5, M6) -->
+    <!-- hemp: framework:process/SealedStart -->
     <service verb="approve" noun="InstanceUnseal" type="rust"
             location="moqui_host::manage_link::services::approve_instance_unseal" allow-remote="false" transaction="ignore">
         <description>A member approves an unseal that waits under its environment's approval policy (an unseal
@@ -111,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="instanceActionId" required="true"/></in-parameters>
         <out-parameters><parameter name="appInstanceId"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/SealedStart -->
     <service verb="store" noun="InstanceSealBundle" type="rust"
             location="moqui_host::manage_link::services::store_instance_seal_bundle" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>The instance's recovery bundle (export-seal: wrapped values only) over its link, deposited as an
@@ -151,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="linkPublic"/><parameter name="expires" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/SealedStart -->
     <service verb="send" noun="InstanceSealedShare" type="rust"
             location="moqui_host::manage_link::services::send_instance_sealed_share" transaction="ignore" outside-effect="remote-call">
         <description>A holder's share sealed to the instance's unseal key (hex): relayed to the instance as ciphertext,
@@ -171,6 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- on a managed instance -->
+    <!-- hemp: framework:process/AdoptInstance -->
     <service verb="pair" noun="Manager" type="rust" location="moqui_host::manage_link::services::pair_manager"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Pair this server with a manager by a code made in its System › Instances, pinning the manager's link

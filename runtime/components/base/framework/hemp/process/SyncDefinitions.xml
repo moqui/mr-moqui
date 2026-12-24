@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Keep definitions the same in a repository" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Reporting#azush"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.store#DefinitionGitSync"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.push#DefinitionGitSync"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.pull#DefinitionGitSync"/>
+    <trigger>A steward pushes or pulls a sync, a user saves a definition in its folder, or the repository gets new
+        commits.</trigger>
+    <step id="tkvql"><text>For a push or a save, write each definition that differs from its file, as one
+        commit.</text></step>
+    <step id="tkxc6"><text>For a pull or new commits, save each file that differs as a new version of its
+        definition; the earlier one is kept.</text></step>
+    <step id="t4kzu"><text>Carry a deletion over to the other side, only for what the sync itself wrote or
+        read.</text></step>
+    <step id="thc9o"><text>Name one that fails, such as another user's definition, and go on with the
+        rest.</text></step>
+</process-outline>

@@ -622,8 +622,16 @@ impl Resolver {
             ToKind::Hemp => self.hemp_target(&reference.to_name),
             ToKind::Id => {
                 let id = reference.to_name.as_str();
+                // a `code` link to a script the index reads as one (service/demo/PublicText.js)
+                let script = id
+                    .strip_prefix(super::hemp::FILE_KIND)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .map(|location| format!("script:{location}"))
+                    .filter(|script| self.has(script));
                 if self.has(id) {
                     Some(id.to_string())
+                } else if script.is_some() {
+                    script
                 } else if id
                     .strip_prefix(super::hemp::FILE_KIND)
                     .and_then(|rest| rest.strip_prefix(':'))
@@ -1248,7 +1256,14 @@ impl Resolver {
                     }
                 }
                 "form" | "anchor" | "agent-tool" => names.push(artifact.name.clone()),
-                "script" | "data" | "skill" => names.push(artifact.name.clone()),
+                "script" => {
+                    names.push(artifact.name.clone());
+                    // a HEMP `code` link, which names it as a file
+                    if let Some(location) = artifact.id.strip_prefix("script:") {
+                        names.push(format!("{}:{location}", super::hemp::FILE_KIND));
+                    }
+                }
+                "data" | "skill" => names.push(artifact.name.clone()),
                 // a widget-template-include's location: `<file>#<template>`
                 "widget-template" => {
                     if let Some(location) = artifact.id.strip_prefix("widget-template:") {

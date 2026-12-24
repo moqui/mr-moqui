@@ -34,13 +34,15 @@
 //! - `get#ExternalUsers` names the users of a list who hold the framework permission `EXTERNAL_USER`
 //!   ([`crate::user::EXTERNAL_USER`]: a client contact and other outside users), whom the chat and drive services keep
 //!   out of record rooms, record folders and others' presence.
+//! - `find#OutsideRooms` names the rooms of a list that people from outside the organization are in or get
+//!   ([`outside_rooms`]), which agents keep out of.
 //!
 //! An external user: `check#RecordVisible` answers false for them before any hook is asked (so no record room is read,
 //! joined or mentioned into, and no records drive folder is reached, whatever the app says), and `push#Signal` drops
 //! them from a record room's pushes and from the presence of other users. A failure to read whether a user is external
 //! counts as external.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use indexmap::IndexMap;
@@ -49,7 +51,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_lib::sync::lock;
 
 use crate::context::{ExecutionContext, ExecutionContextFactory};
-use crate::entity::EntityFacade;
+use crate::entity::{Condition, EntityFacade};
 use crate::screen::sri::{theme_resource_values, user_theme_id, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE};
 
 pub(in crate::service) fn register(
@@ -58,6 +60,7 @@ pub(in crate::service) fn register(
     rust_service!(map, push_signal)?;
     rust_service!(map, check_record_visible)?;
     rust_service!(map, get_external_users)?;
+    rust_service!(map, find_outside_rooms)?;
     rust_service!(map, get_refused_users_as)?;
     Ok(())
 }
@@ -66,6 +69,8 @@ pub(in crate::service) fn register(
 const ROOM_TOPIC: &str = "chatRoom:";
 const USER_TOPIC: &str = "chatUser:";
 const STATUS_TOPIC: &str = "userStatus";
+/// The bridge the people of other XMPP servers are on (`XmppFederation.js`).
+const XMPP_FEDERATION: &str = "XMPP_FEDERATION";
 /// The theme value that names the record visibility service.
 const RECORD_VISIBLE: &str = "STRT_RECORD_VISIBLE_SERVICE";
 
@@ -223,6 +228,88 @@ fn get_external_users(
     ]))
 }
 
+/// `find#OutsideRooms`: the rooms of `chatRoomIdList` with outside people ([`outside_rooms`]), as `outsideRoomIdList`.
+fn find_outside_rooms(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let rooms = super::shell::user_ids(parameters.get("chatRoomIdList"));
+    let outside = outside_rooms(facade, &rooms)?;
+    Ok(BTreeMap::from([(
+        "outsideRoomIdList".to_string(),
+        Value::List(outside.into_iter().map(Value::string).collect()),
+    )]))
+}
+
+/// The rooms of `room_ids` that people from outside the organization are in or get, the one rule for all who ask (an
+/// agent keeps out of them: `find#AgentHiddenRooms`, the chat agents and a call's assistant):
+///
+/// - a current member is from outside: an outside user ([`crate::user::is_external_user`]) or an outside actor (a member
+///   with no user);
+/// - or the room is linked now to a room, group or conversation of another network (a `ChatRoomBridge` with no
+///   `thruDate`), from the link on and whichever way it goes: who is there is known here only once they write, and they
+///   get what is said before that. The link of one member (`memberChatActorId`: a text member, or a radio that follows
+///   the room, which may be a user's own) says nothing more than their membership does, and neither does a federated
+///   room's own address (the bridge `XMPP_FEDERATION`), as the people of other servers are members from joining.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub fn outside_rooms(facade: &EntityFacade, room_ids: &[String]) -> Result<BTreeSet<String>, LibError> {
+    if room_ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let field = |row: &crate::entity::EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+    let of_rooms = |entity: &str, current: Option<&str>| {
+        let mut find = facade.find(entity)?.condition(Condition::is_in(
+            "chatRoomId",
+            room_ids.iter().map(Value::string).collect(),
+        ));
+        if let Some(ended) = current {
+            find = find.condition(Condition::is_null(ended));
+        }
+        find.disable_authz().list()
+    };
+    let mut outside = BTreeSet::new();
+    let mut federated = BTreeSet::new();
+    for link in of_rooms("moqui.chat.ChatRoomBridge", Some("thruDate"))?.iter() {
+        if !field(link, "memberChatActorId").is_empty() {
+            continue;
+        }
+        let room_id = field(link, "chatRoomId");
+        if field(link, "chatBridgeId") == XMPP_FEDERATION {
+            federated.insert(room_id);
+        } else {
+            outside.insert(room_id);
+        }
+    }
+    if !federated.is_empty() {
+        for room in of_rooms("moqui.chat.ChatRoom", None)?.iter() {
+            let room_id = field(room, "chatRoomId");
+            // a conversation with one person of another server, and not a room of ours open to other servers
+            if federated.contains(&room_id) && field(room, "roomTypeEnumId") == "CrtExternal" {
+                outside.insert(room_id);
+            }
+        }
+    }
+    let mut known: BTreeMap<String, bool> = BTreeMap::new();
+    for member in of_rooms("moqui.chat.ChatRoomMember", Some("leftDate"))?.iter() {
+        let room_id = field(member, "chatRoomId");
+        if outside.contains(&room_id) {
+            continue;
+        }
+        let user_id = field(member, "userId");
+        if user_id.is_empty()
+            || *known
+                .entry(user_id)
+                .or_insert_with_key(|user_id| crate::user::is_external_user(user_id))
+        {
+            outside.insert(room_id);
+        }
+    }
+    Ok(outside)
+}
+
 /// `ChatInviteServices.get#RefusedUsersAs` (plans/archive/Comms-Messaging.md §18.3 phase 17): `get#RefusedUsers` of `userIdList`
 /// asked as `userId` (an invite link's maker), with authorization on, so a joiner the maker could not add (an app's
 /// chat-target provider, an external maker's reach, `blocks`) is refused as `add#Member` refuses them. Every user is
@@ -334,6 +421,9 @@ fn first_time(key: &str) -> bool {
 /// fails or answers no `recordVisible` gives false and is logged once by name. It never adds an error, so it does not
 /// mark the caller's transaction for rollback.
 ///
+/// `recordFile`, a name in the record's folder of a records drive, is passed to the service, which then answers for that
+/// file or folder. `fileRule` is the service's own: it has a rule for the record's files and is to be asked for each.
+///
 /// `userId`, another user, is asked for only with authorization disabled (else false, logged): the hook of that user's
 /// theme runs as that user with authorization on ([`crate::user::as_user`]); a user who is not found sees nothing. An external user
 /// (`EXTERNAL_USER`), current or asked for, sees no record: false, with no hook asked.
@@ -344,6 +434,7 @@ fn check_record_visible(
     let answer = |visible: bool, service: Option<&str>| {
         BTreeMap::from([
             ("recordVisible".to_string(), Value::Bool(visible)),
+            ("fileRule".to_string(), Value::Bool(false)),
             ("hookService".to_string(), service.map_or(Value::Null, Value::string)),
         ])
     };
@@ -384,11 +475,14 @@ fn check_record_visible(
         }
         return Ok(answer(false, None));
     };
-    let call = BTreeMap::from([
+    let mut call = BTreeMap::from([
         ("recordEntityName".to_string(), Value::string(&entity_name)),
         ("recordId".to_string(), Value::string(&record_id)),
         ("checkOnly".to_string(), Value::Bool(true)),
     ]);
+    if let Some(file) = text(parameters, "recordFile") {
+        call.insert("recordFile".to_string(), Value::string(&file));
+    }
     let asked = match &other {
         Some(other) => match crate::user::as_user(other, || super::shell::call_tolerant(&service, &call)) {
             Some(asked) => asked,
@@ -396,17 +490,21 @@ fn check_record_visible(
         },
         None => super::shell::call_tolerant(&service, &call),
     };
+    let flag = |value: &Value| matches!(to_plain_string(value).as_str(), "true" | "Y");
+    let mut file_rule = false;
     let visible = match asked {
-        Ok(out) => match out.get("recordVisible") {
-            Some(Value::Bool(visible)) => *visible,
-            Some(other) if !is_empty(other) => matches!(to_plain_string(other).as_str(), "true" | "Y"),
-            _ => {
-                if first_time(&service) {
-                    tracing::error!("The record visibility service {service} answered no recordVisible");
+        Ok(out) => {
+            file_rule = out.get("fileRule").is_some_and(flag);
+            match out.get("recordVisible") {
+                Some(value) if !is_empty(value) => flag(value),
+                _ => {
+                    if first_time(&service) {
+                        tracing::error!("The record visibility service {service} answered no recordVisible");
+                    }
+                    false
                 }
-                false
             }
-        },
+        }
         Err(err) => {
             if first_time(&service) {
                 tracing::error!("The record visibility service {service} failed: {err}");
@@ -414,7 +512,9 @@ fn check_record_visible(
             false
         }
     };
-    Ok(answer(visible, Some(&service)))
+    let mut out = answer(visible, Some(&service));
+    out.insert("fileRule".to_string(), Value::Bool(file_rule));
+    Ok(out)
 }
 
 #[cfg(test)]

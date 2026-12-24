@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Rules and automatic replies" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What is done with mail as it comes. The terminal's twin turns rules on and off, deletes them and
+        unblocks senders.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/Rules.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/RulesTui.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/OutOfOffice.xml"/>
+    <section id="syu93" title="Rules">
+        <element id="eucq5" kind="table" label="Rules">
+            <shows>the rules in the order they apply, each as a sentence, and whether it is on</shows>
+            <interaction>the order changed, a rule turned on or off, or deleted</interaction>
+            <link type="designs" ref="story/MailAccounts#abh6o"/>
+            <link type="designs" ref="framework:story/Mail#aspfw"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/RulesTui.xml#RulesTuiList"/>
+        </element>
+        <element id="eku5y" kind="form" label="New rule">
+            <interaction>conditions and what is to be done chosen</interaction>
+            <response>the rule applies to mail that comes from then on</response>
+            <link type="designs" ref="story/MailAccounts#abh6o"/>
+            <link type="designs" ref="framework:story/Mail#aspfw"/>
+        </element>
+        <element id="e52zd" kind="button" label="Test">
+            <shows>which of the newest 50 messages of a folder the rule matches</shows>
+            <response>nothing is changed</response>
+            <link type="designs" ref="story/MailAccounts#abh6o"/>
+        </element>
+        <element id="eq5tx" kind="button" label="Run rules now">
+            <interaction>a folder chosen</interaction>
+            <response>the rules are applied to its newest messages, up to 2,000</response>
+            <link type="designs" ref="story/MailAccounts#abh6o"/>
+            <link type="designs" ref="framework:story/Mail#aspfw"/>
+        </element>
+        <element id="elpnv" kind="table" label="Blocked senders">
+            <interaction>an address blocked or unblocked</interaction>
+            <response>mail of a blocked sender goes to Spam</response>
+            <link type="designs" ref="story/ReadInbox#avfjx"/>
+            <link type="designs" ref="framework:story/Mail#aagh2"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/RulesTui.xml#RulesTuiBlocked"/>
+        </element>
+    </section>
+    <section id="sw3ko" title="Out of office">
+        <element id="en2kc" kind="form" label="Out of office">
+            <shows>whether the account's reply is on now</shows>
+            <interaction>the days, the text, another text for people inside, who gets it, and how often each does;
+                turned on for one account or all</interaction>
+            <response>each sender gets the reply once in that time, and mailing lists never do; the Inbox shows that
+                it is on</response>
+            <link type="designs" ref="story/MailAccounts#aogx6"/>
+            <link type="designs" ref="framework:story/Mail#a3uok"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/OutOfOffice.xml#OutOfOfficeReply"/>
+            <field id="fzukb" label="Reply to"/>
+        </element>
+    </section>
+</screen-outline>

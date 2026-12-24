@@ -40,7 +40,7 @@ function as(userId, name, parameters) {
     ec.message.clearErrors()
     return Object.assign({errors}, out)
 }
-const PASSWORD = "Calls-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 function makeUser(userId) {
     sys(() => {
         if (ec.entity.find("moqui.security.UserAccount").condition("userId", userId).count() === 0) {

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Workspace" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The full development view of a root: its files, the editor with its text and visual views, problems
+        and reloads. Its git tabs, merge requests and sessions have outlines of their own.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Workspace.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/WorkspaceTui.xml"/>
+    <link type="code" file="src/workspace.rs"/>
+    <link type="code" file="src/editor.rs"/>
+    <link type="code" file="src/coedit.rs"/>
+    <link type="code" file="src/replace.rs"/>
+    <section id="s089l" title="Root and side panel">
+        <element id="ert6m" kind="field" label="Root">
+            <shows>the repositories and directories of the loaded components and those added in Settings, each with
+                its branch, and whether it is read only or developed here</shows>
+            <interaction>a root chosen</interaction>
+            <response>its files, tabs and state show</response>
+            <link type="designs" ref="story/EditFiles#aenpe"/>
+        </element>
+        <element id="ewu6p" kind="table" label="Files">
+            <shows>the root's folders and files, each with its git status</shows>
+            <interaction>a file opened; New file, New folder, Rename, Move or Delete chosen</interaction>
+            <response>the file opens in a tab, or the change is made and the tree shows it</response>
+            <link type="designs" ref="story/EditFiles#aenpe"/>
+            <link type="designs" ref="story/EditFiles#aetr5"/>
+        </element>
+        <element id="e9sra" kind="form" label="Go to file, Go to artifact">
+            <interaction>a part of a name typed and a result chosen</interaction>
+            <response>the file opens, at the artifact's line</response>
+            <link type="designs" ref="story/EditFiles#aenpe"/>
+            <link type="designs" ref="story/FindArtifacts#a4wpi"/>
+        </element>
+        <element id="ecaz6" kind="form" label="Search in files">
+            <shows>the matching lines by file, and with a replacement each line before and after</shows>
+            <interaction>text or an expression searched; files and matches chosen and replaced</interaction>
+            <response>the chosen files are written as a save writes them; those changed since or not writable are
+                named</response>
+            <link type="designs" ref="story/FindArtifacts#a32d9"/>
+            <link type="designs" ref="story/EditFiles#ayv0u"/>
+            <field id="foddu" label="Text"/>
+            <field id="fzb1b" label="Regular expression"/>
+            <field id="f32n4" label="Path filter"/>
+            <field id="fy7np" label="Replacement"/>
+        </element>
+        <element id="eetbh" kind="table" label="Reloads">
+            <shows>what each save, pull or outside change reloaded, and its problems</shows>
+            <link type="designs" ref="story/EditFiles#ao39s"/>
+            <link type="designs" ref="story/TakeUpdates#aq0fw"/>
+        </element>
+    </section>
+    <section id="sz7az" title="Editor">
+        <element id="eaugx" kind="form" label="Text">
+            <shows>the file with completion of the schema and of artifact names, and its problems in place</shows>
+            <interaction>text changed; a definition or its references followed</interaction>
+            <response>the tab shows it is unsaved; the problems are checked as it is typed</response>
+            <link type="designs" ref="story/EditFiles#abl10"/>
+        </element>
+        <element id="edey6" kind="link" label="Visual view">
+            <shows>for an entity, service, screen, rules or data file the view that edits it, over the same text</shows>
+            <response>the view opens in the tab, with one undo and one save</response>
+            <link type="designs" ref="story/EditFiles#abl10"/>
+        </element>
+        <element id="e3z33" kind="button" label="Save">
+            <response>the file is written, reloaded and checked, and the result says what was reloaded</response>
+            <link type="designs" ref="story/EditFiles#ao39s"/>
+            <link type="designs" ref="story/EditFiles#aefbw"/>
+        </element>
+        <element id="e76e9" kind="form" label="Compare">
+            <shows>when the file changed on disk, both texts side by side with who saved the other</shows>
+            <interaction>Save mine over it or Take the disk's</interaction>
+            <response>the chosen text is kept</response>
+            <link type="designs" ref="story/EditFiles#am0v7"/>
+            <link type="designs" ref="story/EditFiles#asvli"/>
+        </element>
+        <element id="ehm79" kind="button" label="Unsaved changes">
+            <shows>that text left unsaved earlier is there</shows>
+            <interaction>taken up or discarded</interaction>
+            <link type="designs" ref="story/EditFiles#aslr3"/>
+        </element>
+        <element id="eshsy" kind="label" label="Being edited by">
+            <shows>who else has the file open, and their places in it when it is edited together</shows>
+            <link type="designs" ref="story/EditFiles#asvli"/>
+        </element>
+        <element id="eelyk" kind="table" label="Problems">
+            <shows>each problem with its file, line and rule</shows>
+            <interaction>a row chosen</interaction>
+            <response>the file opens at the line</response>
+            <link type="designs" ref="story/EditFiles#aefbw"/>
+            <link type="designs" ref="story/TakeUpdates#aafp4"/>
+        </element>
+    </section>
+    <section id="swrs3" title="Restart banner">
+        <element id="eo2mq" kind="button" label="Rebuild, Restart">
+            <shows>what waits for a restart, and for a build before it</shows>
+            <response>the build runs in a terminal session and says how it ended; the restart brings the open tabs
+                back</response>
+            <link type="designs" ref="story/EditFiles#ai2xo"/>
+        </element>
+    </section>
+</screen-outline>

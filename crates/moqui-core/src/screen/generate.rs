@@ -370,13 +370,14 @@ fn make_unit_for(request: &UnitRequest<'_>, key: &str) -> Result<Option<Arc<Unit
                     }
                     let assembled = form::assemble(request.facade, request.factory, request.def, &form_name)?;
                     let node = assembled.node()?;
-                    // The user may have chosen this form-list's columns: the render asks, and runs this code only when not.
-                    if name == "form-list"
-                        && request.mode != super::statics::UNIT_MODE
-                        && (node.attribute_is("select-columns", "true") || node.attribute_is("saved-finds", "true"))
+                    // The user may have chosen this form-list's columns, or see custom fields of the form: the render
+                    // asks, and runs this code only when not.
+                    let own_columns = name == "form-list"
+                        && (node.attribute_is("select-columns", "true") || node.attribute_is("saved-finds", "true"));
+                    if request.mode != super::statics::UNIT_MODE && (own_columns || !assembled.custom_fields.is_empty())
                     {
                         node.set_attribute("mq-assembled", "true");
-                        let wrapper = MNode::new("form-list-user-columns");
+                        let wrapper = MNode::new("form-for-user");
                         wrapper.set_attribute("name", form_name);
                         wrapper.append_node(node);
                         return Ok(Some(wrapper));
@@ -809,7 +810,7 @@ mod tests {
     }
 
     /// A resolve for the comparison, as `unit_for`'s replaces elements: a form is marked assembled, a form-list that
-    /// lets the user choose columns is wrapped in `form-list-user-columns`, and an include in the static mode becomes
+    /// lets the user choose columns is wrapped in `form-for-user`, and an include in the static mode becomes
     /// what it includes.
     fn test_resolve(mode: &str) -> impl Fn(&MNode) -> Result<Option<MNode>, Error> + '_ {
         move |node: &MNode| {
@@ -830,7 +831,7 @@ mod tests {
             let assembled = MNode::parse_text("assembled", &node.write_string())?;
             assembled.set_attribute("mq-assembled", "true");
             if name == "form-list" && assembled.attribute_is("select-columns", "true") {
-                let wrapper = MNode::new("form-list-user-columns");
+                let wrapper = MNode::new("form-for-user");
                 wrapper.set_attribute("name", node.attribute("name").unwrap_or_default());
                 wrapper.append_node(assembled);
                 return Ok(Some(wrapper));

@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     Given a component (the Overview's Screen, Implementation's phase page: DEVA-UI-004), it lists that component's
     screens instead, those its Screen Outlines have (get#HempOutlines: a prototype, finished, or missing), each with
     its outline and Design, and All screens opens the tree. -->
+<!-- hemp: dev-aide:outline/ScreenTree -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Screens" default-menu-index="1">
     <parameter name="location"/>
@@ -93,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="ScreenTree" condition="!component"><widgets>
         <label text="${shownPath}" type="h6"/>
+        <!-- hemp: dev-aide:outline/ScreenTree#eoj32 -->
         <form-list name="ScreenList" list="screens" skip-form="true">
             <field name="menuTitle"><default-field title="Screen">
                 <link url="children" text="${menuTitle}" parameter-map="{location: location, path: path, parentRootId: rootId, parentPath: relativePath, component: ''}" link-type="anchor"/></default-field></field>
@@ -106,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
         <section name="NewSubscreenSection" condition="parentPath">
             <widgets>
+                <!-- hemp: dev-aide:outline/ScreenTree#e5czp -->
                 <form-single name="SubscreenSettings" transition="updateSubscreen">
                     <field name="parentRootId"><default-field><hidden/></default-field></field>
                     <field name="parentPath"><default-field><hidden/></default-field></field>
@@ -118,6 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <option key="directory" text="a file in the directory"/><option key="item" text="a subscreens-item"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Set"><submit/></default-field></field>
                 </form-single>
+                <!-- hemp: dev-aide:outline/ScreenTree#e5czp -->
                 <form-single name="MoveScreen" transition="moveScreen">
                     <field name="parentRootId"><default-field><hidden/></default-field></field>
                     <field name="parentPath"><default-field><hidden/></default-field></field>
@@ -128,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="updateRefs"><default-field title="Update what references it"><check><option key="true" text=" "/></check></default-field></field>
                     <field name="submitButton"><default-field title="Move"><submit/></default-field></field>
                 </form-single>
+                <!-- hemp: dev-aide:outline/ScreenTree#e5czp -->
                 <form-single name="RemoveScreen" transition="removeScreen">
                     <field name="parentRootId"><default-field><hidden/></default-field></field>
                     <field name="parentPath"><default-field><hidden/></default-field></field>
@@ -137,6 +142,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="confirm"><default-field title="Even when something references it"><check><option key="true" text=" "/></check></default-field></field>
                     <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the screen's file and its subscreens?"/></default-field></field>
                 </form-single>
+                <!-- hemp: dev-aide:outline/ScreenTree#exet4 -->
                 <form-single name="NewSubscreen" transition="createSubscreen">
                     <field name="parentRootId"><default-field><hidden/></default-field></field>
                     <field name="parentPath"><default-field><hidden/></default-field></field>

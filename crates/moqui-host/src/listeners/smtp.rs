@@ -18,7 +18,7 @@
 //! hostname, internet mode, the authserv-id, the limits and timeouts, PROXY, the plus separator, spam fields, chunking,
 //! DSN) applies to the next session, each session keeping the settings it started with. Its stop takes no new
 //! connection and lets its port go at once, and tells its sessions 421 after the grace, or at once with "end connections
-//! now". On but missing what it needs (no allowed addresses, a protocol that is none, `require-tls` without
+//! now". On but missing what it needs (no allowed addresses, PROXY with no proxy named, a protocol that is none, `require-tls` without
 //! `starttls`) it is a Failed row naming it (§3.2); a front node never runs it (plans/archive/Edge-Node2.md §4.7). The
 //! webroot webapp's `http-host`, the hostname while `hostname` is empty, is read at each pass but is not its own
 //! setting, so a change of it alone waits for the next pass.
@@ -50,7 +50,7 @@ const PORT: &str = "smtp-server@listen-port";
 const HTTP_HOST: &str = "webapp-list/webapp[webroot]@http-host";
 
 /// The settings the entry reads: what needs a new bind, then what applies to the next session.
-const SELECTORS: [&str; 27] = [
+const SELECTORS: [&str; 28] = [
     ENABLED,
     PORT,
     "smtp-server@listen-host",
@@ -66,6 +66,7 @@ const SELECTORS: [&str; 27] = [
     "smtp-server@spam-headers",
     "smtp-server@plus-separator",
     "smtp-server@proxy-protocol",
+    "smtp-server@proxy-addresses",
     "smtp-server@max-message-size",
     "smtp-server@max-recipients",
     "smtp-server@max-connections",

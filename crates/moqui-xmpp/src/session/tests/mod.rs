@@ -380,6 +380,32 @@ async fn revoking_the_app_password_ends_the_session_and_its_fast_token() {
     assert!(find(&out, "failure", ns::SASL2).is_some(), "{}", text_of(&out));
 }
 
+/// A client that starts one mechanism and goes on with another signs in, on this connection and the next ones.
+#[tokio::test]
+async fn a_client_may_change_its_mechanism_in_the_middle_of_a_sign_in() {
+    let (server, _) = server();
+    for _ in 0..8 {
+        let mut client = Client::new(&server, Transport::Tcp { tls: true }, None);
+        client.open().await;
+        let (_, first) = ClientExchange::new("john.doe", JOHN_PASSWORD, None);
+        let out = client
+            .send(&format!(
+                "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='SCRAM-SHA-256'>{}</auth>",
+                STANDARD.encode(first)
+            ))
+            .await;
+        assert!(find(&out, "challenge", ns::SASL).is_some(), "{}", text_of(&out));
+        let plain = STANDARD.encode(format!("\0john.doe\0{JOHN_PASSWORD}"));
+        let out = client
+            .send(&format!(
+                "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>{plain}</auth>"
+            ))
+            .await;
+        assert!(find(&out, "success", ns::SASL).is_some(), "{}", text_of(&out));
+        assert!(!client.session.auth.under_way());
+    }
+}
+
 #[tokio::test]
 async fn failed_sign_ins_block_the_source_not_the_account() {
     let (server, _) = server();
@@ -1277,6 +1303,25 @@ async fn disco_features(client: &mut Client) -> Vec<String> {
         .filter(|child| child.name() == "feature")
         .filter_map(|child| child.attr("var").map(str::to_string))
         .collect()
+}
+
+/// ASVS 13.4.6: a server with no version to give, as the host makes it, does not say it answers for one and refuses the
+/// query.
+#[tokio::test]
+async fn with_no_version_to_give_the_version_query_is_refused() {
+    let (server, _) = server_with(Config::for_domain("moqui.local"));
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let features = disco_features(&mut john).await;
+    assert!(features.iter().any(|var| var == ns::PING), "{features:?}");
+    assert!(!features.iter().any(|var| var == ns::VERSION), "{features:?}");
+    let answer = john
+        .send("<iq type='get' id='a'><query xmlns='jabber:iq:version'/></iq>")
+        .await;
+    let text = text_of(&answer);
+    assert!(
+        text.contains("service-unavailable") && !text.contains("Moqui"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

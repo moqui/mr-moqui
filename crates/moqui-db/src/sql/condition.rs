@@ -24,8 +24,13 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 use crate::dialect::Dialect;
+use crate::json_field::{compared_whole, JSON_JAVA_TYPE};
+use crate::model::is_text_java_type;
 
+use super::exists::Exists;
 use super::ident::quote_ident;
+use super::json::{json_negation, JsonColumn};
+use super::statement::TableShadow;
 use super::Statement;
 
 /// Entity alias (optional) plus a logical field name. Entity/view builders resolve physical
@@ -242,6 +247,12 @@ pub enum Condition {
     /// `field op ?` for a statement prepared once and bound by the caller on each run. Its slot
     /// in [`Statement::params`] is `Null`; such a caller uses the SQL text only.
     Bound(FieldRef, CompareOp),
+    /// The record a key of this row names is there and meets a condition of its own.
+    Exists(Box<Exists>),
+    /// Of a view: the rows of the member with this entity alias meet the condition, whose fields are the member's own. A
+    /// row of an optional member that does not is one that is not there, and the rest of the view's row stays. It stands
+    /// alone or in an `And`.
+    OfMember(String, Box<Condition>),
 }
 
 /// The comparison between two fields, or against a value bound by the caller.
@@ -431,6 +442,31 @@ impl Condition {
         Self::Or(conditions)
     }
 
+    /// The field of a comparison with a value or with null.
+    #[must_use]
+    pub fn compared_field(&self) -> Option<&FieldRef> {
+        match self {
+            Self::Equals(field, _)
+            | Self::NotEquals(field, _)
+            | Self::Less(field, _)
+            | Self::Greater(field, _)
+            | Self::LessEqual(field, _)
+            | Self::GreaterEqual(field, _)
+            | Self::In(field, _)
+            | Self::NotIn(field, _)
+            | Self::Between(field, _, _)
+            | Self::NotBetween(field, _, _)
+            | Self::Like(field, _)
+            | Self::NotLike(field, _)
+            | Self::Contains(field, _)
+            | Self::NotContains(field, _)
+            | Self::Begins(field, _)
+            | Self::IsNull(field)
+            | Self::IsNotNull(field) => Some(field),
+            _ => None,
+        }
+    }
+
     pub fn negate(condition: Condition) -> Self {
         Self::Not(Box::new(condition))
     }
@@ -453,12 +489,18 @@ impl Condition {
         Self::Where(sql.into())
     }
 
+    /// `condition`, on the member's own fields, of the rows of a view's member.
+    pub fn of_member(entity_alias: impl Into<String>, condition: Condition) -> Self {
+        Self::OfMember(entity_alias.into(), Box::new(condition))
+    }
+
     /// `field op ?`, bound by the caller.
     pub fn bound(field: impl Into<FieldRef>, op: CompareOp) -> Self {
         Self::Bound(field.into(), op)
     }
 
-    /// Rewrite every field in the tree.
+    /// Rewrite every field in the tree, but for those of another entity or of a view's member ([`Self::Exists`],
+    /// [`Self::OfMember`]), which are not the row's.
     #[must_use]
     pub fn map_fields(self, change: &mut impl FnMut(FieldRef) -> FieldRef) -> Self {
         match self {
@@ -490,6 +532,13 @@ impl Condition {
             Self::Or(list) => Self::Or(list.into_iter().map(|child| child.map_fields(change)).collect()),
             Self::Not(inner) => Self::Not(Box::new(inner.map_fields(change))),
             Self::IgnoreCase(inner) => Self::IgnoreCase(Box::new(inner.map_fields(change))),
+            Self::Exists(mut exists) => {
+                for (field, _) in &mut exists.keys {
+                    *field = change(field.clone());
+                }
+                Self::Exists(exists)
+            }
+            Self::OfMember(entity_alias, inner) => Self::OfMember(entity_alias, inner),
         }
     }
 
@@ -504,7 +553,8 @@ impl Condition {
         found
     }
 
-    /// Call `visit` on every field in the tree.
+    /// Call `visit` on every field in the tree: of [`Self::Exists`] the row's own fields that name the record, of
+    /// [`Self::OfMember`] each under the member's alias.
     pub fn visit_fields(&self, visit: &mut impl FnMut(&FieldRef)) {
         match self {
             Self::Equals(field, _)
@@ -536,8 +586,25 @@ impl Condition {
                 }
             }
             Self::Not(inner) | Self::IgnoreCase(inner) => inner.visit_fields(visit),
+            Self::Exists(exists) => {
+                for (field, _) in &exists.keys {
+                    visit(field);
+                }
+            }
+            Self::OfMember(entity_alias, inner) => {
+                let mut fields = Vec::new();
+                inner.push_field_names(&mut fields);
+                for name in fields {
+                    visit(&FieldRef::aliased(entity_alias, name));
+                }
+            }
             Self::Where(_) => {}
         }
+    }
+
+    /// The name of every field [`Self::visit_fields`] visits.
+    fn push_field_names(&self, names: &mut Vec<String>) {
+        self.visit_fields(&mut |field: &FieldRef| names.push(field.name.clone()));
     }
 
     /// `left and right`, either of which may be absent.
@@ -564,11 +631,13 @@ pub fn render_condition(condition: &Condition, dialect: &Dialect) -> Result<Stat
 pub(crate) struct Column {
     pub sql: String,
     pub text: Option<bool>,
-    /// The field's Java type when the entity or view knows it. A text value compared to a date, time, or number
-    /// field is converted to it before binding, as Java's condition does with the field type.
+    /// The field's Java type when the entity or view knows it. A value compared to the field is converted to it before
+    /// binding ([`typed_value`]), as Java's condition does with the field type.
     pub java_type: Option<String>,
     /// The generated full-text column of a `text-fts` field of a plain entity, Java's `{column}_tsv` on Postgres.
     pub fts: Option<String>,
+    /// The key of a `type="json"` field the column is, which compares by its own SQL ([`super::json`]).
+    pub json: Option<Box<JsonColumn>>,
 }
 
 impl Column {
@@ -581,26 +650,48 @@ impl Column {
             text: None,
             java_type: None,
             fts: None,
+            json: None,
         }
+    }
+
+    /// An error for a json field as a whole, a map: a condition compares one key of it, and an order sorts by one.
+    fn comparable(&self) -> Result<(), Error> {
+        if self.json.is_none() && self.java_type.as_deref() == Some(JSON_JAVA_TYPE) {
+            return Err(compared_whole(&self.sql));
+        }
+        Ok(())
     }
 
     fn upper_applies(&self) -> bool {
         self.text != Some(false)
     }
 
-    /// A text value converted to the column's date, time, or number type; anything else as given. Scripts carry
-    /// dates as epoch millis text, so that form is read as a moment. Timestamp text without an offset is in the
-    /// session time zone ([`moqui_lib::object::text_time_zone`]), as a parameter or a data file reads it.
+    /// [`typed_value`] for the column. Scripts carry dates as epoch millis text, so that form is read as a moment.
+    /// Timestamp text without an offset is in the session time zone ([`moqui_lib::object::text_time_zone`]), as a
+    /// parameter or a data file reads it.
     fn typed(&self, value: Value) -> Value {
         typed_value(self.java_type.as_deref(), value)
     }
 }
 
-/// A text value converted to a field's date, time, or number Java type, as a condition binds it; anything else as
-/// given. For a caller that binds a statement rendered once ([`Column::typed`] for the rest).
+/// A value converted to a field's Java type, as a condition binds it: a text for a date, time or number field, and a
+/// number or a yes/no value for a text field, which is its text (`100000`, `true`); anything else as given. For a caller
+/// that binds a statement rendered once ([`Column::typed`] for the rest).
+///
+/// Postgres takes a number for a text column as its text. MySQL would compare the column as a number, and from then on
+/// every text bound to the same prepared statement too, so a find by one key would return another row.
 pub fn typed_value(java_type: Option<&str>, value: Value) -> Value {
-    let (Some(java_type), Value::String(text)) = (java_type, &value) else {
+    let Some(java_type) = java_type else {
         return value;
+    };
+    let text = match &value {
+        Value::String(text) => text,
+        Value::Bool(_) | Value::I32(_) | Value::I64(_) | Value::F64(_) | Value::Decimal(_)
+            if is_text_java_type(java_type) =>
+        {
+            return Value::String(to_plain_string(&value));
+        }
+        _ => return value,
     };
     let simple = java_type.rsplit('.').next().unwrap_or(java_type);
     let temporal = matches!(simple, "Date" | "Timestamp" | "Time");
@@ -629,6 +720,18 @@ pub(crate) struct Writer<'a> {
     pub dialect: &'a Dialect,
     pub sql: String,
     pub params: Vec<Value>,
+    /// What an [`Condition::Exists`] of the condition is written with.
+    pub(super) reads: Reads<'a>,
+}
+
+/// How a condition names the row it is of from inside a sub-select, and the tables one reads (`exists.rs`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Reads<'a> {
+    /// The table whose columns the condition names with no qualifier; `None` when each has one.
+    pub(super) table: Option<&'a str>,
+    pub(super) shadows: &'a [TableShadow],
+    /// How many sub-selects the condition is inside of.
+    pub(super) depth: usize,
 }
 
 impl<'a> Writer<'a> {
@@ -637,6 +740,19 @@ impl<'a> Writer<'a> {
             dialect,
             sql: String::new(),
             params: Vec::new(),
+            reads: Reads::default(),
+        }
+    }
+
+    /// A writer of a condition of rows of `table`, whose sub-selects read tables as `shadows` have them.
+    pub(super) fn reading(dialect: &'a Dialect, table: Option<&'a str>, shadows: &'a [TableShadow]) -> Self {
+        Self {
+            reads: Reads {
+                table,
+                shadows,
+                depth: 0,
+            },
+            ..Self::new(dialect)
         }
     }
 
@@ -664,7 +780,10 @@ impl<'a> Writer<'a> {
 
     /// Render into a separate writer. Used to drop an empty `And` or `Or`.
     fn sub(&self, condition: &Condition, columns: &Columns<'_>) -> Result<Statement, Error> {
-        let mut inner = Writer::new(self.dialect);
+        let mut inner = Writer {
+            reads: self.reads,
+            ..Writer::new(self.dialect)
+        };
         inner.condition(condition, columns)?;
         Ok(inner.finish())
     }
@@ -674,6 +793,9 @@ impl<'a> Writer<'a> {
             Condition::And(list) => self.join(list, "AND", columns),
             Condition::Or(list) => self.join(list, "OR", columns),
             Condition::Not(inner) => {
+                if let Some(opposite) = json_negation(inner) {
+                    return self.condition(&opposite, columns);
+                }
                 let rendered = self.sub(inner, columns)?;
                 match rendered.sql.as_str() {
                     // Nothing rendered is true, so its negation is false.
@@ -691,6 +813,8 @@ impl<'a> Writer<'a> {
                 Condition::CompareFields(left, op, right) => {
                     let left = columns(left)?;
                     let right = columns(right)?;
+                    left.comparable()?;
+                    right.comparable()?;
                     self.upper_if(&left, left.upper_applies());
                     self.push(" ");
                     self.push(op.sql());
@@ -702,12 +826,16 @@ impl<'a> Writer<'a> {
                 | Condition::Or(_)
                 | Condition::Not(_)
                 | Condition::IgnoreCase(_)
+                | Condition::Exists(_)
+                | Condition::OfMember(..)
                 | Condition::Where(_) => Err(Error::new("ignore-case applies to one comparison")),
                 other => self.compare(other, columns, true),
             },
             Condition::CompareFields(left, op, right) => {
                 let left = columns(left)?;
                 let right = columns(right)?;
+                left.comparable()?;
+                right.comparable()?;
                 self.push(&left.sql);
                 self.push(" ");
                 self.push(op.sql());
@@ -723,8 +851,13 @@ impl<'a> Writer<'a> {
                 self.push(")");
                 Ok(())
             }
+            Condition::Exists(exists) => self.exists(exists, columns),
+            Condition::OfMember(entity_alias, _) => Err(Error::new(format!(
+                "a condition of the member {entity_alias} stands alone or in an and, in a find of its view"
+            ))),
             Condition::FullText(field, value) => {
                 let column = columns(field)?;
+                column.comparable()?;
                 self.full_text(&column, value.clone())
             }
             other => self.compare(other, columns, false),
@@ -793,6 +926,13 @@ impl<'a> Writer<'a> {
             return Ok(());
         }
         let column = columns(field)?;
+        if let Some(json) = column
+            .json
+            .as_deref()
+            .filter(|_| !matches!(condition, Condition::Bound(..)))
+        {
+            return self.compare_json(condition, &column, json, ignore_case);
+        }
         let values: Vec<Value> = values.into_iter().map(|value| column.typed(value)).collect();
         let upper = ignore_case && column.upper_applies();
         if matches!(condition, Condition::IsNull(_) | Condition::IsNotNull(_)) {
@@ -807,6 +947,7 @@ impl<'a> Writer<'a> {
                 return Ok(());
             }
         }
+        column.comparable()?;
         self.upper_if(&column, upper);
         self.push(" ");
         self.push(operator);
@@ -980,20 +1121,30 @@ impl<'a> Writer<'a> {
                 self.push(", ");
             }
             let column = columns(&entry.field)?;
-            match entry.case {
-                Some(upper) if column.text != Some(false) => {
-                    self.push(if upper { "UPPER(" } else { "LOWER(" });
-                    self.push(&column.sql);
-                    self.push(")");
+            column.comparable()?;
+            let (first, then) = match &column.json {
+                Some(json) => (json.ordered.as_str(), json.tie_break(self.dialect)),
+                None => (column.sql.as_str(), None),
+            };
+            for (at, sql) in std::iter::once(first).chain(then).enumerate() {
+                if at > 0 {
+                    self.push(", ");
                 }
-                _ => self.push(&column.sql),
-            }
-            self.push(if entry.descending { " DESC" } else { " ASC" });
-            if write_nulls {
-                self.push(match entry.nulls {
-                    Some(Nulls::First) => " NULLS FIRST",
-                    Some(Nulls::Last) | None => " NULLS LAST",
-                });
+                match entry.case {
+                    Some(upper) if column.text != Some(false) => {
+                        self.push(if upper { "UPPER(" } else { "LOWER(" });
+                        self.push(sql);
+                        self.push(")");
+                    }
+                    _ => self.push(sql),
+                }
+                self.push(if entry.descending { " DESC" } else { " ASC" });
+                if write_nulls {
+                    self.push(match entry.nulls {
+                        Some(Nulls::First) => " NULLS FIRST",
+                        Some(Nulls::Last) | None => " NULLS LAST",
+                    });
+                }
             }
         }
         Ok(())
@@ -1067,6 +1218,7 @@ mod typed_tests {
             text: Some(false),
             java_type: Some(java_type.to_string()),
             fts: None,
+            json: None,
         }
     }
 
@@ -1090,6 +1242,22 @@ mod typed_tests {
             column("String").typed(Value::string("1791936000000")),
             Value::string("1791936000000")
         );
+        // and a number or a yes/no value for a text field is its text
+        for (given, text) in [
+            (Value::I64(100_000), "100000"),
+            (Value::F64(100_000.0), "100000"),
+            (Value::F64(0.5), "0.5"),
+            (Value::Bool(true), "true"),
+            (Value::I32(-7), "-7"),
+        ] {
+            assert_eq!(
+                typed_value(Some("java.lang.String"), given.clone()),
+                Value::string(text)
+            );
+            assert!(matches!(typed_value(Some("String"), given.clone()), Value::String(_)));
+            assert_eq!(typed_value(Some("Long"), given.clone()), given);
+            assert_eq!(typed_value(None, given.clone()), given);
+        }
         assert_eq!(
             column("Date").typed(Value::string("not a date")),
             Value::string("not a date")

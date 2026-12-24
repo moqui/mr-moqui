@@ -157,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RunAgent -->
     <service verb="store" noun="Constitution" type="rust" location="moqui_llm::constitution::services::store_constitution"
             transaction="ignore" outside-effect="resource">
         <description>Save documentText as this instance's Constitution (runtime/conf/Constitution.json), when

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User signs in, finds their way and works with Assist beside them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The summary story of the webroot component: the pages around every application. What an application
+        does is in its own stories; what the server does is in the framework's
+        (framework:story/RunApplications).</description>
+    <activity id="au1rh" actors="framework:User" detail="story/EnterApplications">
+        <action>signs in</action>
+    </activity>
+    <activity id="a5c1z" actors="framework:User" detail="story/FindTheWay">
+        <action>opens applications and finds records in them</action>
+    </activity>
+    <activity id="a6kge" actors="framework:User framework:Agent" detail="story/WorkWithAssist">
+        <condition>If the user may use agents</condition>
+        <action>work on something together, beside the page</action>
+    </activity>
+    <activity id="ad1ts" actors="framework:User" detail="story/UseTerminal">
+        <condition>If the server has the terminal turned on</condition>
+        <action>works in a terminal in the browser</action>
+    </activity>
+    <activity id="ajwik" actors="framework:Guest">
+        <condition>If they were given a link</condition>
+        <action>opens what was shared, without an account</action>
+    </activity>
+</process-story>

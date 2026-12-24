@@ -311,6 +311,7 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
 | `call(name, parameters)`, `checkedCall(name, parameters)` | Call with service authorization, throwing any errors recorded in the message facade |
 | `probe(name, parameters)`, `checkedProbe(name, parameters)` | The same call in its own transaction and error frame, restoring the caller's errors even on a refusal |
+| `uncheckedCall(name, parameters)`, `uncheckedProbe(name, parameters)` | The two calls with authorization off for that one call, the user kept: for a write the service has checked itself, which the entity filters of the user's grant need not admit |
 | `errorsError()` | The errors left on the message facade as an error to throw |
 
 Use the checked reads for new work. The older `find`, `one`, `rows`, `oneWith` and `rowsIn` turn authorization off and
@@ -338,8 +339,10 @@ helper functions above are also on the class Java has them on. Sources: `script/
 | `cleanHtml(text)` | The HTML cleaned as an `allow-html="safe"` parameter is |
 | `cleanChatHtml(text)` | The HTML cleaned for a chat message: the safe set, with an image only when its `src` is this server's `/richTextImage/<id>` |
 | `cleanMarkdown(text)` | Markdown whose rendered HTML holds nothing the safe set removes comes back as written; otherwise each piece of raw HTML that holds something it removes is cleaned to it (a block whole, an inline tag in its context), the markdown around it as it was. What `update#WikiPage` saves for an `md` page of a space without `allowAnyHtml`; `render#WikiPage` cleans again when it shows the page |
-| `regexTest(pattern, text, ignoreCase)` | Whether the text has a match of the pattern, matched in time linear in the text by the Rust `regex` syntax (no back-references or look-around), so a pattern a user writes cannot backtrack for as long as the request lasts (a forum's content rule). A pattern over 1000 characters or one that does not compile throws |
+| `regexTest(pattern, text, ignoreCase)` | Whether the text has a match of the pattern, matched in time linear in the text by the Rust `regex` syntax (no back-references or look-around), so a pattern a user writes cannot backtrack for as long as the request lasts (a forum's content rule). `\<` and `\>` are the characters, as in a `RegExp`. A pattern over 1000 characters or one that does not compile throws |
 | `regexMask(pattern, text, mask, ignoreCase)` | The text with each character of each match replaced by the first character of `mask` (`*` by default), matched as `regexTest` matches |
+| `stripTags(text, replacement)` | The text with each `<...>` replaced (by nothing by default), as `text.replace(/<[^>]*>/g, replacement)` gives, but in time linear in the text whatever it holds. Use it, not the pattern, on text a user or another system wrote, after cutting it to the length you keep. The result is text to show or search, never cleaned HTML (`cleanHtml`) |
+| `stripStyleScript(text, replacement)` | The text with each closed `<style>` and `<script>` element replaced, its content too, in linear time; before `stripTags` for the text of a mail |
 | `encodeForXmlAttribute(text, addZeroWidthSpaces)` | Text escaped for an XML attribute, characters above ASCII as character references |
 | `decodeFromXml(text)` | `&lt;`, `&gt;`, `&quot;`, `&apos;` and `&amp;` put back. Null for null |
 | `urlEncodeIfNeeded(text)` | URL-encoded unless it is already safe. A space is `+` |
@@ -394,15 +397,17 @@ helper functions above are also on the class Java has them on. Sources: `script/
 | Member | |
 |---|---|
 | `encodeHtml(text)` | HTML-escaped text: `& < > " '` and `{`, which is `&#123;` so that `{{ }}` in the text is not an expression of a qvt page (a Vue template); it reads as `{` in HTML text and attributes. Null is `""` |
-| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs |
+| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs: for text in the script of an attribute, such as `@click="$root.setUrl('...')"`, where the HTML escapes are read back before the script is |
 | `fieldValuesEncodeHtmlJsSafe(map)` | The map as a JavaScript object literal with its values escaped that way; `"null"` for what is not a map |
 | `ipMatches(patterns, address)` | The address matches one of the patterns. No patterns matches every address |
 | `isSafeSinglePathSegment(text)` | The text is one path segment of URL-safe characters |
 | `isSameOriginRedirect(url, configuredHost)` | The URL is a path on this server, or an `http(s)` URL whose host is `configuredHost` (else the webapp's `http-host`). The request's `Host` header does not count |
 | `lastPathSegment(path)` | The part after the last `/` or `\`. Null for null |
 | `reportSaveLocationProblem(location)` | Why a scheduled report may not be saved at the location (outside the conf's `report` `save-roots`, through `..`, in a component, the conf or a `.env` file), or null when it may |
+| `urlParts(text)` | `{scheme, host, port, path, query, userInfo}` of an absolute URL, read by the parser an outbound call uses, so a check of the host and the call agree; null for other text. The scheme and host are in lower case, an IPv6 host has no brackets, a number standing for an address is the address, and `port` is the scheme's default when none is written; `host`, `port`, `query` and `userInfo` are null when the URL has none. Use it, not a regular expression, to decide where a URL goes |
 | `isRestrictedGenericEntity(entityName)` | The entity, or a view over it, is one the generic tools (auto screens, data edit, data import) do not take from a request |
-| `isGenericWriteRefused(entityName, fieldName?)` | `isRestrictedGenericEntity`, or an entity only its own services write (the entity audit log, Monitor's recovery rows, drains, ingest keys, scrape targets and synthetic checks, the mail OAuth providers): a generic tool's write refuses it. With `fieldName`, also true when no generic write takes that field: a password field of the entity (`UserAccount`'s `currentPassword`, `passwordSalt` and the rest, by name or through a view), and an identity field of `UserAccount` (`username`, `emailAddress`, `externalUserId`, `publicKey`, `disabled`, `ipAllowed`, `requirePasswordChange` and the rest) |
+| `isGenericWriteRefused(entityName, fieldName?)` | `isRestrictedGenericEntity`, or an entity only its own services write (one whose definition says `generic-access="read"`, the entity audit log, Monitor's recovery rows, drains, ingest keys, scrape targets and synthetic checks, the mail OAuth providers): a generic tool's write refuses it. With `fieldName`, also true when no generic write takes that field: a password field of the entity (`UserAccount`'s `currentPassword`, `passwordSalt` and the rest, by name or through a view), and an identity field of `UserAccount` (`username`, `emailAddress`, `externalUserId`, `publicKey`, `disabled`, `ipAllowed`, `requirePasswordChange` and the rest) |
+| `genericRecord(plainValueMap)` | What an entity value's `getPlainValueMap` gives, as a generic tool shows it, each record in it by its `_entity`: without the password fields, `<field>IsSet` for an encrypted one, of `customFields` the ones the user sees, and without the records of an entity `isRestrictedGenericEntity` refuses. Null for null |
 | `simpleHttpStringRequest(location, body, contentType)` | The response text of a `POST` of the body, or of a `GET` with no body |
 | `simpleHttpMapRequest(location, parameters)` | The response text of a `POST` of the parameters as a form |
 
@@ -421,14 +426,17 @@ throws, so the write fails.
 | `assertDocumentCondition(condition)` | Throws for a data document link condition that is not empty unless the user has `DATABASE_ADMIN` |
 | `assertStoredTemplate(text, what)` | Throws for stored text that is a template (it has `${`) unless the user has `DATABASE_ADMIN`: an email template's sender or subject, an attachment's file name, a message remote's send URL, a subscreen row's menu title. `what` names the field in the message |
 | `assertTranslation(original, localized)` | Throws for a translation that adds a `${}` expression to its original, or a message key's template that holds one, unless the user has `DATABASE_ADMIN` |
-| `assertStoredExpression(text, what)` | Throws for a stored expression that is not empty unless the user has `DATABASE_ADMIN`: a filter map, an apply or attachment condition, an identity mapping's expression |
+| `assertStoredExpression(text, what)` | Throws for a stored expression that is not empty unless the user has `DATABASE_ADMIN`: a filter map, an apply or attachment condition, an identity mapping's expression, a database form's condition |
+| `assertFormAttribute(attributeName, value)` | Throws for a database form field's attribute that is not data (a text that is shown, a number, a flag, a date type or format) unless the user has `DATABASE_ADMIN` ([Db-Forms](../ui/Db-Forms.md#text-and-expressions)) |
+| `assertJobChange(jobName, serviceName, parameterName, parameterValue)` | Throws when the signed-in user has no recent sign-in and the job imports a data snapshot, as it is stored or with the service or the parameter given ([Recent-Auth](../security/Recent-Auth.md)) |
+| `jobAsksRecentAuth(jobName)` | Whether starting or changing the job asks a person for a recent sign-in: true for one that imports a data snapshot |
 | `privilegedGroups()` | The effective privileged group ids, sorted |
 | `sealedPermissions()` | The effective sealed permission ids, sorted |
-| `endUserSessions(userId, visitIds)` | Ends the web sessions of the user for the visits named, or all of them with none; the number ended. It checks no authority: the caller does |
+| `endUserSessions(userId, visitIds)` | Ends the web sessions of the user for the visits named, or all of them with none; the number ended. With none, in a transaction, those begun until it commits end then too. It checks no authority: the caller does |
 | `seedLoadRunning()` | Whether a seed or install load runs here (an entity data load of a location that does not restrict sensitive entities: the CLI's, a deploy's, a component's data files), not a Tools load, an entity sync or a load of a request's text. The endpoint-change rule (`admin/EndpointSecrets.js`) lets only such a load keep a stored secret beside a new address |
 | `assertUsernameFree(username, userId)` | The `UserAccountCanonicalUsername` rule's check of a write of a username: its canonical form (NFKC, trimmed, case folded; [Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)) to store, or null for a name that collides with another account's during a seed or install load (no account of that form then keeps one). Throws when another account has the form outside such a load |
 | `assertCanonicalForm(username, canonicalUsername)` | The same rule's check of a write that gives `canonicalUsername` without the username (the framework's fill or clear of it): it must be the username's canonical form, or null. Throws otherwise |
-| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access` and `privileged_member`; another kind throws |
+| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access`, `privileged_member` and `factor_recovery`; another kind throws |
 
 ## MNode
 

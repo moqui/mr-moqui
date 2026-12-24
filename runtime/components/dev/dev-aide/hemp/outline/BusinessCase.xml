@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Business Case" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Business Case (plans/Dev-HEMP.md §5): a component's business-case.xml, its narratives
-        and its objectives, general with detailed under them, each with its priority and the activities that serve
-        it; and the case read as prose.</description>
+    <description>Requirements › Business Case: a component's business-case.xml, its narratives and its objectives,
+        general with detailed under them, each with its priority and the activities that serve it; and the case read as
+        prose.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase/Links.xml"/>
     <link type="code" file="src/hemp/read/files.rs"/>
@@ -55,7 +55,6 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#ObjectiveRows"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#updateObjective:any"/>
             <link type="designs" ref="story/GatherRequirements#a42d9"/>
-            <link type="designs" ref="story/GatherRequirements#asyg9"/>
             <field id="fx4tm" label="Priority"><description>high, medium, low or a number: a value of its own, not the
                 order</description></field>
         </element>

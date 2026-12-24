@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Checks and scrape targets" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What the instance tries by itself, and the programs whose metrics it reads.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Checks.xml"/>
+    <section id="s8o5w" title="Synthetic checks">
+        <element id="e94zu" kind="table" label="Synthetic checks">
+            <shows>each address with how often it is tried, and the last status, result and trace</shows>
+            <interaction>changed, tried at once or deleted</interaction>
+            <link type="designs" ref="story/WatchServers#a3swi"/>
+            <link type="designs" ref="framework:story/Telemetry#abzff"/>
+            <link type="designs" ref="framework:story/WorkByTheClock#alcva"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Checks.xml#SyntheticChecks"/>
+        </element>
+        <element id="e8bjy" kind="form" label="Add check">
+            <interaction>an address given, how often it is tried and what a good answer has</interaction>
+            <response>a private address is taken only from those with the right to it</response>
+            <link type="designs" ref="story/WatchServers#a3swi"/>
+            <link type="designs" ref="framework:story/Telemetry#abzff"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Checks.xml#CreateCheck"/>
+        </element>
+    </section>
+    <section id="s2tuw" title="Scrape targets">
+        <element id="eno92" kind="table" label="Scrape targets">
+            <shows>each program whose metrics are read, and how the last read went</shows>
+            <interaction>one added, read at once, changed or deleted</interaction>
+            <response>its token is kept encrypted</response>
+            <link type="designs" ref="story/WatchServers#adxc7"/>
+            <link type="designs" ref="framework:story/Telemetry#aklgc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Checks.xml#ScrapeTargets"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Checks.xml#CreateTarget"/>
+        </element>
+    </section>
+</screen-outline>

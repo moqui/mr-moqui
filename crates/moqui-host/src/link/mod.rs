@@ -19,6 +19,7 @@
 //! dialed again with a [`Backoff`].
 //!
 //! - [`answer`]: the answer to the role byte, a code and a short message.
+//! - [`attempts`]: the calls and refusals an accepting end counts by source.
 //! - [`backoff`]: the waits between dials, with jitter.
 //! - [`hello`]: the ClientHello read before the HTTPS listener picks a link's TLS settings or its own.
 //! - [`identity`]: a link key, the self-signed certificate made from it, and its fingerprint; the LAN path
@@ -29,6 +30,7 @@
 #![cfg_attr(not(any(feature = "edge", feature = "instances")), allow(dead_code, unused_imports))]
 
 pub(crate) mod answer;
+pub(crate) mod attempts;
 pub(crate) mod backoff;
 pub(crate) mod hello;
 pub(crate) mod identity;
@@ -41,6 +43,10 @@ pub(crate) use hello::read_hello;
 pub use identity::new_key;
 pub(crate) use identity::Identity;
 pub(crate) use moqui_lib::reconnect::jitter;
+
+/// The largest gRPC message the accepting end takes on a check or pairing connection, whose caller is not known yet: a
+/// code or token, a key and a Hello, a few hundred bytes. A link of a pinned key takes its link's own limit.
+pub(crate) const PAIRING_MAX_MESSAGE: usize = 64 * 1024;
 
 #[cfg(test)]
 #[path = "tests.rs"]

@@ -98,7 +98,11 @@ feature("a merge request waits for its review and check, then merges", {
         ec.user.internalLoginUser("gitReviewer")
         const waiting = review("find#MergeRequests", { waitingForUserId: "gitReviewer" }).mergeRequestList
             .filter((row) => row.repositoryId === REPO)
-        review("submit#MergeRequestReview", { mergeRequestId, decision: "approve", note: "Fine" })
+        // an approval names the head its reviewer read: one of another commit is not recorded
+        const shown = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one().headCommitId
+        const ofAnother = errorsOf("submit#MergeRequestReview", REVIEW, { mergeRequestId, decision: "approve", expectedHeadCommitId: first })
+        const beforeReview = review("get#MergeRequest", { mergeRequestId }).approvalCount
+        review("submit#MergeRequestReview", { mergeRequestId, decision: "approve", note: "Fine", expectedHeadCommitId: shown })
         ec.user.internalLoginUser("gitAuthor")
         const waitingCheck = errorsOf("merge#MergeRequest", REVIEW, { mergeRequestId })
         const head = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one().headCommitId
@@ -117,13 +121,15 @@ feature("a merge request waits for its review and check, then merges", {
         }
         const row = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one()
         const after = git("get#GitCompare", { repositoryId: REPO, base: "release", head: "main" })
-        return { created, waitingApproval, direct, waiting, waitingCheck, detail, moved, merged, mergeError, row, after }
+        return { created, waitingApproval, direct, waiting, ofAnother, beforeReview, waitingCheck, detail, moved, merged, mergeError, row, after }
     },
-    then({ created, waitingApproval, direct, waiting, waitingCheck, detail, moved, merged, mergeError, row, after }) {
+    then({ created, waitingApproval, direct, waiting, ofAnother, beforeReview, waitingCheck, detail, moved, merged, mergeError, row, after }) {
         created.mergeRequestNum == 1
         waitingApproval.includes("0 of 1 approvals")
         direct.includes("protected branch")
         waiting.length == 1
+        ofAnother.includes("GitStaleRef")
+        beforeReview == 0
         waitingCheck.includes("checks not passed: ci/build")
         detail.canMerge == true
         moved.aheadBy == 0

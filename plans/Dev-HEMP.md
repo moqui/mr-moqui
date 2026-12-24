@@ -54,7 +54,7 @@ Code is cited by function or section name where it has one, since line numbers m
 | H19 | mr-boss Insights may import a HEMP story once as a flow map (actors as lanes, activities as steps), a copy edited on its own from then. It is a later step in mr-boss, not a phase here, and nothing in production reads `hemp/` files. | Answered question 5. Flow maps run in production for the people doing the work; a HEMP story is a requirement in a dev instance's files. |
 | H20 | A Functional Wireframe is a prototype: a draft screen made from its outline in the screen builder, with sample data, reviewed by role playing before it is finished. An image may also be attached to an outline, kept beside it and named for it (`outline/Pack.png` with `outline/Pack.xml`, `Pack-2.png` for a second state). | Answered question 6. The book lets a partly functional prototype stand in for a wireframe (p. 50), and here a real screen is quick to make. The image is for a wireframe drawn elsewhere. |
 | H21 | A commit names the activities it delivers in trailers, one a line (`Activity: my-site:story/FulfilOrder#a7k2`, the component always written), which Publish offers from what changed (§3.5). A story row lists its commits from every root's git history, whoever made them: Publish, an agent or a terminal. The dev agent's skill and the pre-commit skill say to add the trailer. Nothing is recorded outside git, and nothing changes on a task source. Commits are a list on the row: they are not walked by the trace and never change a state. | Answered question 7. Tasks often live on another server; git is in every root. Amended 2026-12-05: the reference's form (H27), several trailers, and what a squash on a forge can lose. |
-| H22 | Dev AIDE's own `hemp/` set is the first real one: the book's chapter 2 as its summary story, its screens as the design. Other existing plans stay as prose; HEMP sets are for new work. | Answered question 8. Chapter 2 is already a process story, and the tool is tested on itself. |
+| H22 | Dev AIDE's own `hemp/` set is the first real one: the book's chapter 2 as its summary story, its screens as the design. Other existing plans stay as prose; HEMP sets are for new work. *Amended 2026-12-22:* a set may also describe what is already built. Dev AIDE's covers all of its screens, under a new summary story (`DevelopSite`) that has the HEMP process as an activity, and framework, tools, basic-comms, webroot, agent-code and demo have sets, as have the application components mr-mantle, mr-marble, mr-boss and mr-pass (§9); the plans themselves stay as prose. | Answered question 8. Chapter 2 is already a process story, and the tool is tested on itself. |
 | H23 | A drawn HEMP artifact is a board: an Excalidraw `.excalidraw` file in `hemp/`, its images in a directory named for it beside it, edited with `m-whiteboard` in file mode ([Comms-Whiteboard §4.2](archive/Comms-Whiteboard.md#42-m-whiteboard)) and saved whole through the save pipeline like any file, so the audit, the lock and the git diff are the ones every save has. A board in file mode is one person's at a time: a shared dev server's co-editing (D19, the design's F15) is of text files. The Boards screen lists a component's boards. | Asked for, 2026-11-21: the whiteboard is built first and HEMP uses it. A board in git is a readable diff by element, and the same file opens in a wiki space. |
 | H24 | A board's element may link to a HEMP artifact with a `hemp:` link (`hemp:my-site:story/FulfilOrder#a7k2`, `hemp:my-site:outline/Pack#e3m9`) or to an implementation artifact with an `artifact:` link (`artifact:entity:mantle.order.OrderHeader`), both in the forms of H27. The index reads a board's links as references of the type `hemp-drawn`, so the Trace and References show the boards an item is on, and a link to something gone is a broken link (§8). | Proposed 2026-11-21, settled 2026-12-05 with H27. One store of links (H5); a board is part of the design, not a picture beside it. |
 | H25 | A Board is an optional tool for prototyping and talking about layouts: a **layout sketch** beside the outline (`outline/Pack.excalidraw`, `Pack-2.excalidraw` for a second state), drawn freehand with the wireframe library or started by Draw sketch from the outline's sections and elements, each shape linked to its element. Draw sketch gives the board a skeleton, which the browser turns into shapes; the file exists from the board's first Save. Once the general idea of a screen is known, the Functional Wireframe, the prototype screen of H20, is the recommended form. A sketch is not the Functional Wireframe and does not count in its coverage; it stays as the record of how the layout was worked out. | Asked for, 2026-11-21. A sketch is quicker while a layout is still open, and easier to show others; a prototype with sample data is what role playing walks through (p. 55). Amended 2026-12-05: the whiteboard never sizes shapes on the server. Amended 2026-12-16: but for the shapes an agent draws with a board's tools, where there may be no browser to measure the text: the server sizes those ([Assist-Upgrades2](archive/Assist-Upgrades2.md#j4-whiteboards) J4, E13). Draw sketch stays as it is, a skeleton the browser turns into shapes. |
@@ -226,8 +226,8 @@ tree for the implementation also found:
   `safety_scan` accepting the HEMP files and boards it rewrote; their tags need no edit (a tag names a HEMP item and
   stays with its element). Screens and entities have no rename there;
   HEMP's own Rename and Move (P2) cover HEMP files.
-- `moqui check` collects only `.xml` files: `--hemp` also collects boards and the tagged `.rs`, `.qvue` and `.js`
-  files.
+- `moqui check` collects only `.xml` files: `--hemp` also collects boards and the tagged `.rs`, `.qvue`, `.fancy` and
+  `.js` files.
 - `kind_of` makes a `.js` file anywhere a script, so `hemp/` is matched first. `hemp/supporting/` and the image
   directories stay unread.
 - The rows' `apply` lets the later of two definitions of one id win. A HEMP duplicate is refused by the extractor
@@ -431,7 +431,7 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
 | `hemp-implements` | interface | service or REST path | interface | implementation | yes | implemented |
 | `hemp-implements` | data statement | entity, field, relationship or data file | data concept | implementation | yes | the statement's coverage |
 | `hemp-implements`, optional | outline element | form or transition | outline | implementation | yes | never |
-| `hemp-code`, optional | any design item | a Rust, `.qvue` or client JavaScript file of the component | the design's file | implementation | yes | never |
+| `hemp-code`, optional | any design item | a Rust, `.qvue`, JavaScript or template (`.fancy`, an XML include) file of the component | the design's file | implementation | yes | never |
 | `hemp-spec` | scenario | spec file | scenario | implementation | yes | |
 | `hemp-tests` | scenario step | activity | scenario | requirements | | |
 | `hemp-reviews` | review item | activity | review | requirements | | supported, accepted |
@@ -453,6 +453,8 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
     (`crates/moqui-lib/src/xml_edit/comments.rs`).
   - Rust, JavaScript: `// hemp: my-site:process/ReserveInventory` on a line of its own, above the function.
   - `.qvue`: the HTML comment in its template or the line comment in its script.
+  - A template (added 2026-12-22): `<#-- hemp: my-site:outline/Papers -->` in a `.fancy`, `<!-- hemp: ... -->` before the
+    root of an XML include, each on a line of its own.
   - A spec: the line comment above a `feature(`, naming the scenario step it covers
     (`// hemp: my-site:scenario/FulfilOrder#c5jx`). (Amended 2026-12-05, in P5: no step links the spec, so the
     scenario's `spec` link covers its steps' tags; the registry declares it on the `spec` row, `covers_items`, the only
@@ -461,12 +463,17 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
   component the user can write. Never in a locked upstream file: an overlap's screen and a mapped upstream field are
   usage, and their link is in the HEMP file only.
 - **The index reads tags.** In a file it already reads, a tag is a `hemp-tag` reference from the tagged element's
-  artifact. In a file it does not (Rust in a component's `src/`, `.qvue`, client JavaScript) a line scan finds the
+  artifact. In a file it does not (Rust in a component's `src/`, `.qvue`, client JavaScript, templates other than widget templates) a line scan finds the
   tags, and a file with one becomes a `file:` artifact with those references, by line. Because the index has them,
   Rename and Move rewrite tags as they rewrite links.
-- **Rust outside a component** (`crates/`) has no component to be named in a HEMP file: its tags are read by the
-  check and by `moqui refs` in the framework's checkout, resolve like any other, and have no link on the HEMP side.
-  Dev AIDE's own set (H22) uses this for the framework code it describes.
+- **Rust outside a component** (`crates/`) is in no component, so a `code` link names it by its crate:
+  `<link type="code" file="crate://moqui-host/src/smtp.rs"/>`, a `.rs` file under the crate's `src/`. In the framework's
+  checkout the index reads the crates' tagged files as `file:crate://...` artifacts, so the check, the trace, `moqui
+  refs` and the Artifact Browser treat them as a component's Rust, and a tag there with no link back is told too. A
+  package has no crates: there the link is not verifiable, not broken. The tests beside the code are not read.
+  (Amended 2026-12-22: these tags had no link on the HEMP side.)
+- **A script the index reads as an artifact** (JavaScript in `service/`) is linked with `code` by its path in the
+  component too (`file="service/demo/PublicText.js"`), and carries the tag. (Amended 2026-12-22.)
 - **Both sides in one change set.** Create screen, Add to data model, Save as spec, and Link to in the entity,
   service and screen editors write the link and the tag together; so does an agent's change set (D11).
 
@@ -974,6 +981,30 @@ of the book, each high-level activity linked to the detailed story its chapter t
 as the outlines. It is written as the screens are built, each phase with the tool the phase before delivered, and
 its Rust carries the tags of §3.4.
 
+**Amended 2026-12-22: sets for what is built.** Dev AIDE's set now covers the Workspace, git, tasks, the editors, group
+servers, worktrees and Dev Assist as well, with `DevelopSite` as its summary story; chapter 2 (`HempProcess`) is
+unchanged and is the detail of one of its activities. framework, tools, basic-comms, webroot, agent-code and demo have
+sets of the same kind. They follow these rules:
+- They say what is built, never what is planned. There are no analysis files and no Implementation Reviews: the marks
+  are the Business Analyst's and the Expert User's.
+- A story is in the component that has its actor's screens. The framework's set holds what works through services, jobs
+  and protocols, and the data statements. Links point from an application to the framework, never back.
+- One outline describes a task area: its list, detail, dialogs and terminal twin.
+- The base components' files carry the tags too, but not `.qvue` files, from which the desktop client's precompiled copy
+  is made.
+- An interface whose protocol is written in `crates/` links the services beside it with `implements` and the crate file
+  with `code` (§3.4), which is for finding: it does not make the interface's activities implemented.
+- The server packages leave `hemp/` out, as they do `test/`, `plan/` and `plans/`.
+
+The applications have sets too, each in its own repository: mr-mantle, mr-marble, mr-boss and mr-pass. For them:
+- mr-mantle's set is the library of business processes. Its stories and actors are those of a common company, in the
+  words of the entity definitions, and may tell the few steps people do outside the software. Its process outlines, data
+  statements and interfaces state only what Mantle does.
+- An application's outlines design Mantle's activities directly. It has stories only for what is its own: how a record
+  is opened and worked on, a home and its queues, what someone without an account does on a public page.
+- Links go down only: from Marble, BOSS and PASS to Mantle and the framework's sets, never to one another.
+- A screen that several apps of BOSS mount is outlined once, and the apps' outlines point to it.
+
 **Outside the app.** The book is the guide to the HEMP screens: `docs/README.md` links `DA/book/README.md`, and no
 separate HEMP guide or second copy is kept in `docs/`.
 
@@ -1092,8 +1123,7 @@ Proposed on 2026-12-05 and open to change: H29, H31, H32, H33 and H34. Left open
 - **A spec's results on its scenario.** The security proofs join a feature to its requirement at run time
   (`crates/moqui-host/src/test_client/proofs.rs`). The same join would show which scenario steps have a passing
   feature. Proposed: later (§11).
-- **Rust in `crates/`.** Its tags have no link on the HEMP side, since no component holds it (§3.4). Accepted for Dev
-  AIDE's own set unless a way to name a crate's file from a HEMP file is wanted.
+- **Rust in `crates/`.** Closed 2026-12-22: a `code` link names a crate's file as `crate://<crate>/src/<path>` (§3.4).
 - **Git's trailer parsing** beside a `Fixes` line: tested in P5 (§3.5) with git 2.54. `git interpret-trailers --parse`
   and `git log --format=%(trailers:key=Activity)` give nothing for a message whose last paragraph is `Fixes #12` and two
   `Activity:` lines: git takes a paragraph as trailers only when every line is `Key: value`, or when a quarter are and

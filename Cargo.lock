@@ -710,7 +710,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=96dd009600edcbadf1c0bb9ea06801d38c21058a#96dd009600edcbadf1c0bb9ea06801d38c21058a"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "accelerate-src",
  "ash",
@@ -745,7 +745,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=96dd009600edcbadf1c0bb9ea06801d38c21058a#96dd009600edcbadf1c0bb9ea06801d38c21058a"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "cudaforge",
 ]
@@ -753,7 +753,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=96dd009600edcbadf1c0bb9ea06801d38c21058a#96dd009600edcbadf1c0bb9ea06801d38c21058a"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "block2",
  "half",
@@ -768,7 +768,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=96dd009600edcbadf1c0bb9ea06801d38c21058a#96dd009600edcbadf1c0bb9ea06801d38c21058a"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 dependencies = [
  "accelerate-src",
  "candle-core",
@@ -787,7 +787,7 @@ dependencies = [
 [[package]]
 name = "candle-vulkan-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=96dd009600edcbadf1c0bb9ea06801d38c21058a#96dd009600edcbadf1c0bb9ea06801d38c21058a"
+source = "git+https://github.com/moqui/candle?rev=726e79f786043defca9952fcf8d1fd3a2cf364ce#726e79f786043defca9952fcf8d1fd3a2cf364ce"
 
 [[package]]
 name = "castaway"
@@ -4508,7 +4508,7 @@ dependencies = [
 [[package]]
 name = "ironcalc"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=64683a04e4db728d764f04ffab17826fd527e298#64683a04e4db728d764f04ffab17826fd527e298"
+source = "git+https://github.com/moqui/IronCalc?rev=2360c623c64401d0118dad243276c1d9a65dd88f#2360c623c64401d0118dad243276c1d9a65dd88f"
 dependencies = [
  "bitcode",
  "chrono",
@@ -4523,7 +4523,7 @@ dependencies = [
 [[package]]
 name = "ironcalc_base"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=64683a04e4db728d764f04ffab17826fd527e298#64683a04e4db728d764f04ffab17826fd527e298"
+source = "git+https://github.com/moqui/IronCalc?rev=2360c623c64401d0118dad243276c1d9a65dd88f#2360c623c64401d0118dad243276c1d9a65dd88f"
 dependencies = [
  "bitcode",
  "chrono",
@@ -5531,6 +5531,8 @@ name = "moqui-db"
 version = "0.1.0"
 dependencies = [
  "moqui-lib",
+ "rust_decimal",
+ "serde_json",
  "tracing",
 ]
 
@@ -5892,7 +5894,6 @@ dependencies = [
  "mail-parser",
  "moqui-core",
  "moqui-lib",
- "reqwest",
  "rustls",
  "serde",
  "serde_json",
@@ -5971,6 +5972,7 @@ name = "moqui-ml-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "png",
  "serde_json",
  "sha2 0.11.3",
 ]
@@ -6033,6 +6035,7 @@ dependencies = [
 name = "moqui-release"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "jiff",
  "quick-xml",
  "regex",
@@ -7768,7 +7771,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=7604bd729c56882ad25c43dc200ae1820dcd87a5#7604bd729c56882ad25c43dc200ae1820dcd87a5"
 dependencies = [
  "num-bigint 0.5.1",
  "num-traits",
@@ -7779,7 +7782,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-core"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=7604bd729c56882ad25c43dc200ae1820dcd87a5#7604bd729c56882ad25c43dc200ae1820dcd87a5"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -7789,7 +7792,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-regexp"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=7604bd729c56882ad25c43dc200ae1820dcd87a5#7604bd729c56882ad25c43dc200ae1820dcd87a5"
 
 [[package]]
 name = "quinn"
@@ -9600,7 +9603,7 @@ dependencies = [
 [[package]]
 name = "stun-proto"
 version = "2.0.5"
-source = "git+https://github.com/moqui/stun-proto?rev=051ca03ff92d04998cfec70a735d23369117b9c9#051ca03ff92d04998cfec70a735d23369117b9c9"
+source = "git+https://github.com/moqui/stun-proto?rev=8eadebcbc9c3165e1d8ff17a5a419deb2b582c11#8eadebcbc9c3165e1d8ff17a5a419deb2b582c11"
 dependencies = [
  "base64 0.22.1",
  "byteorder",
@@ -9617,7 +9620,7 @@ dependencies = [
 [[package]]
 name = "stun-types"
 version = "2.0.5"
-source = "git+https://github.com/moqui/stun-proto?rev=051ca03ff92d04998cfec70a735d23369117b9c9#051ca03ff92d04998cfec70a735d23369117b9c9"
+source = "git+https://github.com/moqui/stun-proto?rev=8eadebcbc9c3165e1d8ff17a5a419deb2b582c11#8eadebcbc9c3165e1d8ff17a5a419deb2b582c11"
 dependencies = [
  "byteorder",
  "crc",
@@ -11257,7 +11260,7 @@ dependencies = [
 [[package]]
 name = "yrs"
 version = "0.28.2"
-source = "git+https://github.com/moqui/y-crdt?rev=3832ef26988a6115672e4b00bb164a0d366fd5a6#3832ef26988a6115672e4b00bb164a0d366fd5a6"
+source = "git+https://github.com/moqui/y-crdt?rev=6d6d0765918caa1dc02b3da60e79a48747f35488#6d6d0765918caa1dc02b3da60e79a48747f35488"
 dependencies = [
  "arc-swap",
  "async-lock",

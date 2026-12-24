@@ -96,6 +96,12 @@ fn an_archive_round_trips_by_workspace_paths() {
     assert_eq!(std::fs::read_to_string(to.join("target/debug/app")).unwrap(), "binary");
     assert_eq!(std::fs::read_to_string(to.join("target/cache/x.bin")).unwrap(), "x");
     assert_eq!(std::fs::read_to_string(to.join("notes.txt")).unwrap(), "notes");
+    // for one path, that path alone is written: what a cache is restored to
+    let cached = scratch("pack-cached");
+    archive::unpack_within(&archive_file, &cached, Path::new("./target"), 1 << 20, 100).unwrap();
+    assert_eq!(std::fs::read_to_string(cached.join("target/cache/x.bin")).unwrap(), "x");
+    assert!(!cached.join("notes.txt").exists());
+    std::fs::remove_dir_all(&cached).unwrap();
     // a file outside the workspace is not packed; and the archive is a new file, never one that is there
     assert!(archive::pack(&from, &[from.join("notes.txt")], &archive_file).is_err());
     std::fs::remove_file(&archive_file).unwrap();
@@ -188,10 +194,15 @@ fn an_archive_unpacks_within_its_limits_and_only_files_directories_and_inner_lin
     assert!(to.join("hard-out").symlink_metadata().is_err(), "no hard link out");
     std::fs::remove_dir_all(&to).unwrap();
     std::fs::create_dir_all(&to).unwrap();
-    let bytes = archive::unpack_within(&archive_file, &to, 150, 100).unwrap_err();
+    let bytes = archive::unpack_within(&archive_file, &to, Path::new(""), 150, 100).unwrap_err();
     assert!(bytes.contains("more than 150 bytes"), "{bytes}");
-    let entries = archive::unpack_within(&archive_file, &to, 1000, 1).unwrap_err();
+    let entries = archive::unpack_within(&archive_file, &to, Path::new(""), 1000, 1).unwrap_err();
     assert!(entries.contains("more than 1 entries"), "{entries}");
+    assert_eq!(
+        std::fs::read_dir(&to).unwrap().count(),
+        0,
+        "nothing of an archive past a limit"
+    );
     std::fs::remove_dir_all(&to).unwrap();
     std::fs::remove_file(&archive_file).unwrap();
 }
@@ -822,4 +833,100 @@ fn a_link_an_unpack_made_that_leads_out_is_removed() {
     assert!(inside.symlink_metadata().is_ok());
     assert!(out.symlink_metadata().is_err());
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// SEC-GIT-201: output with no newline is read in pieces of a bounded size, no character cut and nothing lost.
+#[test]
+fn output_with_no_newline_is_read_in_pieces() {
+    let max = super::MAX_LINE;
+    // a two-byte character lies across the first piece's end
+    let long = format!("{}é{}", "x".repeat(max - 1), "y".repeat(max));
+    let text = format!("one\n{long}\nlast");
+    let mut reader = std::io::BufReader::new(text.as_bytes());
+    let mut rest = Vec::new();
+    let mut pieces = Vec::new();
+    while let Some(piece) = super::read_piece(&mut reader, &mut rest).unwrap() {
+        assert!(piece.len() <= max, "{}", piece.len());
+        pieces.push(piece);
+    }
+    assert_eq!(pieces.first().map(String::as_str), Some("one\n"));
+    assert_eq!(pieces.last().map(String::as_str), Some("last"));
+    assert_eq!(pieces.concat(), text);
+}
+
+/// SEC-OUT-201: ending a step's group ends what is in it and nothing else of the user. procps-ng 4.0.4's `kill` program
+/// read a negative id as an option and killed every process of the user.
+#[cfg(unix)]
+#[test]
+fn ending_a_group_leaves_the_users_other_processes() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let sleeper = || {
+        std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    };
+    let (mut ended, mut other) = (sleeper(), sleeper());
+    super::end_group(ended.id());
+    assert_eq!(ended.wait().unwrap().signal(), Some(9));
+    let left = other.try_wait().unwrap();
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(left.is_none(), "another group's process ended: {left:?}");
+}
+
+/// The job's token goes to the server the job names and no further: `git` follows none of its redirects, so another
+/// server it answers with is not asked, let alone sent the token.
+#[test]
+fn a_checkout_follows_no_redirect_with_its_token() {
+    use std::io::{BufRead as _, Write as _};
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let elsewhere = other.local_addr().unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/app.git", server.local_addr().unwrap());
+    let asked = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let head: Vec<String> = std::io::BufReader::new(stream.try_clone().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let path = head[0].split(' ').nth(1).unwrap_or_default().to_string();
+        write!(
+            stream,
+            "HTTP/1.1 302 Found\r\nLocation: http://{elsewhere}{path}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        head
+    });
+    let workspace = std::env::temp_dir().join(format!("moqui-ci-redirect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(&workspace).unwrap();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (failed, reached) = std::thread::scope(|scope| {
+        // closes what it takes, so a git that did follow fails and does not wait for an answer
+        let taken = scope.spawn(|| {
+            let mut taken = 0;
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                taken += usize::from(other.accept().is_ok());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            taken + usize::from(other.accept().is_ok())
+        });
+        let failed = super::http::checkout(&url, commit, 1, "t0ken", &workspace);
+        done.store(true, std::sync::atomic::Ordering::Release);
+        (failed, taken.join().unwrap())
+    });
+    let _ = std::fs::remove_dir_all(&workspace);
+    assert!(failed.is_err(), "{failed:?}");
+    let head = asked.join().unwrap();
+    assert!(
+        head.iter()
+            .any(|line| line.eq_ignore_ascii_case("authorization: bearer t0ken")),
+        "{head:?}"
+    );
+    assert_eq!(reached, 0, "the redirect was followed");
 }

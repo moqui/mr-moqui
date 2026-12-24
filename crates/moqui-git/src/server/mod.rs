@@ -44,6 +44,9 @@ pub(crate) mod receive;
 #[cfg(test)]
 mod repository_tests;
 pub(crate) mod review;
+pub(crate) mod scan;
+#[cfg(test)]
+mod scan_tests;
 pub(crate) mod smart_http;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -61,7 +64,7 @@ use gix::ObjectId;
 use super::store::{GitStore, RefEdit, RefOutcome};
 use super::{GitProvider, Repo, RepositoryKind, GIT_ARTIFACT_TYPE};
 use crate::{events, revwalk};
-use moqui_core::context::{Error, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{AgentOrigin, Error, ExecutionContext, ExecutionContextFactory};
 use moqui_core::service::RequestPool;
 use moqui_lib::object::Value;
 
@@ -70,9 +73,10 @@ pub(crate) fn io_error(err: std::io::Error) -> Error {
     Error::new(format!("git connection: {err}"))
 }
 
-/// The `agent` capability: no spaces.
+/// The `agent` capability and the `User-Agent` of a push: the program's name alone, which is all a client logs of it. No
+/// version, since anyone who can reach a repository reads it (OWASP ASVS 13.4.6).
 pub(crate) fn agent() -> String {
-    format!("moqui/{}", env!("CARGO_PKG_VERSION"))
+    "moqui".to_string()
 }
 
 /// A ref name without `refs/heads/` or `refs/tags/`.
@@ -421,6 +425,9 @@ enum Refusal {
 /// not there from one the request may not view, or from a push.
 const LOG_IN: &str = "log in to reach this repository";
 
+/// The push option of a push that an agent made in its user's name: what its rules do is then an agent's work.
+pub const AGENT_OPTION: &str = "moqui-agent";
+
 /// The `Retry-After` seconds of a [`Refusal::Busy`].
 const BUSY_RETRY_SECONDS: u64 = 5;
 
@@ -441,21 +448,23 @@ impl Drop for AnonymousSlot {
     }
 }
 
+/// `git-server` `anonymous-max-concurrent`: half of `max-concurrent` when it is not set, at least one.
+pub(crate) fn anonymous_share(factory: &ExecutionContextFactory) -> usize {
+    let workers = Some(factory.conf_number("git-server", "max-concurrent", 4))
+        .filter(|n| *n > 0)
+        .unwrap_or(4);
+    Some(factory.conf_number("git-server", "anonymous-max-concurrent", 0))
+        .filter(|n| *n > 0)
+        .unwrap_or((workers / 2).max(1))
+}
+
 /// A slot for a request with no credentials that is about to be served, or [`Refusal::Busy`] when they are all taken.
 /// Asked only once the request may view its repository: a request that is answered 401 (every signed-in client's first
 /// one) takes none.
 fn anonymous_slot() -> Result<AnonymousSlot, Refusal> {
-    let jobs = factory()?.extension(|factory| {
-        let workers = Some(factory.conf_number("git-server", "max-concurrent", 4))
-            .filter(|n| *n > 0)
-            .unwrap_or(4);
-        let max = Some(factory.conf_number("git-server", "anonymous-max-concurrent", 0))
-            .filter(|n| *n > 0)
-            .unwrap_or((workers / 2).max(1));
-        AnonymousJobs {
-            running: std::sync::atomic::AtomicUsize::new(0),
-            max,
-        }
+    let jobs = factory()?.extension(|factory| AnonymousJobs {
+        running: std::sync::atomic::AtomicUsize::new(0),
+        max: anonymous_share(factory),
     });
     if jobs.running.fetch_add(1, Ordering::AcqRel) >= jobs.max {
         jobs.running.fetch_sub(1, Ordering::AcqRel);
@@ -1246,6 +1255,20 @@ impl Session<'_> {
                 return Err(err);
             }
         };
+        // an agent's push says so (Dev AIDE's do): it can only take from what the user's own push may do
+        if request.options.iter().any(|option| option == AGENT_OPTION) {
+            ExecutionContext::with_current(|ec| {
+                if ec.agent_origin().is_none() {
+                    ec.set_agent_origin(Some(AgentOrigin {
+                        agent_id: "_NA_".to_string(),
+                        run_id: None,
+                        withheld: None,
+                        floor_scope: None,
+                        mesh_session: None,
+                    }));
+                }
+            });
+        }
         if let Some(reason) = Some(viewer)
             .filter(|viewer| *viewer)
             .and_then(|_| self.provider.review_refusals_over())
@@ -1347,6 +1370,13 @@ impl Session<'_> {
                         }
                     }
                 }
+            }
+        }
+        // the files the push brings, scanned for malware before a lock is taken or anybody can read one
+        if let Some(received) = quarantine.as_ref().filter(|_| results.iter().any(Result::is_ok)) {
+            if let Err(err) = received.scan(&format!("git push to {}", definition.id)) {
+                receive::message(out, &request, err.message())?;
+                results.fill(Err("a file was refused by the check for malware".into()));
             }
         }
         let for_review = |index: usize| request.commands[index].name.starts_with(crate::reach::REVIEW_REFS);

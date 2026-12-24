@@ -131,6 +131,26 @@ pub fn guarded_xml_element(
     Ok(out)
 }
 
+/// One record for a sync partner's replica ([`RecordGuard::Replica`]). The related entities it is written without are
+/// added to `left_out`, whether or not the record has any of them.
+pub fn replica_xml_element(
+    facade: &EntityFacade,
+    entity_name: &str,
+    fields: &crate::entity::FieldMap,
+    levels: i64,
+    left_out: &mut std::collections::BTreeSet<String>,
+) -> Result<String, Error> {
+    let guard = GuardCache::new(RecordGuard::Replica);
+    let node = render_record(facade, entity_name, fields, levels, None, guard.as_ref())?;
+    if let Some(guard) = guard {
+        left_out.extend(guard.left_out.into_inner().into_keys());
+    }
+    let element = node.entity_key.replace('#', "-");
+    let mut out = String::new();
+    write_xml_node(&mut out, &node, &element, 1, "", false);
+    Ok(out)
+}
+
 /// One record as Java's `EntityValue.writeXmlText(writer, prefix, dependentLevels)` writes it, or with the `master`
 /// definition (`writeXmlTextMaster`), and how many records that is (each dependent counts).
 pub fn xml_text(
@@ -229,7 +249,7 @@ pub fn rest(
     } else if sensitive::is_user_account_entity(&full_name)
         // the restricted entities, and those only their own services write (the entity audit log, Monitor's recovery
         // and ingest rows); a secret-config entity by ADMIN only
-        || (sensitive::is_generic_write_refused(&full_name)
+        || (sensitive::is_write_refused(facade, &full_name)
             && !(sensitive::is_secret_config_entity(&full_name) && (crate::hooks::get().in_group)("ADMIN")?))
     {
         return Err(kinded(
@@ -242,6 +262,10 @@ pub fn rest(
             ErrorKind::Unauthorized,
             "This mail server belongs to a mail account: it is changed in the account's own settings",
         ));
+    } else if verb != Verb::Delete {
+        if let Some(refusal) = super::custom_fields::write_refusal(facade, &full_name, &parameters) {
+            return Err(kinded(ErrorKind::Validation, refusal));
+        }
     }
     // Java's generic entity REST never reads without a limit: with `pageNoLimit` it still takes 100.
     parameters.remove("pageNoLimit");
@@ -408,7 +432,8 @@ pub enum RecordGuard {
     /// A file of records (an export): a restricted related entity, the password fields and the encrypted fields are
     /// left out, so the file still loads (SEC-TLS-05).
     File,
-    /// A replica for a sync partner: a restricted related entity and the password fields are left out; the encrypted
+    /// A replica for a sync partner: a related entity the partner's load refuses ([`sensitive::is_replica_refused`]) and
+    /// the password fields are left out; the encrypted
     /// fields stay, as the partner's copy of the records needs them (plans/archive/Security-Review-Low.md SEC-DAT-08),
     /// carried as their stored ciphertext, which only the same keyring opens (plans/archive/Sealed-Secrets.md §3.10).
     Replica,
@@ -428,10 +453,34 @@ impl RecordGuard {
 /// `value`'s fields as a bulk path carries them (an export, a snapshot, a backup, a sync partner's replica;
 /// plans/archive/Sealed-Secrets.md §3.10): each encrypted field as the `v2` text it is stored as, which only this keyring opens
 /// and only for this row, or left out when the value holds it opened (a value in a format of Moqui Java, which a
-/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it.
+/// rewrap moves to `v2`) — never its plaintext. No field is decrypted to build it. `value` is of a find that read the
+/// rows as stored ([`EntityFind::stored`](crate::entity::EntityFind::stored)): in a transaction-cache frame any other
+/// gives them opened, and every encrypted field would be left out.
 #[must_use]
 pub fn ciphertext_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
-    unopened_fields(facade, value, false)
+    unopened_fields(facade, value, false, &mut |name| {
+        tracing::warn!(
+            "{}.{name} is left out of a bulk copy: its value is not in the v2 format (a rewrap moves it), and it is \
+             never carried in clear",
+            value.entity_name()
+        );
+    })
+}
+
+/// How many values of encrypted fields a file was written without, by `<field> of <entity>` ([`ciphertext_fields`]).
+pub(crate) type LeftOut = BTreeMap<String, u64>;
+
+/// [`ciphertext_fields`], with each value it leaves out counted in `left_out` for the writer to say.
+pub(crate) fn counted_ciphertext_fields(
+    facade: &EntityFacade,
+    value: &crate::entity::EntityValue,
+    left_out: &mut LeftOut,
+) -> crate::entity::FieldMap {
+    unopened_fields(facade, value, false, &mut |name| {
+        *left_out
+            .entry(format!("{name} of {}", value.entity_name()))
+            .or_default() += 1;
+    })
 }
 
 /// `value`'s fields for an answer that says only whether each encrypted field is set ([`RecordGuard::Answer`]): as
@@ -439,15 +488,44 @@ pub fn ciphertext_fields(facade: &EntityFacade, value: &crate::entity::EntityVal
 /// `<field>IsSet`. Nothing is decrypted to build it.
 #[must_use]
 pub fn answer_fields(facade: &EntityFacade, value: &crate::entity::EntityValue) -> crate::entity::FieldMap {
-    unopened_fields(facade, value, true)
+    unopened_fields(facade, value, true, &mut |_| {})
+}
+
+/// `value`'s fields as a script reads them, the localized ones in the user's locale, for an answer that leaves the
+/// server with no more than entity REST answers of a record ([`sensitive::GenericAccess::conceal`]): `access` is the
+/// [`sensitive::generic_access`] of its entity. Nothing is decrypted to build it. An encrypted field that the caller's
+/// code emptied in its copy, so as not to answer it, is left out, whether it had a value or not: the copy does not say
+/// whether the record has one.
+#[must_use]
+pub fn concealed_fields(
+    facade: &EntityFacade,
+    value: &crate::entity::EntityValue,
+    access: &sensitive::GenericAccess,
+) -> Vec<(String, Value)> {
+    let mut fields = answer_fields(facade, value);
+    fields.retain(|name, field| {
+        let encrypted = || access.encrypted.iter().any(|encrypted| **encrypted == **name);
+        !(moqui_lib::object::is_empty(field) && encrypted() && value.is_field_given(name))
+    });
+    for (name, key) in value.custom_field_keys() {
+        fields.insert(std::sync::Arc::clone(name), key.clone());
+    }
+    let fields = value.localize(facade, fields, &|name| access.hidden(name));
+    access.conceal(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+    )
 }
 
 fn unopened_fields(
     facade: &EntityFacade,
     value: &crate::entity::EntityValue,
     keep_opened: bool,
+    left_out: &mut dyn FnMut(&str),
 ) -> crate::entity::FieldMap {
-    let encrypted = sensitive::generic_access(facade, value.entity_name()).encrypted;
+    let encrypted = sensitive::encrypted_fields(facade, value.entity_name());
     if encrypted.is_empty() {
         return value.fields().clone();
     }
@@ -476,11 +554,7 @@ fn unopened_fields(
             Some(held) if held.is_null() || keep_opened => {
                 out.insert(std::sync::Arc::from(name.as_str()), held.clone());
             }
-            Some(_) => tracing::warn!(
-                "{}.{name} is left out of a bulk copy: its value is not in the v2 format (a rewrap moves it), and it is \
-                 never carried in clear",
-                value.entity_name()
-            ),
+            Some(_) => left_out(name),
         }
     }
     out
@@ -489,6 +563,8 @@ fn unopened_fields(
 /// The guard of one render, with the [`sensitive::GenericAccess`] of each entity met.
 struct GuardCache {
     kind: RecordGuard,
+    /// What the related records were rendered without, for a data file's writer; for a replica the entities.
+    left_out: std::cell::RefCell<LeftOut>,
     access: std::cell::RefCell<std::collections::HashMap<String, Rc<sensitive::GenericAccess>>>,
 }
 
@@ -496,6 +572,7 @@ impl GuardCache {
     fn new(kind: RecordGuard) -> Option<Self> {
         (kind != RecordGuard::Full).then(|| Self {
             kind,
+            left_out: std::cell::RefCell::default(),
             access: std::cell::RefCell::default(),
         })
     }
@@ -1105,7 +1182,15 @@ fn push_related(
     {
         return Ok(());
     }
-    let rows = related_rows(facade, relationship, fields, one)?;
+    // nor one that the replica would refuse, and with it the whole of the sync
+    if let Some(guard) = ctx.guard.filter(|guard| guard.kind == RecordGuard::Replica) {
+        if sensitive::is_replica_refused(facade, &relationship.related) {
+            guard.left_out.borrow_mut().insert(relationship.related.clone(), 1);
+            return Ok(());
+        }
+    }
+    let stored = ctx.guard.is_some_and(|guard| guard.kind.carries_ciphertext());
+    let rows = related_rows(facade, relationship, fields, one, stored)?;
     if rows.is_empty() {
         return Ok(());
     }
@@ -1116,9 +1201,12 @@ fn push_related(
     let mut records = Vec::new();
     for row in rows {
         let child_name = row.entity_name().to_string();
-        let child_fields = match ctx.guard.map(|guard| guard.kind) {
-            Some(kind) if kind.carries_ciphertext() => ciphertext_fields(facade, &row),
-            Some(RecordGuard::Answer) => answer_fields(facade, &row),
+        let child_fields = match ctx.guard.map(|guard| (guard.kind, guard)) {
+            Some((RecordGuard::Backup, guard)) => {
+                counted_ciphertext_fields(facade, &row, &mut guard.left_out.borrow_mut())
+            }
+            Some((kind, _)) if kind.carries_ciphertext() => ciphertext_fields(facade, &row),
+            Some((RecordGuard::Answer, _)) => answer_fields(facade, &row),
             _ => row.fields().clone(),
         };
         let depth = ctx.depth + 1;
@@ -1167,10 +1255,14 @@ fn related_rows(
     relationship: &Relationship,
     source_fields: &crate::entity::FieldMap,
     one: bool,
+    stored: bool,
 ) -> Result<Vec<EntityValue>, Error> {
     let target = load_snap(facade, &relationship.related)?;
     let pairs = relationship.key_pairs.clone();
     let mut find = facade.find(&target.full_name)?;
+    if stored {
+        find = find.stored();
+    }
     let mut bound = false;
     for (source_name, target_name) in pairs {
         let Some(value) = source_fields.get(source_name.as_str()) else {
@@ -1649,14 +1741,6 @@ fn prepare_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Re
         model.complete_view(&mut view)?;
         Ok((view, tx.clone()))
     })?;
-    // As a view entity's read: the frame's held rows of its members are read through shadowed tables, or written first
-    // (plans/archive/TX-Cache.md D5).
-    let members: Vec<String> = view
-        .member_entities
-        .iter()
-        .map(|member| member.entity_name.clone())
-        .collect();
-    let shadows = super::cache::member_shadows(facade, &members, &view.entity_name)?;
     let mut condition = built.condition.clone();
     let mut artifacts = Vec::new();
     if authorize {
@@ -1666,6 +1750,15 @@ fn prepare_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Re
             condition = (crate::hooks::get().view_filters)(&view, condition);
         }
     }
+    // As a view entity's read: the frame's held rows of its members, and of the records its condition names, are read
+    // through shadowed tables, or written first (plans/archive/TX-Cache.md D5).
+    let mut members: Vec<String> = view
+        .member_entities
+        .iter()
+        .map(|member| member.entity_name.clone())
+        .collect();
+    members.extend(condition.iter().flat_map(Condition::exists_entities));
+    let shadows = super::cache::member_shadows(facade, &members, &view.entity_name)?;
     let statement = facade.with_group(&anchor, |_, dialect, model, _| {
         select_view_with(
             &view,
@@ -1712,10 +1805,10 @@ pub(crate) fn each_code_view_row(
     } else {
         Some(tx.scope(None)?)
     };
-    tx.with_connection(|conn| conn.open_stream(&prepared.sql, &prepared.params))?;
+    tx.with_own_connection(|conn| conn.open_stream(&prepared.sql, &prepared.params))?;
     after_statement(facade, tx, false);
     let read = (|| loop {
-        match tx.with_connection(|conn| conn.next_row())? {
+        match tx.with_own_connection(|conn| conn.next_row())? {
             Some(row) => body(prepared.row(facade, row)?)?,
             None => return Ok(()),
         }
@@ -1896,7 +1989,8 @@ fn xml_body(nodes: &[RecordNode], prefix: &str, iso: bool) -> String {
 /// The records of one entity as the data writer writes them between the file's start and end: XML
 /// elements, or JSON objects each followed by a comma, with dependents to `levels` or the `master`
 /// definition. With the text, how many records it holds: as Java's writer, in XML each nested record counts too,
-/// and in JSON each top record counts once.
+/// and in JSON each top record counts once. What the nested records of a full backup were written without is added to
+/// `left_out`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn data_body(
     facade: &EntityFacade,
@@ -1908,6 +2002,7 @@ pub(crate) fn data_body(
     prefix: &str,
     iso: bool,
     guard: RecordGuard,
+    left_out: &mut LeftOut,
 ) -> Result<(String, u64), Error> {
     let mut nodes = Vec::with_capacity(records.len());
     let guard = GuardCache::new(guard);
@@ -1920,6 +2015,11 @@ pub(crate) fn data_body(
             master,
             guard.as_ref(),
         )?);
+    }
+    if let Some(guard) = guard {
+        for (name, count) in guard.left_out.into_inner() {
+            *left_out.entry(name).or_default() += count;
+        }
     }
     if !json {
         let count = nodes.iter().map(xml_record_count).sum();
@@ -2233,6 +2333,8 @@ fn scalar_string(value: &Value, iso: bool) -> String {
     }
     match value {
         Value::Bytes(bytes) => STANDARD.encode(bytes),
+        // a json field's document
+        Value::Map(_) => moqui_lib::json::to_json(value).to_string(),
         other => to_plain_string(other),
     }
 }

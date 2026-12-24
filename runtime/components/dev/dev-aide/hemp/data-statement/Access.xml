@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Access" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Who may do what in Dev AIDE. Granting is done in the System application, for a user
+        group.</description>
+    <statement id="dtv8j">
+        <text>User Group can have one of three permissions: to view, to extend the site component, or to develop
+            everything.</text>
+        <link type="designs" ref="story/SetUpInstance#ayz3m"/>
+        <link type="implements" artifact="data:component://dev-aide/data/DevAideSecurityData.xml"/>
+    </statement>
+    <statement id="d0qer">
+        <text>Agent has the permission of the User it works for, and is offered only the tools that permission can
+            use.</text>
+        <link type="designs" ref="story/SetUpInstance#ayz3m"/>
+        <link type="designs" ref="story/DelegateToAgents#ajb8g"/>
+    </statement>
+</data-concept>

@@ -538,6 +538,8 @@ pub struct StartRequest {
     /// a run that keeps to local models and brought it about does not hold it to them ([`model::started_local`]). Set by
     /// the adapter that read those itself, never from a service's parameter.
     pub answers_all: bool,
+    /// Its words are of a conversation that keeps to local models, so this one does from now on.
+    pub keep_local: bool,
     /// The tier the client chose (the drawer's Fast, Balanced, Thorough); an agent that names its own keeps it, and a
     /// message queued to an active run leaves that run's as it is.
     pub tier: Option<Tier>,
@@ -561,6 +563,8 @@ pub struct StartRequest {
     /// The mode the client that sends the message shows for its conversation: the start is refused when the conversation
     /// is in another now, unless the message brings a `mode` of its own. `None` is not checked.
     pub shown_mode: Option<crate::approval::mode::Mode>,
+    /// A new conversation starts private ([`crate::private`]).
+    pub private: Option<crate::private::Start>,
     /// The user wrote `text` themselves, in a client's composer ([`crate::approval::auto::shown::said`]): what
     /// Auto-approve takes for their words. `None` for any other message (a canvas button's, a worker's task).
     pub said: Option<Json>,
@@ -786,7 +790,12 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &active, mark))?;
             }
         }
-        let hold_local = model::started_local(&llm, &facade, request);
+        let hold_local = request.keep_local || model::started_local(&llm, &facade, request);
+        let private = match (&request.conversation_id, &request.parent_run_id) {
+            (None, None) => crate::private::Start::of(&facade, request.private.as_ref())?,
+            // a conversation that is there keeps its own mark, and a worker's goes by its manager's
+            _ => None,
+        };
         // one try, and one more when the active run the conversation names turns out to have ended
         for _ in 0..2 {
             let outcome = in_tx(&facade, || {
@@ -803,6 +812,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                     &constitution,
                     &llm.conf().limits,
                     hold_local,
+                    private.as_ref(),
                 )
             })?;
             match outcome {
@@ -942,6 +952,7 @@ fn begin_run(
     constitution: &crate::constitution::snapshot::RunConstitution,
     most: &crate::conf::LimitsConf,
     hold_local: bool,
+    private: Option<&crate::private::Start>,
 ) -> Result<Begun, Error> {
     let now = now_millis();
     let conversation_id = match &request.conversation_id {
@@ -1041,6 +1052,9 @@ fn begin_run(
             }
             if hold_local {
                 row.set("localOnly", Value::string("Y"));
+            }
+            if let Some(private) = private {
+                private.set_on(&mut row);
             }
             if let Some(mode) = request.mode {
                 mode.set_on(&mut row);

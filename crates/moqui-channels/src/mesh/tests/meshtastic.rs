@@ -18,13 +18,15 @@
 //! outcome; a helper not installed, one that ends, and one of another version; the airtime by the radio's own share.
 //! Not a radio: the real helper against a real radio stays open (docs/interfaces/Chat-Mesh.md).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::service::chat_bridge::{register_adapter, ChatBridgeAdapter};
+use moqui_core::service::mesh_admin::{command_mac, NO_MARK, UNLOCK_NEEDS_CODE};
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_mesh::fake::helper::{FakeDelivery, FakeHelper, FakeHelperConfig};
 use moqui_mesh::helper::network::{CommandSpawn, Spawn};
@@ -33,13 +35,12 @@ use moqui_mesh::helper::proto::{self, Command, FromHelper};
 use super::super::drivers::meshtastic::MeshtasticDriver;
 use super::super::radio::{RadioRow, Session, RADIO_STATE};
 use super::super::{Inner, MeshAdapter};
-use super::{login, now, ok, options, out_text, row, text};
+use super::{grant, link_code, login, now, ok, options, out_text, row, text};
 
 const BRIDGE: &str = "MTB1";
 const RADIO_ID: &str = "MTR1";
 const RADIO: &str = "moqui.chat.MeshRadio";
 const CHAT: &str = "org.moqui.chat.ChatServices";
-const MESH: &str = "org.moqui.chat.MeshServices";
 const WAIT: Duration = Duration::from_secs(5);
 /// Ann's radio's node number.
 const ANN: &str = "!a1b2c3d4";
@@ -89,6 +90,8 @@ struct Bed {
     started: i64,
     /// The sends to Ann's radio read so far.
     read: RefCell<usize>,
+    /// The id of the last packet of Ann's radio.
+    packet: Cell<u32>,
 }
 
 /// A radio row of bridge `bridge` on serial `path`.
@@ -123,8 +126,13 @@ fn radio_rows(facade: &EntityFacade, bridge: &str, radio: &str, path: &str) {
 /// alice and bob, alice's room Ops; the server's radio Base as bridge MTB1 (radio MTR1, on serial) through the fake
 /// helper `config` describes; its session opened, and stepped until connected when `connect`.
 fn bed_of(config: FakeHelperConfig, connect: bool) -> Bed {
+    bed_with("", config, connect)
+}
+
+/// [`bed_of`] on the conf `conf`.
+fn bed_with(conf: &str, config: FakeHelperConfig, connect: bool) -> Bed {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         moqui_core::service::ServicePools::inline(),
         moqui_core::context::framework_dir(),
     );
@@ -170,6 +178,7 @@ fn bed_of(config: FakeHelperConfig, connect: bool) -> Bed {
         room,
         started: now(),
         read: RefCell::new(0),
+        packet: Cell::new(0x1000),
     };
     {
         let _entered = bed.ctx.enter();
@@ -238,15 +247,23 @@ impl Bed {
         self.sessions.borrow().first().map_or(0, |(session, _)| session.directs)
     }
 
-    /// Ann's radio sends `line` to Base, by PKC (its key with it) or not; the session works it.
+    /// Ann's radio sends `line` to Base in a packet of its own, by PKC (its key with it) or not; the session works it.
     fn ann_says(&self, line: &str, pkc: bool) {
+        self.packet.set(self.packet.get() + 1);
+        self.ann_heard(Some(self.packet.get()), line, pkc);
+    }
+
+    /// The packet `packet_id` of Ann's radio, with `line`, heard by Base; the session works it. Such a radio's messages
+    /// carry no time of the sender's, only when they were heard.
+    fn ann_heard(&self, packet_id: Option<u32>, line: &str, pkc: bool) {
         let before = self.directs();
         assert!(self.fake.emit(&FromHelper::Message(proto::Message {
             from: ANN.to_string(),
             text: line.to_string(),
             pkc,
             public_key: pkc.then(|| key("a1")),
-            sent_at: Some(u64::try_from(now() / 1000).unwrap()),
+            received_at: Some(u64::try_from(now() / 1000).unwrap()),
+            packet_id,
             ..proto::Message::default()
         })));
         let until = Instant::now() + WAIT;
@@ -296,7 +313,7 @@ impl Bed {
     /// alice's code, sent from Ann's radio by PKC: Ann's key is alice's address.
     fn link(&self) {
         login("alice");
-        let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+        let code = link_code();
         self.ann_says(&code, true);
         let heard = self.heard();
         assert!(
@@ -390,7 +407,7 @@ fn a_meshtastic_radio_links_by_a_pkc_code_and_only_pkc_lines_post_as_its_user() 
 
     // a code without PKC links nothing: a node number is no one
     login("alice");
-    let code = out_text(&ok(&format!("{MESH}.create#LinkCode"), &[]), "linkCode");
+    let code = link_code();
     bed.ann_says(&code, false);
     assert!(bed.heard().is_empty());
     assert_eq!(field("statusId"), "MrsConnected");
@@ -526,6 +543,156 @@ fn a_channel_message_posts_as_its_node_unverified_and_a_channel_not_on_the_radio
         .filter_map(|row| row.get("displayName").map(to_plain_string))
         .collect();
     assert_eq!(names, vec!["Ann (!a1b2c3d4)".to_string()]);
+}
+
+/// A message of the channel ops, the packet `packet_id` of Ann's node.
+fn on_ops(packet_id: u32, line: &str) -> FromHelper {
+    FromHelper::Message(proto::Message {
+        from: ANN.to_string(),
+        channel: Some(proto::ChannelRef::Index(1)),
+        text: line.to_string(),
+        packet_id: Some(packet_id),
+        ..proto::Message::default()
+    })
+}
+
+fn map_ops(bed: &Bed, id: &str, bridge: &str) {
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomBridge",
+        &[
+            ("chatRoomBridgeId", text(id)),
+            ("chatRoomId", text(&bed.room)),
+            ("chatBridgeId", text(bridge)),
+            ("externalRoomId", text("ch:ops")),
+            ("directionEnumId", text("CrbIn")),
+            ("fromDate", Value::I64(now())),
+        ],
+    );
+}
+
+#[test]
+fn a_packet_is_one_message_however_often_it_is_heard_and_equal_words_are_two() {
+    let bed = bed_of(config(), true);
+    let _entered = bed.ctx.enter();
+    bed.link();
+    bed.ann_says("follow ops", true);
+    assert_eq!(bed.heard(), vec!["1 Ops"]);
+    let said = || bed.messages().into_iter().map(|(_, said)| said).collect::<Vec<_>>();
+    bed.ann_heard(Some(7), "1 on my way", true);
+    bed.ann_heard(Some(7), "1 on my way", true);
+    assert_eq!(said(), vec!["on my way"]);
+    // the same words sent again are a message of their own
+    bed.ann_heard(Some(8), "1 on my way", true);
+    assert_eq!(said(), vec!["on my way", "on my way"]);
+    // a radio that began its ids anew: other words under one it used before
+    bed.ann_heard(Some(7), "1 at the gate", true);
+    assert_eq!(said(), vec!["on my way", "on my way", "at the gate"]);
+    // to the room used last, from a packet without an id
+    bed.ann_heard(None, "here now", true);
+    assert_eq!(said().last().map(String::as_str), Some("here now"));
+    assert!(bed.heard().is_empty());
+}
+
+#[test]
+fn a_channels_packet_two_radios_hear_is_posted_once() {
+    let bed = bed_of(config(), true);
+    let _entered = bed.ctx.enter();
+    let second = FakeHelper::new(config());
+    let adapter = MeshAdapter::manual_of(driver(Arc::new(second.clone())));
+    {
+        let _authz = bed.ctx.disable_authz();
+        radio_rows(&bed.facade, "MTB2", "MTR2", "/dev/another");
+    }
+    bed.open(&adapter, "MTB2");
+    bed.until("MTR2", "statusId", |status| status == "MrsConnected");
+    map_ops(&bed, "MTRB_1", BRIDGE);
+    map_ops(&bed, "MTRB_2", "MTB2");
+    bed.refresh();
+    let said = || bed.messages().into_iter().map(|(_, said)| said).collect::<Vec<_>>();
+    let until_said = |count: usize| {
+        let until = Instant::now() + WAIT;
+        while said().len() < count {
+            assert!(Instant::now() < until, "{count} came: {:?}", said());
+            bed.step();
+        }
+    };
+    assert!(bed.fake.emit(&on_ops(7, "gate open")));
+    until_said(1);
+    // the second radio's comes before its next packet, which only it heard
+    assert!(second.emit(&on_ops(7, "gate open")));
+    assert!(second.emit(&on_ops(8, "gate open")));
+    until_said(2);
+    assert!(second.emit(&on_ops(9, "gate shut")));
+    until_said(3);
+    assert_eq!(said(), vec!["gate open", "gate open", "gate shut"]);
+}
+
+#[test]
+fn an_admin_unlocks_a_meshtastic_radio_with_a_code_or_a_command_key() {
+    const CODE: &str = "24681357";
+    const ADDRESS: &str = "moqui.chat.ChatAddress";
+    let bed = bed_with(
+        r#"<moqui-conf><chat><mesh admin-commands="admin" admin-session-minutes="10" confirm-seconds="60"/></chat></moqui-conf>"#,
+        config(),
+        true,
+    );
+    let _entered = bed.ctx.enter();
+    for permission in ["CHAT_COMMAND", "MESH_ADMIN", "SSH_SHELL"] {
+        grant(&bed.facade, permission);
+    }
+    row(
+        &bed.facade,
+        "moqui.security.UserAuthcFactor",
+        &[
+            ("factorId", text("F1")),
+            ("userId", text("alice")),
+            ("factorTypeEnumId", text("UafSingleUse")),
+            ("factorOption", text(&moqui_core::user::single_use_hash(CODE).unwrap())),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
+    // marked trusted by another administrator
+    row(
+        &bed.facade,
+        "moqui.chat.MeshAdminTrust",
+        &[
+            ("meshAdminTrustId", text("T1")),
+            ("userId", text("alice")),
+            ("grantedByUserId", text("bob")),
+            ("reason", text("the site's only admin")),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
+    bed.link();
+    let set = |field: &str, value: Value| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find(ADDRESS)
+            .unwrap()
+            .eq("externalKey", text(&key("a1")))
+            .update_all(vec![(field.to_string(), value)])
+            .unwrap();
+    };
+    set("adminEnabled", text("Y"));
+    // the radio's messages carry no time: alone it is told what to do, with a code it opens
+    bed.ann_says("unlock", true);
+    assert_eq!(bed.heard(), vec![UNLOCK_NEEDS_CODE.to_string()]);
+    bed.ann_says(&format!("unlock {CODE}"), true);
+    assert!(bed.heard()[0].starts_with("Unlocked for 10 min"));
+    bed.ann_says("lock", true);
+    assert_eq!(bed.heard(), vec!["Locked."]);
+    // a command whose packet has no id is not taken
+    bed.ann_heard(None, "!status", true);
+    assert_eq!(bed.heard(), vec![NO_MARK.to_string()]);
+    // with a command key, its counter gives the order: the trusted mark unlocks
+    let command_key: Vec<u8> = (100_u8..132).collect();
+    set(
+        "commandKey",
+        text(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&command_key)),
+    );
+    bed.ann_says(&format!("unlock ~1.{}", command_mac(&command_key, 1, "unlock")), true);
+    assert!(bed.heard()[0].starts_with("Unlocked for 10 min"));
 }
 
 #[test]

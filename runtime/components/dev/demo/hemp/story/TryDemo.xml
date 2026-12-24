@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Visitor tries the applications and Operator keeps the demo safe"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A server anyone may sign in to (README.md). What the applications do is in their own
+        stories.</description>
+    <activity id="a6ft9" actors="framework:Operator">
+        <action>starts a server as a demo, with the demo data</action>
+    </activity>
+    <activity id="akqrj" actors="Visitor">
+        <action>signs in with the shared login</action>
+    </activity>
+    <activity id="aus8f" actors="Visitor" detail="webroot:story/UseApplications">
+        <action>uses the applications, also to record and change things</action>
+    </activity>
+    <activity id="aqzle" actors="Visitor">
+        <condition>If they try what a demo does not allow</condition>
+        <action>reads that it is turned off there</action>
+    </activity>
+    <activity id="avxfm" actors="Visitor">
+        <condition>If what they record shows on a public site</condition>
+        <action>reviews it there with a generated text in place of theirs</action>
+    </activity>
+    <activity id="awc2s" actors="Visitor">
+        <condition>If they change what a public site shows, such as a product or a repository</condition>
+        <action>reads that it may not be changed there</action>
+    </activity>
+    <activity id="ag52c" actors="framework:Operator">
+        <action>loads the data again, and the restrictions with it</action>
+    </activity>
+</process-story>

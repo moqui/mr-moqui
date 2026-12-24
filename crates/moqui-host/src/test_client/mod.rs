@@ -402,8 +402,9 @@ pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> 
         print(line);
     }
     // the regression budget of the client specs (test/budget's client line, or its proofs line for the proofs); not
-    // the acceptance suite, nor the compare specs, which wait on a second server
-    if !args.acceptance && !args.compare {
+    // the acceptance suite, nor the compare specs, which wait on a second server, nor a deployment's run, which waits on
+    // its limits and has a speed of its own
+    if !args.acceptance && !args.compare && args.profile() == Profile::Fixtures {
         let key = if args.proofs { "proofs" } else { "client" };
         let (text, over) = report::budget_check(
             &results,

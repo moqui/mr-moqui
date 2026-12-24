@@ -99,3 +99,50 @@ fn run_as_system_restores_the_caller_after_a_throw() {
     assert_eq!(seen, Value::string("none,true|boom|SYS_CALLER|false"));
     context.pop().unwrap();
 }
+
+/// The scope of a login runs with authorization on and nothing of the caller's stack, whatever the caller disabled or
+/// was granted; the caller's user, stack and authorization come back after it.
+#[test]
+fn a_scope_of_its_own_has_authorization_on_and_inherits_nothing() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    set_user("SYS_CALLER", "caller");
+    context.push("AT_SERVICE", "test.Services.render#Page", "all");
+    context.grant_anonymous(crate::context::AnonymousAccess::All, None);
+    let _off = context.disable_authz();
+    let inside = super::in_own_scope(|| {
+        ExecutionContext::with_current(|ec| {
+            (
+                current_user_id().unwrap(),
+                ec.authz_disabled(),
+                ec.top_authz_info().is_some(),
+            )
+        })
+        .unwrap()
+    })
+    .unwrap();
+    assert_eq!(inside, (None, false, false));
+    assert_eq!(current_user_id().unwrap().as_deref(), Some("SYS_CALLER"));
+    assert!(authz_off() && context.top_authz_info().is_some());
+}
+
+/// `runAsLogin` is for a service's own code alone, as `runAsSystem` is.
+#[test]
+fn run_as_login_is_only_for_a_service_s_own_code() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    set_user("SYS_CALLER", "caller");
+    context.push("AT_XML_SCREEN", "component://test/screen/Page.xml", "view");
+    let attempt = crate::script::eval_value(
+        "(function () { try { return ec.artifactExecution.runAsLogin('caller', () => 'allowed') } \
+         catch (e) { return 'refused: ' + e.message } })()",
+    )
+    .unwrap();
+    assert!(
+        attempt
+            .as_str()
+            .is_some_and(|text| text.starts_with("refused: runAsLogin is only")),
+        "{attempt:?}"
+    );
+    context.pop().unwrap();
+}

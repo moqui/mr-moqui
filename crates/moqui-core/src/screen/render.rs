@@ -408,6 +408,8 @@ pub struct RenderState {
     pub stopped: RefCell<Vec<String>>,
     /// A screen rendered by `include-screen`, which is the active screen while it renders.
     pub override_def: RefCell<Option<Arc<ScreenDef>>>,
+    /// A request for the rows of one view of a form-list.
+    pub(crate) list_rows: super::list_rows::ListRows,
     /// Text for the end of the output, and for a script block after it.
     pub after_text: RefCell<String>,
     pub script_text: RefCell<String>,
@@ -501,6 +503,7 @@ impl RenderState {
             skipped_calls_at_start: ExecutionContext::with_current(|ec| ec.message().skipped_calls()).unwrap_or(0),
             stopped: RefCell::new(Vec::new()),
             override_def: RefCell::new(None),
+            list_rows: super::list_rows::ListRows::default(),
             after_text: RefCell::new(String::new()),
             script_text: RefCell::new(String::new()),
             form_lists: RefCell::new(Vec::new()),
@@ -817,20 +820,8 @@ fn has_scheme(location: &str) -> bool {
 pub fn save_screen_last_info(path: Option<&str>) {
     let current = with_current_render(|state| state.url_info.full_path_url());
     if let Some(path) = path.map(str::to_string).or(current) {
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        user::session::save_screen_last(&path, web::parameters());
     }
-}
-
-/// The request parameters as text, without passwords, the session token, or uploaded files.
-fn plain_request_parameters() -> BTreeMap<String, String> {
-    web::parameters()
-        .into_iter()
-        .filter(|(name, value)| {
-            let lower = name.to_ascii_lowercase();
-            !lower.contains("password") && lower != "moquisessiontoken" && !matches!(value, Value::Object(_))
-        })
-        .map(|(name, value)| (name, moqui_lib::object::to_plain_string(&value)))
-        .collect()
 }
 
 /// Appends the script samples of a render job when it ends ([`crate::script::oxide::sampler`]).
@@ -851,7 +842,12 @@ impl Drop for SampleFlush<'_> {
 /// a proposed screen shows does not leave with no click (plans/archive/Security-Review-Low.md SEC-AI-102). Scripts and styles
 /// of the page's own origin and inline ones run as on any page.
 pub(crate) const PREVIEW_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; form-action 'self';";
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; \
+     frame-ancestors 'self'; form-action 'self';";
+
+/// The policy of a page stamped for the screen builder's canvas: the shipped one, framed by the app.
+const STAMPED_POLICY: &str = "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+     script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:";
 
 pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<(), Error> {
     let _profile = crate::telemetry::profile::request(job.path);
@@ -873,10 +869,7 @@ pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> 
             .is_some_and(|user| crate::devtools::dev_aide_user(factory, &user));
     let run = || {
         if stamped {
-            web::set_header(
-                "Content-Security-Policy",
-                Some("frame-ancestors 'self'; form-action 'self';"),
-            );
+            web::set_header("Content-Security-Policy", Some(STAMPED_POLICY));
             super::stamp::with(|| run_job_now(factory, job))
         } else {
             run_job_now(factory, job)
@@ -970,6 +963,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
     check_authentication(&info)?;
     drop(url_span);
+    let reads_only = script::preview::ScreensRead::held();
+    if reads_only && (info.file_resource.is_some() || info.target_transition_name.is_some()) {
+        return Err(super::statics::not_run(&info.target_screen.location));
+    }
     // Under a screen that says include-child-content a text file or template renders inside the screens, with the
     // request in the context; a binary file is still sent.
     let child_content = info.file_resource.as_ref().filter(|file| {
@@ -985,6 +982,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         } else {
             super::static_files::respond(factory, job.request, file, versioned)?;
         }
+        web::mark_static_file();
         if info.target_screen.track_artifact_hit && web::output_status() == 200 {
             record_content_telemetry(file, started);
         }
@@ -992,21 +990,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
 
     // Parameters live in a context frame for the request, so nothing leaks into the next one.
-    let _frame = ContextFrame::push();
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
     // service call read
-    for (name, value) in job.parameters {
-        if name == "context" {
-            continue;
-        }
-        script::set_context_name(name, value.clone())?;
-    }
-    for (name, value) in &info.inline_parameters {
-        if name != "context" && !job.parameters.contains_key(name) {
-            script::set_context_name(name, Value::string(value))?;
-        }
-    }
+    let _frames = push_request_values(job, &info)?;
 
     if info.target_transition_name.is_some() {
         if job.screens_only {
@@ -1068,14 +1055,26 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         record_history(job, &state);
         return Ok(());
     }
+    if reads_only {
+        return Err(super::statics::not_run(&state.url_info.target_screen.location));
+    }
+    // the rows of one view of a list alone: a second render of the page the user has, which changes nothing
+    let rows_asked = (state.render_mode == "qvt")
+        .then(|| super::list_rows::asked(job.parameters))
+        .flatten();
+    let _only_reads = rows_asked.as_ref().map(|asked| {
+        state.list_rows.ask(asked.clone());
+        crate::entity::fence::enter_firm(format!("the {} view of a list", asked.view))
+    });
     // a qvue asked for as its bundle: the text the render writes is compiled in its place, so it is kept whole
     let bundle = state.render_mode == "qvue" && super::qvue_bundle::asked(job.request);
-    if !bundle {
+    if !bundle && rows_asked.is_none() {
         arm_stream(job, &facade, &state);
     }
     let begin = state.url_info.begin_transaction;
     let timeout = state.url_info.transaction_timeout;
     in_transaction(begin, timeout, || render_screens(&state, &facade))?;
+    super::list_rows::answer(&state);
     // a response sent as it was written got these headers when its head went (arm_stream)
     if !web::stream::committed() {
         if matches!(state.render_mode.as_str(), "qvue" | "qjs" | "qvt")
@@ -1249,13 +1248,14 @@ fn is_public_island(state: &RenderState) -> bool {
 }
 
 /// A screen the user got goes on the screen history, newest first, with its query, as Java's `saveScreenHistory`: not a
-/// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, or a
-/// render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
+/// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, the rows of
+/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
 fn record_history(job: &Job<'_>, state: &RenderState) {
     let target = &state.url_info.target_screen;
     if !(job.enforce_request_checks || job.history)
         || !job.method.eq_ignore_ascii_case("get")
         || state.url_info.last_standalone < 0
+        || state.list_rows.asked().is_some()
         || target.standalone
         || !target.history
         || matches!(state.render_mode.as_str(), "qjs" | "qvue")
@@ -1266,7 +1266,18 @@ fn record_history(job: &Job<'_>, state: &RenderState) {
     let mut path = state.url_info.full_path_url();
     // The sign-in pages are not places to return to.
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-    if ["Login", "SecondFactor", "ChangePassword", "sso", "error", "rest", "rpc"].contains(&first) {
+    if [
+        "Login",
+        "SecondFactor",
+        "FactorRecovery",
+        "ChangePassword",
+        "sso",
+        "error",
+        "rest",
+        "rpc",
+    ]
+    .contains(&first)
+    {
         return;
     }
     let query: Vec<(String, String)> = job
@@ -1431,6 +1442,7 @@ pub(super) fn path_items_available(info: &ScreenUrlInfo, count: usize) -> Result
 /// Render the first screen to render, which renders the ones below it through `sri.renderSubscreen`.
 /// The output opens when the first text is written, or here when nothing was.
 fn render_body(state: &RenderState) -> Result<(), Error> {
+    state.list_rows.rendering();
     let is_target = state.url_info.path_defs.len() <= state.screen_path_index.get() + 1;
     script::with_screen_runner(|runner| super::sri::render_active_screen(state, runner, is_target))?;
     if state.binary {
@@ -1726,7 +1738,9 @@ pub(super) fn check_web_settings(info: &ScreenUrlInfo) -> Result<(), Error> {
 }
 
 /// A screen to render that does not say `require-encryption="false"`, asked for over http when the webapp has https
-/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`).
+/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`). Only a page read by GET or HEAD does, as
+/// a person's browser asks for: anything else (a transition, REST, a write) is refused with 403, since a program that is
+/// redirected goes on sending its credentials and data over http without anyone noticing (ASVS 4.1.2).
 fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &ScreenUrlInfo) -> bool {
     if job.request.https || !info.render_defs().iter().any(|def| def.web.require_encryption) {
         return false;
@@ -1734,6 +1748,12 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     let Some((host, port)) = factory.webapp_https(WEBAPP) else {
         return false;
     };
+    let page = info.target_transition_name.is_none()
+        && (job.method.eq_ignore_ascii_case("get") || job.method.eq_ignore_ascii_case("head"));
+    if !page {
+        web::send_json_error(403, "This address is served over https only");
+        return true;
+    }
     let host = if host.is_empty() {
         web::host_without_port(job.request.header("host").unwrap_or("localhost")).to_string()
     } else {
@@ -1774,7 +1794,14 @@ fn redirect_to_login(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     } else {
         format!("/{path}")
     };
-    user::session::save_screen_last(&path, &plain_request_parameters());
+    // after the sign-in the browser comes back with a GET, which a form's action does not take; a body sent to the page is not
+    // of the page
+    if info.target_transition_name.is_none() || info.transition(Some("get")).is_some() {
+        let read = matches!(job.request.method.as_str(), "GET" | "HEAD");
+        let of_page = |name: &str| read || job.request.query.iter().any(|(asked, _)| asked == name);
+        let parameters = web::parameters().into_iter().filter(|(name, _)| of_page(name));
+        user::session::save_screen_last(&path, parameters);
+    }
     save_messages();
     if info.last_standalone != 0
         || info.target_transition_name.is_some()
@@ -2015,14 +2042,13 @@ fn reached_paths(facade: &ScreenFacade, info: &ScreenUrlInfo) -> Vec<String> {
 
 /// The methods a screen renders for.
 const SCREEN_METHODS: &[&str] = &["GET", "HEAD", "POST", "OPTIONS"];
-/// The methods a transition of method `any` runs for: a REST transition dispatches the others itself.
-const TRANSITION_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 /// The `Allow` list of a request whose method the screen or transition it reached does not take, whatever web
-/// protection's `methods` list says (SEC-WEB-89): a screen renders for GET, HEAD, POST and OPTIONS, and a transition of
-/// method `any` runs for those and PUT, PATCH and DELETE, so TRACE or a made-up method neither renders a page nor runs
-/// a transition. A transition of the method itself takes it, and one with none for the method is answered by
-/// [`run_transition`]; a file is answered by its own rules.
+/// protection's `methods` list says (SEC-WEB-89): a screen renders for GET, HEAD and POST (a page asked for with its
+/// parameters in the body, as the browser client and an html form do to keep them out of the address), and a transition of
+/// method `any` runs for those and, when it says `any` itself, PUT, PATCH and DELETE ([`TransitionDef::any_methods`]), so
+/// TRACE or a made-up method neither renders a page nor runs a transition. A transition of the method itself takes it, and
+/// one with none for the method is answered by [`run_transition`]; a file is answered by its own rules.
 fn refused_method(method: &str, info: &ScreenUrlInfo) -> Option<&'static [&'static str]> {
     if info.file_resource.is_some() {
         return None;
@@ -2031,19 +2057,45 @@ fn refused_method(method: &str, info: &ScreenUrlInfo) -> Option<&'static [&'stat
     let Some(name) = info.target_transition_name.as_deref() else {
         return (!takes(SCREEN_METHODS)).then_some(SCREEN_METHODS);
     };
-    let any = info
-        .target_screen
-        .transitions
-        .iter()
-        .filter(|item| item.name == name)
-        .fold(None, |any, item| {
-            if item.method.eq_ignore_ascii_case(method) {
-                Some(false)
-            } else {
-                any.or((item.method == "any").then_some(true))
+    let named = || info.target_screen.transitions.iter().filter(|item| item.name == name);
+    if named().any(|item| item.method.eq_ignore_ascii_case(method)) {
+        return None;
+    }
+    let allowed = named().find(|item| item.method == "any")?.any_methods();
+    (!takes(allowed)).then_some(allowed)
+}
+
+/// What the screen, transition or file at `path` answers to, for the `Allow` of an OPTIONS; `None` for a path that a
+/// request is refused at, whatever its method.
+pub(super) fn allowed_methods(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<Vec<String>> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
+    check_web_settings(&info).ok()?;
+    if web::reached::refused(&reached_paths(&ScreenFacade::of(factory), &info)).is_some() {
+        return None;
+    }
+    let mut allowed: Vec<String> = Vec::new();
+    let mut add = |names: &[&str]| {
+        for name in names {
+            if !allowed.iter().any(|found| found.eq_ignore_ascii_case(name)) {
+                allowed.push(name.to_ascii_uppercase());
             }
-        });
-    (any == Some(true) && !takes(TRANSITION_METHODS)).then_some(TRANSITION_METHODS)
+        }
+    };
+    if info.file_resource.is_some() {
+        add(&["GET", "HEAD"]);
+    } else if let Some(name) = info.target_transition_name.as_deref() {
+        for item in info.target_screen.transitions.iter().filter(|item| item.name == name) {
+            match item.method.as_str() {
+                "any" => add(item.any_methods()),
+                "get" => add(&["GET", "HEAD"]),
+                method => add(&[method]),
+            }
+        }
+    } else {
+        add(SCREEN_METHODS);
+    }
+    add(&["OPTIONS"]);
+    Some(allowed)
 }
 
 fn run_transition(
@@ -2070,6 +2122,7 @@ fn run_transition(
             return Ok(());
         }
         if !job.header_authenticated && !job.new_session && csrf_rejected(job, &transition)? {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CSRF);
             web::send_json_error(401, "Session token is missing or is not valid");
             return Ok(());
         }
@@ -2083,6 +2136,7 @@ fn run_transition(
                 .is_some_and(|site| !site.trim().is_empty());
         if ((!job.header_authenticated && !job.new_session) || page_of_a_program) && cross_site_write(job, &transition)?
         {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CROSS_SITE);
             web::send_json_error(
                 403,
                 "A screen transition that changes data does not run on a GET another site started; use the page's button",
@@ -2658,6 +2712,38 @@ fn set_all_parameters(info: &ScreenUrlInfo, transition: &TransitionDef) -> Resul
     Ok(())
 }
 
+/// The request's values in the context: those of a name that a screen on the path or the transition declares as a
+/// `parameter` are the screens', any other is the request's own until something sets it
+/// ([`script::RequestFrames`]).
+fn push_request_values(job: &Job<'_>, info: &ScreenUrlInfo) -> Result<script::RequestFrames, Error> {
+    let mut sent = moqui_lib::object::ValueMap::default();
+    for (name, value) in job.parameters {
+        sent.insert(name.clone(), value.clone());
+    }
+    for (name, value) in &info.inline_parameters {
+        if !job.parameters.contains_key(name) {
+            sent.insert(name.clone(), Value::string(value));
+        }
+    }
+    let mut declared = moqui_lib::object::ValueMap::default();
+    if !sent.is_empty() {
+        let transition = info.transition(Some(job.method));
+        let parameters = info
+            .path_defs
+            .iter()
+            .flat_map(|def| def.parameters.iter())
+            .chain(info.target_screen.parameters.iter())
+            .chain(transition.iter().flat_map(|transition| transition.parameters.iter()));
+        // one with a from or a value is set when its screen runs
+        for parameter in parameters.filter(|parameter| parameter.from.is_none() && parameter.value.is_none()) {
+            if let Some(value) = sent.shift_remove(&parameter.name) {
+                declared.insert(parameter.name.clone(), value);
+            }
+        }
+    }
+    script::RequestFrames::push(sent, declared)
+}
+
 pub(super) fn parameter_value(parameter: &ParameterDef) -> Result<Option<Value>, Error> {
     if let Some(from) = &parameter.from {
         return Ok(Some(script::eval_value(from)?));
@@ -2678,7 +2764,7 @@ fn respond(
         // Java's `saveScreenLastInfo(full path, null)`: the target a later `screen-last` returns to,
         // with the request parameters. Screen history is a different list (`record_history`).
         let path = info.full_path_url();
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        user::session::save_screen_last(&path, web::parameters());
     }
     if response.kind == ResponseKind::None {
         if response.save_parameters {
@@ -2940,7 +3026,8 @@ fn send_json_redirect(
     let mut current = serde_json::Value::Object(
         web::parameters()
             .into_iter()
-            .filter(|(_, value)| !matches!(value, V::Object(_)))
+            // nor the body as it came, which has every field again
+            .filter(|(name, value)| !matches!(value, V::Object(_)) && !name.starts_with("_requestBody"))
             .map(|(name, value)| {
                 (
                     name,
@@ -3004,16 +3091,15 @@ fn save_messages() {
         (messages, facade.errors().to_vec(), facade.validation_errors().to_vec())
     })
     .unwrap_or_default();
-    for (message, kind) in &messages {
-        user::session::add_flash_message_typed(message, kind);
-    }
     // A validation error is saved as one, which the next page shows with its field; its text is not also an error line.
     let as_text: Vec<String> = validation.iter().map(|error| error.message.clone()).collect();
-    for message in errors.iter().filter(|message| !as_text.contains(message)) {
-        user::session::add_flash_error(message);
-    }
-    for error in &validation {
-        user::session::add_flash_validation_error(&validation_map(error));
+    let errors: Vec<String> = errors
+        .into_iter()
+        .filter(|message| !as_text.contains(message))
+        .collect();
+    let validation: Vec<_> = validation.iter().map(validation_map).collect();
+    if !(messages.is_empty() && errors.is_empty() && validation.is_empty()) {
+        user::session::add_flash(&messages, &errors, &validation);
     }
 }
 
@@ -3031,22 +3117,18 @@ fn validation_map(error: &crate::context::ValidationError) -> BTreeMap<String, S
     ])
 }
 
-/// The request parameters of a failed submit ride the session so the form shows what was typed. A
-/// password or the token is not kept.
+/// The request parameters of a failed submit ride the session so the form shows what was typed, but for secrets.
 fn save_error_parameters() {
-    for (name, value) in web::parameters() {
-        let lower = name.to_ascii_lowercase();
-        if lower.contains("password") || lower == "moquisessiontoken" || matches!(value, Value::Object(_)) {
-            continue;
-        }
-        user::session::set_error_parameter(&name, &moqui_lib::object::to_plain_string(&value));
-    }
+    user::session::set_error_parameters(web::parameters());
 }
 
+/// The request's parameters kept for the session's next request (`save-parameters`), but those of a request another
+/// site started or a page loads as a part ([`web::get_write_refused`]): what those name is not the user's.
 fn save_parameters() {
-    for (name, value) in web::parameters() {
-        user::session::save_parameter(&name, &moqui_lib::object::to_plain_string(&value));
+    if web::current_request().is_some_and(|request| web::get_write_refused(&request)) {
+        return;
     }
+    user::session::save_parameters(web::parameters());
 }
 
 pub(super) fn with_query(mut location: String, parameters: &BTreeMap<String, String>) -> String {
@@ -3162,6 +3244,16 @@ pub(super) fn is_empty(value: Option<&Value>) -> bool {
         Some(Value::String(text)) => text.is_empty(),
         Some(_) => false,
     }
+}
+
+/// Log a write refused because it may not be the page's own (`kind` of [`crate::security_events`]).
+fn log_refused_write(factory: &ExecutionContextFactory, job: &Job<'_>, kind: &'static str) {
+    let detail = format!(
+        "{} {}",
+        job.method.to_ascii_uppercase(),
+        super::token_route::redact(factory, &job.request.path)
+    );
+    crate::security_events::note_refusal(kind, &web::current_client_ip(), &detail);
 }
 
 /// A GET (or HEAD) of a transition that runs actions and is not read-only, started by another site

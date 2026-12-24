@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The saved ETL mappings (plans/archive/Tools-Database.md §10.4): find by description or target, copy and delete; a
     mapping's owner or a DATABASE_ADMIN holder may change or delete it, anyone with the Tools app may copy it as their
     own. -->
+<!-- hemp: tools:outline/EtlMappings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Mappings" default-menu-index="1">
 
@@ -61,12 +62,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../ValueMaps" text="Value maps" icon="swap_horiz"/>
             </box-toolbar>
             <box-body>
+                <!-- hemp: tools:outline/EtlMappings#exjb6 -->
                 <form-single name="FindMappings" transition=".">
                     <field name="term"><default-field title="Find" tooltip="A part of the description, the target or the ID"><text-line size="30"/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout><field-row-big><field-ref name="term"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
                 <label text="No mappings yet. Make one here, or from a file in Data › Grid with Load into…" type="p" style="m-muted" condition="!mappingList.length"/>
+                <!-- hemp: tools:outline/EtlMappings#exjb6 -->
                 <form-list name="MappingList" list="mappingList" skip-form="true" paginate="false">
                     <field name="description"><default-field title="Mapping"><link url="../Mapping" text="${description}" link-type="anchor" parameter-map="{mappingId: mappingId}"/></default-field></field>
                     <field name="sourceText"><default-field title="Source"><display/></default-field></field>
@@ -75,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="actions"><default-field title="">
                         <link url="../Runs" text="Runs" parameter-map="{mappingId: mappingId}"/>
                         <container-dialog id="CopyMapping_${mappingId}" button-text="Copy">
+                            <!-- hemp: tools:outline/EtlMappings#exjb6 -->
                             <form-single name="CopyMapping_${mappingId}" transition="copyMapping" map="{mappingId: mappingId, description: 'Copy of ' + description}">
                                 <field name="mappingId"><default-field><hidden/></default-field></field>
                                 <field name="newMappingId"><default-field title="New ID" tooltip="Empty for a new one"><text-line size="30"/></default-field></field>

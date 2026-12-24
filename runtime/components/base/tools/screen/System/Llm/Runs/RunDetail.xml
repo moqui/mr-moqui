@@ -15,23 +15,32 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One run: the state box (status, pause, lease, attempts, budgets, counts, tokens, cost) with Cancel, which stops it and
     keeps the partial answer, and its steps and tool calls by name for any admin; the tool arguments and results, the
     events and the approvals only for its own user or with AgentAudit, each such read logged (get#AgentAuditView). -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Run" default-menu-index="2" default-menu-include="false">
 
     <parameter name="runId" required="true"/>
-    <transition name="runList"><default-response url="../RunList"/></transition>
-    <transition name="conversationDetail"><default-response url="../../Conversations/ConversationDetail"/></transition>
-    <transition name="approvalDetail"><default-response url="../../Approvals/ApprovalDetail"/></transition>
-    <transition name="callList"><default-response url="../../Calls/CallList"/></transition>
-    <transition name="cancelRun"><service-call name="org.moqui.agent.AgentAdminServices.cancel#AgentRun"/>
+    <transition name="runList" method="get"><default-response url="../RunList"/></transition>
+    <transition name="conversationDetail" method="get"><default-response url="../../Conversations/ConversationDetail"/></transition>
+    <transition name="approvalDetail" method="get"><default-response url="../../Approvals/ApprovalDetail"/></transition>
+    <transition name="callList" method="get"><default-response url="../../Calls/CallList"/></transition>
+    <transition name="cancelRun" method="post"><service-call name="org.moqui.agent.AgentAdminServices.cancel#AgentRun"/>
         <default-response url="."/><error-response url="."/></transition>
+    <!-- why the viewer opens another user's private conversation: kept in the session for the next view alone, in no URL -->
+    <transition name="openPrivate" method="post"><parameter name="reason" required="true"/>
+        <actions><script>ec.web.sessionAttributes.auditReason = JSON.stringify({id: runId, reason})</script></actions>
+        <default-response url="."/></transition>
 
     <actions>
+        <script>
+            const kept = JSON.parse(String(ec.web?.sessionAttributes?.remove('auditReason') || '{}'))
+            auditReason = kept.id === runId ? kept.reason : null
+        </script>
         <entity-find-one entity-name="moqui.agent.AgentRun" value-field="agentRun"><field-map field-name="agentRunId" from="runId"/></entity-find-one>
         <!-- the answer and the error text are content: they come only through the service -->
         <script>if (agentRun) { agentRun.resultJson = null; agentRun.statusReason = null; agentRun.errorText = null }</script>
         <set field="terminal" from="!agentRun || ['AgrCompleted', 'AgrFailed', 'AgrCanceled', 'AgrRejected'].includes(agentRun.statusId)"/>
-        <service-call name="org.moqui.agent.AgentAdminServices.get#AgentAuditView" in-map="{runId:runId}" out-map="audit"/>
+        <service-call name="org.moqui.agent.AgentAdminServices.get#AgentAuditView" in-map="{runId:runId, reason:auditReason}" out-map="audit"/>
         <set field="stepList" from="audit?.stepList ?? []"/>
         <set field="spendList" from="audit?.spendList ?? []"/>
         <set field="toolCallList" from="audit?.toolCallList ?? []"/>
@@ -49,12 +58,21 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <label text="${audit?.reason ?? ''}" type="p" condition="!audit?.shown"/>
             <label text="This read of another user's run is logged." type="p" condition="audit?.audited"/>
+            <section name="OpenPrivateSection" condition="audit?.needsReason"><widgets>
+                <form-single name="OpenPrivate" transition="openPrivate">
+                    <field name="runId"><default-field><hidden/></default-field></field>
+                    <field name="reason"><default-field title="Reason"><text-line size="60" maxlength="250"/></default-field></field>
+                    <field name="submitButton"><default-field title="Open for This Reason"><submit/></default-field></field>
+                </form-single>
+            </widgets></section>
             <section name="CancelSection" condition="!terminal"><widgets>
+                <!-- hemp: tools:outline/AgentRuns#e5ibb -->
                 <form-single name="CancelRun" transition="cancelRun">
                     <field name="runId"><default-field><hidden/></default-field></field>
                     <field name="submitButton"><default-field title="Cancel Run"><submit confirmation="Stop this run? Its partial answer is kept."/></default-field></field>
                 </form-single>
             </widgets></section>
+            <!-- hemp: tools:outline/AgentRuns#eqx8v -->
             <form-single name="RunState" map="agentRun">
                 <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
                 <field name="pauseKindEnumId"><default-field title="Waiting For"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
@@ -87,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <container-box><box-header title="By model"/><box-body>
             <label text="What its model calls spent, its side calls and its workers' runs included." type="p"/>
+            <!-- hemp: tools:outline/AgentRuns#eqx8v -->
             <form-list name="SpendList" list="spendList" skip-form="true">
                 <field name="modelId"><default-field title="Model"><display/></default-field></field>
                 <field name="calls"><default-field title="Calls"><display/></default-field></field>
@@ -97,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Steps"/><box-body>
+            <!-- hemp: tools:outline/AgentRuns#eqx8v -->
             <form-list name="StepList" list="stepList" skip-form="true">
                 <field name="stepSeq"><default-field title="Step"><display/></default-field></field>
                 <field name="modelId"><default-field title="Model"><display/></default-field></field>
@@ -113,6 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Tool Calls"/><box-body>
+            <!-- hemp: tools:outline/AgentRuns#eqx8v -->
             <form-list name="ToolCallList" list="toolCallList" skip-form="true">
                 <field name="stepSeq"><default-field title="Step"><display/></default-field></field>
                 <field name="toolName"><default-field title="Tool"><display/></default-field></field>
@@ -127,6 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <section name="ContentSection" condition="audit?.shown"><widgets>
             <container-box><box-header title="Approvals"/><box-body>
+                <!-- hemp: tools:outline/AgentRuns#eqx8v -->
                 <form-list name="ApprovalList" list="approvalList" skip-form="true">
                     <field name="approvalId"><default-field title="Approval"><link url="approvalDetail" text="${approvalId}" link-type="anchor" parameter-map="{approvalId:approvalId}"/></default-field></field>
                     <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
@@ -137,6 +159,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-list>
             </box-body></container-box>
             <container-box><box-header title="Events"/><box-body>
+                <!-- hemp: tools:outline/AgentRuns#eqx8v -->
                 <form-list name="EventList" list="eventList" skip-form="true">
                     <field name="eventSeq"><default-field title="#"><display/></default-field></field>
                     <field name="eventType"><default-field title="Type"><display/></default-field></field>

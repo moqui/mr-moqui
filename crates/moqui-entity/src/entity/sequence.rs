@@ -31,7 +31,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, Value};
 use moqui_lib::sync::lock;
 
-use super::exec::{query_conn, with_reserve_tx};
+use super::exec::{query_conn, with_own_reserve_tx};
 use super::facade::EntityFacade;
 use super::value::FieldMap;
 use crate::driver::DbConnection;
@@ -39,7 +39,7 @@ use crate::driver::DbConnection;
 const SEQUENCE_START: i64 = 100_000;
 /// The bank size when a call names none, Java's `defaultBankSize`.
 const DEFAULT_BANK_SIZE: u64 = 50;
-const SEQUENCE_ENTITY: &str = "moqui.entity.SequenceValueItem";
+pub(crate) const SEQUENCE_ENTITY: &str = "moqui.entity.SequenceValueItem";
 /// Bounds the refill statements, so a refill that waits on a row lock (such as the caller's own
 /// uncommitted write of the `SequenceValueItem` row) fails instead of hanging.
 const REFILL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -137,6 +137,14 @@ impl SequenceBanks {
         };
     }
 
+    /// Drop every bank, so the next id of each sequence comes from a database refill.
+    fn drop_all(&self) {
+        let banks: Vec<_> = lock(&self.names).values().cloned().collect();
+        for bank in banks {
+            *lock(&bank) = SequenceBank { current: 0, end: -1 };
+        }
+    }
+
     /// Java's `tempResetSequencedIdPrimary`: drop the bank, so the next id comes from a database refill.
     fn temp_reset(&self, seq_name: &str) {
         let bank = self.bank(seq_name);
@@ -152,6 +160,35 @@ pub(crate) fn temp_set_sequenced_id_primary(facade: &EntityFacade, seq_name: &st
 /// `EntityFacade.tempResetSequencedIdPrimary(seqName)`.
 pub(crate) fn temp_reset_sequenced_id_primary(facade: &EntityFacade, seq_name: &str) {
     facade.inner.banks.temp_reset(seq_name);
+}
+
+/// Every sequence takes its next id from the database: rows written past this facade's banks ([`raise`]) may have the
+/// ids they hold.
+pub(crate) fn drop_banks(facade: &EntityFacade) {
+    facade.inner.banks.drop_all();
+}
+
+/// Store the sequence record `fields` of a snapshot, never below the number the sequence is at here: a lower one would
+/// give out again the ids of the records made since.
+pub(crate) fn raise(facade: &EntityFacade, fields: &FieldMap) -> Result<(), Error> {
+    let number = |value: Option<&Value>| match value.map(|value| basic_convert(value, "Long").value) {
+        Some(Value::I64(number)) => Some(number),
+        _ => None,
+    };
+    let Some(name) = fields.get("seqName").filter(|name| !name.is_null()) else {
+        return Err(Error::new(format!("a {SEQUENCE_ENTITY} record has no seqName")));
+    };
+    let stored = facade
+        .find(SEQUENCE_ENTITY)?
+        .eq("seqName", name.clone())
+        .for_update(true)
+        .use_cache(false)
+        .one()?;
+    let stored = stored.and_then(|row| number(row.get("seqNum")));
+    if stored.is_some() && stored >= number(fields.get("seqNum")) {
+        return Ok(());
+    }
+    facade.upsert_record(SEQUENCE_ENTITY, fields.clone())
 }
 
 struct PrimarySpec {
@@ -311,7 +348,7 @@ fn refill(
 ) -> Result<SequenceBank, Error> {
     let seq_name = seq_name.to_string();
     let size = bank_width(bank_size);
-    with_reserve_tx(tx, move |conn| {
+    with_own_reserve_tx(tx, move |conn| {
         conn.set_statement_timeout(Some(REFILL_TIMEOUT))?;
         let (first_end, increment, hint_end) = refill_targets(size, hint);
         let end = if prepared.mysql {

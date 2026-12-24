@@ -10,8 +10,13 @@
         session cookie: localhost and 127.0.0.1 on any port and either scheme, and no other site (SEC-WEB-10). Name
         another origin here when a dev server runs elsewhere; `*` would let any site read the responses, and never
         comes with credentials. HTTPS only, as the default conf has it: the plain HTTP and the dedicated gRPC listeners
-        are off (gRPC is answered over HTTP/2 on the HTTPS port; ./moq run -p 8080 turns HTTP on). -->
-    <webapp-list><webapp name="webroot" https-enabled="true" https-port="8443" allow-origins="localhost,127.0.0.1"/></webapp-list>
+        are off (gRPC is answered over HTTP/2 on the HTTPS port; ./moq run -p 8080 turns HTTP on).
+        On this machine only (http-bind), as SSH below: the demo data's users have known passwords, and Dev AIDE runs
+        code as the server. For a phone, another machine or a container's published port, set
+        moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0 (every address, or one address of this machine) in
+        runtime/.env, on a network you trust (docs/Run-Deploy.md, Develop on your machine). -->
+    <webapp-list><webapp name="webroot" https-enabled="true" https-port="8443" http-bind="127.0.0.1"
+            allow-origins="localhost,127.0.0.1"/></webapp-list>
     <tools empty-db-load="all"/>
     <!-- the first administrator's form on an empty database (off by default, MoquiDefaultConf.xml) -->
     <user-facade><login initial-admin-enabled="true"/></user-facade>
@@ -25,20 +30,26 @@
     <media-server enabled="true"/>
 
 
-    <!-- An external database for testing, in runtime/.env (or the environment), on local mysql8:
+    <!-- An external database for testing, in runtime/.env (or the environment), on local mysql8 (docker run -d
+        -e MYSQL_ROOT_PASSWORD=moquiroot -e MYSQL_DATABASE=moqui -e MYSQL_USER=moqui -e MYSQL_PASSWORD=moqui
+        -p 127.0.0.1:3306:3306 mysql:8.4):
             moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=mysql8
-            moqui_conf__entity_facade__datasource__TRANSACTIONAL__user=root
-            moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=moquiroot
+            moqui_conf__entity_facade__datasource__TRANSACTIONAL__user=moqui
+            moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=moqui
             moqui_conf__entity_facade__datasource__TRANSACTIONAL__sslmode=disable
-        or on local postgres (docker run -d -e POSTGRES_USER=moqui -e POSTGRES_PASSWORD=moqui -e POSTGRES_DB=moqui
+        or on local postgres, where podman/postgres-init.sh makes the role moqui, which is no superuser, and its
+        database (docker run -d -e POSTGRES_PASSWORD=postgres -e MOQUI_DB_NAME=moqui -e MOQUI_DB_USER=moqui
+        -e MOQUI_DB_PASSWORD=moqui -v "$PWD/podman/postgres-init.sh:/docker-entrypoint-initdb.d/10-moqui.sh:ro"
         -p 127.0.0.1:5432:5432 postgres:18):
             moqui_conf__entity_facade__datasource__TRANSACTIONAL__database_conf_name=postgres
             moqui_conf__entity_facade__datasource__TRANSACTIONAL__user=moqui
             moqui_conf__entity_facade__datasource__TRANSACTIONAL__password=moqui
             moqui_conf__entity_facade__datasource__TRANSACTIONAL__sslmode=disable
         With either, the content database (docs/Run-Deploy.md "Content database") apart, in the database moqui_content
-        on the same server, which must exist (for the postgres above: createdb -h 127.0.0.1 -U moqui moqui_content), by
-        the transactional one's database-conf-name; without it the content shares the external transactional database:
+        on the same server, which must exist and be the role's (for the postgres above: createdb -h 127.0.0.1
+        -U postgres -O moqui moqui_content; for the mysql8 above, as root: CREATE DATABASE moqui_content; GRANT ALL ON
+        moqui_content.* TO 'moqui'@'%'), by the transactional one's database-conf-name; without it the content shares
+        the external transactional database:
             moqui_conf__entity_facade__datasource__CONTENT__database_conf_name=postgres -->
 
     <cache-list warm-on-start="false">

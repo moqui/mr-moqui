@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Deploy to a managed instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/Run-Deploy.md, docs/tools/Component-Deploy.md.</description>
+    <link type="designs" ref="story/Operate#aei8g"/>
+    <link type="designs" ref="story/Operate#a2c8h"/>
+    <link type="designs" ref="story/Operate#ak2ks"/>
+    <link type="designs" ref="story/WorkByTheClock#a6tmm"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceServices.create#AppInstance"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceServices.provision#AppInstance"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceServices.request#InstanceDeploy"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceServices.reconcile#AppInstances"/>
+    <link type="implements" artifact="service:org.moqui.dev.ComponentServices.preview#ComponentDeploy"/>
+    <link type="implements" artifact="service:org.moqui.dev.ComponentServices.deploy#Component"/>
+    <trigger>An operator creates an instance, or deploys a version to one.</trigger>
+    <step id="t2wfk"><text>Show what would be made or changed, and what needs a restart.</text></step>
+    <step id="tfz83"><text>Refuse a version whose required checks did not pass, except to go back.</text></step>
+    <step id="tp41y"><text>Ask for the vault items it needs, or use the environment's standing access.</text></step>
+    <step id="ta8ts"><text>Make the database, its user, the container and its secrets, or put the component's files
+        in place and load them.</text></step>
+    <step id="tj36o"><text>Put the files back when the load fails.</text></step>
+    <step id="tv59u"><text>Record beside what is wanted what the host says is there, every few minutes, changing
+        nothing.</text></step>
+</process-outline>

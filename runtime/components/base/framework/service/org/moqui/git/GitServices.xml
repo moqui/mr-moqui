@@ -16,16 +16,19 @@ along with this software (see the LICENSE.md file). If not, see
     are Rust: crates/moqui-git/src/service/mod.rs over crates/moqui-git. Guide:
     docs/data/Revision-Management.md. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
-    <service verb="fetch" noun="GitRepository" type="rust" location="moqui_git::service::fetch_repository">
+    <service verb="fetch" noun="GitRepository" type="rust" location="moqui_git::service::fetch_repository" transaction="ignore">
         <description>Fetch the branch of a remote kind repository from its remoteUrl into its bare mirror, created by
             the first fetch. The local branch is replaced by the remote one. Records lastFetchDate, lastFetchError and
-            headCommitId on the repository. Refused in sim mode. Needs the delete right on the repository (it reaches
+            headCommitId on the repository, in a transaction of its own: the network and the malware scan take as long as
+            they take, so call it with no transaction in place. Refused while another fetch of the repository runs here, and
+            in sim mode. Needs the delete right on the repository (it reaches
             out of the server with the repository's credential), and for a remoteUrl that is not https or http (file,
             ssh, a path: the server's files, its ssh keys) GIT_REPOSITORY_ADMIN too, or authorization disabled.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters><parameter name="headCommitId"/></out-parameters>
     </service>
-    <service verb="fetch" noun="AllGitRepositories" type="rust" location="moqui_git::service::fetch_all_repositories">
+    <service verb="fetch" noun="AllGitRepositories" type="rust" location="moqui_git::service::fetch_all_repositories"
+            transaction="ignore">
         <description>Fetch every remote kind repository whose fetchIntervalMinutes has passed since its lastFetchDate
             (for the fetch_AllGitRepositories_frequent ServiceJob). A repository that fails has its error recorded and
             logged, and the others are still fetched.</description>
@@ -79,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
                 createdByUserId, credentialUserId, createdDate</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/ProcessPush -->
     <service verb="push" noun="GitRepositoryMirror" type="rust" location="moqui_git::service::mirror::push_mirror_now">
         <description>Push a mirror soon (on the service pool; else the queue's next run), whatever its back-off. While a
             push of it runs, on any cluster member, an error whose message starts with "GitMirrorBusy: ". Needs the
@@ -95,7 +99,8 @@ along with this software (see the LICENSE.md file). If not, see
             outbound-check-service first. A success clears lastError and nextAttemptDate (a push asked for while it ran
             is pushed again at once); a failure sets lastError (the credential taken out), counts, and puts the next try
             off 1 minute doubling to 6 hours; the first failure after a success is a notification (topic
-            GitMirrorFailure) to the user who stored the mirror. A mirror another push holds is passed over. Refused in
+            GitMirrorFailure) to the user who gave the mirror's credential. A mirror whose giver may no longer push is
+            paused, told to that user and to who manages the repository's drive, or the ADMIN group. A mirror another push holds is passed over. Refused in
             sim mode.</description>
         <in-parameters><parameter name="mirrorId"/></in-parameters>
         <out-parameters>
@@ -135,6 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
                 local ref refused, a branch a rule refused</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/ProcessPush -->
     <service verb="init" noun="GitRepository" type="rust" location="moqui_git::service::init_repository" outside-effect="resource">
         <description>Make a repository ready: create the bare repository of a local kind (a local repository is also
             created on its first use), fetch a remote kind for the first time (a remoteUrl that is not https or http
@@ -188,6 +194,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a
                 URL to fetch (HTTPS; file and ssh run the system git and ssh); the repository's remoteUrl when
                 empty (one that is not https or http needs GIT_REPOSITORY_ADMIN)</description></parameter>
+            <parameter name="trustedSource" type="Boolean" default="false"><description>For a call with authorization
+                disabled: the source is the caller's own and not an address it was given, so it may be another repository,
+                a directory or a URL that is not HTTPS. Ignored with authorization on, where the user's rights are
+                asked.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="headCommitId"/>
@@ -252,6 +262,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileList" type="List"><description>Maps: path, changeType (added, modified, deleted),
                 oldObjectId, newObjectId, and with stats binary, tooLarge, insertions, deletions (counts for the first
                 3000 files, as get#GitCommitDiff)</description></parameter>
+            <parameter name="filesTruncated" type="Boolean"><description>The commit changed more files than are listed:
+                past 200,000, or in directories more than 64 deep</description></parameter>
             <parameter name="insertions" type="Integer"/>
             <parameter name="deletions" type="Integer"/>
         </out-parameters>
@@ -268,6 +280,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="diffLineOffset" type="Integer" default="0"><description>As get#GitCompare's</description></parameter>
             <parameter name="diffLineLimit" type="Integer" default="0"><description>As get#GitCompare's; with it a
                 file has its hunks of that window, not unifiedDiff and html</description></parameter>
+            <parameter name="withHtml" type="Boolean" default="true"><description>false: no moqui-diff
+                html</description></parameter>
+            <parameter name="maxDiffBytes" type="Integer" default="0"><description>At most this many bytes of unifiedDiff
+                in all, files in order; a file that would pass it is listed with diffOmitted and no diff, and the smaller
+                ones after it are still given. 0: no bound</description></parameter>
             <parameter name="includeHidden" type="Boolean" default="false"><description>Read the commits of hidden
                 merge requests too (set#MergeRequestHidden); with authorization disabled only</description></parameter>
         </in-parameters>
@@ -275,6 +292,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileDiffList" type="List"><description>Maps as get#GitCommit fileList, with unifiedDiff
                 and html (an escaped moqui-diff table, for a render-mode text type="html,qvt") for a text
                 file</description></parameter>
+            <parameter name="filesTruncated" type="Boolean"><description>As get#GitCommit's</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="GitBlob" type="rust" location="moqui_git::service::get_blob">
@@ -296,6 +314,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bytes" type="Object"><description>Any other file</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/GitAccess -->
     <service verb="get" noun="GitCloneUrls" type="rust" location="moqui_git::service::get_clone_urls">
         <description>The URLs to clone a repository with: HTTPS from the git-server@public-url property (else the webapp
             host and port properties) and, when the SSH server is on and serves git (ssh-server@enabled, ssh-server@git-enabled), SSH with the current user's username, from
@@ -427,6 +446,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- The storage of db and local repositories (docs/interfaces/Git-Hosting.md, Storage) -->
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="gc" noun="GitRepositories" type="rust" location="moqui_git::service::gc_repositories"
             transaction="ignore" outside-effect="resource">
         <description>Delete the objects of db kind repositories that no ref reaches (and no change in progress or of
@@ -465,12 +485,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- gitECA events: each push, mirror fetch, import and (when a rule listens) git:// write is a GitUpdate, whose post
         events run on the git pool soon after it. -->
+    <!-- hemp: framework:process/ProcessPush -->
     <service verb="process" noun="GitUpdate" type="rust" location="moqui_git::service::process_update">
         <description>Run the gitECA post events (ref-update, commit, tag, post-receive) of a pending GitUpdate, as the
             user who made it. Nothing when it is not pending (it ran, or another worker has it).</description>
         <in-parameters><parameter name="updateId" required="true"/></in-parameters>
         <out-parameters><parameter name="ecaStatus"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/ProcessPush -->
     <service verb="process" noun="PendingGitUpdates" type="rust" location="moqui_git::service::process_pending_updates">
         <description>Run the post events of every pending GitUpdate, after putting back the ones a restart cut short
             (for the process_PendingGitUpdates_frequent ServiceJob). One that fails is recorded on its row and logged,
@@ -604,12 +626,15 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="GitTree" type="rust" location="moqui_git::service::hosting::get_tree">
         <description>The directory at a path in a revision: directories first, then files, each with its last commit
-            on the revision's first-parent line (from the path index of the branch, or of the commit). Nothing out when
-            the revision or the path names nothing; isFile when the path is a file (read it with get#GitBlob).</description>
+            on the revision's first-parent line (from the path index of the branch, or of the commit). While the index of a
+            long history is still being built, past the 5 seconds a call waits for it, the entries have no lastCommit;
+            each call goes on building it. Nothing out when the revision or the path names nothing; isFile when the path is a file (read it with get#GitBlob).</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="revision"><description>A branch, tag or commit; the default branch when empty</description></parameter>
             <parameter name="path"><description>The directory; the root when empty</description></parameter>
+            <parameter name="withLastCommit" type="Boolean" default="true"><description>false: the entries without
+                lastCommit, which needs no path index: to find an entry or list the names</description></parameter>
             <parameter name="includeHidden" type="Boolean" default="false"><description>Read the commits of hidden
                 merge requests too (set#MergeRequestHidden); with authorization disabled only</description></parameter>
         </in-parameters>
@@ -619,7 +644,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="isFile" type="Boolean"/>
             <parameter name="entryList" type="List"><description>Maps: name, path, type (dir, file, executable, link,
                 submodule), objectId, size (a file kept in LFS: its content's), lfs, lfsOid, lastCommit (commitId,
-                shortId, summary, authorName, authorEmail, authorDate, committerDate, moquiUserId)</description></parameter>
+                shortId, summary, authorName, authorEmail, authorDate, committerDate, moquiUserId), none when it is not
+                known</description></parameter>
         </out-parameters>
     </service>
     <service verb="get" noun="GitBlame" type="rust" location="moqui_git::service::repository::get_blame">
@@ -714,11 +740,15 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What head has that base lacks, as GitHub's compare: the merge base, the commits in head and not in
             base (oldest first, at most 250), ahead and behind, the files changed from the merge base to head with their
             line counts, and with withDiffs each file's diff (at most 300 files) as the moqui-diff html and as hunks of
-            numbered lines for review. With checkMergeable a trial merge of head into base.</description>
+            numbered lines for review. Files are diffed and counted for at most 10 seconds; those left have diffed false.
+            With checkMergeable a trial merge of head into base.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="base"><description>The target; the default branch when empty</description></parameter>
             <parameter name="head" required="true"><description>The source</description></parameter>
+            <parameter name="withFiles" type="Boolean" default="true"><description>false, without withDiffs: the commits,
+                ahead and behind only, and no fileList, which costs a comparison of the trees and of the files'
+                lines</description></parameter>
             <parameter name="withDiffs" type="Boolean" default="false"/>
             <parameter name="checkMergeable" type="Boolean" default="false"/>
             <parameter name="path"><description>With withDiffs only this file's diff, even past the first 300 files;
@@ -738,6 +768,9 @@ along with this software (see the LICENSE.md file). If not, see
                 hunks from diffLineOffset (a page's part of a large file: the rest is not made into values); a hunk cut
                 at its start has skippedLines, and the file has diffLineCount (the lines of all its hunks) and
                 diffLineOffset (where the window starts). The html stays whole. 0: every line</description></parameter>
+            <parameter name="forVisitor" type="Boolean" default="false"><description>The answer is for a visitor who is
+                not signed in: at most git-server anonymous-max-concurrent of these comparisons run at once on a node, and
+                one that finds no place within 2 seconds is refused (GitBusy)</description></parameter>
             <parameter name="headRepositoryId"><description>The repository head is a revision of: another one of the
                 fork network of repositoryId, which the user may view too (a fork compared with its parent). Empty:
                 repositoryId</description></parameter>
@@ -755,6 +788,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileList" type="List"><description>Maps: path, changeType, oldObjectId, newObjectId,
                 binary, tooLarge, insertions, deletions (for the first 3000 files), diffed, diffOmitted, and with withDiffs html and hunks (oldStart,
                 oldLines, newStart, newLines, lines: tag, oldNo, newNo, text)</description></parameter>
+            <parameter name="filesTruncated" type="Boolean"><description>More files changed than are listed: past 200,000,
+                in directories more than 64 deep, or not found within 30 seconds</description></parameter>
             <parameter name="insertions" type="Integer"/>
             <parameter name="deletions" type="Integer"/>
             <parameter name="mergeable" type="Boolean"/>
@@ -803,12 +838,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="update" noun="GitRepository" type="rust" location="moqui_git::service::hosting::update_repository">
         <description>A repository's description, default branch (an existing branch) and default merge method (GmmMerge
-            or GmmSquash). Needs delete. Its path is set#GitRepositoryPath's.</description>
+            or GmmSquash), and whether its pipelines run. Needs delete. Its path is set#GitRepositoryPath's.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="description"/>
             <parameter name="branch"/>
             <parameter name="defaultMergeMethodEnumId"/>
+            <parameter name="pipelinesEnabled"><description>Y, N, or empty for the default (GitRepository.pipelinesEnabled).
+                Y for the storage of a drive or a wiki space needs GIT_CI_ADMIN too, or authorization disabled</description></parameter>
         </in-parameters>
     </service>
     <service verb="delete" noun="GitRepository" type="rust" location="moqui_git::service::repository::delete_repository"
@@ -950,6 +987,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="offer" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/MergeChange -->
     <service verb="check" noun="GitAuthorSigned" type="interface">
         <description>The service git-server agreement-check-service names: whether an author (a user of this server,
             or an email address) has signed the contributor agreement of a repository (docs/dev/Contributions.md).
@@ -1036,8 +1074,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requiredStatusContexts" type="List"/>
             <parameter name="allowedMergeMethods" type="List"><description>Empty: any</description></parameter>
             <parameter name="mayPushDirectly" type="Boolean"/>
+            <parameter name="mayMerge" type="Boolean"><description>False for a user outside the ref's push group while
+                no rule asks for an approval: only its members merge there</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/ProcessPush -->
     <service verb="store" noun="GitBranchRule">
         <description>Create or update a branch rule. Needs delete on the repository.</description>
         <in-parameters>
@@ -1173,6 +1214,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
+    <!-- hemp: framework:interface/GitWebhooks -->
     <service verb="store" noun="GitWebhook">
         <description>Create or update a webhook: an https URL (http only with git-server webhook-private-network), with
             no user or password in it, the events (push, tag, merge_request; all when empty), the secret its
@@ -1310,6 +1352,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
+    <!-- hemp: framework:interface/GitWebhooks framework:process/ProcessPush -->
     <service verb="send" noun="GitWebhookDelivery" type="rust" location="moqui_git::service::hosting::send_webhook_delivery" outside-effect="remote-call">
         <description>The send service of SystemMessage type GitWebhook: POST the message's JSON to its webhook's URL
             with X-Moqui-Event, X-Moqui-Delivery and, with a secret, X-Hub-Signature-256 (sha256= the HMAC-SHA256 of

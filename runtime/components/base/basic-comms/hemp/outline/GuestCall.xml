@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Join a call as a guest" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The page of a call link, for people without an account; a user who opens it joins as
+        themselves.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/CallGuest.xml"/>
+    <section id="srzsu" title="Join">
+        <element id="e8i8m" kind="form" label="Your name, Join, Ask to join">
+            <interaction>a name given, the microphone and camera tried</interaction>
+            <response>the call opens, or the guest waits until someone in the call lets them in; a link that is over
+                says so</response>
+            <link type="designs" ref="story/MeetInCalls#a5fvs"/>
+            <link type="designs" ref="framework:story/CallRouting#a50oj"/>
+        </element>
+    </section>
+    <section id="skfh1" title="In the call">
+        <element id="ent1z" kind="label" label="Call">
+            <shows>the people, and what is shared</shows>
+            <response>guests draw on a board unless a host decides otherwise</response>
+            <link type="designs" ref="story/MeetInCalls#aubxh"/>
+            <link type="designs" ref="story/DrawOnBoards#a1w09"/>
+        </element>
+        <element id="egcwf" kind="button" label="Acknowledge, Withdraw consent">
+            <shows>that the call is recorded or written down, and by whom</shows>
+            <link type="designs" ref="story/MeetInCalls#azgfg"/>
+            <link type="designs" ref="framework:story/CallRouting#aujrw"/>
+        </element>
+        <element id="el9lk" kind="button" label="Leave">
+            <link type="designs" ref="story/MeetInCalls#ap3pt"/>
+            <link type="designs" ref="framework:story/CallRouting#avs34"/>
+        </element>
+    </section>
+</screen-outline>

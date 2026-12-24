@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Sync a mail account" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Mail-Inbound.md.</description>
+    <link type="designs" ref="story/WorkByTheClock#aw4hm"/>
+    <link type="designs" ref="story/Mail#aldfr"/>
+    <link type="designs" ref="story/Mail#abdb5"/>
+    <link type="designs" ref="story/Mail#axrtw"/>
+    <link type="designs" ref="story/Mail#aspfw"/>
+    <link type="designs" ref="story/Mail#aagh2"/>
+    <link type="designs" ref="story/Mail#a3uok"/>
+    <link type="designs" ref="story/Mail#ac8li"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.sync#EmailAccount"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.sync#DueEmailAccounts"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.push#RemoteChanges"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.run#EmailRules"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.send#OutOfOfficeReplies"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.discover#EmailServer"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.report#Spam"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.unsubscribe#Message"/>
+    <trigger>The account is due, its server says there is mail, or its user asks.</trigger>
+    <step id="t98v1"><text>Make the changes the user made here on the server first.</text></step>
+    <step id="ttuc7"><text>Bring the folders in line, never over a kind the user chose.</text></step>
+    <step id="t7dfa"><text>Read each folder's new mail, changed flags and deletions, the inbox first; store a
+        message once.</text></step>
+    <step id="tng1g"><text>Run the account's rules on the new mail, in order; one that fails is logged and the
+        others go on.</text></step>
+    <step id="tyh7d"><text>Send the automatic answer where one is on, once to each sender in a number of days and
+        never to a list.</text></step>
+    <step id="tzs12"><text>Bring the open pages and counts up to date.</text></step>
+    <step id="t767u"><text>Leave a list by the way its message offers: a request to its address, a mail to it, or
+        its page for the user to open.</text></step>
+</process-outline>

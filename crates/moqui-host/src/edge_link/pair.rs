@@ -121,20 +121,17 @@ pub(crate) fn parse_url(url: &str) -> Result<EdgeUrl, String> {
     } else {
         format!("https://{text}")
     };
-    let uri: http::Uri = with_scheme
-        .parse()
-        .map_err(|_| format!("the edge node URL {text} is not a URL"))?;
-    if uri.scheme_str() != Some("https") {
+    let parts =
+        moqui_lib::net::url_parts(&with_scheme).ok_or_else(|| format!("the edge node URL {text} is not a URL"))?;
+    if parts.scheme != "https" {
         return Err(format!("the edge node URL {text} is not https"));
     }
-    let host = uri
-        .host()
-        .map(|host| host.trim_start_matches('[').trim_end_matches(']').to_string())
-        .filter(|host| !host.is_empty())
+    let host = parts
+        .host
         .ok_or_else(|| format!("the edge node URL {text} has no host"))?;
     Ok(EdgeUrl {
         host,
-        port: uri.port_u16().unwrap_or(443),
+        port: parts.port.unwrap_or(443),
     })
 }
 

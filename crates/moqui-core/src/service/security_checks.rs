@@ -260,6 +260,17 @@ pub(crate) fn assert_stored_expression(facade: &EntityFacade, text: &str, what: 
     require_document_script(facade, &stored_what(what, "expression"))
 }
 
+/// Refuses a `DbFormFieldAttribute` that is not data in every render mode (`screen::db_form::attribute_is_data`: a text
+/// that is shown, a number, a flag, a date type or format): the rest is a part of the form's source, which the renders
+/// evaluate, unless the user has [`DOCUMENT_EXPRESSION_PERMISSION`]. Any write while authorization is disabled is allowed.
+pub(crate) fn assert_form_attribute(facade: &EntityFacade, name: &str, value: &str) -> Result<(), Error> {
+    SECURITY_CHECKS.with(|count| count.set(count.get() + 1));
+    if crate::screen::db_form::attribute_is_data(name, value) {
+        return Ok(());
+    }
+    require_document_script(facade, &format!("The form field attribute {name}"))
+}
+
 /// Refuses a `LocalizedMessage` whose `localized` text adds a `${}` expression to its `original`
 /// (`l10n::translation_adds_expression`; a message key's template counts as adding) unless the user has
 /// [`DOCUMENT_EXPRESSION_PERMISSION`]: the text is expanded as a template wherever the original is (SEC-SCR-06). A

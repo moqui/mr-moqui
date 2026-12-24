@@ -138,6 +138,11 @@ fn structure_reasons(
                             "form {name} takes its fields from an entity named by an expression"
                         ));
                     }
+                    super::custom_fields::ELEMENT => {
+                        reasons.push(format!(
+                            "form {name} takes the custom fields that the user of a render sees"
+                        ));
+                    }
                     "auto-fields-service" | "auto-widget-service" if expression(child.attribute("service-name")) => {
                         reasons.push(format!(
                             "form {name} takes its fields from a service named by an expression"
@@ -654,7 +659,25 @@ fn json_error(status: u16, message: &str) {
     web::send_json_error(status, message);
 }
 
-fn send_json(body: &serde_json::Value, extra: Vec<(String, String)>) {
+fn without_custom_fields(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value as Json;
+    match value {
+        Json::Object(entries) => Json::Object(
+            entries
+                .into_iter()
+                .filter(|(key, value)| !(key == moqui_db::json_field::CUSTOM_FIELDS && value.is_object()))
+                .map(|(key, value)| (key, without_custom_fields(value)))
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.into_iter().map(without_custom_fields).collect()),
+        other => other,
+    }
+}
+
+/// The data of a static screen or form. A record in it is a plain map, so its `customFields` are left out, as from
+/// `ec.web.sendJsonResponse`: whose limits apply is not known.
+fn send_json(body: serde_json::Value, extra: Vec<(String, String)>) {
+    let body = without_custom_fields(body);
     let mut headers = vec![
         ("Content-Type".to_string(), "application/json".to_string()),
         ("Cache-Control".to_string(), "private, no-store".to_string()),
@@ -664,7 +687,7 @@ fn send_json(body: &serde_json::Value, extra: Vec<(String, String)>) {
     web::send_bytes_with_headers(
         web::output_status(),
         headers,
-        serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec()),
+        serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec()),
     );
 }
 
@@ -959,7 +982,7 @@ fn screen_package(
     package.retain(|name, _| allowed.contains(name));
     let mut body = serde_json::Value::Object(package);
     web::strip_credential_parameters(&mut body);
-    send_json(&body, Vec::new());
+    send_json(body, Vec::new());
     Ok(())
 }
 
@@ -1357,7 +1380,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
     }
     let mut body = serde_json::Value::Object(body);
     web::strip_credential_parameters(&mut body);
-    send_json(&body, headers);
+    send_json(body, headers);
     Ok(())
 }
 
@@ -1870,8 +1893,8 @@ fn inline_children(
 
 mod report;
 pub(crate) use report::{
-    record_ast, record_note, record_wrapped, report_active, report_failure, report_forces_static, report_ineligible,
-    report_template, set_expression,
+    not_run, record_ast, record_note, record_wrapped, report_active, report_failure, report_forces_static,
+    report_ineligible, report_template, set_expression,
 };
 pub use report::{
     static_report, static_reports_for_files, FileReport, ReportGuard, StaticReport, Violation, WidgetCheck,

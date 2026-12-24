@@ -407,7 +407,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="RoomView">
         <description>A room as the room view opens it: the room (org.moqui.chat.ChatServices.get#Room, which refuses a room the
-            user may not read) with displayName and its record (decorate#Rooms), the user's member row and access, the members,
+            user may not read) with displayName and its record (decorate#Rooms), the user's member row and access, the members
+            (and removedList, whom a moderator may invite back),
             and the first page of its timeline (get#TimelinePage: the latest events, or those around aroundSeq).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -419,12 +420,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="member" type="Map"/>
             <parameter name="access" type="Map"/>
             <parameter name="memberList" type="List"/>
+            <parameter name="removedList" type="List"/>
             <parameter name="timeline" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#Room').parameter('chatRoomId', chatRoomId).call()
             if (ec.message.hasError() || !out.room) return
-            member = out.member; access = out.access; memberList = out.memberList
+            member = out.member; access = out.access; memberList = out.memberList; removedList = out.removedList
             const source = Object.assign({}, out.room)
             const me = ec.user.userId
             if (!source.roomName) {

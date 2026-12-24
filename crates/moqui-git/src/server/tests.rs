@@ -69,6 +69,27 @@ pub(crate) fn user(entity: &EntityFacade, username: &str) {
     row.create(entity).unwrap();
 }
 
+/// `username`'s account as failed sign-ins leave it: locked for a while, not closed.
+pub(crate) fn lock_for_a_while(fixture: &Fixture, username: &str) {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut row = fixture
+        .entity
+        .find("moqui.security.UserAccount")
+        .unwrap()
+        .eq("userId", Value::string(username))
+        .one()
+        .unwrap()
+        .unwrap();
+    let now = Value::I64(moqui_core::user::now_millis());
+    row.set("disabled", Value::string("Y"));
+    row.set(
+        "disabledDateTime",
+        moqui_lib::object::basic_convert(&now, "Timestamp").value,
+    );
+    row.update(&fixture.entity).unwrap();
+}
+
 /// Two users: the writer has every action on every repository, the reader only `view`.
 pub(crate) fn fixture(name: &str) -> Fixture {
     fixture_in(name, std::path::PathBuf::from("."))
@@ -1238,9 +1259,19 @@ fn lfs_objects_are_uploaded_downloaded_and_locked_over_the_batch_api() {
     assert_eq!(body, content[1000..2000]);
     let (status, _, _) = batch("art", &reader, "upload");
     assert_eq!(status, 403);
-    // a download token does not upload
-    let (status, _, _) = http(&base, "PUT", &path_of(&upload), &[("Authorization", &token)], &content);
-    assert_eq!(status, 403);
+    // a download token does not upload, not even the writer's, who may upload (v5.0.0-9.2.2)
+    let (_, _, body) = batch("art", &writer, "download");
+    let writers = json_of(&body)["objects"][0]["actions"]["download"]["header"]["Authorization"].clone();
+    for download_token in [token.as_str(), writers.as_str().unwrap()] {
+        let (status, _, _) = http(
+            &base,
+            "PUT",
+            &path_of(&upload),
+            &[("Authorization", download_token)],
+            &content,
+        );
+        assert_eq!(status, 403);
+    }
 
     // another repository does not have the object until it is uploaded there; then it is stored once
     let (_, _, body) = batch("other", &writer, "download");

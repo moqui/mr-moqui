@@ -23,6 +23,7 @@
 //! Each command type is a handler in a file of its group ([`thread`]). The dispatcher checks the type, the
 //! internal-only flag and the thread's owner; the handler checks its fields and any further permission.
 
+// hemp: agent-code:process/RunCommand
 pub mod thread;
 
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -314,6 +315,9 @@ fn run(
                 .one()
                 .map_err(failed)?
                 .filter(|row| text_of(row, "userId").as_deref() == Some(user_id))
+                // the user's conversations of another surface (Assist's drawer, a room) are not threads: their own
+                // services hold them to their own rules, such as who may choose a mode
+                .filter(|row| text_of(row, "surfaceEnumId").as_deref() == Some(crate::shell::SURFACE))
                 .filter(|row| text_of(row, "statusId").as_deref() != Some("AgcDeleted"))
                 .ok_or_else(|| CommandError::not_found(format!("there is no thread {id}")))?;
             Some(row)

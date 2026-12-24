@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Operator answers trouble"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Incidents, their causes and the steps against them (docs/tools/Monitoring.md, Regressions and
+        incidents, Recovery).</description>
+    <activity id="atdxf" actors="framework:Operator">
+        <action>reviews the open incidents</action>
+    </activity>
+    <activity id="ab3kk" actors="framework:Operator">
+        <condition>If nothing opened one for the trouble</condition>
+        <action>opens an incident</action>
+    </activity>
+    <activity id="a4t2l" actors="framework:Operator">
+        <action>reviews what happened when, and what speaks for and against each cause</action>
+    </activity>
+    <activity id="asdgw" actors="framework:Operator">
+        <action>confirms a probable cause or rejects it</action>
+    </activity>
+    <activity id="azi3h" actors="framework:Operator">
+        <action>records what they found</action>
+    </activity>
+    <activity id="asllt" actors="framework:Operator">
+        <action>records the incident's severity and status until it is resolved</action>
+    </activity>
+    <activity id="aaqwm" actors="framework:Operator">
+        <condition>If a regression is no trouble</condition>
+        <action>dismisses it</action>
+    </activity>
+    <break/>
+    <activity id="a1hs2" actors="framework:Operator">
+        <condition>If an action is proposed</condition>
+        <action>reviews what it would do and approves or refuses it</action>
+    </activity>
+    <activity id="a1n0b" actors="framework:Operator">
+        <condition>If the action is one for a person</condition>
+        <action>carries it out by its instructions and records how it ended</action>
+    </activity>
+    <activity id="a467i" actors="framework:Operator">
+        <condition>If an action did not help</condition>
+        <action>takes it back</action>
+    </activity>
+    <break/>
+    <activity id="ahal3" actors="framework:Operator">
+        <action>records which incidents may be mended by which steps, and which wait for approval</action>
+    </activity>
+    <activity id="atv7y" actors="framework:Operator">
+        <action>records how the steps are carried out</action>
+    </activity>
+    <activity id="ajzuf" actors="framework:Operator">
+        <condition>If recovery makes things worse</condition>
+        <action>stops all of it, and lets it go on later</action>
+    </activity>
+</process-story>

@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     a root's commits) and Branch (a local branch named for it); Quick create on this instance; the source and the app
     are picked here, a remote source added with its own access token. The Workspace's rail has the same list. A list, so
     the terminal reaches it. -->
+<!-- hemp: dev-aide:outline/Tasks -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Tasks" default-menu-index="12" menu-image="sym_o_checklist" menu-image-type="icon">
 
@@ -51,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="defaultRoot" from="((rootInfo.roots || []).find((root) => root.kind == 'git' &amp;&amp; !root.upstream) || (rootInfo.roots || []).find((root) => root.kind == 'git') || {}).id"/>
     </actions>
     <widgets>
+        <!-- hemp: dev-aide:outline/Tasks#eeok5 -->
         <form-single name="TaskSourceForm" transition="setSource">
             <field name="taskSourceId"><default-field title="Tasks from"><drop-down allow-empty="true">
                 <list-options list="sourceOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
@@ -59,6 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="submitButton"><default-field title="Use"><submit/></default-field></field>
         </form-single>
         <label text="${found.error ? found.sourceLabel + ': ' + found.error : tasks.length + ' open tasks from ' + found.sourceLabel}" type="p"/>
+        <!-- hemp: dev-aide:outline/Tasks#e3rf4 -->
         <form-list name="TaskList" list="tasks" skip-form="true">
             <field name="key"><default-field title="Task">
                 <link url="${url || ''}" url-type="plain" text="${key}" link-type="anchor" condition="url" target-window="_blank"/></default-field></field>
@@ -75,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="CreateSection" condition="found.source == 'mantle'"><widgets>
             <container-box id="DevQuickCreateBox"><box-header title="Quick create"/><box-body>
+                <!-- hemp: dev-aide:outline/Tasks#etx5g -->
                 <form-single name="QuickCreateForm" transition="createTask">
                     <field name="title"><default-field title="Title"><text-line size="50"/></default-field></field>
                     <field name="projectId"><default-field title="Project id"><text-line size="16"/></default-field></field>
@@ -93,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="remove"><default-field title="">
                     <link url="deleteSource" text="Remove" parameter-map="{taskSourceId: taskSourceId}" link-type="hidden-form" confirmation="Remove this source?"/></default-field></field>
             </form-list>
+            <!-- hemp: dev-aide:outline/Tasks#eeok5 -->
             <form-single name="TaskSourceAddForm" transition="storeSource">
                 <field name="label"><default-field title="Label"><text-line size="20"/></default-field></field>
                 <field name="baseUrl"><default-field title="Base URL (https://…)"><text-line size="40"/></default-field></field>

@@ -44,10 +44,10 @@ along with this software (see the LICENSE.md file). If not, see
         (MoquiDefaultConf authz sealed-permissions), so only a holder grants them. MESH_ADMIN: the command line's commands
         and assist from a registered address of the user, inside an unlocked admin session (the command line's commands
         still need SSH_SHELL); MESH_ADMIN_TRUST: set or remove the trusted mark on another user (unlock without a second
-        factor), and lock all of anyone's addresses. -->
+        factor), trust the network of a radio on TCP, and lock all of anyone's addresses. -->
     <moqui.security.UserPermission userPermissionId="MESH_ADMIN" description="Chat Mesh: admin commands from a registered radio, in an unlocked session"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0248" userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN" fromDate="0"/>
-    <moqui.security.UserPermission userPermissionId="MESH_ADMIN_TRUST" description="Chat Mesh: mark another user trusted to unlock admin commands without a second factor"/>
+    <moqui.security.UserPermission userPermissionId="MESH_ADMIN_TRUST" description="Chat Mesh: mark another user trusted to unlock admin commands without a second factor, and trust a radio's network"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0249" userGroupId="ADMIN_ADV" userPermissionId="MESH_ADMIN_TRUST" fromDate="0"/>
     <!-- The user's own (Settings, Chat, Mesh) and the administration (System, Mesh Admin): each checks its own rule -->
     <moqui.security.ArtifactGroup artifactGroupId="MeshAdminServices" description="Mesh admin services"/>

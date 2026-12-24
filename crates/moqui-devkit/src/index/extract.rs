@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use moqui_db::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
 use moqui_lib::node::MNode;
 use regex::Regex;
 
@@ -401,7 +402,7 @@ pub fn file_kind(kind: ArtifactKind) -> Option<&'static str> {
 }
 
 /// The index kind of the file of `kind` at `location`: [`file_kind`], or `code` for a file the index reads only for its
-/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, client JavaScript).
+/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript).
 #[must_use]
 pub fn file_kind_at(kind: ArtifactKind, location: &str) -> Option<&'static str> {
     if super::hemp::is_tag_scanned(kind, location) {
@@ -449,8 +450,11 @@ pub fn extract_with(info: &FileInfo<'_>, text: &str, model: &dyn RecordModel) ->
         ArtifactKind::Script => out.script_file(text),
         ArtifactKind::Skill => out.skill_file(text),
         ArtifactKind::Data if !info.path.ends_with(".xml") => {}
-        // a template directory's other files are no widget templates
-        ArtifactKind::ScreenText if !info.path.ends_with(".xml") || !text.contains("<widget-templates") => {}
+        // a template directory's other files are no widget templates: an XML include has its tags read
+        ArtifactKind::ScreenText if !info.path.ends_with(".xml") => {}
+        ArtifactKind::ScreenText if !text.contains("<widget-templates") => {
+            return Ok(super::hemp::scanned_file(info, text));
+        }
         _ => {
             let root = MNode::parse_text(info.path, text).map_err(|err| err.to_string())?;
             out.tags = super::hemp::xml_tags(text);
@@ -712,6 +716,20 @@ impl Reader<'_> {
         }
     }
 
+    /// The field an entity's `custom-fields="true"` adds.
+    fn custom_fields(&mut self, node: &MNode, entity: &str) {
+        if node.attribute_is("custom-fields", "true") {
+            self.artifact(
+                format!("field:{entity}.{CUSTOM_FIELDS}"),
+                "field",
+                &format!("{entity}.{CUSTOM_FIELDS}"),
+                Some(node),
+                JSON_TYPE.to_string(),
+                Some(format!("entity:{entity}")),
+            );
+        }
+    }
+
     /// The artifact `node` defines, when it defines one, recorded; answers its id, which the references inside it
     /// are made from.
     fn definition(
@@ -737,6 +755,7 @@ impl Reader<'_> {
                 if element == "view-entity" {
                     self.mark_last(&view_marks(node));
                 }
+                self.custom_fields(node, &full);
                 Some(id)
             }
             (ArtifactKind::Entity, "extend-entity") => {
@@ -750,6 +769,7 @@ impl Reader<'_> {
                     format!("extends {full}"),
                     None,
                 );
+                self.custom_fields(node, &full);
                 Some(id)
             }
             (ArtifactKind::Entity, "field" | "alias") => {
@@ -1578,6 +1598,8 @@ impl Reader<'_> {
                 RefKind::FindField => {
                     if let Some(entity) = refs::find_entity_of(node).filter(|name| refs::is_literal(name)) {
                         for field in refs::field_names(value) {
+                            // a key of a json field (`customFields.severity`) is a reference to the field
+                            let field = JsonKey::split(field).map_or(field, |(field, _)| field);
                             found.push((ToKind::Field, field.to_string(), entity.clone(), ref_type));
                         }
                     }

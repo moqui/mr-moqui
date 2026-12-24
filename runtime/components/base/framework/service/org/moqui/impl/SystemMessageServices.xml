@@ -66,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- =========== Send Services =========== -->
 
+    <!-- hemp: framework:process/SystemMessageOut -->
     <service verb="queue" noun="SystemMessage">
         <description>Queue an outgoing message. Creates a SystemMessage record for the outgoing message in the
             Produced status. If sendNow=true (default) will attempt to send it immediately (though asynchronously),
@@ -171,6 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- TODO: this service called async by an anonymous-all scheduled job so needs anonymous-all here too, but should
         find a way to restrict it when not called through the scheduled service so no anonymous-all service exists to do
         this, tighten security on it a bit -->
+    <!-- hemp: framework:process/SystemMessageOut -->
     <service verb="send" noun="ProducedSystemMessage" authenticate="anonymous-all">
         <description>Calls the send service (SystemMessageType.sendServiceName). Sets the SystemMessage status to
             SmsgSending while sending, then to SmsgSent if successful or back to original status if not. If the initial
@@ -255,6 +257,7 @@ along with this software (see the LICENSE.md file). If not, see
             <return error="true" message="System message ${systemMessageId} not sent: send#SystemMessageJsonRpc is not available because JSON-RPC is not part of this port, use send#SystemMessageRest"/>
         </actions>
     </service>
+    <!-- hemp: framework:interface/RemoteMessages framework:process/SystemMessageOut -->
     <service verb="send" noun="SystemMessageRest" type="rust" location="moqui_core::service::system_sync::message::send_rest">
         <description>POST the message text to SystemMessageRemote.sendUrl, expanded with remoteMessageId,
             systemMessageTypeId, and systemMessageRemoteId, with the auth of SystemMessageRemote.sendAuthEnumId when the remote
@@ -284,6 +287,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- =========== Receive Services =========== -->
 
+    <!-- hemp: framework:process/SystemMessageIn -->
     <service verb="store" noun="ReceivedSystemMessage" allow-remote="false">
         <description>MR Moqui only. For a provider's receive service (SystemMessageType.receiveServiceName, called by
             receive#IncomingSystemMessage after the endpoint authenticated the remote): keep a received message once per
@@ -332,6 +336,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:interface/RemoteMessages framework:process/SystemMessageIn -->
     <service verb="receive" noun="IncomingSystemMessage" allow-remote="true">
         <description>Call to receive a message (often through a remote interface). If there is a
             SystemMessageType.receiveServiceName calls that service to save the message, otherwise creates a
@@ -367,6 +372,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- TODO: this service called async by an anonymous-all scheduled job so needs anonymous-all here too, but should
         find a way to restrict it when not called through the scheduled service so no anonymous-all service exists to do
         this, tighten security on it a bit -->
+    <!-- hemp: framework:process/SystemMessageIn -->
     <service verb="consume" noun="ReceivedSystemMessage" authenticate="anonymous-all" allow-remote="false" transaction-timeout="1800">
         <description>
             Calls the consume service (SystemMessageType.consumeServiceName). Sets the SystemMessage status to
@@ -444,6 +450,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Scheduled services to handle incoming and outgoing messages ========== -->
 
+    <!-- hemp: framework:process/SystemMessageOut -->
     <service verb="send" noun="AllProducedSystemMessages" authenticate="anonymous-all">
         <description>Meant to be run scheduled, this service tries to send outgoing (isOutgoing=Y) messages in the
             SmsgProduced status. After retryLimit attempts will change the status to SmsgError.</description>
@@ -474,6 +481,7 @@ along with this software (see the LICENSE.md file). If not, see
             </iterate>
         </actions>
     </service>
+    <!-- hemp: framework:process/SystemMessageIn -->
     <service verb="consume" noun="AllReceivedSystemMessages" authenticate="anonymous-all">
         <description>Consume incoming (isOutgoing=N) SystemMessage records not already consumed (in the SmsgReceived
             status). Messages in this state will normally have had an error in consuming. After retryLimit attempts

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Send what was written" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>How the message then leaves is in framework:process/SendMail.</description>
+    <link type="designs" ref="story/HandleMail#a5qki"/>
+    <link type="designs" ref="story/HandleMail#azm1q"/>
+    <link type="designs" ref="story/HandleMail#a2p64"/>
+    <link type="designs" ref="story/HandleMail#apbs7"/>
+    <link type="implements" artifact="service:org.moqui.comms.ComposeServices.save#ComposeDraft"/>
+    <link type="implements" artifact="service:org.moqui.comms.ComposeServices.send#Compose"/>
+    <link type="implements" artifact="service:org.moqui.comms.ComposeServices.cancel#ComposeSend"/>
+    <trigger>The draft is saved, or the user sends it.</trigger>
+    <step id="twm8l"><text>Check that the user may send from the chosen account; keep the text where they no longer
+        may.</text></step>
+    <step id="tnt34"><text>Check the recipients; when it is sent, refuse one that is not an address.</text></step>
+    <step id="te1bp"><text>Where the draft was saved elsewhere since, change and send nothing, and return the other
+        text beside the user's.</text></step>
+    <step id="to50r"><text>Where the same message was already sent, return its state and do nothing.</text></step>
+    <step id="tzgpy"><text>Hold it for the seconds in which it can be taken back, or until the time
+        chosen.</text></step>
+    <step id="txc59"><text>Archive the conversation it answers, if the user asked for it.</text></step>
+    <step id="tmwf3"><text>When it is taken back in time, make it a draft again.</text></step>
+</process-outline>

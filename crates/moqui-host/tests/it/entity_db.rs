@@ -57,7 +57,7 @@ fn an_external_postgres_from_the_conf_is_loaded_and_no_postmaster_starts() {
     std::fs::create_dir_all(&runtime).unwrap();
     std::fs::create_dir_all(&server_dir).unwrap();
     let (server, driver) = EmbeddedCluster::start(&server_dir, 20).unwrap();
-    let password = std::fs::read_to_string(server_dir.join("pgpass")).unwrap();
+    let (user, password) = server.app_login();
 
     for (name, value) in [
         (
@@ -69,7 +69,10 @@ fn an_external_postgres_from_the_conf_is_loaded_and_no_postmaster_starts() {
             server.data_dir().to_str().unwrap(),
         ),
         ("moqui_conf__entity_facade__datasource__TRANSACTIONAL__port", "5432"),
-        ("moqui_conf__entity_facade__datasource__TRANSACTIONAL__user", "postgres"),
+        (
+            "moqui_conf__entity_facade__datasource__TRANSACTIONAL__user",
+            user.as_str(),
+        ),
         (
             "moqui_conf__entity_facade__datasource__TRANSACTIONAL__password",
             password.trim(),
@@ -236,6 +239,64 @@ fn like_contains_and_begins_on_a_text_fts_field_on_postgres() {
         ["F1", "F2"]
     );
     assert_eq!(ids(Condition::full_text("body", text("warehouses"))), ["F1", "F2"]);
+    drop(facade);
+    drop(cluster);
+}
+
+/// A row held by one of two records, on Postgres: with an empty key in the row too, in a page, a count and an update by
+/// condition, and the rows that neither holds.
+#[test]
+fn a_row_is_held_by_one_of_two_records_on_postgres() {
+    use moqui_db::sql::{Condition, Exists, FieldRef};
+    let _lock = crate::common::shared();
+    let dir = temp_dir("moqui-held");
+    let _guard = DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let driver: Arc<dyn DbDriver> = Arc::new(driver);
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let facade = open_entity_facade(&framework, Arc::clone(&driver), pool()).unwrap();
+    let (kind, enumeration) = ("moqui.basic.EnumerationType", "moqui.basic.Enumeration");
+    facade.check_tables(&[kind, enumeration]).unwrap();
+    let put = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    for (id, whose) in [("HA", "ME"), ("HB", "OTHER")] {
+        put(kind, &[("enumTypeId", id), ("description", whose)]);
+    }
+    for (id, fields) in [
+        ("H1", &[("enumTypeId", "HA"), ("relatedEnumTypeId", "HB")][..]),
+        ("H2", &[("enumTypeId", "HB"), ("relatedEnumTypeId", "HA")]),
+        ("H3", &[("relatedEnumTypeId", "HA")]),
+        ("H4", &[("enumTypeId", "HB")]),
+        ("H5", &[]),
+    ] {
+        let mut all = vec![("enumId", id)];
+        all.extend(fields);
+        put(enumeration, &all);
+    }
+    let held = |field: &str| -> Condition {
+        let keys = vec![(FieldRef::new(field), "enumTypeId".to_string())];
+        let mine = Condition::equals("description", Value::string("ME"));
+        Exists::new(facade.shared_model(), kind, keys, mine).into()
+    };
+    let any = Condition::or(vec![held("enumTypeId"), held("relatedEnumTypeId")]);
+    let find = |condition: &Condition| facade.find(enumeration).unwrap().condition(condition.clone());
+    let ids = |condition: &Condition| -> Vec<String> {
+        let page = find(condition).order_by("enumId", false).limit(3).list().unwrap();
+        page.iter()
+            .filter_map(|row| row.get("enumId").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    assert_eq!(ids(&any), ["H1", "H2", "H3"]);
+    assert_eq!(find(&any).count().unwrap(), 3);
+    let code = [("enumCode".to_string(), Value::string("held"))];
+    assert_eq!(find(&any).update_all(code).unwrap(), 3);
+    assert_eq!(ids(&Condition::negate(any)), ["H4", "H5"]);
     drop(facade);
     drop(cluster);
 }

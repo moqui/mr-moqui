@@ -33,6 +33,7 @@ use super::fill::tab_devtools;
 const HTML_MAX: usize = 5 * 1024 * 1024;
 /// The most markdown sent, in bytes.
 const MARKDOWN_MAX: usize = 1024 * 1024;
+const TOO_LONG: &str = "The text is larger than 1 MiB: keep a selection";
 /// The longest selection handed to quick create, in characters.
 const CONTEXT_TEXT_MAX: usize = 4000;
 /// The most images kept with a capture, each at most [`IMAGE_MAX`] bytes, [`IMAGES_MAX_BYTES`] in all.
@@ -83,8 +84,10 @@ pub(crate) fn link_markdown(title: &str, url: &str) -> String {
         &format!("<p>{}</p>", escape_html(title)),
         &Url::parse(url).unwrap_or_else(|_| blank()),
         Pick::All,
+        MARKDOWN_MAX,
     )
-    .markdown;
+    .map(|title| title.markdown)
+    .unwrap_or_default();
     let text = text.trim();
     let shown = if text.is_empty() { url } else { text };
     format!("[{shown}]({})\n", url.replace(' ', "%20").replace(')', "%29"))
@@ -159,7 +162,7 @@ pub(crate) fn captured(app: &AppHandle, what: What) -> Result<Captured, String> 
             } else {
                 Pick::Article
             };
-            let converted = html_md::convert(html, &base, pick);
+            let converted = html_md::convert(html, &base, pick, MARKDOWN_MAX).ok_or(TOO_LONG)?;
             images = converted.images;
             converted.markdown
         }
@@ -168,7 +171,7 @@ pub(crate) fn captured(app: &AppHandle, what: What) -> Result<Captured, String> 
         return Err("The page has no text to keep".to_string());
     }
     if markdown.len() > MARKDOWN_MAX {
-        return Err("The text is larger than 1 MiB: keep a selection".to_string());
+        return Err(TOO_LONG.to_string());
     }
     Ok(Captured {
         markdown,

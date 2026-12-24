@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Database jobs" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Changes of tables, indexes and keys, and maintenance, each planned as statements before it
+        runs.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/Jobs.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/JobDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Database/JobDetailTui.xml"/>
+    <section id="sjhd8" title="Jobs">
+        <element id="evjbb" kind="table" label="Jobs">
+            <shows>each job with its state, kind, database, who planned it and when it ran; keys that were dropped
+                and not created again are named</shows>
+            <link type="designs" ref="story/WorkWithDatabase#arf31"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Jobs.xml#JobList"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/Jobs.xml#FilterForm"/>
+        </element>
+    </section>
+    <section id="sy2hf" title="Job">
+        <element id="evqpy" kind="table" label="Statements">
+            <shows>the statements in their order, each with its table, state, time and error</shows>
+            <link type="designs" ref="story/WorkWithDatabase#ajczn"/>
+            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
+            <link type="designs" ref="framework:story/Operate#awgne"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Database/JobDetailTui.xml#StatementList"/>
+        </element>
+        <element id="emaq8" kind="button" label="Run statements">
+            <interaction>confirmed, with the database and the number of statements named</interaction>
+            <response>they run in the background one after the other; one that fails does not stop those that do not
+                need it</response>
+            <link type="designs" ref="story/WorkWithDatabase#anklb"/>
+        </element>
+        <element id="ed6m0" kind="label" label="Progress">
+            <shows>how far the statement of now is, and the sessions it waits for</shows>
+            <interaction>Cancel the job, or cancel or end a session that blocks it</interaction>
+            <response>the user is told when the job ends</response>
+            <link type="designs" ref="story/WorkWithDatabase#arf31"/>
+            <link type="designs" ref="story/WorkWithDatabase#akf1f"/>
+        </element>
+    </section>
+</screen-outline>

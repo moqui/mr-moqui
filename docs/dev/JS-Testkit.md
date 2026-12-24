@@ -240,6 +240,9 @@ A failed `assert` is an assertion failure, as a false condition is, not an error
 | `withProperty(name, value, fn)` | The property only while `fn` runs, then the value it had before; returns what `fn` returned. For a conf setting use `withConf` |
 | `setConf(selector, value)` | A conf attribute by its selector (`ssh-server@public-host`), set over the conf files as its environment name would set it ([Conf-Paths](../../plans/archive/Conf-Paths.md#1-paths-and-names)): `ec.factory.getConfValue` and the server's readers of the conf see it; `null` puts back what the files and the environment give. It holds for the rest of the spec |
 | `withConf(selector, value, fn)` | The attribute only while `fn` runs, then as it was before; returns what `fn` returned |
+| `withWithheld({permissions, artifactGroups, tools}, fn)` | `fn` with the signed-in user's session narrowed by what they would have turned off for agents ([Assist, Settings](../ai/Assist.md)), as a drawer or terminal run of theirs is; returns what `fn` returned. For an access token's narrowing sign in by one: `ec.user.loginUserKey(token, "git")` |
+| `closedFilters(fn)` | The entity filters that failed closed while `fn` ran, each entity and reason once: `[{entityName, message}]`. A filter that cannot be computed (a view with no alias of a field it reads) gives a find no records and refuses a write, and the server only logs it, so a spec that finds as a user under filters asks here. Those of its own thread, not of `parallel` |
+| `operatorCall(name, params, uid)` | A service as a `moqui operator` command of the system user `uid` (0) runs it: in a context of its own, with nobody signed in, authorization off and the mark `ec.user.operatorUid()` reads. It throws the service's errors |
 | `log` | `ec.logger`: `log.info(...)`, `log.warn(...)` |
 | `sleep(ms)` | Pause the spec's thread for `ms` milliseconds (at most a minute; a value that is not a finite number throws), as a client spec's `sleep`: between the looks of a loop that waits for work on another thread, such as a ServiceJob's run ([Pitfalls](#pitfalls)) |
 | `skip(reason)` | Skip the feature, or in `setupSpec` the spec ([Skipped and ignored](#skipped-and-ignored)) |
@@ -482,6 +485,22 @@ try {
 The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`). Only the `moqui
 test` runner allows enabling it: on a server `enable()` throws, so no script there reads the notifications in transit.
 
+### A malware scanner
+
+`ec.factory.getTool("MalwareScanner")` is a stand-in for clamd, which finds the EICAR test string and nothing else, for a spec
+of files that come in with a scanner set ([Run-Deploy](../Run-Deploy.md#malware-scan)):
+
+```js
+const scanner = ec.factory.getTool("MalwareScanner")
+// in two halves, so that no scanner on a developer's machine takes the repository for infected
+const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join("")
+withConf("resource-facade/malware-scan@address", scanner.start(), () => { /* what the scan refuses */ })
+```
+
+`start()` answers its address, `stop()` has it hang up on every client, as a scanner that is down, until the next `start()`,
+`slow(milliseconds)` has it take that long over each file, and `connections()` counts its clients. Only the `moqui test` runner allows it. For a client spec see `scanner` in
+[JS-Test-Client](JS-Test-Client.md#--serve).
+
 ## Agent specs
 
 `moqui test --agents` runs a component's agent tasks instead of its specs: the files `test/agent/*.agent.js`, each a
@@ -626,7 +645,7 @@ How a Moqui Java Spock specification maps to a spec file, as used to port mr-man
   `new Date(effectiveTime + n)` converts to a time stamp.
 - A data-dependent service on a product another spec uses can see that spec's inventory and reservations when it runs
   after it; give a new spec its own stock or its own product.
-- The switches of `MailCapture`, `HttpFixtures` and `NotificationCapture` outlive the spec: reset or disable them in
+- The switches of `MailCapture`, `HttpFixtures`, `NotificationCapture` and `MalwareScanner` outlive the spec: reset or disable them in
   `cleanupSpec` or a `finally`.
 - A loop that waits for a ServiceJob's run (its `ServiceJobRun` row, or a row the job writes) pauses with `sleep(ms)`
   between its looks. `ec.factory.waitWorkerPoolEmpty` is no pause there: it waits for the service worker pool only, not

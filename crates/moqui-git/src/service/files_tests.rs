@@ -1587,6 +1587,35 @@ fn a_text_save_past_the_quota_is_refused() {
     ok("save#Text", &save("a.txt", "1"));
 }
 
+#[test]
+fn a_copy_takes_what_the_quota_has_room_for_or_nothing() {
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    install();
+    users(&facade);
+    login("alice");
+    let from = drive("gitDb", "Papers", &[]);
+    ok(
+        "upload#Resource",
+        &[
+            ("driveId", text(&from)),
+            ("path", text("papers")),
+            ("fileList", files(&[("a.txt", "123"), ("b.txt", "456")])),
+        ],
+    );
+    let to = drive("folder", "Small copies", &[("quotaBytes", Value::I64(10))]);
+    let copy = [
+        ("driveId", text(&from)),
+        ("path", text("papers")),
+        ("toDriveId", text(&to)),
+    ];
+    let copied = ok("copy#Resource", &copy);
+    assert_eq!(field(&maps(&copied, "copiedList")[0], "outcome"), "copied");
+    // six of the ten bytes are used now
+    refused("copy#Resource", &copy, "would pass the quota of drive");
+    assert_eq!(names(&ok("list#Folder", &[("driveId", text(&to))])), ["papers"]);
+}
+
 /// The stub of the record visibility hook (a record whose id starts with OPEN is visible), counting its calls in the
 /// execution context's shared map so a test sees that each record is asked once per request.
 const RECORD_HOOK: &str = r#"<services>
@@ -1972,6 +2001,21 @@ fn an_image_preview_is_a_thumbnail_made_once() {
     assert_eq!(out_text(&photo, "contentType"), "image/png");
     assert_eq!((number(photo.get("width")), number(photo.get("height"))), (17, 33));
     let _ = std::fs::remove_file(on_disk(&out_text(&photo, "previewLocation")));
+    // a file that is no image, whatever its name, has no thumbnail, the first time and after
+    ok(
+        "upload#Resource",
+        &[
+            ("driveId", text(&personal)),
+            ("file", upload("scan.png", b"a page not scanned yet")),
+        ],
+    );
+    for _ in 0..2 {
+        let none = ok(
+            "get#Preview",
+            &[("driveId", text(&personal)), ("path", text("scan.png"))],
+        );
+        assert_eq!(out_text(&none, "kind"), "none");
+    }
     ok(
         "upload#Resource",
         &[

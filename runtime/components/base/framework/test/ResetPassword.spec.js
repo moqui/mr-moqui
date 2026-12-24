@@ -1,22 +1,24 @@
 // The security proof of OWASP ASVS 5.0.0 v5.0.0-6.4.1 (docs/security/proofs/V6-Authentication.md), in-process: the
-// password the system makes, reset#Password's reset password (ec.user.randomString(12): twelve URL-safe base64
-// characters of twelve bytes from the operating system's random source, getrandom, so 72 bits), is random, mailed and
+// password the system makes, reset#Password's reset password (ec.user.randomString(22): 22 URL-safe base64
+// characters from the operating system's random source, getrandom, so 132 bits, v5.0.0-11.5.1), is random, mailed and
 // kept only as its argon2 hash, signs nobody in (update#Password alone takes it, as the old password), is taken once (a
 // password change clears it), and is refused once older than user-facade/password@email-expire-hours (48 by default).
 // The reset password is read from the mail capture, which needs a from address on the PASSWORD_RESET template: the spec
 // sets one and puts the template back after. The in-date check alone is in crates/moqui-core/src/user/login_tests.rs.
+// One mailed before another stays good for its own time, with at most three in date, and a change deletes them all.
 // Nor does a reset password become the new password: update#PasswordInternal refuses it, as the current password and
 // those in the history.
 // Run: ./moq test framework --spec ResetPassword
 const ONCE = "RESETPW_SPEC_ONCE"
 const LATE = "RESETPW_SPEC_LATE"
 const SAME = "RESETPW_SPEC_SAME"
-// a reset password as one could come out of randomString(12) that meets the password rules (a digit and an other
-// character), so only the reset password check can refuse it as the new password
-const PROBE_RESET = "Probe-reset-7_"
-const PASSWORD = "Reset-spec-9!"
-const NEW_PASSWORD = "Reset-spec-10!"
-const NEWER_PASSWORD = "Reset-spec-11!"
+const AGAIN = "RESETPW_SPEC_AGAIN"
+// a reset password as one could come out of randomString(22) that the password rules
+// take, so only the reset password check can refuse it as the new password
+const PROBE_RESET = "Qz7_lagoonK-41xWvTb9mE"
+const PASSWORD = "Lagoon-quartz-9!"
+const NEW_PASSWORD = "Lagoon-quartz-10!"
+const NEWER_PASSWORD = "Lagoon-quartz-11!"
 const USER = "org.moqui.impl.UserServices."
 const REFUSED = "Password could not be updated with the information provided."
 const EXPIRE_HOURS = "user-facade/password@email-expire-hours"
@@ -64,6 +66,7 @@ function makeUser(userId) {
             resetPassword: null, resetPasswordSetDate: null}, true, null, null)
         row.update()
         ec.entity.find("moqui.security.UserPasswordHistory").condition("userId", userId).deleteAll()
+        ec.entity.find("moqui.security.UserResetPassword").condition("userId", userId).deleteAll()
         ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()
     })
 }
@@ -91,6 +94,7 @@ spec({
         makeUser(ONCE)
         makeUser(LATE)
         makeUser(SAME)
+        makeUser(AGAIN)
         templateFrom = sys(() => ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "PASSWORD_RESET")
             .one().fromAddress)
         setTemplateFrom("accounts@reset-spec.example.test")
@@ -103,7 +107,7 @@ spec({
     }
 })
 
-feature("a reset password is random, mailed, kept only as its argon2 hash, and signs nobody in", {
+feature("a reset password is 22 random characters, mailed, kept only as its argon2 hash, and signs nobody in", {
     when() {
         ec.user.logoutUser()
         const asked = [ONCE, LATE].map((userId) => run("reset#Password", {username: username(userId)}))
@@ -116,8 +120,8 @@ feature("a reset password is random, mailed, kept only as its argon2 hash, and s
     },
     then({asked, once, late, stored, signedIn, after}) {
         asked.every((out) => out.said.includes("a reset password was sent"))
-        /^[A-Za-z0-9_-]{12}$/.test(once)
-        /^[A-Za-z0-9_-]{12}$/.test(late)
+        /^[A-Za-z0-9_-]{22}$/.test(once)
+        /^[A-Za-z0-9_-]{22}$/.test(late)
         once != late
         stored.resetPassword.startsWith("$argon2id$")
         !stored.resetPassword.includes(once)
@@ -197,5 +201,70 @@ feature("a reset password is not taken as the new password, only to set one of t
         own.updateSuccessful == true
         matches(NEW_PASSWORD, after.currentPassword)
         after.resetPassword == null
+    }
+})
+
+feature("another email address ends the reset passwords mailed before it, and a new one goes to the new address", {
+    when() {
+        const update = (emailAddress) => sys(() => run("update#UserAccount", {userId: LATE, emailAddress}))
+        sys(() => {
+            const row = ec.entity.find("moqui.security.UserAccount").condition("userId", LATE).one()
+            row.setFields({resetPassword: ec.user.hashPassword("Earlier-reset-word-1"), resetPasswordSetDate: ec.user.nowTimestamp}, true, null, null)
+            row.update()
+            const earlier = ec.entity.makeValue("moqui.security.UserResetPassword")
+            earlier.setFields({userId: LATE, resetPassword: ec.user.hashPassword("Earlier-reset-word-2"), fromDate: ec.user.nowTimestamp}, true, null, null)
+            earlier.setSequencedIdPrimary()
+            earlier.create()
+        })
+        const moved = update("moved." + email(LATE))
+        const stored = account(LATE)
+        const left = sys(() => ec.entity.find("moqui.security.UserResetPassword").condition("userId", LATE).count())
+        const asked = run("reset#Password", {username: username(LATE)})
+        const after = account(LATE)
+        const back = update(email(LATE))
+        return {moved, stored, left, asked, after, back}
+    },
+    then({moved, stored, left, asked, after, back}) {
+        moved.thrown == null
+        stored.emailAddress.startsWith("moved.")
+        stored.resetPassword == null
+        stored.resetPasswordSetDate == null
+        left == 0
+        asked.thrown == null
+        after.resetPassword != null
+        back.thrown == null
+    }
+})
+
+feature("each reset password mailed stays good for its own time, three are in date at most, and a change clears them", {
+    when() {
+        ec.user.logoutUser()
+        const mails = () => Array.from(capture.getMessages()).filter((sent) => Array.from(sent.toList).includes(email(AGAIN)))
+        const asked = []
+        const counts = []
+        for (let i = 0; i < 4; i++) {
+            asked.push(run("reset#Password", {username: username(AGAIN)}))
+            const deadline = Date.now() + (i < 3 ? 10000 : 300)
+            while (mails().length < i + 1 && Date.now() < deadline) sleep(20)
+            counts.push(mails().length)
+            // the next request comes past the interval between two
+            sys(() => {
+                const row = ec.entity.find("moqui.security.UserAccount").condition("userId", AGAIN).one()
+                row.set("resetPasswordSetDate", new Date(Date.now() - (60 - i * 10) * 60000))
+                row.update()
+            })
+        }
+        const first = /reset password has been set to: ([A-Za-z0-9_-]+)/.exec(`${mails()[0].bodyText} ${mails()[0].body}`)[1]
+        const changed = change(AGAIN, first, NEW_PASSWORD)
+        return {asked, counts, changed, after: account(AGAIN),
+            left: sys(() => ec.entity.find("moqui.security.UserResetPassword").condition("userId", AGAIN).count())}
+    },
+    then({asked, counts, changed, after, left}) {
+        asked.every((out) => out.said == asked[0].said)
+        counts.join() == "1,2,3,3"
+        changed.updateSuccessful == true
+        matches(NEW_PASSWORD, after.currentPassword)
+        after.resetPassword == null
+        left == 0
     }
 })

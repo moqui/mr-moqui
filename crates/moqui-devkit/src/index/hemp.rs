@@ -26,7 +26,8 @@
 //!   or moved file's are its root's `was`, and each of its items was at each of them with its id.
 //! - A link is a reference of type `hemp-<type>` from the item it is under ([`ToKind::Hemp`] for a `ref`, `actors` and
 //!   `detail`, its name the qualified reference; [`ToKind::Id`] for an `artifact`, its name the index id as written, and
-//!   for a `file`, `file:component://<component>/<path>`). One whose type may not be written there, or whose target is
+//!   for a `file`, `file:component://<component>/<path>` or `file:crate://<crate>/src/<path>`, which resolves to the
+//!   `script:` artifact of a script the index reads). One whose type may not be written there, or whose target is
 //!   not of the attribute its type takes, is no reference: the check reports it.
 //! - A tag is a `hemp-tag` reference ([`TAG_REF_TYPE`], [`ToKind::Hemp`]) from the artifact of the element it is before,
 //!   or in a file the index reads only for its tags from the artifact `file:<location>` ([`FILE_KIND`]).
@@ -50,6 +51,28 @@ pub const TAG_REF_TYPE: &str = "hemp-tag";
 
 /// The kind of the artifact of a file the index reads only for its tags: `file:<location>`.
 pub const FILE_KIND: &str = "file";
+
+/// The scheme of the location of a Rust file of the framework's own crates, `crate://<crate>/src/<path>`: no component
+/// holds it (§3.4).
+pub const CRATE_SCHEME: &str = "crate://";
+
+/// The location a `code` link's `file` names, in a HEMP file of `component`: a path in the component, or a crate's Rust
+/// file as `crate://<crate>/src/<path>.rs`. `None` when it is neither: no empty, `.` or `..` segment, as a reference's.
+#[must_use]
+pub fn code_location(component: &str, file: &str) -> Option<String> {
+    let file = file.trim();
+    let whole = |path: &str| {
+        !path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    };
+    if let Some(rest) = file.strip_prefix(CRATE_SCHEME) {
+        let (_, path) = rest.split_once('/')?;
+        return (whole(rest) && path.starts_with("src/") && path.ends_with(".rs")).then(|| file.to_string());
+    }
+    let path = file.trim_start_matches('/');
+    (whole(path) && !path.contains("://")).then(|| format!("component://{component}/{path}"))
+}
 
 /// The longest summary: `DevArtifact.summary` is `text-medium`.
 pub const SUMMARY_LENGTH: usize = 255;
@@ -88,13 +111,15 @@ pub fn is_link_target_kind(kind: &str) -> bool {
         })
 }
 
-/// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's `src/`, a
-/// `.qvue`, and client JavaScript (webroot's, and a screen directory's static files). Generated bundles (`*.qvt.*`,
-/// `*.render.js`, `*.min.js`) and webroot's `test/` scripts are not read.
+/// Whether the index reads the file of `kind` at `location` only for its tags (§3.4): Rust in a component's or a crate's
+/// `src/`, a `.qvue`, a `.fancy` template, and client JavaScript (webroot's, and a screen directory's static files). A
+/// template directory's XML that has no widget templates is read so too, which only its text tells. Generated bundles
+/// (`*.qvt.*`, `*.render.js`, `*.min.js`) and webroot's `test/` scripts are not read.
 #[must_use]
 pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
     let relative = location
         .strip_prefix("component://")
+        .or_else(|| location.strip_prefix(CRATE_SCHEME))
         .and_then(|rest| rest.split_once('/'))
         .map_or(location, |(_, relative)| relative);
     let name = relative.rsplit('/').next().unwrap_or(relative);
@@ -103,7 +128,7 @@ pub fn is_tag_scanned(kind: ArtifactKind, location: &str) -> bool {
     };
     match kind {
         ArtifactKind::Rust => relative.starts_with("src/") && relative.ends_with(".rs"),
-        ArtifactKind::ScreenText => name.ends_with(".qvue") || client_js(),
+        ArtifactKind::ScreenText => name.ends_with(".qvue") || name.ends_with(".fancy") || client_js(),
         ArtifactKind::Client => !relative.starts_with("test/") && client_js(),
         _ => false,
     }
@@ -542,20 +567,14 @@ impl Walk<'_> {
             (registry::Target::Artifact(_) | registry::Target::Any, None, Some(artifact), None) => {
                 Ok((ToKind::Id, artifact.trim().to_string()))
             }
-            (registry::Target::File, None, None, Some(file)) => {
-                let path = file.trim().trim_start_matches('/');
-                // a path in the component: no empty, `.` or `..` segment, as a reference's
-                (!path
-                    .split('/')
-                    .any(|segment| segment.is_empty() || segment == "." || segment == ".."))
-                .then(|| (ToKind::Id, format!("{FILE_KIND}:component://{component}/{path}")))
+            (registry::Target::File, None, None, Some(file)) => code_location(component, &file)
+                .map(|location| (ToKind::Id, format!("{FILE_KIND}:{location}")))
                 .ok_or_else(|| {
                     (
                         Dropped::Target,
-                        format!("file \"{file}\" is not a path in the component"),
+                        format!("file \"{file}\" is not a path in the component, nor crate://<crate>/src/<path>.rs"),
                     )
-                })
-            }
+                }),
             (to, ..) => {
                 let takes = match to {
                     registry::Target::Hemp(_) => "ref",
@@ -773,8 +792,8 @@ pub(super) fn xml_tags(text: &str) -> HashMap<(u32, u32), Vec<Reference>> {
     tags
 }
 
-/// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`), with
-/// their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
+/// The tags on lines of their own in a file the index does not read as XML (`// hemp: ...`, `<!-- hemp: ... -->`,
+/// `<#-- hemp: ... -->`), with their lines. Only a comment that opens and closes on its line is read: a `<!-- hemp: -->` over several lines is not
 /// a tag here. Empty unless the text has `hemp:`.
 pub fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
     if !text.contains("hemp:") {
@@ -785,7 +804,11 @@ pub fn tag_lines(text: &str) -> Vec<(u32, Vec<Reference>)> {
         let line = line.trim();
         let comment = if let Some(rest) = line.strip_prefix("//") {
             rest.trim_start_matches(['/', '!'])
-        } else if let Some(rest) = line.strip_prefix("<!--").and_then(|rest| rest.strip_suffix("-->")) {
+        } else if let Some(rest) = line
+            .strip_prefix("<!--")
+            .or_else(|| line.strip_prefix("<#--"))
+            .and_then(|rest| rest.strip_suffix("-->"))
+        {
             rest
         } else {
             continue;
@@ -826,6 +849,8 @@ pub(super) fn scanned_file(info: &FileInfo<'_>, text: &str) -> FileIndex {
     let origin = match info.location.rsplit_once('.').map(|(_, extension)| extension) {
         Some("rs") => "rust",
         Some("qvue") => "qvue",
+        Some("fancy") => "fancy",
+        Some("xml") => "xml",
         _ => "js",
     };
     let mut rows = Rows::new(info, hash, origin);

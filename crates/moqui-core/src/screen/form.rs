@@ -25,6 +25,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+use moqui_db::json_field::{CUSTOM_FIELDS, JSON_TYPE};
 use moqui_db::model::{EntityDefinition, EntityModel};
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
@@ -58,6 +59,12 @@ pub struct FormInstance {
     pub(crate) aggregation: Option<super::aggregate::Aggregation>,
     /// The fields the list shows, for an aggregation that groups (which reads them for each render).
     pub(crate) list_columns: Option<ListColumns>,
+    /// The form's `auto-fields-custom` elements, whose fields each render merges ([`with_custom_fields`]).
+    pub(crate) custom_fields: Vec<super::custom_fields::AutoFields>,
+    /// The custom fields merged into a form-list, each by its field's name.
+    pub(crate) custom_keys: Vec<(String, moqui_db::json_field::JsonKey)>,
+    /// This form-list with the custom fields of the users who rendered it last.
+    pub(crate) merged_lists: super::custom_fields::MergedLists,
 }
 
 impl FormInstance {
@@ -90,6 +97,7 @@ impl FormInstance {
     }
 
     fn of(def: &ScreenDef, node: &MNode) -> Result<Self, Error> {
+        let custom_fields = super::custom_fields::take_elements(node);
         let name = node.attribute("name").unwrap_or_default();
         let list = node.has_name("form-list");
         let label = format!("{} form {name}", def.location);
@@ -98,7 +106,11 @@ impl FormInstance {
             Some(find) if list => {
                 let copy = find.deep_copy();
                 copy.set_attribute("list", list_name.clone());
-                copy.set_attribute("form-select-fields", form_select_fields(node).join(","));
+                let (selected, shown) = select_attributes(node);
+                copy.set_attribute("form-select-fields", selected);
+                if !shown.is_empty() {
+                    copy.set_attribute("form-select-shown", shown);
+                }
                 let actions = MNode::new("actions");
                 actions.append_node(copy.clone());
                 let whole = Actions::from_xml(actions.write_string(), &format!("{label} entity-find"))?;
@@ -144,6 +156,9 @@ impl FormInstance {
         Ok(Self {
             aggregation,
             list_columns,
+            custom_fields,
+            custom_keys: super::custom_fields::keys_of(node),
+            merged_lists: super::custom_fields::MergedLists::default(),
             name,
             list,
             xml: Arc::from(node.write_string()),
@@ -157,11 +172,34 @@ impl FormInstance {
     }
 }
 
+/// What a form-list's find selects: the names of [`form_select_fields`], and as script expressions, each a name or an
+/// empty text, those of the fields a `hide` expression may leave out. A field that is hidden is not selected, so a view
+/// that groups its rows does not group them by what the user does not see.
+fn select_attributes(form: &MNode) -> (String, String) {
+    let fields = form.children_named("field");
+    let hide_of = |name: &str| {
+        fields
+            .iter()
+            .find(|field| field.attribute_is("name", name))
+            .and_then(|field| field.attribute("hide"))
+            .filter(|hide| !hide.trim().is_empty() && hide != "true" && hide != "false")
+    };
+    let mut selected = Vec::new();
+    let mut shown = Vec::new();
+    for name in form_select_fields(form) {
+        match hide_of(&name) {
+            Some(hide) => shown.push(format!("(({hide}) ? \"\" : \"{name}\")")),
+            None => selected.push(name),
+        }
+    }
+    (selected.join(","), shown.join(", "))
+}
+
 /// The fields a form-list's `entity-find` selects, as Java's `FormListRenderInfo`: the fields of the
 /// columns (the `form-list-column` or `columns` field refs, otherwise each field whose widget is not
 /// hidden), then the hidden fields that have a `default-field`, then the fields the `view-board`,
 /// `view-calendar` and `view-tree` name (not in Java). A user's saved column selection comes through the node: as in Java,
-/// `render_user_columns_form` rebuilds the form with those columns.
+/// `render_form_for_user` rebuilds the form with those columns.
 fn form_select_fields(form: &MNode) -> Vec<String> {
     let fields = form.children_named("field");
     let mut names: Vec<String> = Vec::new();
@@ -233,7 +271,17 @@ fn form_select_fields(form: &MNode) -> Vec<String> {
             }
         }
     }
+    // a custom field is selected as the type of its definition
     names
+        .into_iter()
+        .map(|name| {
+            let field = fields.iter().find(|field| field.attribute_is("name", name.as_str()));
+            match field {
+                Some(field) => super::custom_fields::select_name(field, name),
+                None => name,
+            }
+        })
+        .collect()
 }
 
 /// The fields a form-list shows, with each one's `hide` expression, as the macros' `formListColumns` picks them: the
@@ -367,6 +415,18 @@ pub fn assemble(
     Ok(instance)
 }
 
+/// `form` for the render: with the custom fields of its `auto-fields-custom` elements that the user sees on the screen
+/// at `path` under the apps root (on any screen for `None`), or as it is when there are none
+/// (docs/data/Custom-Fields.md, On screens).
+pub(crate) fn with_custom_fields(
+    def: &ScreenDef,
+    form: Arc<FormInstance>,
+    path: Option<&str>,
+) -> Result<Arc<FormInstance>, Error> {
+    let merged = super::custom_fields::merged(&form, path, &|node| FormInstance::of(def, node))?;
+    Ok(merged.unwrap_or(form))
+}
+
 /// The names of the `ai-opt-out` fields of the forms of `def`, with those of the forms they extend. A form that does not
 /// assemble without its context gives what its own text has.
 pub fn ai_opt_out_fields(factory: &ExecutionContextFactory, def: &ScreenDef) -> std::collections::BTreeSet<String> {
@@ -469,8 +529,9 @@ fn assemble_node(
     let mut column_info: Vec<(String, Vec<String>)> = Vec::new();
 
     if let Some(mut extends) = base.attribute("extends").filter(|text| !text.is_empty()) {
-        if dynamic {
+        if dynamic && extends.contains("${") {
             extends = script::expand(&extends)?;
+            refuse_foreign_location(factory, def, &extends)?;
         }
         let as_of_form = as_of_form.or_else(|| AsOf::declared_on(&base).then_some(&base));
         let found = extends_node(facade, factory, def, &extends, depth, dynamic, as_of_form)?;
@@ -517,6 +578,13 @@ fn assemble_node(
                 if is_list && !sub.attribute_is("auto-columns", "false") {
                     column_info.push((entity_name, displayed));
                 }
+            }
+            super::custom_fields::ELEMENT => {
+                let mut entity_name = sub.attribute("entity-name").unwrap_or_default();
+                if dynamic {
+                    entity_name = script::expand(&entity_name)?;
+                }
+                super::custom_fields::keep_element(&assembled, &sub, &entity_name);
             }
             "auto-fields-service" => {
                 let mut service_name = sub.attribute("service-name").unwrap_or_default();
@@ -631,6 +699,30 @@ fn conditional_header_title(field: &MNode) {
     }
 }
 
+/// Refuse an `extends` made from the context whose location is not a component's file, the screen itself or a `DbForm`:
+/// a form's attributes run as server script, and a request or a record that names a location (a file kept as content)
+/// gives no script.
+fn refuse_foreign_location(factory: &ExecutionContextFactory, def: &ScreenDef, extends: &str) -> Result<(), Error> {
+    let Some((location, _)) = extends.split_once('#') else {
+        return Ok(());
+    };
+    if location == def.location
+        || is_db_form(location)
+        || super::sri::component_file(factory, &def.location, location)
+    {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "A form in {} extends {extends}, which is not a form of a component's screen or a DbForm",
+        def.location
+    )))
+}
+
+/// Whether the location part of an `extends` names a form made of `DbForm` records.
+fn is_db_form(location: &str) -> bool {
+    location == "moqui.screen.form.DbForm" || location == "DbForm"
+}
+
 fn extends_node(
     facade: &ScreenFacade,
     factory: &ExecutionContextFactory,
@@ -647,7 +739,7 @@ fn extends_node(
     if location == def.location {
         return assemble_node(facade, factory, def, form_name, depth + 1, dynamic, as_of_form);
     }
-    if location == "moqui.screen.form.DbForm" || location == "DbForm" {
+    if is_db_form(location) {
         return db_form_node(form_name, AsOf::of_form(as_of_form)?);
     }
     let other = facade.screen_def(factory, location)?;
@@ -724,6 +816,9 @@ fn merge_form_nodes(base: &MNode, over: &MNode, deep_copy: bool, copy_fields: bo
     if copy_fields {
         for field in over.named_iter("field") {
             merge_field_node(base, &field, deep_copy);
+        }
+        for element in over.children_named(super::custom_fields::ELEMENT) {
+            super::custom_fields::keep_element(base, &element, &element.attribute("entity-name").unwrap_or_default());
         }
     }
     if let Some(layout) = over.first_named("field-layout") {
@@ -1007,7 +1102,8 @@ pub(super) struct EntityShape {
     /// The view's `pq-expression` aliases with `default-display="true"`, which the auto fields show after the others.
     pub pq_display: Vec<String>,
     /// The fields the auto fields leave out: the encrypted ones and the password fields (by name, on any entity), which a
-    /// screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92).
+    /// screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92),
+    /// and the json ones.
     pub hidden: Vec<String>,
     /// The data tools leave these out of auto fields. Existing application forms keep them.
     deprecated: Vec<String>,
@@ -1133,6 +1229,13 @@ fn entity_shape_of(entity: &EntityDefinition) -> EntityShape {
                 || entity.fields.iter().any(|field| field.encrypt && &field.name == *name)
                 || entity.aliases.iter().any(|alias| alias.encrypt && &alias.name == *name)
         })
+        // a json field has no widget
+        .chain(
+            fields
+                .iter()
+                .filter(|(_, field_type, _)| field_type == JSON_TYPE)
+                .map(|(name, _, _)| name),
+        )
         .cloned()
         .collect();
     EntityShape {
@@ -1503,6 +1606,21 @@ fn set_sub_field_validate_attrs(def: &ScreenDef, form: &MNode, attribute: &str, 
     }
 }
 
+/// Whether the parameter is a json field: of the entity its `entity-name` names, else of the service's noun.
+fn is_json_field(noun: Option<&EntityShape>, parameter: &crate::service::define::ParamDef) -> bool {
+    let own = parameter
+        .entity_name
+        .as_deref()
+        .and_then(|name| entity_shape(name).ok());
+    let name = parameter.field_name.as_ref().unwrap_or(&parameter.name);
+    own.as_deref().or(noun).is_some_and(|shape| {
+        shape
+            .fields
+            .iter()
+            .any(|(field, field_type, _)| field == name && field_type == JSON_TYPE)
+    })
+}
+
 /// `addServiceFields`: a field for each parameter of the service, with `validate-service` on its default field.
 fn add_service_fields(
     service: &crate::service::call::FormService,
@@ -1522,6 +1640,10 @@ fn add_service_fields(
     }
     for parameter in parameters {
         if excludes.contains(&parameter.name) || parameter.name == "lastUpdatedStamp" || parameter.name.is_empty() {
+            continue;
+        }
+        // a json field has no widget
+        if parameter.name == CUSTOM_FIELDS || is_json_field(noun.as_deref(), parameter) {
             continue;
         }
         let field = MNode::new("field");

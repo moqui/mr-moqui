@@ -253,6 +253,13 @@ fn registration_takes_public_clients_with_checked_redirect_uris() {
     assert_eq!(answer["token_endpoint_auth_method"], "none");
     assert_eq!(answer["redirect_uris"], json!([REDIRECT]));
     assert_eq!(answer["client_name"].as_str().map(str::len), Some(100));
+    // a name in letters of any script is kept as it is written
+    let (status, answer) = register_client(
+        &bed,
+        &json!({"client_name": "Café  نص 工具", "redirect_uris": [REDIRECT]}),
+    );
+    assert_eq!(status, 201, "{answer}");
+    assert_eq!(answer["client_name"], "Café نص 工具");
     for (metadata, error) in [
         (
             json!({"redirect_uris": ["http://app.example.com/cb"]}),
@@ -516,6 +523,51 @@ fn a_code_is_used_once_with_its_verifier_and_a_reuse_revokes_the_grant() {
             .error,
         "invalid_client"
     );
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-10.4.3 (docs/security/proofs/V10-OAuth-and-OIDC.md), in-process: an
+/// authorization code of the MCP server's OAuth ends with `mcp@oauth-code-seconds`, one minute by default, and a conf that
+/// asks for more than ten minutes gets the default, not what it asks. The code's end is moved into the past to stand for
+/// the wait; the same code with its end ahead is exchanged.
+#[test]
+fn a_code_ends_after_a_minute_and_no_setting_makes_it_live_past_ten() {
+    let millis_of = |bed: &Bed, client: &str| {
+        let row = grant_row(bed, client);
+        row.get("codeExpireDate")
+            .and_then(moqui_core::user::value_millis)
+            .expect("the code's end")
+    };
+    for (seconds, lives) in [("", 60), ("600", 600), ("601", 60), ("86400", 60), ("0", 60)] {
+        let bed = bed(&format!(r#"{ON} oauth-code-seconds="{seconds}""#));
+        let _entered = bed.ctx.enter();
+        let (_, _) = ready(&bed);
+        let client = client_id(&bed);
+        let before = moqui_core::user::now_millis();
+        let code = consent(&bed, &client, ASK);
+        let ends = millis_of(&bed, &client);
+        let after = moqui_core::user::now_millis();
+        assert!(
+            (before + lives * 1000..=after + lives * 1000).contains(&ends),
+            "{seconds:?}: {} s",
+            (ends - before) / 1000
+        );
+        if seconds.is_empty() {
+            let _authz = bed.ctx.disable_authz();
+            bed.facade
+                .find(GRANT)
+                .unwrap()
+                .update_all([(
+                    "codeExpireDate".to_string(),
+                    moqui_core::user::stamp_value(before - 1000),
+                )])
+                .unwrap();
+            let late = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap_err();
+            assert_eq!(late.error, "invalid_grant");
+            assert_eq!(late.description, "the code expired");
+            let code = consent(&bed, &client, ASK);
+            assert!(exchange_form(&bed, &code_form(&client, &code, VERIFIER)).is_ok());
+        }
+    }
 }
 
 #[test]

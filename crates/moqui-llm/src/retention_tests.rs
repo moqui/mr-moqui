@@ -22,6 +22,7 @@ use moqui_lib::object::Value;
 use crate::retention::{clean, Cleaned, Retention};
 
 const DAY: i64 = 86_400_000;
+const FACET: &str = "moqui.agent.AgentSelfAuditFacet";
 
 fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()
@@ -172,6 +173,7 @@ fn run_clean(facade: &EntityFacade, retention: Retention) -> Cleaned {
 const DEFAULTS: Retention = Retention {
     run_days: 90,
     conversation_days: 365,
+    private_days: 7,
 };
 
 #[test]
@@ -276,6 +278,7 @@ fn zero_days_keep_everything_and_a_passed_deadline_stops_early() {
         Retention {
             run_days: 0,
             conversation_days: 0,
+            private_days: 0,
         },
     );
     assert_eq!(kept, Cleaned::default());
@@ -288,4 +291,63 @@ fn zero_days_keep_everything_and_a_passed_deadline_stops_early() {
         "conversationId",
         "RT_KEEP"
     ));
+}
+
+/// Make the conversation private `age` days ago.
+fn private(facade: &EntityFacade, id: &str, age: i64) {
+    let mut row = facade
+        .find("moqui.agent.AgentConversation")
+        .unwrap()
+        .eq("conversationId", s(id))
+        .one()
+        .unwrap()
+        .unwrap();
+    row.set("isPrivate", s("Y"));
+    row.set("privateDate", days_ago(age));
+    row.update(facade).unwrap();
+}
+
+#[test]
+fn a_private_conversation_goes_after_its_days_with_its_workers_and_what_cites_it() {
+    let facade = moqui_core::testing::open();
+    conversation(&facade, "RT_PRIV", 10, "AgrCompleted");
+    // what a self audit made of a conversation goes when it becomes private, and with it when it is deleted
+    let facet = |id: &str| row(&facade, FACET, &[("conversationId", s(id)), ("wanted", s("a report"))]);
+    let has_facet = |id: &str| exists(&facade, FACET, "conversationId", id);
+    conversation(&facade, "RT_AUDITED", 1, "AgrCompleted");
+    facet("RT_AUDITED");
+    crate::retention::forget(&facade, "RT_AUDITED", "RT_USER").unwrap();
+    assert!(!has_facet("RT_AUDITED"));
+    facet("RT_PRIV");
+    private(&facade, "RT_PRIV", 9);
+    conversation(&facade, "RT_WORKER", 10, "AgrCompleted");
+    let mut worker = facade
+        .find("moqui.agent.AgentConversation")
+        .unwrap()
+        .eq("conversationId", s("RT_WORKER"))
+        .one()
+        .unwrap()
+        .unwrap();
+    worker.set("parentRunId", s("RT_PRIV_R"));
+    worker.update(&facade).unwrap();
+    // its days count from when it was made private, and an open one never waits less
+    conversation(&facade, "RT_PRIV_TODAY", 300, "AgrCompleted");
+    private(&facade, "RT_PRIV_TODAY", 0);
+    conversation(&facade, "RT_PRIV_OPEN", 10, "AgrInputRequired");
+    private(&facade, "RT_PRIV_OPEN", 9);
+    conversation(&facade, "RT_PLAIN", 10, "AgrCompleted");
+    for run in ["RT_PRIV_R", "RT_PLAIN_R"] {
+        row(
+            &facade,
+            "moqui.agent.AgentScore",
+            &[("scoreId", s(&format!("{run}_S"))), ("agentRunId", s(run))],
+        );
+    }
+    let cleaned = run_clean(&facade, DEFAULTS);
+    assert_eq!((cleaned.conversations, cleaned.runs, cleaned.failed), (2, 2, 0));
+    let there = |id: &str| exists(&facade, "moqui.agent.AgentConversation", "conversationId", id);
+    assert!(!there("RT_PRIV") && !there("RT_WORKER") && !has_facet("RT_PRIV"));
+    assert!(there("RT_PRIV_TODAY") && there("RT_PRIV_OPEN") && there("RT_PLAIN"));
+    assert!(!exists(&facade, "moqui.agent.AgentScore", "agentRunId", "RT_PRIV_R"));
+    assert!(exists(&facade, "moqui.agent.AgentScore", "agentRunId", "RT_PLAIN_R"));
 }

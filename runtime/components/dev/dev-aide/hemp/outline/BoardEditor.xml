@@ -14,9 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Board editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>A board of a HEMP set in the whiteboard's file mode (plans/Dev-HEMP.md §7.6, H23 to H26), one person's at
-        a time, with the wireframe and flowchart libraries and hemp: and artifact: links. In the terminal a board has no
-        drawing: its name, its texts and its links, with the board's link for the browser (BoardTui).</description>
+    <description>A board of a HEMP set in the whiteboard's file mode, one person's at a time, with the wireframe and
+        flowchart libraries and hemp: and artifact: links. In the terminal a board has no drawing: its name, its texts
+        and its links, with the board's link for the browser (BoardTui). Dev Assist reads a board and draws on it by a
+        change set.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/Board.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/BoardTui.xml"/>
     <link type="code" file="screen/DevAide/Boards/Board.qvue"/>
@@ -39,7 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="e8nzp" kind="button" label="Link to">
             <interaction>a shape selected, Link to clicked and an item found by the artifact index's search</interaction>
-            <response>the shape linked: hemp:component:path#id for a HEMP item, artifact:index id for anything else</response>
+            <response>the shape linked: hemp:component:path#id for a HEMP item, artifact:index id for anything
+                else</response>
             <link type="designs" ref="story/GatherRequirements#a6ntv"/>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#linkChoices:get"/>
@@ -59,11 +61,13 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ec6ty" kind="form" label="Board">
             <shows>the drawing, and on a new layout sketch its skeleton from the outline</shows>
             <interaction>drawn on, and Save clicked</interaction>
-            <response>the board saved by the hash it was read at, and its preview kept outside the repository; after someone else's Save it is not
-                saved over theirs, and Download yours and Open theirs are offered</response>
+            <response>the board saved by the hash it was read at, and its preview kept outside the repository; after
+                someone else's Save it is not saved over theirs, and Download yours and Open theirs are
+                offered</response>
             <link type="designs" ref="story/GatherRequirements#a6ntv"/>
             <link type="designs" ref="story/DesignUserInterface#absk7"/>
             <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="designs" ref="story/DesignUserInterface#adesb"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/Board.xml#saveBoard:post"/>
         </element>
         <element id="eu3fr" kind="field" label="Image">

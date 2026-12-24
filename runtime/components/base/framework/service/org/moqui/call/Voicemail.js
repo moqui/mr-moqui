@@ -65,6 +65,15 @@ const property = (name, fallback) => {
 }
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const maxSeconds = () => clamp(Number(property('voicemail@max-seconds', '120')) || 120, 10, 600)
+/** The most messages a box holds out of the trash; 0 is no limit. */
+const maxMessages = () => {
+  const most = Math.floor(Number(property('voicemail@max-messages', '500')))
+  return Number.isFinite(most) && most >= 0 ? most : 500
+}
+/** The messages one caller leaves a box in CALLER_WINDOW_MS; callers who show no number share a wider one. */
+const CALLER_MESSAGES = 10
+const UNKNOWN_MESSAGES = 30
+const CALLER_WINDOW_MS = 60 * 60000
 const trashDays = () => Math.max(Number(property('voicemail@trash-days', '30')) || 0, 0)
 const transcribeOn = () => property('voicemail@transcribe', 'false') === 'true'
 const callRingSeconds = () => Math.max(10, Number(property('calls@ring-seconds', '45')) || 45)
@@ -201,9 +210,22 @@ function routing(p) {
   return { busy: !!status && status.inCall === 'Y', voicemailSeconds, ringExpireSeconds: voicemailSeconds + RING_GRACE_SECONDS }
 }
 
+/** Whether a box holds as many messages as it may: none is deleted to make room, so its owner does. */
+function boxFull(box) {
+  const most = maxMessages()
+  return most > 0 && find(VOICEMAIL).condition('voicemailBoxId', box.voicemailBoxId).condition('folder', '!=', 'trash').count() >= most
+}
+
+/** Whether the caller left the box as many messages as one may for now, those in its trash among them. */
+function callerFull(box, number) {
+  return find(VOICEMAIL).condition('voicemailBoxId', box.voicemailBoxId).condition('fromNumber', blank(number) ? null : number)
+    .condition('receivedDate', '>=', new Date(nowMs() - CALLER_WINDOW_MS)).count() >= (blank(number) ? UNKNOWN_MESSAGES : CALLER_MESSAGES)
+}
+
 /**
  * Internal (the SIP engine): a call goes to voicemail: reason noAnswer, busy, declined, or access (the access number).
  * The call moves there (the users rung missed it) and the box is the one of the user it rang, made when they have none.
+ * full: the box takes no message of this caller now, which the engine tells them in place of the greeting.
  */
 function begin(p) {
   const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
@@ -236,7 +258,8 @@ function begin(p) {
     moving.update()
   }
   return { mode: 'deposit', voicemailBoxId: box.voicemailBoxId, greetingLocation: box.greetingLocation || null,
-    greetingText: box.greetingText || null, greetingUserId: box.userId || null, maxSeconds: maxSeconds(), fromNumber: number, fromName: name, hasPin: !blank(box.pinHash) }
+    greetingText: box.greetingText || null, greetingUserId: box.userId || null, maxSeconds: maxSeconds(), fromNumber: number, fromName: name, hasPin: !blank(box.pinHash),
+    full: boxFull(box) || callerFull(box, number) }
 }
 
 /**
@@ -417,7 +440,8 @@ function discardSpool(tempPath) {
  */
 function received(box, voicemail, noteRoom) {
   const from = voicemail.fromName || voicemail.fromNumber || ec.l10n.localize('Unknown number')
-  const title = ec.resource.expand('New voicemail from ${from}', '', { from })
+  const title = ec.resource.expand(boxFull(box) ? 'New voicemail from ${from}. The box is full now: delete messages to take new ones'
+    : 'New voicemail from ${from}', '', { from })
   // a ring group's box tells each of its members (V3)
   const userIds = box.userId ? [box.userId] : box.ringGroupId ? rows('moqui.call.RingGroupMember', { ringGroupId: box.ringGroupId }).map((m) => m.userId) : []
   const safely = (label, fn) => {

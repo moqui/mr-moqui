@@ -106,6 +106,8 @@ type MoquiFields<N extends string> = [MoquiEntityOf<N>] extends [never]
       ? MoquiEntityOf<N>["fields"]
       : MoquiMap;
 type MoquiFieldName<N extends string> = keyof MoquiFields<N> & string;
+/** One key of a `type="json"` field, with the type it is compared as when that is not text: `customFields.weight:number-decimal`. */
+type MoquiJsonKeyName<N extends string> = `${MoquiFieldName<N>}.${string}`;
 type MoquiPk<N extends string> = [MoquiEntityOf<N>] extends [never]
     ? string
     : MoquiEntityOf<N> extends MoquiEntityShape
@@ -143,6 +145,8 @@ type MoquiFieldProperties<N extends string> = {
 };
 interface EntityValueMethods<N extends string = string> {
     get<K extends MoquiFieldName<N>>(field: K): MoquiFields<N>[K] | null;
+    /** A key of a json field the find selected, named without its type. */
+    get(field: MoquiJsonKeyName<N>): unknown;
     /** The setters and writes return the value, so they chain: `makeValue(name).setAll(fields).setSequencedIdPrimary().create()`. */
     set<K extends MoquiFieldName<N>>(field: K, value: MoquiFieldInput<MoquiFields<N>[K]>): this;
     setFields(fields: MoquiMap, setIfEmpty?: boolean, namePrefix?: string | null, pks?: boolean | null): this;
@@ -161,6 +165,8 @@ interface EntityValueMethods<N extends string = string> {
     /** Whether the field changed since the value was read or last written, so an update writes it. */
     isFieldModified(field: string): boolean;
     isModified(): boolean;
+    /** Whether the field is encrypted and could not be decrypted, so it reads as a placeholder: not a value to compare with, sign with or send. */
+    isUnreadable(field: string): boolean;
     /** What the field held when the value was read or last written. */
     getOriginalDbValue(field: string): unknown;
     /** Whether every primary key field has a value. */
@@ -377,14 +383,14 @@ interface MoquiVectorStatus {
 
 /** A find builder. Each chain method returns the builder; a run (`list()`, `one()`, `count()`) can be repeated. */
 interface EntityFind<N extends string = string> {
-    condition(field: MoquiFieldName<N>, value: unknown): EntityFind<N>;
+    condition(field: MoquiFieldName<N> | MoquiJsonKeyName<N>, value: unknown): EntityFind<N>;
     /** The operator is a name of Java's factory: `equals`, `not-equals`, `less-than`, `greater`, `<=`, `like`, `in`, `between`, `is-null` and the rest. An unknown one is an error. */
-    condition(field: MoquiFieldName<N>, operator: string | null, value: unknown): EntityFind<N>;
+    condition(field: MoquiFieldName<N> | MoquiJsonKeyName<N>, operator: string | null, value: unknown): EntityFind<N>;
     /** Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it. */
     conditionDate(fromField: string, thruField: string, moment?: TimestampInput | null): EntityFind<N>;
     condition(fields: MoquiMap | null): EntityFind<N>;
     condition(condition: EntityCondition | null): EntityFind<N>;
-    havingCondition(condition: EntityCondition | null): EntityFind<N>;
+    havingCondition(condition: EntityCondition | MoquiMap | null): EntityFind<N>;
     searchFormMap(inputs: MoquiMap, defaultParameters?: MoquiMap | null, skipFields?: string | null, ...rest: unknown[]): EntityFind<N>;
     requireSearchFormParameters(require?: boolean): EntityFind<N>;
     useCache(flag?: boolean | null): EntityFind<N>;
@@ -598,6 +604,15 @@ interface ServiceResultFuture<S extends string> {
 interface DataLoadFailure {
     location: string;
     reason: string;
+    /** With `restoreSnapshot`, how many records of one entity in the location the reason is about. */
+    records?: number;
+}
+
+/** An entity a snapshot's load leaves out by rule: how many of its records, and why. */
+interface DataLoadSkipped {
+    entityName: string;
+    records: number;
+    reason: string;
 }
 
 /** `ec.entity.makeDataLoader()`: each setter returns the loader; `load`, `check`, `checkInfo` and `list` run it. */
@@ -615,6 +630,7 @@ interface EntityDataLoader {
     csvDelimiter(delimiter: string): EntityDataLoader;
     csvCommentStart(commentStart: string): EntityDataLoader;
     csvQuoteChar(quoteChar: string): EntityDataLoader;
+    /** The timeout of each of the load's transactions. */
     transactionTimeout(seconds: number): EntityDataLoader;
     useTryInsert(flag: boolean): EntityDataLoader;
     onlyCreate(flag: boolean): EntityDataLoader;
@@ -626,8 +642,17 @@ interface EntityDataLoader {
     messageNoActionFiles(flag: boolean): EntityDataLoader;
     restrictSensitiveEntities(flag: boolean): EntityDataLoader;
     protectUserAccounts(flag: boolean): EntityDataLoader;
-    /** The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws. */
-    load(messages?: string[], failures?: DataLoadFailure[]): number;
+    /** On an instance whose purpose is production: load demo data, whose accounts have published passwords, after all. */
+    confirmDemoData(flag: boolean): EntityDataLoader;
+    /** The warning that names those accounts, for a load that needs `confirmDemoData(true)`; null when nothing has to be confirmed. */
+    demoDataWarning(): string | null;
+    /** The import of a data snapshot: it goes on past what it cannot load, leaves out the entities a snapshot does not bring, and commits as it goes. */
+    restoreSnapshot(flag: boolean): EntityDataLoader;
+    /**
+     * The records loaded. A file or location that failed is in the messages and, as `{location, reason}`, in failures; a text that fails throws.
+     * With `restoreSnapshot` there is also a failure for each entity with records that did not load, and `skipped` has the entities left out by rule.
+     */
+    load(messages?: string[], failures?: DataLoadFailure[], skipped?: DataLoadSkipped[]): number;
     /** With no argument the messages of what did not match; with an array, the fields checked. */
     check(): string[];
     check(messages: string[]): number;
@@ -639,6 +664,37 @@ interface EntityDataLoader {
 }
 
 // ---- server ec: the facade surface ----
+
+/** A custom field defined for an entity (docs/data/Custom-Fields.md), as `ec.entity.getCustomFields` answers it. */
+interface MoquiCustomField {
+    customFieldId: string;
+    /** `customFields.weight`: its name in forms, finds and rows. */
+    name: string;
+    key: string;
+    /** `weight:number-decimal`: the key as a write names it. */
+    typedKey: string;
+    label: string;
+    help: string | null;
+    /** An enumeration of CustomFieldType, such as `CftDecimal`. */
+    type: string;
+    required: boolean;
+    defaultValue: string | null;
+    minValue: string | null;
+    maxValue: string | null;
+    maxLength: number | null;
+    showInList: boolean;
+    isFilter: boolean;
+    isIndexed: boolean;
+    typeFieldName: string | null;
+    recordTypes: string[];
+    screens: string[];
+    options: { value: string; label: string; ended: boolean }[];
+    /** False only for one that `all` adds. */
+    maySee: boolean;
+    mayChange: boolean;
+    ended: boolean;
+    record: { entityName: string; text: string } | null;
+}
 
 interface MoquiEntityFacade {
     find<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityFind<N>;
@@ -670,6 +726,24 @@ interface MoquiEntityFacade {
     embedPendingVectors(options?: { entityName?: string | null; fieldName?: string | null; limit?: number | null } | null): MoquiMap[];
     /** MR Moqui: how many rows of the framework-filled vector fields wait for the fill job. */
     vectorBacklog(options?: { entityName?: string | null; fieldName?: string | null } | null): MoquiMap[];
+    /**
+     * MR Moqui: make the index that serves ranges and order of one key of a `type="json"` field
+     * (`customFields.weight:number-decimal`), without blocking the table. True when the index is there; false when the
+     * database did not make it, which is logged. Finds work without it. An error with a transaction open: call it from a
+     * service with `transaction="ignore"` registered on commit.
+     */
+    addJsonKeyIndex(entityName: string, fieldName: string): boolean;
+    /** MR Moqui: the custom fields defined for an entity that the user sees, in the order they are shown. */
+    getCustomFields(entityName: string, all?: boolean): MoquiCustomField[];
+    /** MR Moqui: the entities that have `customFields`, no views: what a custom field may be of. */
+    getCustomFieldEntityNames(): string[];
+    /**
+     * MR Moqui: a condition for a find of EntityAuditLog that leaves out the changes of the custom fields the user does
+     * not see; null when they see them all.
+     */
+    customFieldAuditCondition(entityName: string | string[]): EntityCondition | null;
+    /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. An error with a transaction open. */
+    dropJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** The time zone of the database timestamps: UTC. Accepted and ignored as the fourth argument of `ec.l10n.format`. */
     readonly databaseTimeZone: string;
     /** By the primary key values in the entity's key order; null with fewer values than key fields. */
@@ -686,12 +760,17 @@ interface MoquiEntityFacade {
         (MoquiMap & { entityName: string; fieldName: string; type: string; inDbView: boolean; deprecated: boolean })[];
     getEntityDefinition(entityName: string): (MoquiMap & {
         entityInfo: MoquiMap & { deprecated: boolean; rebuilt: boolean; runtime: boolean };
+        /** The records that hold this one for the entity filters; null when a mark does not lead to one record. */
+        filterParents: { entityName: string; through: "all" | "any"; empty: "nobody" | "shared" }[] | null;
+        /** A view's members, each with its own fields that the view has a plain alias of; null for an entity. */
+        memberEntities: { entityAlias: string; entityName: string; optional: boolean; aggregated: boolean;
+            fieldNames: string[] }[] | null;
         getFieldInfo(fieldName: string): (MoquiMap & { name: string; type: string; isPk: boolean; deprecated: boolean }) | null;
     }) | null;
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];
     readonly conditionFactory: {
         /** A condition joined to another: `makeCondition(left, "or", right)`. */
-        makeCondition(left: EntityCondition, joinOperator: string, right: EntityCondition | null): EntityCondition;
+        makeCondition(left: EntityCondition, joinOperator: string, right: EntityCondition | MoquiMap | null): EntityCondition;
         makeConditionToField(field: string, operator: string, toField: string): EntityCondition;
         /** A condition every row meets. */
         getTrueCondition(): EntityCondition;
@@ -703,8 +782,8 @@ interface MoquiEntityFacade {
         makeConditionWhere(sql: string): EntityCondition | null;
         /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
         makeContains(fields: string | string[], text: string | null): EntityCondition | null;
-        /** A map in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and). */
-        makeCondition(conditions: (EntityCondition | MoquiMap)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
+        /** A map or a record in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and); null is skipped, and anything else is an error. */
+        makeCondition(conditions: (EntityCondition | MoquiMap | null | undefined)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
         /** The entries compared with `operator` (equals) and joined by `joinOperator` (and). */
         makeCondition(fields: MoquiMap, operator?: string, joinOperator?: string): EntityCondition;
         makeConditionDate(
@@ -857,7 +936,10 @@ interface MoquiResourceFacade {
     getChildChanges(location: string): (MoquiResourceChange & { name: string })[];
     /** The versions under a location, newest first; on git:// each commit under the path with the paths it changed. */
     getChangeLog(location: string, limit?: number | null): { versionName: string; previousVersionName: string | null; versionDate: unknown; userId: string | null; note: string | null; paths: string[] }[];
+    /** The bytes of every file under a location; more files than are counted (a million) throw. */
     getTreeSize(location: string): number;
+    /** The same for a page that shows it: null when they were not counted in maxMillis, or are too many. */
+    getTreeSize(location: string, maxMillis: number | null): number | null;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
      * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest"; id: string; size: number; tag: string } | null;
@@ -1051,10 +1133,20 @@ interface MoquiUserFacade {
     getVisitUserId(): string | null;
     /** Whether the login key logged its user in; a key that does not adds an error message. With `scope` (`git`), a key made for that scope logs in too, and a key of another scope does not. */
     loginUserKey(loginKey: string, scope?: string): boolean;
-    /** The old password of a password change, behind the login gate: true when it is the current password or the reset password still in date. A null or unknown userId, a locked or terminated account and a wrong password are all false and take as long; a wrong one counts as a failed login. */
-    checkOldPassword(userId: string | null, oldPassword: string | null): boolean;
+    /** The old password of a password change, behind the login gate: password when it is the current password, resetPassword when it is a reset password still in date. A null or unknown userId, a locked or terminated account, an address outside ipAllowed and a wrong password are all null and take as long; a wrong one counts as a failed login. */
+    checkOldPassword(userId: string | null, oldPassword: string | null): "password" | "resetPassword" | null;
+    /** The user this web session may take the step for by what it proved in the last minutes, while the account's password is the same: signIn, the code that finishes a sign-in; passwordChange, the code that stands in for the old password; enrol, the first code of the factor that a recovery sets up (thirty minutes). */
+    preAuthenticated(step: "signIn" | "passwordChange" | "enrol"): { userId: string; username: string; proof: "signIn" | "password" | "resetPassword" | "factorRecovery" } | null;
+    /** Keep in the session what checkOldPassword answered, for the code the password change asks for next. */
+    keepPasswordProof(userId: string, proof: "password" | "resetPassword"): void;
     /** A second factor's code that stands in for a login (validate#UserAuthcFactorCode with countFailure), behind the login gate: the id of the factor it verified, else null. A still disabled account is counted and its code not checked, no more of a user's codes are compared at once than the failures the account has left (one past them is counted and not compared), and a wrong code counts as a failed login. */
     checkCountedCode(userId: string | null, code: string | null): string | null;
+    /** The code of a recovery of a lost second factor (moqui.security.FactorRecovery), behind the gate of checkCountedCode and counted as a failed login when wrong: the recovery's id, else null. siteId is the PASS site it is given at, empty for this server's own pages. It finishes no sign-in: openFactorEnrolment follows, and the code is good until the new factor is confirmed. */
+    checkCountedRecoveryCode(userId: string | null, code: string | null, siteId?: string | null): string | null;
+    /** The system user (uid) of the moqui operator command that runs this service, else null: a job, a queued call or a request has none, whoever wrote it. */
+    operatorUid(): number | null;
+    /** Once the code of a recovery was taken, turn the session's sign-in of that account, which waits for its second factor, into the setting up of a new one (preAuthenticated("enrol")). An error when no sign-in of it waits. */
+    openFactorEnrolment(userId: string): void;
     /** Count a failed login of the account as a wrong password is counted: committed at once, and failures counted at once each counted; past the login rules' maxFailures the account locks. */
     countFailedLogin(userId: string): void;
     /** Whether the account of username may sign in now, read as the sign-in core reads it for a credential that is not the password (not disabled for good, not past its end date, not a display account, no password change owed; a lock window of the password does not stop it); changes nothing. For a protocol that checks its own credential. */
@@ -1098,6 +1190,18 @@ interface MoquiUserFacade {
     /** `nowTimestamp`, date filters with no date, and the entity-auto `fromDate` and audit log stamps use this time for this execution context; null clears it. */
     setEffectiveTime(time: TimestampInput | null): void;
     readonly passwordRules: { minLength: number; minDigits: number; minOthers: number };
+    /** Why the password may not become the account's, as the message to show, or null when it may: it is common or breached, contains a name of the account, the host or the organization (user-facade/password@screen), or a word of @refuse-words. The length and character minimums are passwordRules. For a new password only, never a sign-in. */
+    passwordRefused(password: string | null, userId: string | null): string | null;
+    /** Whether the user signs in with a second factor: they have one, or are in a group with requireAuthcFactor (signInFactors(userId).required). */
+    secondFactorRequired(userId: string): boolean;
+    /** What a sign-in asks for after the password: whether it asks, the factors whose code is taken, and, with none of those, whether the account has an email address a code can be sent to. */
+    signInFactors(userId: string): { required: boolean; factorIds: string[]; accountEmail: boolean };
+    /** The stored forms of a batch of printed single-use codes, in their order: argon2id, with one random salt for the batch. */
+    printedCodeHashes(codes: string[]): string[];
+    /** The index in storedHashes (single-use factors' factorOption) of the one the code is, or -1. One argon2 hash is made for each batch of printed codes among them. */
+    matchSingleUseCode(code: string | null, storedHashes: (string | null)[]): number;
+    /** The digest of what a sent code belongs to, which it keeps (UserAuthcFactor.attemptHash) and is taken in alone: the attempt of a session that proved a password and waits for the code, the session of a signed-in user, or the login key of a request signed in by one. */
+    codeAttempt(): string;
     getPreference(key: string): string | null;
     /** The kind of login key this request's user signed in with (the `api_key` or `login_key` header, or `loginUserKey`): `device` (a device's key), `token` (an access token or a key for git alone, which only git over HTTP and the REST resources that declare `key-scope` git take), `session` (a `getLoginKey` key) or `scoped` (a key for one service, tasks or the gateway, which only that service's login and the REST resources that declare its `key-scope` take); null for any other login. A key made for one service signs in its request alone, never the web session. */
     readonly loginKeyKind: "device" | "token" | "session" | "scoped" | null;
@@ -1108,6 +1212,9 @@ interface MoquiUserFacade {
     /** The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. */
     readonly agentId: string | null;
     getAgentId(): string | null;
+    /** Whose agent's work this is: `agentId`, or `_NA_` where the session is narrowed by what the user turned off for agents and no agent is named; null for a person's own work, by an access token too. */
+    readonly agentAtWork: string | null;
+    getAgentAtWork(): string | null;
     /** The `moqui.server.Visit` id of this session, null outside one. */
     readonly visitId: string | null;
     getVisitId(): string | null;
@@ -1181,8 +1288,15 @@ interface MoquiWebFacade {
      * own: false on a site of its own that refuses them (or leaves `framework-routes` unset), where a link to an app
      * goes to the webapp's own host (`getWebappRootUrl(true)`). True with no request. */
     readonly servesFrameworkScreens: boolean;
+    /** Whether the status routes (`/status`, `/health`, `/metrics`) answer this request: one made on this machine with
+     * no proxy in between, or by an address in the webroot's `status-ips`. False with no request. */
+    readonly mayReadStatus: boolean;
     /** Rotate the browser session after authentication, preserving its server-side state. */
     rotateSession(): void;
+    /** Start the browser session over, as a logout does: a new session id and token, no user, and none of the session's
+     * attributes, messages or screen history. For a frontend whose sign-in is another server's (a remote PASS
+     * deployment), when its visitor signs out. */
+    renewSession(): void;
     /** Send this response no session: no session or visitor cookie and no session token. A request that came with no
      * session and nobody signed in keeps none and starts no Visit; one that has a session keeps it and is sent nothing
      * new (docs/security/Attack-Surface.md, Pages without a session). */
@@ -1411,6 +1525,8 @@ declare function agentTools(path: string): {
 /** In a spec: the answer of a screen's tool for agents run as the current user, or with `preview` what it would change;
  * with `inverse` {value, inverse, messages}, and with `takeBack` the call undone by that inverse. */
 declare function agentTool(path: string, name: string, parameters?: MoquiMap | null, options?: { preview?: boolean; inverse?: boolean; takeBack?: unknown }): unknown;
+/** In a spec: the entity filters that failed closed while `fn` ran, each entity and reason once. */
+declare function closedFilters(fn: () => unknown): { entityName: string; message: string }[];
 
 /** `ec.transaction`: the transaction of the default entity group, as Java's `TransactionFacade`. */
 interface MoquiTransactionFacade {
@@ -1450,6 +1566,8 @@ interface MoquiServiceCallSpecial {
     parameter(name: string, value: unknown): MoquiServiceCallSpecial;
     registerOnCommit(): void;
     registerOnRollback(): void;
+    /** On this thread as soon as the transaction has committed; its messages go to `ec.message`, its errors to the log. */
+    runOnCommit(): void;
 }
 
 /** `ec.service.rest()`, as Java's `RestClient`. */
@@ -1756,6 +1874,12 @@ interface MoquiServerEc {
          * user and authorization come back after. Only a service's own code may call it (docs/security/Attack-Surface.md).
          */
         runAsSystem<T>(body: () => T): T;
+        /**
+         * `body()` logged in as the user, in a fresh execution context sharing the transaction, with authorization on and
+         * nothing inherited from the caller's artifacts. Throws when the user cannot log in. Only a service's own code may
+         * call it.
+         */
+        runAsLogin<T>(username: string, body: () => T): T;
         /** No hit of this execution context is counted against a tarpit until `enableTarpit()`. Returns whether it was already disabled. */
         disableTarpit(): boolean;
         enableTarpit(): void;
@@ -1843,6 +1967,10 @@ interface MoquiLlmFacade {
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
         allowInTransaction?: boolean | "Y";
+        /** Only an endpoint marked local takes the call. */
+        localOnly?: boolean;
+        /** false: the content log keeps no text of the call. */
+        logContent?: boolean;
     }): {
         text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
@@ -1857,7 +1985,7 @@ interface MoquiLlmFacade {
         model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
-        allowInTransaction?: boolean | "Y";
+        allowInTransaction?: boolean | "Y"; localOnly?: boolean; logContent?: boolean;
     }, onText: (textSoFar: string) => boolean | void): {
         text: string; json: unknown; modelId: string; finish: string; inputTokens: number;
         cachedInputTokens: number; outputTokens: number; cost: number | null; callIds: string[];
@@ -1869,7 +1997,33 @@ interface MoquiLlmFacade {
     embed(texts: string[] | string, options: { model?: string; feature?: string; allowInTransaction?: boolean | "Y" }): {
         vectors: number[][]; dimension: number; modelId: string; modelName: string;
     };
+    /**
+     * An image of `prompt` for the current user (the `ImageGenerate` permission) by the model bound to `image`, as the
+     * bytes of a PNG; a refusal throws. `onStep` returning false stops the model: then null.
+     */
+    generateImage(options: {
+        prompt: string; width?: number; height?: number; seed?: number; images?: Uint8Array | Uint8Array[]; purpose?: string;
+        timeoutSeconds?: number; allowInTransaction?: boolean | "Y";
+    }, onStep?: (step: number, steps: number) => boolean | void): {
+        image: Uint8Array; mediaType: string; width: number; height: number; seed: number | null; steps: number | null;
+        modelName: string; providerLabel: string; local: boolean; truncated: boolean;
+    } | null;
+    /**
+     * What a call would take, with none made: `inputTokens` estimated from `text` (added to those given), and `cost`
+     * with all of `maxOutput` written, null for a model with no prices.
+     */
+    estimate(options: {
+        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough"; localOnly?: boolean;
+        text?: string; inputTokens?: number; maxOutput?: number;
+    }): {
+        modelId: string; modelName: string; isLocal: boolean; contextWindow: number | null; inputTokens: number;
+        cost: number | null;
+    };
+    /** Text of others as a prompt should have it, marked as untrusted. */
+    untrusted(from: string, text: string): string;
     isEnabled(): boolean;
+    /** Whether an agent's run made this call, by a tool of it, and no person or job. */
+    inAgentRun(): boolean;
     /** The summary of `text` (the `summarize` AI task). */
     summarize(text: string, options?: { maxWords?: number; allowInTransaction?: boolean | "Y" }): string;
     /** The label of `text` among `labels` (the `classify` AI task). */
@@ -1969,6 +2123,11 @@ interface MoquiScreenRenderer {
     isAgentRender(): boolean;
     /** The screen rendering now stands at a preview's proposed text (a dev-aide change set, a screen-xml canvas): the macros write a placeholder for its render-mode text, qvt and templates. */
     isOverlaid(): boolean;
+    /** The form and the view whose rows a request asks for on their own; null in any other render. */
+    getListRows(): { formId: string; view: string } | null;
+    /** What is written from here to `endListRows` is the answer to a request for the rows of a view. */
+    startListRows(): void;
+    endListRows(): void;
     doBoundaryComments(): boolean;
     encodeHtml(text: unknown): string;
     getActiveScreenDef(): MoquiScreenDefInfo;
@@ -1995,6 +2154,13 @@ interface MoquiScreenRenderer {
     getFieldValueClass(field: MoquiElement): string;
     getNamedValuePlain(name: string, form: MoquiElement): string;
     getFieldEntityValue(widget: MoquiElement): string;
+    /** The value of a custom list or yes/no field as people read it: the labels of its options. */
+    customFieldText(entityName: string, key: string, value: unknown): string;
+    /**
+     * Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at
+     * `screenPath`; with `mayChange`, whether they may change one.
+     */
+    hasCustomFields(entityName: string, record: string, screenPath?: string | null, mayChange?: boolean): boolean;
     getFieldOptions(widget: MoquiElement): Map<string, string>;
     getFieldValidation(subNode: MoquiElement): { classes: string; regexp?: string; message?: string };
     getFormNode(name: string): MoquiElement;
@@ -2132,6 +2298,10 @@ interface MoquiStringUtilities {
     regexTest(pattern: string, text: string | null, ignoreCase?: boolean | null): boolean;
     /** Text with each character of each match of pattern replaced by mask's first character (`*` by default), matched as regexTest matches. */
     regexMask(pattern: string, text: string | null, mask?: string | null, ignoreCase?: boolean | null): string;
+    /** Text with each `<...>` replaced (by nothing by default), in linear time: text to show or search, not cleaned HTML. */
+    stripTags(text: string | null, replacement?: string | null): string;
+    /** Text with each closed `<style>` and `<script>` element replaced, its content too, in linear time. */
+    stripStyleScript(text: string | null, replacement?: string | null): string;
     urlEncodeIfNeeded(text: string | null): string;
     encodeAsciiFilename(filename: string | null): string;
     /** A formatter of a mask (`#` digit, `U`/`L` letter, `A` letter or digit, `?` letter, `H` hex, `*` any), or null for no mask. */
@@ -2151,10 +2321,23 @@ interface MoquiWebUtilities {
     lastPathSegment(path: string): string;
     /** Why a scheduled report may not be saved at the location (outside the report save-roots, a .., a component, the conf or a .env file), or null. */
     reportSaveLocationProblem(location: string): string | null;
+    /** The parts of a URL as an outbound call reads it, or null for text that is not an absolute URL. The host is in
+     * lower case, with no brackets; the port is the scheme's default when none is written. */
+    urlParts(text: string | null | undefined): {
+        scheme: string;
+        host: string | null;
+        port: number | null;
+        path: string;
+        query: string | null;
+        userInfo: string | null;
+    } | null;
     isRestrictedGenericEntity(entityName: string): boolean;
     /** isRestrictedGenericEntity, or an entity only its own services write: a generic tool's write refuses it. With a
      * field name, also a field no generic write takes: a password field, or an identity field of UserAccount. */
     isGenericWriteRefused(entityName: string, fieldName?: string): boolean;
+    /** What EntityValue.getPlainValueMap gives, as a generic tool shows it: no password field, `<field>IsSet` for an
+     * encrypted one, the custom fields the user sees, and no record of an entity those tools do not read. */
+    genericRecord(plainValueMap: MoquiMap | null): MoquiMap | null;
     /** The response text of a POST of the body, or of a GET with none. */
     simpleHttpStringRequest(location: string, requestBody?: string | null, contentType?: string | null): string | null;
     /** The response text of a POST of the parameters as a form. */
@@ -2537,6 +2720,7 @@ interface MoquiMlGlimmer {
     readonly pipeline: boolean;
     readonly plan: string;
     readonly vision: boolean;
+    image_tokens(bytes: Uint8Array): number;
     encode(bytes: Uint8Array): MoquiTensor;
     readonly contexts: number;
     tokenizer(): MoquiMlTokenizer;
@@ -2801,6 +2985,8 @@ interface MoquiMlFunctional {
     embedding(input: MoquiTensor, weight: MoquiTensor): MoquiTensor;
     gelu(x: MoquiTensor, approximate?: "none" | "tanh" | { approximate?: "none" | "tanh" }): MoquiTensor;
     silu(x: MoquiTensor): MoquiTensor;
+    /** `silu(gate) * up`, in one step on a GPU. */
+    silu_mul(gate: MoquiTensor, up: MoquiTensor): MoquiTensor;
     relu(x: MoquiTensor): MoquiTensor;
     sigmoid(x: MoquiTensor): MoquiTensor;
     tanh(x: MoquiTensor): MoquiTensor;
@@ -2816,7 +3002,7 @@ interface MoquiMlFunctional {
     interpolate(x: MoquiTensor, options: { size?: number | number[]; scale_factor?: number | number[]; mode?: "nearest" | "linear" | "bilinear" | "trilinear"; align_corners?: boolean }): MoquiTensor;
     interpolate(x: MoquiTensor, size?: number | number[] | null, scale_factor?: number | number[] | null, mode?: string, align_corners?: boolean): MoquiTensor;
     /** Fused attention: `(b, h, s, d)` or `(h, s, d)`; grouped-query heads; a float or boolean mask; causal top left (`is_causal`) or bottom right (a step over a cache). */
-    scaled_dot_product_attention(q: MoquiTensor, k: MoquiTensor, v: MoquiTensor, attn_mask?: MoquiTensor | null | { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number }, options?: { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number; enable_gqa?: boolean } | number, is_causal?: boolean, scale?: number): MoquiTensor;
+    scaled_dot_product_attention(q: MoquiTensor, k: MoquiTensor, v: MoquiTensor, attn_mask?: MoquiTensor | null | { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number }, options?: { attn_mask?: MoquiTensor; is_causal?: boolean; causal?: "top_left" | "bottom_right" | number; scale?: number; half?: boolean; enable_gqa?: boolean } | number, is_causal?: boolean, scale?: number): MoquiTensor;
     /** Rotary embedding of `x (b, h, s, d)`; cos and sin per pair (`rope_cos_sin`) or Hugging Face's full width. Ours. */
     rope(x: MoquiTensor, cos: MoquiTensor, sin: MoquiTensor, options?: { style?: "half" | "interleaved"; layout?: "pairs" | "full" }): MoquiTensor;
     /** `[cos, sin]`, `(positions, rot / 2)`; positions a count (0 to n - 1) or a list. Ours. */
@@ -2981,6 +3167,11 @@ interface MoquiMl {
     read_text(file: string): string;
     /** A JSON file of the model's directory (a checkpoint's `config.json`), parsed. */
     read_json(file: string): any;
+    /**
+     * An image a call came with (a PNG, JPEG, GIF or WebP file) as `(1, 3, height, width)` of -1 to 1: brought to at most
+     * `max_area` pixels, never enlarged for it, and cut at its middle to sides that are whole multiples of `multiple`.
+     */
+    read_image(bytes: Uint8Array, options?: MoquiMlPlace & { max_area?: number; multiple?: number }): MoquiTensor;
     // memory
     /** Runs `fn`; every tensor made meanwhile is freed when it returns, except those in its result (in arrays and plain objects). */
     scope<T>(fn: () => T): T;

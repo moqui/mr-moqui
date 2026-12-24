@@ -19,13 +19,14 @@ along with this software (see the LICENSE.md file). If not, see
     allows them. The password is never shown: an empty one keeps the old. org.moqui.call.VoiceServices find#, store# and
     delete#VoiceTrunk. A provider's link (JMP, Telnyx, ...) starts the add dialog from its profile's preset (presetProfile,
     get#TrunkPresets; plans/archive/JMP-Chat.md J7). -->
+<!-- hemp: basic-comms:outline/VoiceLines -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Trunks" default-menu-index="2">
 
     <!-- J7: the add dialog starts from this provider profile's preset (get#TrunkPresets) -->
     <parameter name="presetProfile"/>
 
-    <transition name="storeTrunk">
+    <transition name="storeTrunk" method="post">
         <service-call name="org.moqui.call.VoiceServices.store#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId || null, name:name, host:host,
                 port:port || null, transportEnumId:transportEnumId, mediaEncryptionEnumId:mediaEncryptionEnumId, providerProfileEnumId:providerProfileEnumId,
                 username:username || '', password:password || null, authUsername:authUsername || '', realm:realm || '', algorithms:algorithms || '',
@@ -34,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">Trunk saved</message></if></actions>
         <default-response url="."/>
     </transition>
-    <transition name="deleteTrunk">
+    <transition name="deleteTrunk" method="post">
         <service-call name="org.moqui.call.VoiceServices.delete#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Trunk removed</message></if></actions>
         <default-response url="."/>
@@ -49,7 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
             addressText: t.host + (t.port ? ':' + t.port : ''),
             securityText: (t.transportEnumId === 'VtrTls' ? 'TLS' : t.transportEnumId === 'VtrTcp' ? 'TCP' : 'UDP') + ', ' +
                 (t.mediaEncryptionEnumId === 'VmePlain' ? L('plain RTP') : 'SRTP'),
-            profileLine: (t.profileText || '') + (t.profileVerified ? '' : ' · ' + L('not verified live')),
+            profileLine: (t.profileText || '') + (t.profileVerified ? '' : ' · ' + L('not verified live')) +
+                (t.ownPhoneNumber ? ' · ' + ec.resource.expand(L('set up by the person of ${number}'), '', {number: t.ownPhoneNumber}) : ''),
             emergencyText: t.emergencyCapable === 'Y' ? L('Yes') : L('No'),
             statusLine: (t.disabled === 'Y' ? L('Disabled') : t.statusText || L('Not checked yet')) + (t.lastStatusDate ? ' · ' + when(t.lastStatusDate) : ''),
             statusColor: t.disabled === 'Y' ? 'grey' : t.statusId === 'VtsFailed' ? 'negative' : ['VtsRegistered', 'VtsOk'].includes(t.statusId) ? 'positive' : 'grey',
@@ -80,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section-iterate>
             <section name="PresetNote" condition="presetText"><widgets><label text="${presetText}" style="text-caption m-muted q-mx-sm"/></widgets></section>
             <container-dialog id="NewTrunkDialog" button-text="Add a trunk" icon="sym_o_add" width="720" title="Add a trunk" type="primary">
+                <!-- hemp: basic-comms:outline/VoiceLines#erww8 -->
                 <form-single name="NewTrunk" transition="storeTrunk" map="newTrunk" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
                     <field name="host"><default-field title="Host" tooltip="The provider's SIP host name"><text-line size="40"/></default-field></field>
@@ -119,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <label type="p" style="m-muted" text="A trunk carries calls to and from the phone network. TLS with SRTP is the default; UDP, TCP or plain RTP need the profile of a PBX on a private network."/>
         <container-box><box-body-nopad>
+            <!-- hemp: basic-comms:outline/VoiceLines#erww8 -->
             <form-list name="TrunkList" list="trunkList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Trunk"><display style="text-weight-medium"/></default-field></field>
                 <field name="addressText"><default-field title="Address"><display/></default-field></field>
@@ -129,6 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="errorText"><default-field title="Last error"><display style="text-caption text-negative"/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditTrunkDialog_${voiceTrunkId}" button-text="Edit" icon="sym_o_edit" width="720" title="${ec.l10n.localize('Edit')} ${name}">
+                        <!-- hemp: basic-comms:outline/VoiceLines#erww8 -->
                         <form-single name="EditTrunk" transition="storeTrunk">
                             <field name="voiceTrunkId" from="voiceTrunkId"><default-field><hidden/></default-field></field>
                             <field name="name" from="name"><default-field title="Name"><text-line size="30"/></default-field></field>

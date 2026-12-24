@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Terminal UI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/apps/Terminal.xml"/>
+    <link type="code" file="screen/webroot/js/WebrootTerminal.js"/>
+    <section id="sati2" title="Sessions">
+        <element id="eoicq" kind="button" label="New">
+            <shows>the kinds the user may open</shows>
+            <response>a tab with the terminal; password and code first for one on the server</response>
+            <link type="designs" ref="story/UseTerminal#a2n8l"/>
+            <link type="designs" ref="story/UseTerminal#ah66o"/>
+        </element>
+        <element id="ec4u1" kind="table" label="Sessions">
+            <shows>the terminals still running, with where each was opened</shows>
+            <interaction>show here or end chosen</interaction>
+            <link type="designs" ref="story/UseTerminal#a72g5"/>
+            <link type="designs" ref="story/UseTerminal#ayq86"/>
+        </element>
+    </section>
+    <section id="spm91" title="Terminal">
+        <element id="e5up4" kind="form" label="Rename">
+            <link type="designs" ref="story/UseTerminal#aojok"/>
+        </element>
+        <element id="ed8m4" kind="button" label="Notify">
+            <link type="designs" ref="story/UseTerminal#a3lq5"/>
+        </element>
+        <element id="eexmn" kind="form" label="Share">
+            <shows>with whom, and whether to watch or also to work</shows>
+            <interaction>a share ended</interaction>
+            <link type="designs" ref="story/UseTerminal#an6m9"/>
+        </element>
+    </section>
+    <section id="sq7qp" title="Recordings">
+        <element id="ee2q4" kind="button" label="Record">
+            <link type="designs" ref="story/UseTerminal#agv16"/>
+        </element>
+        <element id="ezy8q" kind="table" label="Recordings">
+            <interaction>recording played or downloaded</interaction>
+            <link type="designs" ref="story/UseTerminal#ahk7u"/>
+        </element>
+    </section>
+</screen-outline>

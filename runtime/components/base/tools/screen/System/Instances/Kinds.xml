@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The kinds (seed data, framework/data/InstanceTypeData.xml): what each needs from a vault (its secrets: made and deposited
     by a provision, or leased; each given to its container as a file) and what it depends on. Read only. -->
+<!-- hemp: tools:outline/InstanceSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Kinds" default-menu-index="6">
 
@@ -25,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
             <order-by field-name="instanceKindId,dependencyRole"/></entity-find>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/InstanceSetup#elbb8 -->
         <form-list name="KindList" list="kindList" skip-form="true">
             <field name="instanceKindId"><default-field title="Kind"><display/></default-field></field>
             <field name="description"><default-field><display/></default-field></field>
@@ -32,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="confName"><default-field title="Database"><display/></default-field></field>
         </form-list>
         <label text="Secrets" type="h5"/>
+        <!-- hemp: tools:outline/InstanceSetup#elbb8 -->
         <form-list name="KindSecretList" list="secretList" skip-form="true">
             <field name="instanceKindId"><default-field title="Kind"><display/></default-field></field>
             <field name="secretName"><default-field title="Secret"><display/></default-field></field>
@@ -42,6 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="generated"><default-field title="Made here"><display/></default-field></field>
         </form-list>
         <label text="Dependencies" type="h5"/>
+        <!-- hemp: tools:outline/InstanceSetup#elbb8 -->
         <form-list name="KindDependencyList" list="dependencyList" skip-form="true">
             <field name="instanceKindId"><default-field title="Kind"><display/></default-field></field>
             <field name="dependencyRole"><default-field title="Role"><display/></default-field></field>

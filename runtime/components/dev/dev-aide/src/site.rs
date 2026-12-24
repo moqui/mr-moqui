@@ -16,6 +16,7 @@
 //! what is edited when there is one, else the component's own (`entity/MySiteEntities.xml`,
 //! `data/MySiteSeedData.xml`, `screen-extend/<path>`, `service/MySite.secas.xml`), made on the view's first save.
 
+// hemp: dev-aide:outline/Repositories
 use std::path::Path;
 
 use serde::Serialize;

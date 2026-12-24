@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Sign in to a mail provider" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Mail-OAuth.md.</description>
+    <link type="designs" ref="story/Mail#art3m"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.start#OAuthSignIn"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.complete#OAuthSignIn"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.revoke#OAuthSignIn"/>
+    <trigger>A user records an account whose provider takes no password.</trigger>
+    <step id="tj55r"><text>Send the user to the provider, with a state good once for ten minutes.</text></step>
+    <step id="ttwwu"><text>Take the answer only in the same session, for the same user and address.</text></step>
+    <step id="tcmos"><text>Keep the refresh token encrypted. Leave a new account paused until its setup is finished;
+        make one whose sign-in had failed active again.</text></step>
+    <step id="tct02"><text>When the provider refuses it later, say that the user has to sign in again.</text></step>
+</process-outline>

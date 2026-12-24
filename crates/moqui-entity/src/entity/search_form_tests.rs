@@ -226,9 +226,22 @@ fn text_that_does_not_convert_is_left_out_with_a_message_naming_the_field() {
     // The message, which the framework's hook adds as a validation error of the field.
     let field = |name: &str, java_type: &str| super::SearchField {
         name: name.to_string(),
+        on: name.to_string(),
         java_type: java_type.to_string(),
         aggregate: false,
+        label: None,
     };
+    let mut weight = field("customFields.weight:number-decimal", "java.math.BigDecimal");
+    assert_eq!(
+        super::convert("heavy", &weight),
+        Err("Weight: 'heavy' is not a valid number".to_string())
+    );
+    weight.label = Some("How heavy?".to_string());
+    assert_eq!(
+        super::convert("heavy", &weight),
+        Err("How heavy?: 'heavy' is not a valid number".to_string()),
+        "a custom field by its label"
+    );
     assert_eq!(
         super::bound(
             Some(&Value::string("zz")),
@@ -378,4 +391,99 @@ fn request_input_takes_no_condition_or_order_on_a_secret_or_encrypted_field() {
         .search_form_map(&BTreeMap::new(), &input(&[("targetPassword", "known")]), "", "", false)
         .unwrap();
     assert_eq!(conditions(&by_code).len(), 1);
+}
+
+/// A json field is searched by the keys the parameters name, each with the suffixes of any field. A whole json field, and
+/// a name whose key is not one, makes no condition.
+#[test]
+fn keys_of_a_json_field_are_searched_by_name() {
+    let facade = crate::testing::open();
+    let keys = [
+        ("severity", "CftText"),
+        ("weight", "CftDecimal"),
+        ("tags", "CftChoices"),
+    ];
+    crate::testing::json_fields::define(&facade, "moqui.test.TestCustom", &keys);
+    let search = |pairs: &[(&str, &str)], skip: &str| {
+        let find = facade.find("moqui.test.TestCustom").unwrap();
+        find.search_form_map(&input(pairs), &BTreeMap::new(), skip, "", false)
+            .unwrap()
+    };
+    assert_eq!(
+        conditions(&search(
+            &[
+                ("customFields.severity", "high"),
+                ("customFields.weight:number-decimal_from", "2.5"),
+                ("customFields.a' OR '1'='1", "x"),
+                ("customFields", "x"),
+                ("testMedium.severity", "x"),
+            ],
+            ""
+        )),
+        [
+            Condition::equals("customFields.severity", Value::string("high")),
+            Condition::greater_equal(
+                "customFields.weight:number-decimal",
+                moqui_lib::object::basic_convert(&Value::string("2.5"), "BigDecimal").value
+            ),
+        ]
+    );
+    // a key the user may not see, here one no definition names, is as an unknown name: no condition, no order, and a bulk
+    // change by the input is refused; the field as a whole takes no order, which would tell that of such a key
+    let unseen = search(
+        &[
+            ("testMedium", "x"),
+            ("customFields.other", "y"),
+            (
+                "orderByField",
+                "customFields.other,-customFields,^extraMap,-customFields.weight:number-decimal",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(
+        conditions(&unseen),
+        [Condition::equals("testMedium", Value::string("x"))]
+    );
+    assert_eq!(
+        unseen.context.get("orderByField").and_then(Value::as_str),
+        Some("-customFields.weight:number-decimal")
+    );
+    let refused = unseen.find.delete_all().unwrap_err();
+    assert!(refused.message().contains("customFields.other"), "{refused}");
+    // a name with no type is compared and sorted by the type of its definition: 10 is after 9.5
+    let typed = search(
+        &[
+            ("customFields.weight_from", "9.5"),
+            ("orderByField", "-customFields.weight,^customFields.severity"),
+        ],
+        "",
+    );
+    assert_eq!(
+        conditions(&typed),
+        [Condition::greater_equal(
+            "customFields.weight:number-decimal",
+            moqui_lib::object::basic_convert(&Value::string("9.5"), "BigDecimal").value
+        )]
+    );
+    assert_eq!(
+        typed.context.get("orderByField").and_then(Value::as_str),
+        Some("-customFields.weight:number-decimal,^customFields.severity")
+    );
+    let many = [("customFields.tags", "a,b"), ("customFields.tags_op", "in")];
+    assert_eq!(
+        conditions(&search(&many, "")),
+        [Condition::is_in(
+            "customFields.tags",
+            vec![Value::string("a"), Value::string("b")]
+        )]
+    );
+    assert!(
+        conditions(&search(&many, "customFields.tags")).is_empty(),
+        "skipped by its name"
+    );
+    assert!(
+        conditions(&search(&many, "customFields")).is_empty(),
+        "skipped with its field"
+    );
 }

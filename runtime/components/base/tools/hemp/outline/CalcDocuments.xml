@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="CalcGrid" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Workbooks over data. The terminal lists and opens them.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/CalcGrid.xml"/>
+    <section id="sg10l" title="Documents">
+        <element id="eefrx" kind="field" label="Document">
+            <shows>the documents the user may read, and, where they have several, the access profile they read the
+                data under</shows>
+            <interaction>one opened, or New: a blank one, one over an entity, a view or a dataset, or one from a
+                workbook</interaction>
+            <response>its data sheets are read again, as the user who opens it</response>
+            <link type="designs" ref="story/AnalyseFigures#au8mi"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v"/>
+        </element>
+    </section>
+    <section id="spk3x" title="Sheet">
+        <element id="et3yz" kind="table" label="Sheet">
+            <shows>the data sheets, which can only be read, the sheets for formulas and charts, and who else is at
+                work in it</shows>
+            <interaction>cells changed, undone and redone; Refresh</interaction>
+            <response>each change shows to everyone who has the document open</response>
+            <link type="designs" ref="story/AnalyseFigures#au8mi"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#a9g2v"/>
+        </element>
+        <element id="e0bmj" kind="button" label="Save document">
+            <interaction>a title, and a group to share it with</interaction>
+            <response>sources, formulas and charts are saved, no row of the data; each reader sees the rows they may
+                read</response>
+            <link type="designs" ref="story/AnalyseFigures#au8mi"/>
+            <link type="designs" ref="story/AnalyseFigures#agiw5"/>
+        </element>
+        <element id="ejbqg" kind="form" label="Add to dashboard">
+            <interaction>a range or a chart of the document and one of the user's own dashboards chosen</interaction>
+            <response>it is a panel there</response>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
+        </element>
+        <element id="eu12p" kind="button" label="XLSX, Schedule">
+            <response>the document is downloaded as a workbook, or sent as one on a schedule</response>
+            <link type="designs" ref="story/AnalyseFigures#au8mi"/>
+            <link type="designs" ref="story/DeliverReports#an35h"/>
+            <link type="designs" ref="framework:story/PrintAndConvert#al4ug"/>
+        </element>
+    </section>
+</screen-outline>

@@ -60,7 +60,7 @@ pub use values::script_list_values;
 pub(crate) use values::{
     context_combined, host_parts, pop_context_frame, put_context_all, value_entity_name, value_field, HostParts,
 };
-pub use values::{value_items, value_map};
+pub use values::{value_items, value_map, AnswerReader};
 
 use crate::context::{Error, ErrorKind};
 use crate::script::engine::EntryKind;
@@ -201,6 +201,61 @@ impl Drop for ContextFrame {
             let _ = stack.borrow_mut().pop();
         });
     }
+}
+
+/// A request's own values and the frame for what runs for it, which pop when dropped: a name nothing has set since is
+/// told apart from one the actions set ([`ContextStack::from_request`]).
+pub(crate) struct RequestFrames {
+    depth: (usize, usize),
+}
+
+impl RequestFrames {
+    /// Push `sent`, then a frame that begins with `declared`: the request's values of names the screens on its path or
+    /// the transition declare as parameters, which are theirs. A `context` entry is left out, as a put of it is refused.
+    pub(crate) fn push(
+        mut sent: moqui_lib::object::ValueMap,
+        mut declared: moqui_lib::object::ValueMap,
+    ) -> Result<Self, Error> {
+        sent.shift_remove("context");
+        declared.shift_remove("context");
+        STACK.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            let depth = stack.depth();
+            if !sent.is_empty() {
+                stack.push_request(sent)?;
+            }
+            stack.push_entries(declared)?;
+            Ok(Self { depth })
+        })
+    }
+}
+
+impl Drop for RequestFrames {
+    fn drop(&mut self) {
+        STACK.with(|stack| stack.borrow_mut().truncate(self.depth));
+    }
+}
+
+/// After a `<service-call>` with the out-map `out_map` (a name, or `context`), what the request sent under a name that
+/// nothing has set since is no part of its result. The name of a map becomes null, so the results begin a map of their
+/// own. For `context` each of `left_out` (whether the service declares a name as a result, gave none and does not take it
+/// in) becomes null. A request with no such name costs one look at the stack.
+pub(crate) fn drop_request_values(out_map: &str, left_out: impl Fn(&[String]) -> Vec<String>) -> Result<(), Error> {
+    let names = if out_map == "context" {
+        let names = STACK.with(|stack| stack.borrow().request_names());
+        if names.is_empty() {
+            return Ok(());
+        }
+        left_out(&names)
+    } else if STACK.with(|stack| stack.borrow().from_request(out_map)) {
+        vec![out_map.to_string()]
+    } else {
+        return Ok(());
+    };
+    for name in names {
+        set_context_name(&name, Value::Null)?;
+    }
+    Ok(())
 }
 
 /// The context stack's depth when made. Dropped without [`StackMark::keep`], it pops the frames pushed since: a script

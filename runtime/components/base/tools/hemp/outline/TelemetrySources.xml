@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Sources and settings" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Who sends telemetry, and how much is recorded.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Sources.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Settings.xml"/>
+    <section id="s63og" title="Sources">
+        <element id="emihv" kind="table" label="Sources">
+            <shows>the latest telemetry of each source, what was lost on the way, and the tables that hold it</shows>
+            <link type="designs" ref="story/WatchServers#adxc7"/>
+            <link type="designs" ref="framework:story/Telemetry#ajtlc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#Sources"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#ExportCounters"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#PartitionTables"/>
+        </element>
+        <element id="eyr0i" kind="table" label="Ingest keys">
+            <shows>the programs that may send telemetry</shows>
+            <interaction>a key made, or one revoked</interaction>
+            <response>a new key is shown once; a revoked one no longer works</response>
+            <link type="designs" ref="story/WatchServers#adxc7"/>
+            <link type="designs" ref="story/WatchServers#a51be"/>
+            <link type="designs" ref="framework:story/Telemetry#aklgc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#IngestKeys"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Sources.xml#CreateIngestKey"/>
+        </element>
+    </section>
+    <section id="szzjs" title="Settings">
+        <element id="etp84" kind="table" label="Active overrides">
+            <shows>each setting changed for now, by whom, why and until when</shows>
+            <interaction>Extend, Revert to on-disk, or Revert all</interaction>
+            <link type="designs" ref="story/WatchServers#aj3ca"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Settings.xml#OverrideList"/>
+        </element>
+        <element id="exabh" kind="form" label="Settings">
+            <shows>the settings of logs and telemetry with their values on disk</shows>
+            <interaction>a value given with a reason and for how long, at most a day</interaction>
+            <response>it holds on every running instance until its time is over or a restart</response>
+            <link type="designs" ref="story/WatchServers#aj3ca"/>
+            <link type="designs" ref="framework:story/Telemetry#ajtlc"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Settings.xml#SettingList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Settings.xml#ChangeSettingForm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Settings.xml#AddTargetRuleForm"/>
+        </element>
+    </section>
+</screen-outline>

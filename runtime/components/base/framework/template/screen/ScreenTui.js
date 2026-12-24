@@ -398,6 +398,8 @@ $w("]");
     };
     const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
     const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
+    // a widget's tooltip as code, "" without one: the name of a button that has only an icon
+    const tooltipText = (node) => (attr(node, "tooltip") ? `String(${S.expandExpr(attr(node, "tooltip"))} || "")` : '""');
     // keep-open on a dialog: it stays open after a good submit, its form started again but for the keep-values fields
     // (plans/archive/MR-Upgrade-Framework.md F7)
     const keepProp = (node) => {
@@ -423,7 +425,7 @@ $w("]");
         return `(() => {
             let $text = ${!attr(node, "entity-name") && !attr(node, "text-map") && (attr(node, "text") || "").indexOf("${") < 0 ? `$xc(${jsString(attr(node, "text") || "")})` : S.linkTextExpr(node)};
             if ($text == null || $text === "null") $text = "";${attr(node, "encode") === "false" ? " $text = $htmlPlain($text, true);" : ""}
-            ${attr(node, "icon") ? `if (!String($text).trim()) $text = $iconLabel(${jsString(attr(node, "icon"))}, ${attr(node, "tooltip") ? `String(${S.expandExpr(attr(node, "tooltip"))} || "")` : '""'});` : ""}
+            ${attr(node, "icon") ? `if (!String($text).trim()) $text = $iconLabel(${jsString(attr(node, "icon"))}, ${tooltipText(node)});` : ""}
             const $made = sri.makeUrlByType(${jsString(attr(node, "url") || "")}, ${jsString(attr(node, "url-type") || "transition")}, ${S.nodeLit(node, true)}, ${jsString(attr(node, "expand-transition-url") || "true")});
             const $link = {t:"link",id:$uid(${linkIdExpr(node, inList)}),text:String($text),url:$made ? ($made.getUrlWithParams() || "") : ""};
             ${attr(node, "target-window") ? `if (String(${S.expandNoL10nExpr(attr(node, "target-window"))} || "") === "_blank") $link.browser = true;` : ""}
@@ -606,7 +608,9 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const readOnly = flag(widget, "read-only") || rich;
             const rows = /^\d+$/.test(attr(widget, "rows")) ? attr(widget, "rows") : "0";
             const value = rich ? `$htmlPlain(${valueCall(widget)}, false)` : `${valueCall(widget)} || ""`;
-            return `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            if (readOnly || !attr(widget, "default-transition")) return area;
+            return `$withRemote(${area}, ${remoteExpr(widget, attr(widget, "default-transition"))}, "defaultUrl", "defaultParameters")`;
         }
         if (widget.name === "text-find") {
             const ignoreCase = !attr(widget, "ignore-case") || flag(widget, "ignore-case");
@@ -965,7 +969,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                 ${condition ? `if (!(${condition})) return "";` : ""}
                 const $made = sri.makeUrlByType(${jsString(attr(widget, "transition") || "")}, "transition", ${S.nodeLit(widget, true)}, "true");
                 let $button = String(${S.expandExpr(attr(widget, "button-text") || "")} || "");${attr(widget, "icon") ? `
-                if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, "");` : ""}
+                if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, ${tooltipText(widget)});` : ""}
                 return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}${keepProp(widget)}};
             })()`;
         }
@@ -1076,7 +1080,9 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                     : `$headerFields.push({t:"placeholder",id:$uid(${jsString(fieldIdOf(field) + "." + widget.name)}),text:${jsString(widget.name)}});\n`;
             });
             // an agent finds by no ai-opt-out field: its find field is left out of an agent's render
-            code += aiOff(field) && own ? `if (!$isAgent()) {\n${ownContext(hasSet, own)}}\n` : ownContext(hasSet, own);
+            const finds = aiOff(field) && own ? `if (!$isAgent()) {\n${ownContext(hasSet, own)}}\n` : ownContext(hasSet, own);
+            // a field its hide condition hides is not offered to find by either
+            code += S.hideGuard(field, finds);
         });
         return code;
     };
@@ -1441,9 +1447,13 @@ try {
                 const header = child(field, "header-field");
                 return header ? attr(header, "show-order-by") : "";
             };
-            const sortField = column.find((field) => showOrderBy(field) === "true" || showOrderBy(field) === "case-insensitive");
-            const orderBy = sortField ? (showOrderBy(sortField) === "case-insensitive" ? "^" : "") + attr(sortField, "name") : "";
-            const orderCode = orderBy ? `,orderBy:${jsString(orderBy)}` : "";
+            const sortFields = column.filter((field) => showOrderBy(field) === "true" || showOrderBy(field) === "case-insensitive");
+            // a field its hide condition hides is not offered to order by: the next of the column's is, or none
+            const orderExpr = sortFields.reduceRight((rest, field) => {
+                const orderBy = jsString((showOrderBy(field) === "case-insensitive" ? "^" : "") + attr(field, "name"));
+                return attr(field, "hide") ? `((${attr(field, "hide")}) ? ${rest} : ${orderBy})` : orderBy;
+            }, "undefined");
+            const orderCode = sortFields.length ? `,orderBy:${orderExpr}` : "";
             // The client sizes columns from print-width as the text mode does, against the canvas it has.
             const sized = column.find((field) => attr(field, "print-width"));
             const widthCode = sized ? `,printWidth:${jsString(attr(sized, "print-width"))},printWidthType:${jsString(attr(sized, "print-width-type") || "characters")}` : "";
@@ -1818,10 +1828,10 @@ ${focusListCode}${specialRows}${actionDialogs ? "        " + ifSelOn(actionDialo
         "widgets": pass,
         "fail-widgets": pass,
         "dynamic-form": pass,
-        // The user's columns form is a nested unit, so it and the form's own code both sit in one fragment's "c".
-        "form-list-user-columns": stmt((node, children) =>
+        // The form with the user's columns or custom fields is a nested unit, so it and the form's own code both sit in one fragment's "c".
+        "form-for-user": stmt((node, children) =>
             `$openRender({t:"fragment",id:$uid(${jsString((attr(node, "name") || "list") + ".columns")})});
-if (!sri.renderUserColumnsForm(${jsString(attr(node, "name") || "list")})) {
+if (!sri.renderFormForUser(${jsString(attr(node, "name") || "list")})) {
     $w("[");
     $stack.push($comma);
     $comma = false;
@@ -1985,7 +1995,7 @@ ${children}$closeChildren();
         "dynamic-dialog": stmt((node) => guarded(node, `{
     const $made = sri.makeUrlByType(${jsString(attr(node, "transition") || "")}, "transition", ${S.nodeLit(node, true)}, "true");
     let $button = String(${S.expandExpr(attr(node, "button-text") || "")} || "");${attr(node, "icon") ? `
-    if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, "");` : ""}
+    if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, ${tooltipText(node)});` : ""}
     $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}${keepProp(node)}});
 }
 `)),
@@ -2045,7 +2055,7 @@ ${items}$closeChildren();
         "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
         "text-area", "text-find", "text-line", "scan-input", "entity-options", "list-options", "option", "depends-on", "field-layout",
-        "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",
+        "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
         "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Connect a group server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/SetUpInstance#a7nrh"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.start#Connect"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.finish#Connect"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.apply#ServerSetup"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HostingServices.remove#Server"/>
+    <link type="code" file="src/hosting/connect.rs"/>
+    <trigger>A developer gives the server's address and signs in there.</trigger>
+    <step id="t0hst"><text>Ask the server what it offers: repositories, tasks, a model gateway.</text></step>
+    <step id="tgale"><text>Receive separate keys for git, for tasks and for the gateway, and end the account's own;
+        keep that one only for the REST of an application the server names, or where the server makes no separate
+        keys.</text></step>
+    <step id="tg4s5"><text>Show each thing the connection would set: the component catalog's address, the task
+        source, the gateway's settings, git's credential.</text></step>
+    <step id="tj0bz"><text>Set only what the developer confirms, and remember what was set.</text></step>
+    <step id="t5wmq"><text>On removal take back only what was set, and end the keys.</text></step>
+</process-outline>

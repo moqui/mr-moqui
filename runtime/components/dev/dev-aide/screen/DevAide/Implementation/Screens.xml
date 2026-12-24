@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Screen, Implementation's (plans/Dev-HEMP.md 4): the screen builder (plans/archive/design-dev-aide.md 11, D18
     guided): the screen tree as the screen facade mounts it, and a screen in the builder (Design: the canvas,
     extension mode for an upstream screen, insert by intent, Outline and Properties). -->
+<!-- hemp: dev-aide:outline/ScreenTree -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Screen" default-menu-index="2" menu-image="sym_o_web" menu-image-type="icon">
     <subscreens default-item="Tree">

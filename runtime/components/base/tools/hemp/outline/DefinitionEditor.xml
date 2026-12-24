@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Definition and versions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The editor of any dashboard, panel, report or dataset definition, and the folders kept in a
+        repository.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/Definition.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Dashboards/GitSync.xml"/>
+    <section id="sqvtv" title="Definition">
+        <element id="e19ox" kind="form" label="Definition">
+            <shows>the definition's title, type, folder and tags, with its panels to edit or its JSON; one shipped
+                with a component can only be copied</shows>
+            <interaction>changed, with a note on the version, then Save version</interaction>
+            <response>a new version is kept; one changed by someone else since it was read is refused</response>
+            <link type="designs" ref="story/AnalyseFigures#ah2z2"/>
+            <link type="designs" ref="story/AnalyseFigures#ac5s3"/>
+            <link type="designs" ref="story/AnalyseFigures#agiw5"/>
+            <link type="designs" ref="framework:story/Reporting#aeouu"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#EditDefinition"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#CopyDefinition"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#DeleteDefinition"/>
+            <field id="fkrx3" label="Share with user group">
+                <link type="maps" artifact="field:moqui.report.ReportDefinition.userGroupId"/>
+            </field>
+        </element>
+        <element id="e4qop" kind="table" label="Versions">
+            <shows>each version with its time, author and note, and what differs between two</shows>
+            <interaction>one restored</interaction>
+            <response>it becomes the newest version</response>
+            <link type="designs" ref="story/AnalyseFigures#adaye"/>
+            <link type="designs" ref="framework:story/Reporting#a7089"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#DefinitionVersions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#CompareDefinitionVersions"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#RestoreVersion"/>
+        </element>
+        <element id="ek1jl" kind="table" label="Used in">
+            <shows>the definitions that use this one; it cannot be deleted while there are any</shows>
+            <link type="designs" ref="story/AnalyseFigures#adaye"/>
+            <link type="designs" ref="story/GovernDatasets#a72kr"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#DefinitionUsedIn"/>
+        </element>
+        <element id="eh2yv" kind="form" label="Export, Import">
+            <interaction>the definition taken out with those it uses, or a file of definitions taken in</interaction>
+            <link type="designs" ref="story/AnalyseFigures#af3a8"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/Definition.xml#ImportDefinitions"/>
+        </element>
+    </section>
+    <section id="sv08q" title="Git sync">
+        <element id="efpxp" kind="table" label="Git sync">
+            <shows>each folder of definitions with its repository and directory, its last push and pull and the last
+                error</shows>
+            <interaction>one added, enabled or disabled; Push now or Pull now</interaction>
+            <response>a saved definition is written to its file, and a file changed in the repository is saved as a
+                new version</response>
+            <link type="designs" ref="story/GovernDatasets#as502"/>
+            <link type="designs" ref="framework:story/Reporting#azush"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/GitSync.xml#GitSyncs"/>
+            <link type="implements" artifact="form:component://tools/screen/Dashboards/GitSync.xml#NewSync"/>
+        </element>
+    </section>
+</screen-outline>

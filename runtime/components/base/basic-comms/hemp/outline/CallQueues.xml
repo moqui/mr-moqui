@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="My queues" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>For people who answer calls of a queue; a queue itself is set up in outline/CallGroups.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/Queues.xml"/>
+    <section id="sjfxl" title="Queues">
+        <element id="ea4gl" kind="table" label="My queues">
+            <shows>each queue with who waits, the longest wait, and how many agents are free</shows>
+            <link type="designs" ref="story/AnswerQueues#a59dj"/>
+            <link type="designs" ref="framework:story/CallRouting#ayhv0"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/Queues.xml#QueueList"/>
+        </element>
+        <element id="e7udc" kind="button" label="Log in, Pause, Resume, Log out">
+            <response>calls of the queue ring for the user, or no longer do</response>
+            <link type="designs" ref="story/AnswerQueues#adi7v"/>
+            <link type="designs" ref="story/AnswerQueues#ag5sd"/>
+            <link type="designs" ref="story/AnswerQueues#a0euf"/>
+        </element>
+        <element id="ed4gx" kind="button" label="Log in to all, Log out of all">
+            <link type="designs" ref="story/AnswerQueues#adi7v"/>
+            <link type="designs" ref="story/AnswerQueues#a0euf"/>
+        </element>
+    </section>
+</screen-outline>

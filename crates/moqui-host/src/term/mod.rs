@@ -267,8 +267,8 @@ pub(crate) trait DialogLogin: Send + Sync + std::fmt::Debug {
     fn take(&self, username: &str) -> Result<(), String>;
     /// The login failed: give back what [`Self::take`] took.
     fn give_back(&self);
-    /// The login succeeded.
-    fn done(&self);
+    /// The login of `username` succeeded, by the password as `standing` has it.
+    fn done(&self, username: &str, standing: moqui_core::user::PasswordStanding);
     /// A sign-in or a code request with a password is about to be checked: the reason it may not be now (web
     /// protection's rate limit or ban of the client's address).
     ///
@@ -305,6 +305,8 @@ pub(crate) struct Start {
     /// The client's address, which a login in the dialog checks `ipAllowed` against; with none, an account held to one is
     /// refused.
     pub client_ip: String,
+    /// The client came through an edge node's tunnel, which named that address: never this machine.
+    pub via_edge: bool,
     /// The session's place in [`Sessions`].
     pub admission: Admission,
     /// Notified when a client attaches again to a kept session: the session writes its whole screen again.
@@ -346,6 +348,7 @@ impl Start {
             size: self.size.clone(),
             label: self.label.clone(),
             client_ip: self.client_ip.clone(),
+            via_edge: self.via_edge,
             admission: match self.admission {
                 Admission::Counted => Admission::Counted,
                 Admission::Take | Admission::Held(_) => Admission::Take,

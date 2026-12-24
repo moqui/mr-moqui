@@ -158,7 +158,7 @@ const DENIED_SVG: &[&str] = &[
 ];
 
 /// Attributes of SVG drawing that take a CSS `url()` reference, which is checked as CSS is.
-const URL_ATTRIBUTES: &[&str] = &[
+pub(crate) const URL_ATTRIBUTES: &[&str] = &[
     "fill",
     "stroke",
     "filter",
@@ -258,7 +258,7 @@ pub(crate) fn check_html(text: &str, mode: &Mode<'_>, policy: &Policy<'_>) -> Ve
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(text));
+    input.push_back(StrTendril::from_slice(&moqui_lib::html_bounds::bounded(text)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut state = tokenizer.sink.state.into_inner();
@@ -318,6 +318,16 @@ impl TokenSink for Sink<'_> {
             Token::CharacterTokens(text) => self.characters(&mut state, &text, line),
             Token::CommentToken(text) => {
                 self.finish_text(&mut state);
+                self.text_only(&mut state, line);
+                // A CDATA section is text up to its own end inside an SVG and a comment up to the first `>` elsewhere,
+                // and which of the two a browser is in is not this count's to say.
+                if text.starts_with("[CDATA[") {
+                    state.problems.push(problem(
+                        line,
+                        "unsafe-markup",
+                        "a CDATA section (write the text escaped)",
+                    ));
+                }
                 if text.contains(FRAGMENT_OPEN) {
                     state
                         .problems
@@ -334,7 +344,11 @@ impl TokenSink for Sink<'_> {
                 }
             }
             // A null, a doctype or the end of the input ends the text run, as a tag does.
-            Token::NullCharacterToken | Token::DoctypeToken(_) | Token::EOFToken => self.finish_text(&mut state),
+            Token::DoctypeToken(_) => {
+                self.finish_text(&mut state);
+                self.text_only(&mut state, line);
+            }
+            Token::NullCharacterToken | Token::EOFToken => self.finish_text(&mut state),
         }
         TokenSinkResult::Continue
     }
@@ -360,6 +374,15 @@ impl Sink<'_> {
             state.saw_reserved = text.contains(is_reserved_char);
         }
         state.text_buf.push_str(text);
+    }
+
+    /// A comment or a doctype has come: refused in the content of `<title>` and `<textarea>`, where a browser reads
+    /// text and would find the element's end inside it.
+    fn text_only(&self, state: &mut State, line: usize) {
+        if let Some(raw) = &state.raw {
+            let message = format!("a comment or declaration inside <{raw}>");
+            state.problems.push(problem(line, "unsafe-markup", message));
+        }
     }
 
     /// The fragment rules for the text run, now that it has ended.
@@ -411,8 +434,8 @@ impl Sink<'_> {
             ));
             return TokenSinkResult::Continue;
         }
-        // A browser reads the content of `<title>` and `<textarea>` as text, but inside an SVG (where the tokenizer's
-        // count may not see it is) as markup: so no tag may stand in it.
+        // A browser reads the content of `<title>` and `<textarea>` as text, but inside an SVG (which the count of open
+        // `<svg>`s may not tell) as markup: so only text may stand in it, which both read alike.
         if let Some(raw) = state.raw.clone() {
             if raw != "style" && !(tag.kind == TagKind::EndTag && raw == name) {
                 state
@@ -481,22 +504,28 @@ impl Sink<'_> {
             ));
         }
         if tag.self_closing {
+            // HTML passes over the `/` of these and reads on to an end tag; SVG ends the element there
+            if matches!(name, "title" | "textarea" | "style") {
+                state.problems.push(problem(
+                    line,
+                    "unsafe-markup",
+                    format!("<{name}/> needs an end tag (</{name}>)"),
+                ));
+            }
             return TokenSinkResult::Continue;
         }
         if name == "svg" {
             state.svg += 1;
         }
         // The tokenizer alone does not know which elements hold raw text; the sink says so, as a tree builder would.
-        if state.svg == 0 {
-            if name == "style" {
-                state.raw = Some(name.to_string());
-                state.raw_line = line;
-                return TokenSinkResult::RawData(RawKind::Rawtext);
-            }
-            if matches!(name, "title" | "textarea") {
-                state.raw = Some(name.to_string());
-                state.raw_line = line;
-            }
+        if state.svg == 0 && name == "style" {
+            state.raw = Some(name.to_string());
+            state.raw_line = line;
+            return TokenSinkResult::RawData(RawKind::Rawtext);
+        }
+        if matches!(name, "title" | "textarea") {
+            state.raw = Some(name.to_string());
+            state.raw_line = line;
         }
         TokenSinkResult::Continue
     }
@@ -534,7 +563,7 @@ impl Sink<'_> {
             ));
             return;
         }
-        if name == "style" || (URL_ATTRIBUTES.contains(&name) && value.to_ascii_lowercase().contains("url")) {
+        if name == "style" || URL_ATTRIBUTES.contains(&name) {
             for found in check_css(value, self.policy, None) {
                 state.problems.push(problem(
                     line,
@@ -864,6 +893,16 @@ pub(crate) fn check_css(css: &str, policy: &Policy<'_>, resolve: Option<&dyn Fn(
         }
     }
     found
+}
+
+/// Whether a `url()` of the CSS `value`, read as [`check_css`] reads it, names anything but a `#id` of its own
+/// document.
+pub(crate) fn url_outside(value: &str) -> bool {
+    let text = decode_css(value).map_or_else(|_| value.to_string(), |(text, _)| text);
+    text.to_ascii_lowercase()
+        .split("url(")
+        .skip(1)
+        .any(|rest| !rest.trim_start().trim_start_matches(['"', '\'']).starts_with('#'))
 }
 
 /// CSS with its comments removed and its escapes decoded, with the line of each byte of the result. As the CSS

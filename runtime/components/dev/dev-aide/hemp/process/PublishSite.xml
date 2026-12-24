@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Publish the site's changes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/VersionAndPublish#afvhf"/>
+    <link type="designs" ref="story/VersionAndPublish#a9eh6"/>
+    <link type="designs" ref="story/ReviewOnGroupServer#adknr"/>
+    <link type="implements" artifact="service:org.moqui.devaide.VcsServices.publish#Site"/>
+    <link type="implements" artifact="service:org.moqui.devaide.VcsServices.get#PublishActivities"/>
+    <link type="code" file="src/activity/offer.rs"/>
+    <trigger>A developer publishes the unpublished changes of the site component.</trigger>
+    <step id="tuhmz"><text>Offer the activities the changes deliver: for each changed part the nearest artifact and
+        its trace toward requirements, and the changed activities themselves; name the files with none.</text></step>
+    <step id="t52l9"><text>Stage the site component's changes only.</text></step>
+    <step id="tpi4i"><text>Commit them with the message, the current task's line and a line for each activity left
+        chosen.</text></step>
+    <step id="td0iv"><text>Push to the root's publish branch, or the branch it tracks.</text></step>
+    <step id="t10lw"><text>Where that is a publish branch and the repository is hosted on a group server, open a
+        merge request into the current branch; else say why none was opened.</text></step>
+</process-outline>

@@ -240,6 +240,9 @@ test("a status bar draws the stages and the transitions get#StatusBar answers", 
     assert.deepEqual(view.stages[0].chip, { icon: "sym_o_check", class: "q-ma-none m-tonal text-grey-8 m-status-done" });
     assert.deepEqual(view.stages[1].chip, { color: "primary", "text-color": "white", class: "q-ma-none text-weight-medium m-status-current" });
     assert.equal(view.stages[2].chip.outline, true);
+    // dark text on the light colors, where white cannot be read
+    const textOn = (color) => moqui.statusBarView({ stages: [{ statusId: "A", color, state: "current" }] }).stages[0].chip["text-color"];
+    assert.deepEqual(["warning", "positive", "negative", "info", "", null].map(textOn), ["dark", "dark", "white", "white", "white", "white"]);
     assert.deepEqual(view.buttons.map((item) => [item.toStatusId, item.button.color || item.button.class, item.confirm]), [
         ["WeComplete", "primary", "Complete: Fix the roof?"], ["WeOnHold", "m-btn-tonal text-primary", "Hold: Fix the roof?"],
         ["WeCancelled", "m-btn-tonal text-negative", "Cancel: Fix the roof?"]]);
@@ -276,6 +279,49 @@ test("an editable select reads its options from a list, a map with selected, or 
     assert.equal(data({ labelValue: "Second", options: [{ value: "A", label: "First" }, { value: "B", label: "Second" }] }).current, "B");
     assert.equal(data({ labelValue: "Second", value: "X" }).current, "X");
     assert.equal(data({ labelValue: "a &amp; b" }).current, "a & b");
+});
+
+test("an editable starts from what is saved, clears only what may be empty, and shows and tells what was saved", async () => {
+    const editable = moqui.qvt.components["m-editable"];
+    const asked = [];
+    const told = [];
+    let answer;
+    const real = moqui.request;
+    moqui.request = async (url, options) => { asked.push([url, options.params]); return { json: answer }; };
+    const heard = (event) => told.push([event.detail.id, event.detail.parameters.value]);
+    document.addEventListener("m-editable-saved", heard);
+    try {
+        const vm = Object.assign({ id: "Due", url: "/save", urlParameters: { field: "due" }, parameterName: "value", widgetType: "date", loadUrl: "/load",
+            loadParameters: { field: "due" }, selectOptions: [], $refs: { editor: { hide() {} } } }, editable.methods);
+        Object.assign(vm, editable.data.call({ labelValue: "Dec 30", options: null, value: undefined }));
+        // the value loaded may be cleared: the save posts what the editor started from
+        answer = { value: "2026-12-30", allowEmpty: true };
+        vm.beforeShow();
+        await Promise.resolve();
+        assert.deepEqual([vm.editValue, vm.mayClear, vm.loading], ["2026-12-30", true, false]);
+        answer = { valueText: "" };
+        vm.save("");
+        await Promise.resolve();
+        assert.deepEqual([vm.shown, vm.current, vm.saving], ["", "", false]);
+        // a plain value is not cleared; an answer without valueText shows what was typed
+        answer = ["2026-12-31"];
+        vm.beforeShow();
+        await Promise.resolve();
+        assert.deepEqual([vm.editValue, vm.mayClear], ["2026-12-31", false]);
+        answer = {};
+        vm.save("a < b");
+        await Promise.resolve();
+        assert.equal(vm.shown, "a &lt; b");
+        // nothing changed, nothing posted
+        vm.start("a < b");
+        vm.save("a < b");
+        assert.deepEqual(asked.filter(([url]) => url === "/save").map(([, sent]) => [sent.field, sent.currentValue, sent.value]),
+            [["due", "2026-12-30", ""], ["due", "2026-12-31", "a < b"]]);
+        assert.deepEqual(told, [["Due", ""], ["Due", "a < b"]]);
+    } finally {
+        moqui.request = real;
+        document.removeEventListener("m-editable-saved", heard);
+    }
 });
 
 test("the helpers of a btn-type and row-col sizes that are expressions", () => {

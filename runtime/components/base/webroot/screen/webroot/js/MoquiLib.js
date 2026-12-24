@@ -339,6 +339,15 @@
             return moqui.assetVersion ? src + "?v=" + encodeURIComponent(moqui.assetVersion) : src;
         },
 
+        // A fetch whose answer must come from the very address asked, so it follows no redirect. One redirect is asked again:
+        // a request on its way while the browser got a new session cookie is sent round with that cookie, to the same
+        // address (moqui-core user/session.rs). A second one is an error, as with redirect: "error".
+        fetchHere: async (url, options) => {
+            const answer = await root.fetch(url, Object.assign({}, options, { redirect: "manual" }));
+            if (answer.type !== "opaqueredirect") return answer;
+            return root.fetch(url, Object.assign({}, options, { redirect: "error" }));
+        },
+
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
         // function says whether the library has set its global yet; it is retried with a growing wait, and the promise rejects
         // when it never does. One load runs per src (moqui.scriptLoads): a call while it runs waits for it, and when it fails
@@ -482,10 +491,14 @@
             return status === 0 || moqui.hostAnswered(err.headers);
         },
         // Drafts by key (Chat's composers, Compose's internal and offline messages): the host's store in the desktop client
-        // (window.moquiDesktop.drafts, kept with the account's data and its files), else localStorage under scopedKey. get and
-        // keys answer at once from what is read (in the desktop client nothing until ready() resolves: callers wait for it);
-        // ready() resolves once the host's drafts are read, and the drafts this browser kept before (the prefixes of
-        // IMPORTED) dropped (dropLocal). put and remove resolve when kept.
+        // (window.moquiDesktop.drafts, kept with the account's data and its files), else this browser's (localStorage under
+        // scopedKey), each sealed with a key no script can read out (draftSeal), so neither a copy of the storage nor the
+        // browser's tools show the text; a page with no Web Crypto (plain http) keeps them for its tab (sessionStorage). get
+        // and keys answer at once from what is read, nothing until ready() resolves: callers wait for it. ready() resolves
+        // once the store is read; in the desktop client the drafts this browser kept before (the prefixes of IMPORTED) are
+        // dropped (dropLocal). put and remove resolve when kept. A sign-out, and a sign-in as another user, forgets the
+        // browser's (forgetUnsent, claimUnsent), and a page of the user before keeps none from then on (keepsUnsent). Each
+        // draft names its user, in the seal or beside a text kept in the clear, and opens for no other.
         drafts: {
             IMPORTED: ["boss.chat.draft.", "ironstone.compose."],
             cache: null,
@@ -494,7 +507,7 @@
                 const host = root.moquiDesktop;
                 return host && host.drafts && typeof host.drafts.put === "function" ? host.drafts : null;
             },
-            local() { try { return root.localStorage || null; } catch (err) { return null; } },
+            local() { try { return (moqui.draftSeal.able() ? root.localStorage : root.sessionStorage) || null; } catch (err) { return null; } },
             localKeys(prefix) {
                 const out = [];
                 const storage = moqui.drafts.local();
@@ -508,9 +521,68 @@
                 } catch (err) { /* no storage */ }
                 return out;
             },
+            // The browser's drafts, opened; one kept in the clear before they were sealed is sealed now, and one this
+            // browser's key does not open (the key was forgotten) is removed. One is never removed for want of the key:
+            // with the key out of reach (IndexedDB failed) it stays, and the next ready() tries it again.
+            readLocal() {
+                const storage = moqui.drafts.local();
+                const cache = moqui.drafts.cache = moqui.drafts.cache || new Map();
+                // what is there is another user's once this page's has signed out: neither read nor removed
+                const keeps = moqui.keepsUnsent();
+                const keys = keeps ? [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix))) : [];
+                if (!moqui.drafts.listening && root.addEventListener) {
+                    moqui.drafts.listening = true;
+                    root.addEventListener("storage", moqui.drafts.onStorage);
+                }
+                let asked = null, waiting = keeps ? 0 : 1;
+                const keyed = () => asked || (asked = moqui.draftSeal.keyTried());
+                return Promise.all(keys.map((key) => {
+                    let text = null;
+                    try { text = storage.getItem(moqui.scopedKey(key)); } catch (err) { return null; }
+                    if (text === null || cache.has(key)) return null;
+                    const drop = (why) => {
+                        console.info("draft " + key + " " + why + ": removed");
+                        try { if (storage.getItem(moqui.scopedKey(key)) === text) storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ }
+                    };
+                    if (!moqui.draftSeal.isSealed(text)) {
+                        // a page that seals its drafts keeps none in the clear
+                        const value = moqui.draftSeal.able() ? null : moqui.drafts.clearText(text);
+                        if (value === null) return drop("is not this user's");
+                        cache.set(key, { value, files: [], updatedMs: 0 });
+                        return null;
+                    }
+                    return keyed().then(() => moqui.draftSeal.open(text)).then((value) => { if (!cache.has(key)) cache.set(key, { value, files: [], updatedMs: 0 }); },
+                        (err) => {
+                            if (err && err.notThisKey) return drop("does not open with this browser's key for this user");
+                            waiting++;
+                            console.info("draft " + key + " not opened now: kept", err);
+                        });
+                })).then(() => { if (waiting && moqui.drafts.cache === cache) moqui.drafts.loading = null; });
+            },
+            // A draft in the clear, as stored: its user and its text. clearText answers null for another user's or no one's.
+            clearRecord(userId, text) { return JSON.stringify({ v: 1, user: userId, text }); },
+            clearText(record) {
+                let kept = null;
+                try { kept = JSON.parse(record); } catch (err) { return null; }
+                return kept && kept.v === 1 && kept.user === moqui.unsentOwner && typeof kept.text === "string" ? kept.text : null;
+            },
+            // another tab kept or removed a draft
+            onStorage(event) {
+                const scope = moqui.scopedKey(""), cache = moqui.drafts.cache;
+                if (!event.key || !cache || moqui.drafts.host() || event.key.indexOf(scope) !== 0 || !moqui.keepsUnsent()) return;
+                const key = event.key.slice(scope.length);
+                if (!moqui.drafts.IMPORTED.some((prefix) => key.indexOf(prefix) === 0)) return;
+                if (event.newValue === null) { cache.delete(key); return; }
+                moqui.draftSeal.open(event.newValue).then((value) => {
+                    if (moqui.drafts.cache === cache) cache.set(key, { value, files: [], updatedMs: Date.now() });
+                }, () => null);
+            },
             ready() {
                 const host = moqui.drafts.host();
-                if (!host) return Promise.resolve();
+                if (!host) {
+                    if (!moqui.drafts.loading) moqui.drafts.loading = moqui.drafts.readLocal();
+                    return moqui.drafts.loading;
+                }
                 if (!moqui.drafts.loading) {
                     moqui.drafts.loading = host.list("").then((list) => {
                         const cache = new Map();
@@ -537,12 +609,8 @@
                 return keys.length;
             },
             get(key) {
-                if (moqui.drafts.host()) {
-                    const cache = moqui.drafts.cache;
-                    return cache && cache.has(key) ? cache.get(key).value : null;
-                }
-                const storage = moqui.drafts.local();
-                try { return storage ? storage.getItem(moqui.scopedKey(key)) : null; } catch (err) { return null; }
+                const cache = moqui.drafts.cache;
+                return cache && cache.has(key) ? cache.get(key).value : null;
             },
             // A draft read again from the host, for one it kept itself since the page read them (a conflict's copy of a mail
             // send): resolves to its text, or null; on the web as get.
@@ -561,11 +629,8 @@
                 return cache && cache.has(key) ? cache.get(key).files.slice() : [];
             },
             keys(prefix) {
-                if (moqui.drafts.host()) {
-                    const cache = moqui.drafts.cache;
-                    return cache ? Array.from(cache.keys()).filter((key) => key.indexOf(prefix) === 0) : [];
-                }
-                return moqui.drafts.localKeys(prefix);
+                const cache = moqui.drafts.cache;
+                return cache ? Array.from(cache.keys()).filter((key) => key.indexOf(prefix) === 0) : [];
             },
             // value: text, or empty to remove it. Always resolves: true when persisted, false on failure, so a caller
             // closing an editor can keep it open without making fire-and-forget draft updates reject.
@@ -580,9 +645,19 @@
                         (err) => { console.info("draft " + key + " not kept", err); return false; });
                 }
                 const storage = moqui.drafts.local();
-                if (!storage) return Promise.resolve(false);
-                try { storage.setItem(moqui.scopedKey(key), text); return Promise.resolve(true); }
-                catch (err) { console.info("draft " + key + " not kept", err); return Promise.resolve(false); }
+                if (!storage || !moqui.keepsUnsent()) return Promise.resolve(false);
+                if (!moqui.drafts.cache) moqui.drafts.ready();
+                const draft = { value: text, files: [], updatedMs: Date.now() };
+                const cache = moqui.drafts.cache;
+                cache.set(key, draft);
+                return (moqui.draftSeal.able() ? moqui.draftSeal.seal(text) : Promise.resolve(moqui.drafts.clearRecord(moqui.unsentOwner, text))).then((kept) => {
+                    // the user signed out, here or in another tab, while it was sealed
+                    if (!moqui.keepsUnsent()) return false;
+                    // removed or written again while it was sealed: that one stands
+                    if (moqui.drafts.cache !== cache || cache.get(key) !== draft) return true;
+                    storage.setItem(moqui.scopedKey(key), kept);
+                    return true;
+                }).catch((err) => { console.info("draft " + key + " not kept", err); return false; });
             },
             remove(key) {
                 const host = moqui.drafts.host();
@@ -591,8 +666,11 @@
                     return Promise.resolve().then(() => host.remove(key)).then(() => true,
                         (err) => { console.info("draft " + key + " not removed", err); return false; });
                 }
+                if (moqui.drafts.cache) moqui.drafts.cache.delete(key);
                 const storage = moqui.drafts.local();
                 if (!storage) return Promise.resolve(false);
+                // none of this page's user is left; another's is not this page's to remove
+                if (!moqui.keepsUnsent()) return Promise.resolve(true);
                 try { storage.removeItem(moqui.scopedKey(key)); return Promise.resolve(true); }
                 catch (err) { return Promise.resolve(false); }
             },
@@ -602,6 +680,149 @@
                 return host && typeof host.saveFile === "function" ? host.saveFile(file, file && file.name) : Promise.resolve(null);
             }
         },
+        // The key this browser seals its drafts with: AES-GCM, made at the first draft and kept in IndexedDB, where a script can
+        // use it and never read it. Every user of the browser has the same key; the user is each seal's associated data, so what
+        // one wrote does not open for the next, whichever page wrote it and when. forget() deletes it, so a sealed text left
+        // anywhere no longer opens, and marks the turn in localStorage, by which every other tab drops the key it still holds: a
+        // draft sealed with it would be lost.
+        draftSeal: {
+            TURN: "moqui.drafts.turn",
+            RETRIES_MS: [250, 1000],
+            making: null,
+            turn: null,
+            turnNow() { try { return root.localStorage.getItem(moqui.scopedKey(moqui.draftSeal.TURN)) || ""; } catch (err) { return ""; } },
+            able() { return !!(root.crypto && root.crypto.subtle && root.indexedDB); },
+            dbName() { return moqui.scopedKey("moqui-drafts"); },
+            isSealed(text) { return /^\{"v":1,"iv":"/.test(String(text)); },
+            request(req) { return new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); }); },
+            async key() {
+                const open = root.indexedDB.open(moqui.draftSeal.dbName(), 1);
+                open.onupgradeneeded = () => open.result.createObjectStore("keys");
+                const db = await moqui.draftSeal.request(open);
+                try {
+                    const kept = await moqui.draftSeal.request(db.transaction("keys").objectStore("keys").get("draft"));
+                    if (kept) return kept;
+                    const made = await root.crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+                    // another tab may have made one in between: the one kept first is every tab's
+                    const store = db.transaction("keys", "readwrite").objectStore("keys");
+                    const first = await moqui.draftSeal.request(store.get("draft"));
+                    if (first) return first;
+                    await moqui.draftSeal.request(store.put(made, "draft"));
+                    return made;
+                } finally { db.close(); }
+            },
+            keyNow() {
+                const seal = moqui.draftSeal, turn = seal.turnNow();
+                if (seal.turn !== turn) { seal.turn = turn; seal.making = null; }
+                if (!seal.making) {
+                    const making = seal.making = seal.key();
+                    making.catch(() => { if (seal.making === making) seal.making = null; });
+                }
+                return seal.making;
+            },
+            // keyNow, asked again a little later when IndexedDB fails: the page waits for its drafts that long
+            async keyTried() {
+                for (const wait of moqui.draftSeal.RETRIES_MS) {
+                    try { return await moqui.draftSeal.keyNow(); } catch (err) { await new Promise((resolve) => root.setTimeout(resolve, wait)); }
+                }
+                return moqui.draftSeal.keyNow();
+            },
+            async seal(text) {
+                for (;;) {
+                    const turn = moqui.draftSeal.turnNow(), sealed = await moqui.draftSeal.sealWith(await moqui.draftSeal.keyNow(), text);
+                    // the key was forgotten by another tab meanwhile: sealed again with the next
+                    if (turn === moqui.draftSeal.turnNow()) return sealed;
+                }
+            },
+            owner() { return new root.TextEncoder().encode(moqui.unsentOwner || ""); },
+            async sealWith(key, text) {
+                const iv = root.crypto.getRandomValues(new Uint8Array(12));
+                const data = new Uint8Array(await root.crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: moqui.draftSeal.owner() }, key, new root.TextEncoder().encode(text)));
+                const text64 = (bytes) => { let out = ""; for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]); return root.btoa(out); };
+                return JSON.stringify({ v: 1, iv: text64(iv), data: text64(data) });
+            },
+            // Rejects with notThisKey when the key is at hand and does not open the text (another key's, or another user's), and
+            // otherwise for want of the key.
+            async open(text) {
+                const key = await moqui.draftSeal.keyNow();
+                try {
+                    const sealed = JSON.parse(text);
+                    const bytes = (text64) => Uint8Array.from(root.atob(text64), (ch) => ch.charCodeAt(0));
+                    return new root.TextDecoder().decode(await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(sealed.iv), additionalData: moqui.draftSeal.owner() }, key, bytes(sealed.data)));
+                } catch (err) { throw Object.assign(new Error("not sealed with this key"), { notThisKey: true, cause: err }); }
+            },
+            async forget() {
+                moqui.draftSeal.making = null;
+                if (!moqui.draftSeal.able()) return;
+                try { await moqui.draftSeal.request(root.indexedDB.deleteDatabase(moqui.draftSeal.dbName())); } catch (err) { /* its texts are removed anyway */ }
+                // last, so a tab that sees the turn does not read the old key again
+                try { root.localStorage.setItem(moqui.scopedKey(moqui.draftSeal.TURN), Date.now().toString(36) + root.Math.random().toString(36).slice(2)); } catch (err) { /* no storage */ }
+            }
+        },
+
+        // What this browser holds of its user that was never sent: drafts (above) and the chat outbox (WebrootChat.js, one a
+        // user). In the desktop client the host keeps both with the account, and its own sign-out decides. A sign-out removes
+        // them (forgetUnsent; the shell asks first when unsentCount is not 0), and a session that ended another way leaves
+        // them for the same user's next sign-in: a sign-in as another user removes them (claimUnsent, as the shell starts).
+        // UNSENT_USER holds the user they are of: empty after a sign-out.
+        UNSENT_OUTBOX: "moqui.chat.outbox.",
+        UNSENT_USER: "moqui.unsent.user",
+        // this page's user, whoever signs in elsewhere later
+        unsentOwner: null,
+        // Whether this browser still keeps unsent text of this page's user: not once they signed out or another user signed in,
+        // in any tab. Asked before every write, read and removal: a page left open is not the browser's user any more.
+        keepsUnsent() {
+            try { return !!moqui.unsentOwner && root.localStorage.getItem(moqui.scopedKey(moqui.UNSENT_USER)) === moqui.unsentOwner; }
+            catch (err) { return false; }
+        },
+        storageKeys(storage, prefix) {
+            const out = [], scoped = moqui.scopedKey(prefix);
+            for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key && key.indexOf(scoped) === 0) out.push(key); }
+            return out;
+        },
+        unsentCount() {
+            if (moqui.drafts.host() || moqui.hostOutbox()) return 0;
+            let count = 0;
+            try {
+                const drafts = moqui.drafts.local();
+                if (drafts) moqui.drafts.IMPORTED.forEach((prefix) => { count += moqui.storageKeys(drafts, prefix).length; });
+                moqui.storageKeys(root.localStorage, moqui.UNSENT_OUTBOX).forEach((key) => {
+                    const items = JSON.parse(root.localStorage.getItem(key) || "[]");
+                    if (Array.isArray(items)) count += items.length;
+                });
+            } catch (err) { /* no storage */ }
+            return count;
+        },
+        removeUnsent(keepOutboxOf) {
+            [() => root.localStorage, () => root.sessionStorage].forEach((storageOf) => {
+                try {
+                    const storage = storageOf(), kept = keepOutboxOf ? moqui.scopedKey(moqui.UNSENT_OUTBOX + keepOutboxOf) : null;
+                    [].concat(...moqui.drafts.IMPORTED.concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
+                        .filter((key) => key !== kept).forEach((key) => storage.removeItem(key));
+                } catch (err) { /* no storage */ }
+            });
+            moqui.drafts.cache = null;
+            moqui.drafts.loading = null;
+        },
+        // For a sign-out the server has answered: resolves once all is gone; no page of the user keeps anything after it.
+        forgetUnsent() {
+            if (moqui.drafts.host() || moqui.hostOutbox()) return Promise.resolve();
+            try { root.localStorage.setItem(moqui.scopedKey(moqui.UNSENT_USER), ""); } catch (err) { /* no storage: nothing kept */ }
+            moqui.removeUnsent();
+            return moqui.draftSeal.forget();
+        },
+        claimUnsent(userId) {
+            if (!userId || moqui.drafts.host() || moqui.hostOutbox()) return;
+            if (moqui.unsentOwner !== userId) { moqui.unsentOwner = userId; moqui.drafts.cache = null; moqui.drafts.loading = null; }
+            try {
+                const key = moqui.scopedKey(moqui.UNSENT_USER), before = root.localStorage.getItem(key);
+                if (before === userId) return;
+                // first, so a page of the user before keeps nothing while theirs goes
+                root.localStorage.setItem(key, userId);
+                moqui.removeUnsent(userId);
+            } catch (err) { /* no storage: nothing kept */ }
+        },
+
         // A WebSocket to url, or the host's in its place: a page of the desktop client cannot open one to its server, whose
         // socket needs the device key, so the host holds it (window.moquiDesktop.socket returns an object with the same
         // readyState, send, close and onopen/onmessage/onclose/onerror). The NotificationClient and the call guest use it.
@@ -645,6 +866,16 @@
             return media === "application/json" || media === "text/json" || media.endsWith("+json");
         },
 
+        // The most characters of a path and query the server takes (its max-uri-length, which the page's config gives); a
+        // longer one is answered 414.
+        maxUriLength: () => Number(moqui.config && moqui.config.maxUriLength) || 8192,
+        uriTooLong: (url) => {
+            const max = moqui.maxUriLength();
+            // a character is at most nine once it is percent-encoded
+            if (url.length * 9 <= max) return false;
+            try { const at = new URL(url, root.location.href); return at.pathname.length + at.search.length > max; } catch (_) { return url.length > max; }
+        },
+
         // load (options): the act that this request is made for. fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         request: (url, options) => {
@@ -678,6 +909,11 @@
                     init.body = search;
                     headers["Content-Type"] = "application/x-www-form-urlencoded";
                 }
+            }
+            // not sent only to be refused (OWASP ASVS 4.2.5); a caller handles it as the server's own 414
+            if (moqui.uriTooLong(target)) {
+                return Promise.reject({ ok: false, status: 414, statusText: "URI Too Long", headers: new root.Headers(), text: "",
+                    error: new Error("The address is longer than the server takes") });
             }
             const load = opts.load || moqui.actLoad;
             return (load ? moqui.askForLoad(load, headers, () => root.fetch(target, init)) : root.fetch(target, init)).then((response) => response.text().then((text) => {
@@ -975,42 +1211,40 @@
             this.initWebSocket();
         },
 
-        // ---- OAuth sign-in popup ----
+        // ---- Work in a window of its own ----
 
-        // A mail account's sign-in with Google or Microsoft in a popup (org.moqui.mail.EmailClientServices
-        // start#OAuthSignIn, docs/interfaces/Mail-OAuth.md). Call it in the click handler: the window opens at once, so a popup
-        // blocker lets it through, then start() (the app's request to start#OAuthSignIn, a promise of {authUrl,
-        // signInId}) points it at the provider. The outcome is the one the callback page sends: a message from this
-        // page's own origin and from that window, or the same on the BroadcastChannel (a provider page can cut
-        // window.opener), else what status(signInId) (the app's request to get#OAuthStatus) says, asked every
-        // statusPollMs while the sign-in runs and at once when the window closes: the first answer that is not
-        // pending ends the wait. A window cut off from this page (Google's page sets Cross-Origin-Opener-Policy, so it
-        // reads as closed at once) is waited for cutOffWaitMs at most (3 minutes; maxWaitMs is the older name), then
-        // the result is cancelled with errorCode timedOut and the window is closed.
-        // Resolves with {status: "success" | "error" | "cancelled", errorCode, message, emailAccountId, emailAddress,
-        // expectedAddress, signInId}; no token ever reaches the page. The promise has cancel(), which closes the
-        // window and resolves it cancelled (as an aborted signal does). options: width, height, pollMs (the check of
-        // the window), statusPollMs, closedWaitMs, cutOffMs, cutOffWaitMs, signal (an AbortSignal that cancels).
-        oauthPopup: (start, status, options) => {
-            const opts = options || {};
-            const width = opts.width || 520, height = opts.height || 680;
+        // Work that is finished in another window: a provider's sign-in (oauthPopup), a payment gateway's card page. Call it
+        // in the click handler: the window opens at once, so a popup blocker lets it through, then start() (a promise of
+        // {id, url, fields} or {message}) sends it on: to url, or with fields (a map) by a form's POST to url. The result
+        // is the first of: what heard(data, id) makes of a message from this page's own origin and from that window, or of
+        // the same on the BroadcastChannel (a page there can cut window.opener); what status(id, seen) answers that is not
+        // null, asked every statusPollMs while the window is open, and at once when it closes; or ends.
+        //   heard answers a result, null for a message that is not this work's, or what is true of the window: {seen:
+        //     "shown"} (its page is there: only now can it be cut off or closed), {seen: "returned"} or {seen: "closed"}
+        //     (it is done there), which status is then asked with, once.
+        //   ends: the results of blocked(), failed(message), cancelled(id), closed(id) and timedOut(id).
+        // A window whose page cuts it off from this one (Cross-Origin-Opener-Policy) reads as closed at once: closed within
+        // cutOffMs of its opening it counts as cut off, onCutOff() is called, and it is waited for cutOffWaitMs at most.
+        // Resolves with the result. The promise has show(), which brings the window to the front, close(), which closes it and
+        // has status asked as when the user closed it, and cancel(), which closes it and resolves with ends.cancelled (as an
+        // aborted signal does).
+        // task: name (the window's), channel, start, heard, status, ends, onCutOff, waitsForPage (the page says when it is
+        // shown; closed before that, it is waited for pageWaitMs), width, height, pollMs (the check of the window),
+        // statusPollMs, closedWaitMs (how long status is asked once it closed), cutOffMs, cutOffWaitMs, signal, closes (the window
+        // is closed when status ends the work, for a page that could go on working in it).
+        windowTask: (task) => {
+            const { start, heard, status, ends } = task;
+            const width = task.width || 520, height = task.height || 680;
             const left = Math.max(0, Math.round((root.screenX || 0) + ((root.outerWidth || width) - width) / 2));
             const top = Math.max(0, Math.round((root.screenY || 0) + ((root.outerHeight || height) - height) / 2));
-            const popup = root.open("", "moquiOAuth", "popup=yes,width=" + width + ",height=" + height + ",left=" + left + ",top=" + top);
+            const popup = root.open("", task.name, "popup=yes,width=" + width + ",height=" + height + ",left=" + left + ",top=" + top);
             const origin = root.location && root.location.origin;
-            const FIELDS = ["status", "errorCode", "message", "emailAccountId", "emailAddress", "expectedAddress", "signInId"];
-            const pick = (data) => {
-                const out = {};
-                FIELDS.forEach((name) => { out[name] = data && data[name] != null && data[name] !== "" ? String(data[name]) : null; });
-                if (!["success", "error", "cancelled"].includes(out.status)) out.status = "error";
-                return out;
-            };
-            let cancel = () => {};
+            let cancel = () => {}, close = () => {};
             const promise = new Promise((resolve) => {
-                let signInId = null, done = false, timer = null, channel = null, openedAt = 0, closedAt = 0, asking = false, askedAt = 0;
-                let cutOff = false;
-                const statusPollMs = opts.statusPollMs ?? 2000;
-                const cutOffWaitMs = opts.cutOffWaitMs ?? opts.maxWaitMs ?? 180000;
+                let id = null, done = false, timer = null, channel = null, openedAt = 0, closedAt = 0, asking = false, askedAt = 0;
+                let cutOff = false, shown = !task.waitsForPage, seen = null, over = false;
+                const statusPollMs = task.statusPollMs ?? 2000;
+                const closedWaitMs = task.closedWaitMs ?? 3000;
                 const finish = (result, closeWindow) => {
                     if (done) return;
                     done = true;
@@ -1020,9 +1254,28 @@
                     if (closeWindow && popup) { try { popup.close(); } catch (err) { /* gone */ } }
                     resolve(result);
                 };
+                const setCutOff = () => {
+                    if (cutOff) return;
+                    cutOff = true;
+                    if (task.onCutOff) task.onCutOff();
+                };
                 const accept = (data) => {
-                    if (done || !signInId || !data || data.type !== "moqui-email-oauth" || data.signInId !== signInId) return;
-                    finish(pick(data), false);
+                    const result = done || !id || !data ? null : heard(data, id);
+                    if (!result) return;
+                    if (!result.seen) { finish(result, false); return; }
+                    if (result.seen === "shown") {
+                        shown = true;
+                        openedAt = Date.now();
+                        // it read as closed before its page said that it is there
+                        if (closedAt) setCutOff();
+                        return;
+                    }
+                    ended(result.seen);
+                };
+                const ended = (how) => {
+                    over = true;
+                    seen = how;
+                    check();
                 };
                 const onMessage = (event) => {
                     if (!origin || event.origin !== origin) return;
@@ -1032,15 +1285,19 @@
                 root.addEventListener("message", onMessage);
                 if (typeof root.BroadcastChannel === "function") {
                     try {
-                        channel = new root.BroadcastChannel("moqui-email-oauth");
+                        channel = new root.BroadcastChannel(task.channel);
                         channel.onmessage = (event) => accept(event.data);
                     } catch (err) { channel = null; }
                 }
-                cancel = () => finish({ status: "cancelled", errorCode: "cancelled", message: null, emailAccountId: null,
-                    emailAddress: null, expectedAddress: null, signInId }, true);
-                if (opts.signal) opts.signal.addEventListener("abort", cancel);
+                cancel = () => finish(ends.cancelled(id), true);
+                close = () => {
+                    if (!id || !popup) { cancel(); return; }
+                    try { popup.close(); } catch (err) { /* cut off or gone */ }
+                    ended("closed");
+                };
+                if (task.signal) task.signal.addEventListener("abort", cancel);
                 if (!popup) {
-                    finish(pick({ status: "error", errorCode: "popupBlocked", message: "The browser blocked the sign-in window. Allow pop-ups for this site and try again." }), false);
+                    finish(ends.blocked(), false);
                     return;
                 }
                 const check = () => {
@@ -1048,48 +1305,113 @@
                     let closed;
                     try { closed = popup.closed; } catch (err) { closed = true; }
                     const now = Date.now();
-                    // a window cut off from this page reads as closed at once; then only the status says when it ends
-                    if (closed && !closedAt) { closedAt = now; cutOff = now - openedAt < (opts.cutOffMs ?? 2000); }
-                    const ended = closed && !cutOff;
-                    // the status every statusPollMs while the sign-in runs, at each check once the window closed
-                    if (!ended && askedAt && now - askedAt < statusPollMs) return;
-                    if (!ended && !askedAt && now - openedAt < statusPollMs) return;
+                    if ((closed || over) && !closedAt) {
+                        closedAt = now;
+                        // a window cut off from this page reads as closed at once; then only the status says when it ends
+                        if (closed && !over && shown && now - openedAt < (task.cutOffMs ?? 2000)) setCutOff();
+                    }
+                    // before its page is there it may be closed or cut off: the page says which, or nothing does
+                    const unsure = !shown && now - closedAt < (task.pageWaitMs ?? 3000);
+                    if (closed && !over && !cutOff && !unsure) { over = true; seen = "closed"; }
+                    // the status every statusPollMs while the work runs, at each check once the window closed
+                    if (!over && askedAt && now - askedAt < statusPollMs) return;
+                    if (!over && !askedAt && now - openedAt < statusPollMs) return;
                     asking = true;
                     askedAt = now;
-                    // no answer that ends it (pending, or the request failed): the waits
+                    const asked = seen;
+                    // no answer that ends it (nothing yet, or the request failed): the waits
                     const waited = () => {
                         if (done) return;
-                        if (ended && Date.now() - closedAt > (opts.closedWaitMs ?? 3000)) {
-                            finish(pick({ status: "cancelled", errorCode: "closed", message: "The sign-in window was closed.", signInId }), false);
-                        } else if (cutOff && Date.now() - openedAt > cutOffWaitMs) {
-                            finish(pick({ status: "cancelled", errorCode: "timedOut", signInId,
-                                message: "The sign-in window did not answer in time. If you finished signing in, check the account; else try again." }), true);
-                        }
+                        if (over && Date.now() - closedAt > closedWaitMs) finish(ends.closed(id), false);
+                        else if (cutOff && Date.now() - openedAt > (task.cutOffWaitMs ?? 180000)) finish(ends.timedOut(id), true);
                     };
-                    Promise.resolve().then(() => status(signInId)).then((answer) => {
+                    Promise.resolve().then(() => status(id, asked)).then((answer) => {
                         asking = false;
                         if (done) return;
-                        if (answer && answer.status && answer.status !== "pending") finish(pick(answer), false);
-                        else waited();
+                        if (answer) { finish(answer, !!task.closes); return; }
+                        if (seen === asked) seen = null;
+                        waited();
                     }, () => { asking = false; waited(); });
                 };
                 Promise.resolve().then(start).then((started) => {
                     if (done) return;
-                    const url = started && started.authUrl ? String(started.authUrl) : "";
-                    if (!started || !started.signInId || !/^https?:\/\//i.test(url)) {
-                        finish(pick({ status: "error", errorCode: "startFailed", message: (started && (started.errors || started.message)) || "The sign-in could not start." }), true);
+                    const url = started && started.url ? String(started.url) : "";
+                    if (!started || !started.id || !(started.fields || /^https?:\/\//i.test(url))) {
+                        finish(ends.failed(started && started.message), true);
                         return;
                     }
-                    signInId = String(started.signInId);
+                    id = String(started.id);
                     openedAt = Date.now();
-                    popup.location.href = url;
-                    timer = root.setInterval(check, opts.pollMs || 1000);
-                }, (err) => {
-                    finish(pick({ status: "error", errorCode: "startFailed", message: (err && err.message) || String(err) }), true);
-                });
+                    if (started.fields) moqui.postForm(url, started.fields, task.name);
+                    else popup.location.href = url;
+                    timer = root.setInterval(check, task.pollMs || 1000);
+                }).catch((err) => finish(ends.failed((err && err.message) || String(err)), true));
             });
             promise.cancel = () => cancel();
+            promise.close = () => close();
+            promise.show = () => { try { popup.focus(); } catch (err) { /* cut off or gone */ } };
             return promise;
+        },
+        // Sends fields (a map; an empty value is left out) to a page of this server with a form's POST, shown in the window named.
+        postForm: (url, fields, windowName) => {
+            const form = root.document.createElement("form");
+            form.method = "post";
+            form.action = url;
+            form.target = windowName;
+            form.hidden = true;
+            for (const [name, value] of Object.entries(fields)) {
+                if (value == null || value === "") continue;
+                const input = root.document.createElement("input");
+                input.type = "hidden";
+                input.name = name;
+                input.value = String(value);
+                form.appendChild(input);
+            }
+            root.document.body.appendChild(form);
+            form.submit();
+            form.remove();
+        },
+
+        // A mail account's sign-in with Google or Microsoft in a popup (org.moqui.mail.EmailClientServices
+        // start#OAuthSignIn, docs/interfaces/Mail-OAuth.md), a windowTask: start() is the app's request to
+        // start#OAuthSignIn, a promise of {authUrl, signInId}, and status(signInId) its request to get#OAuthStatus: the
+        // first answer that is not pending ends the wait. A window cut off from this page (Google's page does it) is waited
+        // for cutOffWaitMs at most (3 minutes; maxWaitMs is the older name), then the result is cancelled with errorCode
+        // timedOut and the window is closed. Resolves with {status: "success" | "error" | "cancelled", errorCode,
+        // message, emailAccountId, emailAddress, expectedAddress, signInId}; no token ever reaches the page. options:
+        // windowTask's width, height, pollMs, statusPollMs, closedWaitMs, cutOffMs, cutOffWaitMs, signal.
+        oauthPopup: (start, status, options) => {
+            const opts = options || {};
+            const FIELDS = ["status", "errorCode", "message", "emailAccountId", "emailAddress", "expectedAddress", "signInId"];
+            const pick = (data) => {
+                const out = {};
+                FIELDS.forEach((name) => { out[name] = data && data[name] != null && data[name] !== "" ? String(data[name]) : null; });
+                if (!["success", "error", "cancelled"].includes(out.status)) out.status = "error";
+                return out;
+            };
+            const failed = (message) => pick({ status: "error", errorCode: "startFailed", message: message || "The sign-in could not start." });
+            return moqui.windowTask({
+                width: opts.width, height: opts.height, pollMs: opts.pollMs, statusPollMs: opts.statusPollMs,
+                closedWaitMs: opts.closedWaitMs, cutOffMs: opts.cutOffMs, signal: opts.signal,
+                cutOffWaitMs: opts.cutOffWaitMs ?? opts.maxWaitMs,
+                name: "moquiOAuth", channel: "moqui-email-oauth",
+                start: () => Promise.resolve().then(start).then((started) => {
+                    const url = started && started.authUrl ? String(started.authUrl) : "";
+                    if (started && started.signInId && /^https?:\/\//i.test(url)) return { id: started.signInId, url };
+                    return { message: started && (started.errors || started.message) };
+                }),
+                heard: (data, id) => (data.type === "moqui-email-oauth" && data.signInId === id ? pick(data) : null),
+                status: (id) => Promise.resolve(status(id)).then((answer) =>
+                    (answer && answer.status && answer.status !== "pending" ? pick(answer) : null)),
+                ends: {
+                    failed,
+                    blocked: () => pick({ status: "error", errorCode: "popupBlocked", message: "The browser blocked the sign-in window. Allow pop-ups for this site and try again." }),
+                    cancelled: (id) => pick({ status: "cancelled", errorCode: "cancelled", signInId: id }),
+                    closed: (id) => pick({ status: "cancelled", errorCode: "closed", message: "The sign-in window was closed.", signInId: id }),
+                    timedOut: (id) => pick({ status: "cancelled", errorCode: "timedOut", signInId: id,
+                        message: "The sign-in window did not answer in time. If you finished signing in, check the account; else try again." })
+                }
+            });
         },
 
         // ---- source code ----

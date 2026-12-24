@@ -40,7 +40,8 @@ The framework's seed adds a starter set of tools, each run as the caller with th
 | `report_run_query` | `ReportServices.run#Query` | One report engine query over a dataset the caller is granted, such as the telemetry datasets `otel_logs`, `otel_spans` and `otel_metrics` |
 
 An agent's chat read (`ec.user.agentId` set: an MCP or A2A call, a drawer, chat or job run) gets no encrypted room, whose
-text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), whose
+text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`) or linked
+to another network's group ([Chat bridges](../interfaces/Chat-Bridges.md)), whose
 messages are not sent to an agent's model: `get#Timeline` refuses such a room and `search#ChatEvents` searches only the
 caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned. `chat_post`
 refuses the same rooms. A message that disappears is told as one (`withheld` `expiring`), with nothing of what it says.

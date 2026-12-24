@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Dev Assist's prompts on the HEMP screens" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What the Assist drawer offers on the screens of the process: each prompt names the artifact open
+        there and loads the skill of the role whose work it is (skill/hemp-*.md).</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide.xml"/>
+    <section id="s5mf7" title="Requirements">
+        <element id="en478" kind="button" label="Check this story">
+            <shows>on Process Story</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>a change set of the sentences that do not follow the book's rules, for review</response>
+            <link type="designs" ref="story/GatherRequirements#aslet"/>
+        </element>
+        <element id="ejygk" kind="button" label="What comes next in this story?">
+            <shows>on Process Story</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>questions on what happens next and what is missing, and a change set of the activities told</response>
+            <link type="designs" ref="story/GatherRequirements#agy91"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#atelo"/>
+        </element>
+        <element id="evk4o" kind="button" label="Incorporate the open ideas">
+            <shows>on Requirement Statement</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>a change set of the activities changed and added for the open ideas</response>
+            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+        </element>
+    </section>
+    <section id="sfc1g" title="Analysis and design">
+        <element id="eolhk" kind="button" label="Analyse this story">
+            <shows>on Existing System</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>an overlap or a gap proposed for each activity not analysed yet</response>
+            <link type="designs" ref="story/AnalyseExistingSystem#a9jfb"/>
+        </element>
+        <element id="e4urg" kind="button" label="Outline the gaps of this story">
+            <shows>on Screen Outline</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>outlines proposed for the gap activities no outline designs</response>
+            <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="designs" ref="story/DesignUserInterface#agkdu"/>
+        </element>
+        <element id="eebac" kind="button" label="Write data statements">
+            <shows>on Data Statement</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>data statements proposed for the activities none covers, with their mapping to the data
+                model</response>
+            <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
+            <link type="designs" ref="story/TechnicalDesign#asgsv"/>
+        </element>
+    </section>
+    <section id="sa6hh" title="Review">
+        <element id="ef964" kind="button" label="Review this outline's screen">
+            <shows>on Screen Outline</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>the differences between the screen and its outline, with nothing changed</response>
+            <link type="designs" ref="story/ReviewImplementation#axizl"/>
+        </element>
+        <element id="e1oym" kind="button" label="Review this process outline's service, Review this interface's service">
+            <shows>on Process Outline and System Interface</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>the differences between the service and its design, with nothing changed</response>
+            <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+        </element>
+        <element id="e09ce" kind="button" label="Review what was built for this story">
+            <shows>on Review</shows>
+            <interaction>the prompt picked and sent</interaction>
+            <response>the differences between what was built and its designs, activity by activity, and the
+                scenario's steps with no written feature</response>
+            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/ReviewImplementation#alc4u"/>
+        </element>
+    </section>
+</screen-outline>

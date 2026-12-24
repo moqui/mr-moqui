@@ -39,7 +39,7 @@ The engine needs:
 | `sip-server@public-address` | the bound address | The address in Contact headers and SDP, for a server behind 1:1 NAT. A host bound to every address does not start without it |
 | `sip-server@tls-ca-file` | the system bundle (`/etc/ssl/certs/ca-certificates.crt`) | The CA certificates that verify a trunk's TLS certificate |
 | `sip-server/limits@request-rate`, `sip-server/limits@request-burst` | `20`, `100` | New requests (outside a dialog: INVITE, REGISTER, OPTIONS and the rest) a second from one source, and how many it may send at once; past them its requests are dropped unanswered. `0` turns it off |
-| `sip-server/limits@max-transactions` | `2000` | New requests are dropped while the engine runs this many transactions; calls going on are not cut. `0` turns it off |
+| `sip-server/limits@max-transactions` | `2000` | New requests are dropped while the engine runs this many transactions (those of sources it does not know at three quarters of it); calls going on are not cut. `0` turns it off |
 | `sip-server/limits@max-connections` | `500` | TCP and TLS connections open at once; one past it is closed. `0` turns it off |
 | `sip-server/limits@max-connections-per-source` | `100` | TCP and TLS connections open at once from one source (an IPv6 /64 is one), so one source cannot hold every connection phones keep open; one past it is closed. `0` turns it off |
 | `sip-server/limits@max-connections-per-unknown-source` | `10` | The same for a source with no trunk's address, no phone's binding and no connection that authenticated, so unauthenticated hosts hold few of the slots. `0` turns it off |
@@ -163,7 +163,8 @@ last error, and the admins hear of it as of a failed registration. The status is
 **Incoming calls** are taken:
 
 - from a trunk's host addresses (every SRV target's, [Host and port](#trunks)) and the signaling addresses listed on
-  it (a registering trunk's calls come from its host too), or
+  it (a registering trunk's calls come from its host too). With several trunks at one address, a call is on the trunk
+  its number's person set up ([JMP](#jmp-not-yet-verified)), else on the administrators' first, or
 - for a trunk with the profile "PBX on a private network" only, from another address with a digest answer for that
   trunk's username: a PBX that authenticates its calls.
 
@@ -277,6 +278,15 @@ JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
   the number's JMP trunk with it (`JmpServices.apply#SipAccount`: the JMP preset, registering) and sets the number's
   trunk, so `reset sip account` needs no copying. System, Voice, Trunks also starts its add dialog from a provider's
   preset (`get#TrunkPresets`; JMP: UDP, plain RTP, registering, port 5008, not emergency-capable).
+- **The number's own trunk** (`VoiceTrunk.ownPhoneNumber`) is what such a command makes. It carries that number alone,
+  so several people's JMP numbers can be at one carrier host. The server registers with it, places its calls and exchanges
+  their sound at public addresses only; the later requests of a call go where the other side names, as in any call. It is removed
+  when a voice administrator routes the number to someone else or sets it to another trunk; choose a trunk for the number
+  then. A JMP trunk an administrator made for the number stays theirs, and takes the new username and password while the
+  account is at the same host and port. A number on another provider's trunk keeps it, and the person is told to ask an
+  administrator.
+- With the JID on another server the account's host must be one of `chat@jmp-sip-hosts` (`auth.bandwidth.com`) or a name
+  under it; an administrator adds a trunk at any other host in System, Voice, Trunks.
 - A home or office that needs emergency calls keeps another trunk marked emergency-capable.
 
 ### Calls by Jingle (JMP, not yet verified)
@@ -304,8 +314,11 @@ route, call handling, voicemail, the pair room, recording and captions are the s
   `host` or `host:port`, empty by default) adds a server-reflexive candidate from the leg's own socket. DTMF is RFC 4733
   `telephone-event` both ways (at 48 and 8 kHz), so an IVR menu's keys and a voicemail PIN work as on a trunk's call.
 - **Limits.** The SIP engine and the federation stream must be in one process (one cluster member), and a local node
-  that federates through an edge node takes no Jingle calls (the edge node refuses iqs to its JIDs); a bridge's session
-  hands its calls to the SIP engine of its own node. No emergency calls.
+  that federates through an edge node takes and places no Jingle calls (the edge node refuses iqs to its JIDs, and
+  dials by Jingle only for its own numbers); a bridge's session
+  hands its calls to the SIP engine of its own node. The voice services decide at most 8 calls of one server at once and
+  2 of one bridge's session, 32 in all, off the engine's own loop, so other calls and controls go on meanwhile; a call
+  past them is refused as busy. No emergency calls.
 - The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation or the bridge's session, not this
   trunk ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J3, J6).
 
@@ -484,6 +497,8 @@ a transfer: a `CallQueueEntry`, waiting.
   four-tone figure), and every `announceSeconds` their place: a chime, the queue's position prompt when uploaded (else
   its text spoken, [Prompts from text](#prompts-from-text)), then
   the place as digits when `calls/queue@prompt-location` has `0.wav` to `9.wav`, else a pip a place (a long tone past 9).
+  An edge or all-in-one node plays a paired node's uploads, and hold music or prompt folders of its own conf: set those
+  settings alike on both.
 - **Offers.** Every `calls/queue@tick-seconds` the engine asks `tick#QueueCall`. The waiting calls are offered oldest
   first to the queue's free agents (`CallQueueAgent`: logged in, not paused, not in a call, out of wrap-up, not ringing
   for another queue call) by its strategy: the agent idle longest (since their last queue call ended, else since they
@@ -604,7 +619,9 @@ H(username:realm:password), as RFC 7616 and RFC 8760 define it.
 
 - **Profiles.** A standard phone has a SHA-256 verifier only. The registrar challenges with SHA-256 first and MD5 second
   (RFC 8760), and an MD5 answer from a standard phone fails: it counts against its source like any failed digest. The
-  legacy profile keeps an MD5 verifier too, for a phone that has no SHA-256; choose it only for such a phone.
+  legacy profile keeps an MD5 verifier too, for a phone that has no SHA-256; choose it only for such a phone. Where
+  every phone and trunk has SHA-256, set `sip-server@md5-digest` to false: MD5 is then not offered or taken, a trunk that
+  asks for it gets no answer, and no legacy phone is made.
 - **New password** (`rotate#SipDeviceCredential`) makes a new password for the same username, deletes the old
   verifiers, and ends the phone's registrations on every engine; the phone stops until it has the new one.
 - **Remove** (`revoke#SipDevice`) deletes its verifiers, ends its registrations and hangs up its calls. It cannot
@@ -690,7 +707,10 @@ gate.
 - **Floods are held.** New requests from one source are held to `sip-server/limits@request-rate` (`sip-server/limits@request-burst` at once), and
   dropped while the engine runs `sip-server/limits@max-transactions`; TCP and TLS connections past `sip-server/limits@max-connections`, or past
   `sip-server/limits@max-connections-per-source` from one source, are closed
-  ([Settings](#settings); moqui-lib `source_guard.rs` `RequestGate`). Requests in a dialog and responses always pass.
+  ([Settings](#settings); moqui-lib `source_guard.rs` `RequestGate`). While that rate is on, the sources the engine does
+  not know (no trunk's address, no bound phone's, no connection that signed in) also share 200 new requests a second,
+  2,000 at once, 50 and 500 of them INVITEs, and three quarters of the transactions: the rest is the trunks' and phones'.
+  Requests in a dialog and responses always pass.
 - **Failed digests block the source address, not the account.**
   - A request from an address that is not a trunk's is challenged: expiring nonces, and nonce counts that cannot be
     replayed (`moqui-sip` `digest.rs`).
@@ -821,9 +841,9 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   the edge node's registrar takes that pairing's phones in it, so its Hello and offer name it as the realm the local
   node makes verifiers for; the same username in two domains rings each its own phone. A domain two pairings name is
   refused. A local node that names no domain registers in the edge node's own `sip-server@domain`, which works while it is
-  the only one paired. A number's fallback is read from its owner's copy, and a message the engine recorded is queued
-  to the pairing whose call it was, also after a restart (its spool sidecar names the pairing). Each offer lists only
-  that pairing's trunks.
+  the only one paired; a phone that registered there before its local node had a domain still rings. A number's fallback
+  is read from its owner's copy, and a message the engine recorded is queued to the pairing whose call it was, also after
+  a restart (its spool sidecar names the pairing). Each offer lists only that pairing's trunks.
 - **Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19): a front node runs no SIP engine and
   takes no call signaling. Before an edge cluster ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) the SRV
   records and each member's `sip-server@public-address` are at the edge members' own addresses, with their SIP and RTP ports

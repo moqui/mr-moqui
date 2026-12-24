@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
 
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: agent-code:data-statement/Thread#d4oym -->
     <entity entity-name="AgentConversationUser" package="moqui.agent.code" use="transactional" cache="never">
         <description>Per-user sidebar state of a thread (pin, settle, snooze, read). Settle, pin and snooze are per user (01 section 2.1).</description>
         <field name="conversationId" type="id" is-pk="true"/>
@@ -38,6 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="notifyEnumId" related="enumId"/></relationship>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#drcb8 -->
     <entity entity-name="AgentCodeCommand" package="moqui.agent.code" use="transactional" cache="never">
         <description>Receipt per commandId (T3 CommandReceiptStore). Kept 7 days.</description>
         <field name="commandId" type="id" is-pk="true"/>
@@ -52,6 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#du35v -->
     <entity entity-name="AgentCodeChange" package="moqui.agent.code" use="transactional" cache="never">
         <description>Shell stream cursor (T3 subscribeShell sequence). Kept 1 day.</description>
         <field name="changeSeq" type="number-integer" is-pk="true"/>
@@ -65,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#d7p59 -->
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
         <description>Effects after commit (T3 effect outbox). Done rows kept 7 days. Failed rows kept.</description>
         <field name="effectId" type="id" is-pk="true"/>
@@ -84,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.basic.StatusItem"/>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#dte1i -->
     <entity entity-name="AgentConversationTag" package="moqui.agent.code" use="transactional" cache="never">
         <field name="conversationId" type="id" is-pk="true"/>
         <field name="tag" type="text-medium" is-pk="true"/>
@@ -92,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/RecordedRun#dfrku -->
     <entity entity-name="AgentRunRecord" package="moqui.agent.code" use="transactional" cache="never">
         <description>Canonical distilled record of one agent or evaluation run, stored once for long-term audit history.</description>
         <field name="runId" type="id" is-pk="true"/>
@@ -113,6 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AgentRunRecordProj"><index-field name="projectId"/><index-field name="createdDate"/></index>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/RecordedRun#dm5bp -->
     <entity entity-name="AgentRunOutput" package="moqui.agent.code" use="transactional" cache="never">
         <description>One direct output, patch, manifest, or final deliverable attached to an AgentRunRecord. Heavy build caches are rejected.</description>
         <field name="runId" type="id" is-pk="true"/>

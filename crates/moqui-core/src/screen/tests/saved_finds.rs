@@ -139,7 +139,7 @@ fn titles(html: &str) -> Vec<&'static str> {
     found.into_iter().map(|(_, title)| title).collect()
 }
 
-fn encode(text: &str) -> String {
+pub(super) fn encode(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (byte as char).to_string(),
@@ -249,25 +249,90 @@ fn a_fenced_render_takes_the_page_size_but_does_not_keep_it() {
         .is_empty());
 }
 
+/// Deleting a find deletes the user's schedules of it, with the record of their last run. A find a group still has stays,
+/// with the schedules of its members; deleted for good, it takes every schedule and default of it.
 #[test]
-fn a_template_expression_in_a_description_stays_text_in_the_scheduled_email_subject() {
+fn a_deleted_find_takes_its_schedules_along() {
+    let site = Site::new("delete-scheduled");
+    site.world.user("cy", Some("FIND_GROUP"));
+    let id = site.save_find("Weekly");
+    let create = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = site.world.facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            value.set(*name, Value::string(*field));
+        }
+        value.create(&site.world.facade).unwrap();
+    };
+    let delete = format!("formLocation=Rows&formListFindId={id}&DeleteFind=Y");
+    let schedule_users = || -> Vec<String> {
+        site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id)
+            .iter()
+            .map(|row| moqui_lib::object::to_plain_string(row.get("userId").unwrap()))
+            .collect()
+    };
+    let share = [("formListFindId", id.as_str()), ("userGroupId", "FIND_GROUP")];
+    create("moqui.screen.form.FormListFindUserGroup", &share);
+    site.post("/formSaveFind", &Site::schedule_body(&id));
+    let ada = schedule_users().remove(0);
+    let scheduled = site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id);
+    let scheduled_id = moqui_lib::object::to_plain_string(scheduled[0].get("screenScheduledId").unwrap());
+    create(
+        "moqui.screen.ScreenScheduledLock",
+        &[("screenScheduledId", &scheduled_id)],
+    );
+    site.post_as("cy", "/formSaveFind", &Site::schedule_body(&id));
+    site.post_as(
+        "cy",
+        "/formSaveFind",
+        &format!("formLocation=Rows&formListFindId={id}&MakeDefault=Y"),
+    );
+    assert_eq!(schedule_users().len(), 2);
+
+    // Ada's go; the group still has the find, so its member's stay.
+    site.post("/formSaveFind", &delete);
+    let left = schedule_users();
+    assert!(left.len() == 1 && left[0] != ada, "{left:?}");
+    assert!(site
+        .rows("moqui.screen.ScreenScheduledLock", "screenScheduledId", &scheduled_id)
+        .is_empty());
+    assert_eq!(
+        site.rows("moqui.screen.form.FormListFind", "formListFindId", &id).len(),
+        1
+    );
+
+    // No longer the group's and deleted by its last user, nothing of it is left.
+    for shared in site.rows("moqui.screen.form.FormListFindUserGroup", "formListFindId", &id) {
+        shared.delete(&site.world.facade).unwrap();
+    }
+    create(
+        "moqui.screen.form.FormListFindUser",
+        &[("formListFindId", &id), ("userId", &ada)],
+    );
+    site.post("/formSaveFind", &delete);
+    for entity in [
+        "moqui.screen.ScreenScheduled",
+        "moqui.screen.form.FormListFindUserDefault",
+        "moqui.screen.form.FormListFindField",
+        "moqui.screen.form.FormListFind",
+    ] {
+        assert!(site.rows(entity, "formListFindId", &id).is_empty(), "{entity}");
+    }
+}
+
+/// The subject of a scheduled find is its description as the user wrote it, then the date expression that
+/// render#ScheduledScreen replaces (framework/test/ScheduledScreen.spec.js).
+#[test]
+fn the_email_subject_of_a_scheduled_find_is_its_description_and_the_date() {
     let site = Site::new("schedule-subject");
-    let description = r"Report ${6 * 7} \${6 * 7} \x";
+    let description = r"Report ${6 * 7} \x";
     let id = site.save_find(description);
     site.post("/formSaveFind", &Site::schedule_body(&id));
     let scheduled = site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id);
     assert_eq!(scheduled.len(), 1);
-    let subject = moqui_lib::object::to_plain_string(scheduled[0].get("emailSubject").unwrap());
-    // render#ScheduledScreen expands the subject: the description is the text it was, and the timestamp is expanded.
-    let context = site.world.factory.new_context();
-    let _entered = context.enter();
-    crate::script::set_context_name("subject", Value::string(subject)).unwrap();
-    let expanded = crate::script::eval_value("ec.resource.expand(subject, null)").unwrap();
-    let expanded = moqui_lib::object::to_plain_string(&expanded);
-    let timestamp = expanded
-        .strip_prefix(&format!("{description} "))
-        .unwrap_or_else(|| panic!("{expanded}"));
-    assert!(!timestamp.is_empty() && !timestamp.contains('$'), "{expanded}");
+    assert_eq!(
+        moqui_lib::object::to_plain_string(scheduled[0].get("emailSubject").unwrap()),
+        format!("{description} ${{ec.l10n.format(ec.user.nowTimestamp, null)}}")
+    );
 }
 
 /// The qvt Saved Finds dialog shows the active find and a form that schedules it, as Java's macros do, and once it is

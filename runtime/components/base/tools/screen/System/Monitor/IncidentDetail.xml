@@ -4,21 +4,22 @@
     its status and severity, the ranked causes with what supports and contradicts each, one timeline of the changes,
     regressions, errors, failing traces, missing telemetry, decisions and notes, its regressions, and its recovery.
     MONITOR_INCIDENT is checked by the services, and each view is logged. -->
+<!-- hemp: tools:outline/Incidents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Incident" default-menu-include="false">
     <parameter name="incidentId" required="true"/>
-    <transition name="updateIncident">
+    <transition name="updateIncident" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Incident"/>
         <default-response url="."/>
     </transition>
-    <transition name="confirmCause">
+    <transition name="confirmCause" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Incident" in-map="{incidentId:incidentId, confirmCauseSeqId:causeSeqId}"/>
         <default-response url="."/>
     </transition>
-    <transition name="rejectCause">
+    <transition name="rejectCause" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.update#Incident" in-map="{incidentId:incidentId, rejectCauseSeqId:causeSeqId}"/>
         <default-response url="."/>
     </transition>
-    <transition name="addNote">
+    <transition name="addNote" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.add#IncidentNote"/>
         <default-response url="."/>
     </transition>
@@ -26,7 +27,7 @@
         (plans/archive/Vault-Instances.md §4.8): an approver of the lease's vault goes on in the same click to the lease dialog,
         which approves it in the browser through the vault worker (the signed lease shown, the module loaded with its
         integrity hashes); anyone else is told who approves it. -->
-    <transition name="approveDecision">
+    <transition name="approveDecision" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.approve#RecoveryDecision" in-map="{decisionId:decisionId}"/>
         <actions><script><![CDATA[
             approveLeaseId = null
@@ -53,25 +54,25 @@
     </transition>
     <!-- an instance adapter's action that waits for its vault lease: the lease dialog, where an approver opens it
         (plans/archive/Vault-Instances.md §4.8) -->
-    <transition name="vaultLease"><default-response url="../../Vaults/Lease"/></transition>
-    <transition name="refuseDecision">
+    <transition name="vaultLease" method="get"><default-response url="../../Vaults/Lease"/></transition>
+    <transition name="refuseDecision" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.refuse#RecoveryDecision" in-map="{decisionId:decisionId}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="completeAction">
+    <transition name="completeAction" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.complete#RecoveryAction" in-map="{actionId:actionId, outcome:outcome}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="cancelAction">
+    <transition name="cancelAction" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.cancel#RecoveryAction" in-map="{actionId:actionId}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="revertAction">
+    <transition name="revertAction" method="post">
         <service-call name="org.moqui.monitor.MonitorServices.revert#RecoveryAction" in-map="{actionId:actionId}"/>
         <default-response url="." parameter-map="{incidentId:incidentId}"/>
     </transition>
-    <transition name="releaseDetail"><default-response url="../ReleaseDetail"/></transition>
-    <transition name="traces"><default-response url="../Traces"/></transition>
+    <transition name="releaseDetail" method="get"><default-response url="../ReleaseDetail"/></transition>
+    <transition name="traces" method="get"><default-response url="../Traces"/></transition>
     <actions><script><![CDATA[
         // Incident/recovery JSON exposes entity timestamps as epoch-millisecond strings. Keep the raw values for actions.
         const displayTime = value => {
@@ -159,6 +160,7 @@
                     </row-col>
                     <row-col md="4">
                         <container-box><box-header title="Incident state"/><box-body>
+                            <!-- hemp: tools:outline/Incidents#eqwq4 -->
                             <form-single name="UpdateIncident" transition="updateIncident" map="incident">
                                 <field name="incidentId"><default-field><hidden/></default-field></field>
                                 <field name="statusId"><default-field title="Status"><drop-down>
@@ -181,6 +183,7 @@
                 <container-box><box-header title="Probable causes"/><box-body>
                     <label text="Causes remain hypotheses until confirmed." type="p" style="m-muted"/>
                     <section name="AvailableCauseList" condition="causeList.length"><widgets>
+                        <!-- hemp: tools:outline/Incidents#ela09 -->
                         <form-list name="CauseList" list="causeList" skip-form="true">
                             <field name="causeRank"><default-field title="#"><display/></default-field></field>
                             <field name="title"><default-field title="Cause"><display style="m-wrap-anywhere"/></default-field></field>
@@ -206,6 +209,7 @@
                     <row-col md="8">
                         <container-box><box-header title="Timeline"/><box-body>
                             <section name="AvailableEvidenceList" condition="evidenceList.length"><widgets>
+                                <!-- hemp: tools:outline/Incidents#eesxc -->
                                 <form-list name="EvidenceList" list="evidenceList" skip-form="true">
                                     <field name="evidenceDate"><default-field title="When"><display text="${evidenceText}"/></default-field></field>
                                     <field name="kind"><default-field title="What"><display/></default-field></field>
@@ -225,6 +229,7 @@
                     </row-col>
                     <row-col md="4">
                         <container-box><box-header title="Add a note"/><box-body>
+                            <!-- hemp: tools:outline/Incidents#esuaj -->
                             <form-single name="AddNote" transition="addNote">
                                 <field name="incidentId"><default-field><hidden/></default-field></field>
                                 <field name="text"><default-field title="Note"><text-area rows="4" cols="60"/></default-field></field>
@@ -238,6 +243,7 @@
                     <label text="The emergency stop is on: no recovery action runs." type="p" condition="recoveryStopped"/>
                     <label text="Decisions" type="h6"/>
                     <section name="AvailableDecisionList" condition="decisionList.length"><widgets>
+                        <!-- hemp: tools:outline/Incidents#e4sx7 -->
                         <form-list name="DecisionList" list="decisionList" skip-form="true">
                             <field name="decidedDate"><default-field title="Decided"><display text="${decidedText}"/></default-field></field>
                             <field name="action"><default-field title="Next safe action"><display/></default-field></field>
@@ -269,6 +275,7 @@
                         </box-body></container-box>
                     </widgets></section-iterate>
                     <section name="AvailableActionList" condition="actionList.length"><widgets>
+                        <!-- hemp: tools:outline/Incidents#e5514 -->
                         <form-list name="ActionList" list="actionList" skip-form="true">
                             <field name="createdDate"><default-field title="Created"><display text="${createdText}"/></default-field></field>
                             <field name="action"><default-field title="Action"><display/></default-field></field>
@@ -296,6 +303,7 @@
                 </box-body></container-box>
                 <container-box><box-header title="Regressions"/><box-body>
                     <section name="AvailableRegressionList" condition="regressionList.length"><widgets>
+                        <!-- hemp: tools:outline/Incidents#eesxc -->
                         <form-list name="RegressionList" list="regressionList" skip-form="true">
                             <field name="metric"><default-field title="Metric"><display/></default-field></field>
                             <field name="candidateVersion"><default-field title="Version">

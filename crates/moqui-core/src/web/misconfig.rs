@@ -140,6 +140,20 @@ fn is_same_origin_redirect_matches_the_groovy_rows() {
     for (url, allowed) in rows {
         assert_eq!(super::is_same_origin_redirect(url, Some("localhost")), allowed, "{url}");
     }
+    // the host as a browser reads it (ASVS 1.5.3): the port is not part of it, an IPv6 address is in brackets
+    assert!(super::is_same_origin_redirect(
+        "HTTPS://LocalHost:8443/apps",
+        Some("localhost")
+    ));
+    assert!(super::is_same_origin_redirect("https://[::1]:8443/apps", Some("[::1]")));
+    assert!(!super::is_same_origin_redirect(
+        "https://[::2]:8443/apps",
+        Some("[::1]")
+    ));
+    assert!(!super::is_same_origin_redirect(
+        "https://evil.example?@localhost/",
+        Some("localhost")
+    ));
 }
 
 #[test]
@@ -199,7 +213,7 @@ fn an_empty_origin_is_allowed_and_the_same_site_matches_scheme_host_and_port() {
 fn strip_credential_parameters_drops_password_keys_without_regard_to_case() {
     let mut value = serde_json::json!({
         "username": "sec.none.only",
-        "password": "SecNone1!!",
+        "password": "Thistle-ridge-70!",
         "newPassword": "x",
         "NEWPASSWORDVERIFY": "x",
         "authPassword": "y",

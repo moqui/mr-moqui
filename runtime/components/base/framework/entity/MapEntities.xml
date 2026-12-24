@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         as NetworkPrinter is the printer kind's): its secret is write-only and never in map JSON, an exported row or a
         browser; a change of its endpoint clears the secret and asks for a new test; it is enabled only by a passing test.
         So the seeded OpenFreeMap row starts disabled, and a fresh install makes no outside request. -->
+    <!-- hemp: framework:data-statement/Map#dnefv -->
     <entity entity-name="MapProvider" package="moqui.maps" use="configuration" cache="true">
         <field name="providerId" type="id" is-pk="true"/>
         <field name="providerKindEnumId" type="id"/>
@@ -108,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         GPX or KML file) or a same-origin file of this server, with its format, CRS, bounds, zoom, style, attribution and
         the edition it was registered at. A dynamic layer names a registered adapter (MapAdapter) that checks the viewer's
         access on each viewport query; no layer carries a service name, query or path a browser sends back. -->
+    <!-- hemp: framework:data-statement/Map#dnefv -->
     <entity entity-name="MapLayer" package="moqui.maps" use="configuration" cache="true">
         <field name="layerId" type="id" is-pk="true"/>
         <field name="layerName" type="text-medium"/>
@@ -316,6 +318,7 @@ along with this software (see the LICENSE.md file). If not, see
         read-only. isPlaces Y is the user's saved places, the GeoJSON file Maps/places.geojson of their personal drive
         (store#Place). Removing the row leaves the file. Its owner may edit it on the map (P4b, store#OverlayEdit): the edit
         is a new version of the GeoJSON file, or of name.edited.geojson beside a file of another format (sourcePath). -->
+    <!-- hemp: framework:data-statement/Map#daneo -->
     <entity entity-name="MapOverlay" package="moqui.maps" use="transactional" cache="never">
         <field name="overlayId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id"/>
@@ -409,6 +412,7 @@ along with this software (see the LICENSE.md file). If not, see
         built, and downloaded as one zip file by the Offline screen's package transition. A package is its owner's alone:
         it is never shared, and every request for it checks the owner. Update builds it again as a new revision; the old
         file is removed once the new one is ready. -->
+    <!-- hemp: framework:data-statement/Map#dvr6x -->
     <entity entity-name="MapPackage" package="moqui.maps" use="transactional" cache="never">
         <field name="packageId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id"/>
@@ -555,6 +559,7 @@ along with this software (see the LICENSE.md file). If not, see
         its import updates the same rows. The seed's identity, parser, license and attribution are in data/MapsData.xml
         (seed); urlTemplate, archiveMember, sourceYear and priority, which an administrator may change, in
         data/MapsSetupData.xml (seed-initial), so a reload of the seed does not undo an edit. -->
+    <!-- hemp: framework:data-statement/Map#d4yvh -->
     <entity entity-name="GeoDataSet" package="moqui.maps" use="configuration" cache="true">
         <field name="dataSetId" type="id" is-pk="true"/>
         <field name="sourceKey" type="id"><description>At most 12 characters (a point ID is the Geo's ID, _ and this, within

@@ -11,9 +11,9 @@ const RUN = String(Date.now())
 // test/ClientFixtures.spec.js makes them, each with a second factor and one single-use code: a sign-in with the code
 // is a strong one, which setting up a personal key needs
 const USERS = [
-    ["a", "sec.vault.a", "SecVaultA1!!", "70318001"],
-    ["b", "sec.vault.b", "SecVaultB1!!", "70318002"],
-    ["c", "sec.vault.c", "SecVaultC1!!", "70318003"],
+    ["a", "sec.vault.a", "Zephyr-ridge-75!", "70318001"],
+    ["b", "sec.vault.b", "Acorn-ridge-76!", "70318002"],
+    ["c", "sec.vault.c", "Basalt-ridge-77!", "70318003"],
 ]
 const BODY = { v: 1, type: "login", name: "Bank of Example", fields: { username: "ada-at-bank", password: "hunter2-very-secret" } }
 let users = {}

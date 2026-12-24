@@ -505,3 +505,19 @@ fn glimmer_pins_a_target_drafter_and_optional_vision_with_a_usage_notice() {
         assert_eq!(m.settings["kv_cache"], "auto");
     }
 }
+
+/// A model's `gpu_working_mb` is what admission charges a GPU only up to its `working_memory_mb`: one above it would be
+/// charged too little, and its calls run out of memory beside another model.
+#[test]
+fn no_framework_model_asks_more_of_a_gpu_than_its_working_memory() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog: serde_json::Value = serde_json::from_slice(&std::fs::read(path).expect("read")).expect("JSON");
+    let models = catalog["models"].as_array().expect("models");
+    for model in models {
+        let on_gpu = model["settings"]["gpu_working_mb"].as_u64().unwrap_or(0);
+        let whole = model["working_memory_mb"].as_u64().unwrap_or(256);
+        assert!(on_gpu <= whole, "{}: {on_gpu} MB of {whole}", model["id"]);
+    }
+    assert!(models.iter().any(|m| m["settings"]["gpu_working_mb"].is_u64()));
+}

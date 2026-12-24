@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Operator watches the servers and answers trouble"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md. Screens: System › Monitoring and Dashboards (tools).</description>
+    <activity id="ajtlc" actors="Operator">
+        <action>has requests, errors and use of the servers and the pages on record</action>
+    </activity>
+    <activity id="aklgc" actors="Operator PartnerSystem">
+        <action>have other programs' figures recorded with them</action>
+    </activity>
+    <activity id="a176e" actors="Operator">
+        <action>finds the request, job or statement behind a slow page or an error</action>
+    </activity>
+    <activity id="abzff" actors="Operator">
+        <action>records what is to be tried regularly, and sees when it fails</action>
+    </activity>
+    <activity id="arjgg" actors="Operator">
+        <condition>When a new version is running</condition>
+        <action>compares it with the one before</action>
+    </activity>
+    <activity id="ai6q2" actors="Operator">
+        <action>opens an incident, records what was found and closes it</action>
+    </activity>
+    <activity id="a7zn7" actors="Operator">
+        <action>records what may be done by itself for which trouble</action>
+    </activity>
+    <activity id="atkun" actors="Operator">
+        <action>approves or refuses what is proposed, and takes back what did not help</action>
+    </activity>
+    <activity id="aww2v" actors="Operator">
+        <condition>If it makes things worse</condition>
+        <action>stops all of it</action>
+    </activity>
+</process-story>

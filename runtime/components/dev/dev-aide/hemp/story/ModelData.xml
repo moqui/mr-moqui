@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="System Architect and Software Developer extend the data model and its data"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Data Model and Initial Data of the technical design as they are made (docs/tools/Dev-AIDE.md,
+        Entities and data files).</description>
+    <activity id="ag9b5" actors="SystemArchitect SoftwareDeveloper">
+        <action>review an entity as all components together define it, each field with where it comes from</action>
+    </activity>
+    <activity id="abjf9" actors="SoftwareDeveloper">
+        <action>adds a field of the kind the data needs, a picklist or a status with its first values</action>
+    </activity>
+    <activity id="ato8z" actors="SoftwareDeveloper">
+        <action>records the relationships and indexes of the entity</action>
+    </activity>
+    <activity id="a8ebm" actors="SoftwareDeveloper">
+        <condition>When data of several entities is read together</condition>
+        <action>defines a view entity and reviews its first rows</action>
+    </activity>
+    <activity id="abyiz" actors="SoftwareDeveloper">
+        <condition>If the table must change in a way that can lose data</condition>
+        <action>reviews the planned change and confirms it by the table's name</action>
+    </activity>
+    <break/>
+    <activity id="a7bwv" actors="SoftwareDeveloper">
+        <action>records initial data in a data file</action>
+    </activity>
+    <activity id="a1dh8" actors="SoftwareDeveloper">
+        <action>compares a data file with the database</action>
+    </activity>
+    <activity id="a2939" actors="SoftwareDeveloper">
+        <action>loads the records that changed in the file</action>
+    </activity>
+    <activity id="ah5wq" actors="SoftwareDeveloper">
+        <condition>If every record is wanted as the file has it</condition>
+        <action>loads the whole file</action>
+    </activity>
+    <activity id="agz0j" actors="SoftwareDeveloper">
+        <condition>If a record changed both in the file and in the database</condition>
+        <action>chooses for each such record which one to keep</action>
+    </activity>
+    <activity id="algum" actors="SoftwareDeveloper">
+        <condition>When data in the database is to become initial data</condition>
+        <action>exports chosen records into a data file</action>
+    </activity>
+</process-story>

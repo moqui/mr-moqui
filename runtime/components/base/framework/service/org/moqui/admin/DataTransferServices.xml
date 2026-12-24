@@ -256,6 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="target" type="Map"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('getImportTarget', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ImportRows -->
     <service verb="stage" noun="Import" allow-remote="false">
         <description>Stage a file for a target: delimited UTF-8 text (importFile, or sourceText) or, for a target whose batch is kept here, a workbook (an xlsx, xlsm, xlsb or ods importFile, never an xls: its sheet sheetName, else the first, read as a CSV of each cell's saved value, a formula never calculated and a date ISO, each row named by its row in the sheet) within the target's bounds, for a scope the caller may import into (organizationPartyId). For a target whose batch is kept here: a file that is not text, is too large, does not read or has a column named like a secret or one the target refuses is refused with the reason (FILE_NOT_TEXT, FILE_TOO_LARGE, FILE_UNREADABLE, COLUMN_REFUSED) and nothing is kept; operationKey, when given, is the import's key: the same user, target, scope and content under it answer the import it made (repeated) and anything else under it is refused (OPERATION_KEY_CONFLICT); with none, the same file staged again answers the same import unless forceNew. Needs the target's import permission and whatever its owner checks.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ImportStep"/>
@@ -274,6 +275,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('configureImport', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ImportRows -->
     <service verb="validate" noun="Import" allow-remote="false">
         <description>Validate an import's rows at the mappingRevision read, changing nothing of the owner's: each row is valid, invalid with its reason, or skipped; the answer's inputHash is the preview an apply must name.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ImportStep"/>
@@ -282,6 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('validateImport', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ImportRows -->
     <service verb="apply" noun="Import" allow-remote="false" transaction-timeout="1800">
         <description>Apply the valid rows of the preview its caller reviewed (inputHash; selectedRowIds narrows them): refused (STALE_PREVIEW) when the content, the mapping, the options, the registration or a row's preview changed since. Each row is on its own, under the caller's authority: validated again, then written by the owner's service in a transaction of its own; one that fails is named and the others go on. An applied row is never applied again, so a repeat, or a resumed apply after a stop, takes only what is left.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ImportStep"/>

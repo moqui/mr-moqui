@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Threads, caches and terminal sessions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/ThreadList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Cache.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Cache/CacheList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Cache/CacheElements.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/TerminalSessions.xml"/>
+    <section id="s0n6s" title="Threads">
+        <element id="emsol" kind="label" label="Service worker pool, Request pool, Service job scheduler">
+            <shows>how many workers are busy, what waits, and when the scheduler last looked for jobs</shows>
+            <link type="designs" ref="story/KeepOperating#av9tt"/>
+        </element>
+        <element id="eqiq4" kind="table" label="Threads">
+            <shows>each thread that runs a request, a service or a job, for how long and for whom</shows>
+            <interaction>its stack or its trace opened</interaction>
+            <link type="designs" ref="story/KeepOperating#av9tt"/>
+            <link type="implements" artifact="form:component://tools/screen/System/ThreadList.xml#ThreadList"/>
+        </element>
+    </section>
+    <section id="s8cbx" title="Caches">
+        <element id="ehgn6" kind="table" label="Caches">
+            <shows>each cache with its size, hits and misses</shows>
+            <interaction>one cleared, all of them, or all those of artifacts</interaction>
+            <link type="designs" ref="story/KeepOperating#av9tt"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Cache/CacheList.xml#CacheList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Cache/CacheList.xml#FilterForm"/>
+        </element>
+        <element id="emq8n" kind="table" label="Cache entries">
+            <shows>what a cache holds, and when each entry was last used</shows>
+            <interaction>one cleared</interaction>
+            <link type="designs" ref="story/KeepOperating#av9tt"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Cache/CacheElements.xml#CacheElements"/>
+        </element>
+    </section>
+    <section id="s76fx" title="Terminal sessions">
+        <element id="e04ot" kind="table" label="Terminal sessions">
+            <shows>every user's sessions on this server, what each runs and when it last wrote; never what it
+                shows</shows>
+            <interaction>End chosen, with a reason</interaction>
+            <link type="designs" ref="story/KeepOperating#aaj5y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#TerminalSessionList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#EndSession"/>
+        </element>
+        <element id="eh8aq" kind="form" label="Accounts">
+            <shows>the account of the operating system each user's sessions run as</shows>
+            <interaction>one set or removed</interaction>
+            <link type="designs" ref="story/KeepOperating#ats6b"/>
+            <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#StoreOsAccount"/>
+            <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#TerminalOsAccountList"/>
+        </element>
+        <element id="e990q" kind="table" label="Recordings">
+            <shows>the recorded sessions, which only their owner plays</shows>
+            <interaction>one deleted</interaction>
+            <link type="designs" ref="story/KeepOperating#aaj5y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/TerminalSessions.xml#TerminalRecordingList"/>
+        </element>
+    </section>
+</screen-outline>

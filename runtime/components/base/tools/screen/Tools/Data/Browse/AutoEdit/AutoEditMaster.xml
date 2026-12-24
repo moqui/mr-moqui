@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/BrowseRecords -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Edit Master" default-menu-index="3">
@@ -19,10 +20,10 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="aen" required="true"/><!-- Auto Entity Name -->
     <parameter name="den"/><!-- Detail Entity Name -->
 
-    <transition name="list"><default-response url="../../MainEntityList"/></transition>
-    <transition name="find"><default-response url="../../AutoFind"/></transition>
-    <transition name="edit"><default-response url="."/></transition>
-    <transition name="update">
+    <transition name="list" method="post"><default-response url="../../MainEntityList"/></transition>
+    <transition name="find" method="post"><default-response url="../../AutoFind"/></transition>
+    <transition name="edit" method="get"><default-response url="."/></transition>
+    <transition name="update" method="post">
         <actions>
             <set field="entityName" from="aen"/><if condition="WebUtilities.isGenericWriteRefused(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
             <script><![CDATA[
@@ -41,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." parameter-map="ec.entity.getEntityDefinition(aen).getPrimaryKeys(context)"/>
     </transition>
     <!-- not read-only: output file writes on the server, so it takes a POST with the session token (SEC-TLS-01) -->
-    <transition name="export" authz-action="update">
+    <transition name="export" method="post" authz-action="update">
         <actions>
             <!-- as update: the parent's check is in its actions, which a transition does not run (SEC-TLS-05) -->
             <set field="entityName" from="aen"/><if condition="WebUtilities.isRestrictedGenericEntity(aen)"><message error="true">Entity ${entityName} is not available through this tool</message><return/></if>
@@ -52,20 +53,21 @@ along with this software (see the LICENSE.md file). If not, see
                         Object.values(pkMap).join("_") + "." + (fileType == 'JSON' ? 'json' : 'xml')
 
                 const edw = ec.entity.makeDataWriter().dependentLevels(parseInt(dependentLevels || '2', 10))
-                        .fileType(fileType == 'JSON' ? EntityDataWriter.JSON : EntityDataWriter.XML)
+                        .fileType(fileType == 'JSON' ? 'JSON' : 'XML')
                         .entityName(aen).filterMap(pkMap)
                 if (masterName) edw.master(masterName)
                 noResponse = false
                 if (context.output == "file") {
                     edw.file(filename)
+                    if (edw.getLeftOut()) ec.message.addMessage(edw.getLeftOut(), "danger")
                 } else if (context.output == "browser") {
-                    // stream to ec.web.response
-                    const response = ec.web.response
-                    response.setContentType(fileType == 'JSON' ? 'application/json' : 'text/xml')
-                    response.setCharacterEncoding("UTF-8")
-                    response.setHeader("Content-Disposition", `attachment; filename="${filename}";`)
-                    response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
-                    edw.writer(response.getWriter())
+                    const text = edw.text()
+                    if (ec.message.hasError()) return
+                    ec.web.sendTextResponse(text, fileType == 'JSON' ? 'application/json' : 'text/xml', filename)
+                    // as Data › Export: the file is sent all the same, and what it is without comes as a notification
+                    if (edw.getLeftOut()) ec.makeNotificationMessage().topic("EntityExportIncomplete").userId(ec.user.userId)
+                        .message({leftOut: edw.getLeftOut()}).send()
+                    ec.web.response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
                     noResponse = true
                 }
 
@@ -75,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
             <condition><expression>!noResponse</expression></condition></conditional-response>
         <default-response type="none"/>
     </transition>
-    <transition name="getFormXml" read-only="true">
+    <transition name="getFormXml" method="get" read-only="true">
         <actions><script><![CDATA[
             let xmlText = '<?xml version="1.0" encoding="UTF-8"?>\n'
 
@@ -105,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link url="list" text="Entity List" link-type="hidden-form"/>
         <link url="find" text="${ec.l10n.localize('Find')} ${ec.entity.getEntityDefinition(aen).getPrettyName(null, null)}" link-type="hidden-form"/>
         <container-dialog id="ExportMasterEntityDialog" button-text="Export">
+            <!-- hemp: tools:outline/BrowseRecords#e5un7 -->
             <form-single name="ExportMasterEntity" transition="export" dynamic="true">
                 <auto-fields-entity entity-name="${aen}" include="pk" field-type="hidden"/>
                 <field name="aen"><default-field><hidden/></default-field></field>
@@ -125,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/BrowseRecords#ell4d -->
         <form-single name="UpdateMasterEntityValue" transition="update" dynamic="true">
             <auto-fields-entity entity-name="${aen}" include="pk" field-type="display"/>
             <auto-fields-entity exclude-deprecated="true" entity-name="${aen}" include="nonpk" field-type="edit"/>

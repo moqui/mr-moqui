@@ -202,6 +202,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="rootId" required="true"/>
         </in-parameters>
     </service>
+    <!-- hemp: dev-aide:process/PublishSite -->
     <service verb="publish" noun="Site" type="rust" location="dev_aide::vcs::publish_site" allow-remote="false">
         <description>Stage the site component's changes in the root, commit them (summary, or Customize: the files) with the task trailer and an Activity trailer for each of activities (get#PublishActivities offers them), and push: to the publish branch when one is set for the root or the user, else to the current branch. To a publish branch of a root with a hosted repository, a merge request of it into the current branch is opened too (mergeRequest), or the message says why not.</description>
         <in-parameters>
@@ -225,6 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mergeRequest" type="Map"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/PublishSite -->
     <service verb="get" noun="PublishActivities" type="rust" location="dev_aide::activity::get_publish_activities" allow-remote="false" read-only="true">
         <description>The activities Publish offers for the root's unpublished site changes (plans/Dev-HEMP.md 3.5, H21): for each changed hunk the nearest artifact by line and the trace from it toward requirements (an activity changed in a story file is its own), for a file the index has nothing of its hemp tags; each with why (file:line, the artifact, the activity). unmatched lists the changed files that gave none. Bounded: each artifact traced once, at most 60 of them, over at most 300 files (truncated).</description>
         <in-parameters>

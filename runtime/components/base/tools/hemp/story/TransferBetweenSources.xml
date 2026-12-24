@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Data Integrator moves data between sources"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>ETL in Tools. docs/tools/Database.md, ETL. System's transfers take in the rows of a file for one
+        kind of record.</description>
+    <activity id="asqs2" actors="DataIntegrator">
+        <action>chooses where the rows come from and where they go</action>
+    </activity>
+    <activity id="a5qtx" actors="DataIntegrator">
+        <action>records which field of the target each field of the source fills</action>
+    </activity>
+    <activity id="azyrj" actors="DataIntegrator">
+        <condition>If a value is not as the target needs it</condition>
+        <action>records how it is converted</action>
+    </activity>
+    <activity id="ar2cu" actors="DataIntegrator">
+        <condition>If the two use other codes</condition>
+        <action>records which code stands for which</action>
+    </activity>
+    <activity id="adn3l" actors="DataIntegrator">
+        <condition>If a mapping like it is there</condition>
+        <action>begins from a copy of it</action>
+    </activity>
+    <activity id="aox19" actors="DataIntegrator">
+        <action>reviews on the first rows what would be loaded, and what is wrong with them</action>
+    </activity>
+    <activity id="ajix7" actors="DataIntegrator">
+        <action>has the rows loaded</action>
+    </activity>
+    <activity id="ah7it" actors="DataIntegrator">
+        <condition>If the data comes again and again</condition>
+        <action>records when it is loaded</action>
+    </activity>
+    <activity id="anm47" actors="DataIntegrator">
+        <action>reviews each run with its counts and the rows that failed</action>
+    </activity>
+    <activity id="ajok9" actors="DataIntegrator">
+        <condition>If a run stopped or rows failed</condition>
+        <action>corrects the cause, and has it go on from the row where it stopped</action>
+    </activity>
+</process-story>

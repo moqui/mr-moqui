@@ -12,7 +12,7 @@
 // spec changes is put back by the testkit when it ends.
 // Run: ./moq test framework --spec AdminListeners
 const S = "org.moqui.admin.ListenerServices."
-const PASSWORD = "Listener-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 // in ADMIN and ADMIN_ADV, which holds LISTENER_CONTROL
 const HOLDER = "LISTENER_SPEC_HOLDER"
 // in ADMIN alone
@@ -113,7 +113,7 @@ spec({
             }
         })
         // each listener setting the features change is put back when the spec ends; they start from HTTPS on, HTTP off on
-        // every address with no proxy believed in front, and SSH on, as the dev conf has them
+        // every address with no proxy believed in front, and SSH on (the dev conf serves on this machine alone)
         for (const selector of [HTTP, HTTPS, SSH, BIND, PROXIES, DAV]) setConf(selector, null)
         for (const [selector, value] of [
             [HTTP, "false"],

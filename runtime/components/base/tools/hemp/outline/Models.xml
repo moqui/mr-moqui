@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Models and endpoints" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Where models are served, the models, and which one does which work. What is recorded here goes
+        before the configuration files.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/ModelList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/ModelDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Models/EndpointDetail.xml"/>
+    <section id="s1wfj" title="Endpoints">
+        <element id="eq0wp" kind="table" label="Endpoints">
+            <shows>each endpoint with its protocol and address, and what is wrong in the setup</shows>
+            <interaction>an endpoint chosen</interaction>
+            <response>its page opens</response>
+            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#EndpointList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#ProblemList"/>
+        </element>
+        <element id="egmdo" kind="form" label="Add Endpoint">
+            <interaction>an id, a protocol and an address given, and whether it is on the site</interaction>
+            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="designs" ref="framework:story/AgentWork#a5d7l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#CreateEndpoint"/>
+        </element>
+        <element id="evgh7" kind="form" label="Endpoint">
+            <shows>its settings and its models</shows>
+            <interaction>values changed, or the row removed so that the configuration files hold again</interaction>
+            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/EndpointDetail.xml#EndpointRow"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/EndpointDetail.xml#EndpointModels"/>
+        </element>
+        <element id="ebx3b" kind="form" label="Key">
+            <interaction>a key given</interaction>
+            <response>it is kept encrypted and never shown; another address clears it</response>
+            <link type="designs" ref="story/ServeModels#a03pl"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/EndpointDetail.xml#ApiKey"/>
+        </element>
+    </section>
+    <section id="s6oa7" title="Models">
+        <element id="e4kbu" kind="table" label="Models">
+            <shows>each model with its endpoint, size and prices</shows>
+            <interaction>a model added or chosen</interaction>
+            <link type="designs" ref="story/ServeModels#a27jv"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#ModelList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#CreateModel"/>
+        </element>
+        <element id="e9v3p" kind="form" label="Model">
+            <shows>its context, its limits and its prices</shows>
+            <interaction>values changed</interaction>
+            <link type="designs" ref="story/ServeModels#a27jv"/>
+            <link type="designs" ref="framework:story/AgentWork#a5d7l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelDetail.xml#ModelRow"/>
+            <field id="f6fx1" label="Context window">
+                <link type="maps" artifact="field:moqui.llm.LlmModel.contextWindow"/>
+            </field>
+        </element>
+        <element id="e4yjd" kind="table" label="Capabilities">
+            <shows>what the model can do, as tried or as an administrator recorded</shows>
+            <interaction>Test, or Probe Capabilities</interaction>
+            <response>the model is asked and the answers are recorded; an administrator's own verdict stays</response>
+            <link type="designs" ref="story/ServeModels#aj9cq"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelDetail.xml#CapabilityList"/>
+        </element>
+    </section>
+    <section id="srr0x" title="Feature bindings">
+        <element id="e518m" kind="table" label="Feature Bindings">
+            <shows>for each kind of work the model, the one to fall back on, and whether the work must stay on the
+                site</shows>
+            <interaction>a binding added, changed or removed</interaction>
+            <link type="designs" ref="story/ServeModels#ai54k"/>
+            <link type="designs" ref="framework:story/AgentWork#a5d7l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#BindingList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Models/ModelList.xml#CreateBinding"/>
+            <field id="f4tot" label="Model">
+                <link type="maps" artifact="field:moqui.llm.LlmFeatureBinding.modelId"/>
+            </field>
+            <field id="fjscj" label="Fallback">
+                <link type="maps" artifact="field:moqui.llm.LlmFeatureBinding.fallbackModelId"/>
+            </field>
+            <field id="fegzz" label="Local Only">
+                <link type="maps" artifact="field:moqui.llm.LlmFeatureBinding.localOnly"/>
+            </field>
+        </element>
+    </section>
+</screen-outline>

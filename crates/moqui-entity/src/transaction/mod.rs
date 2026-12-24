@@ -28,7 +28,11 @@ mod shapes;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use manager::single_threaded;
-pub use manager::{thread_in_transaction, CacheMode, TransactionAttribute, TransactionManager, TxScope};
+pub(crate) use manager::DEFAULT_TIMEOUT;
+pub use manager::{
+    thread_holds_connection, thread_in_transaction, thread_time_remaining, CacheMode, TransactionAttribute,
+    TransactionManager, TxScope,
+};
 pub use pool::{Pool, PoolConfig, PoolCounters, PoolStats};
 
 #[cfg(test)]

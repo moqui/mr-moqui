@@ -34,6 +34,7 @@ impl Backend for Arc<Fake> {
             "busy@example.com" => RcptAnswer::TempFail("database down".to_string()),
             "full@example.com" => RcptAnswer::OverQuota,
             "waiting@example.com" => RcptAnswer::QueueFull,
+            many if many.starts_with("many") => RcptAnswer::Local("sales@example.com".to_string()),
             _ => RcptAnswer::Unknown,
         }
     }
@@ -76,6 +77,7 @@ fn config(allowed: &str) -> SmtpConfig {
         command_timeout: Duration::from_secs(5),
         session_timeout: Duration::from_secs(30),
         proxy_protocol: false,
+        proxies: Vec::new(),
         plus_separator: "+".to_string(),
         spam_headers: Vec::new(),
         authserv_id: String::new(),
@@ -331,6 +333,7 @@ async fn connections_over_the_limit_wait_and_idle_ones_time_out() {
 async fn a_proxy_header_names_the_client_which_must_be_allowed_too() {
     let mut proxied = config("127.0.0.1, 192.0.2.10");
     proxied.proxy_protocol = true;
+    proxied.proxies = proxied.allowed.clone();
     proxied.max_connections = 10;
     let (address, fake, _stop) = start(proxied).await;
     let mut v1 = Client::connect(address).await;
@@ -362,6 +365,25 @@ async fn a_proxy_header_names_the_client_which_must_be_allowed_too() {
     let mut none = Client::connect(address).await;
     none.send("EHLO gw\r\n").await;
     assert_eq!(none.reply().await, "");
+}
+
+/// The proxies and the clients are lists of their own: a named proxy needs no place among the clients, and the client
+/// its header names is held to theirs. A peer that is no proxy is not read a header from.
+#[tokio::test]
+async fn a_named_proxy_connects_for_the_allowed_clients() {
+    let mut proxied = config("192.0.2.10");
+    proxied.proxy_protocol = true;
+    proxied.proxies = vec![AllowedNet::parse("127.0.0.1").unwrap()];
+    let (address, _fake, _stop) = start(proxied.clone()).await;
+    let mut client = Client::connect(address).await;
+    client.send("PROXY TCP4 192.0.2.10 127.0.0.1 40000 25\r\n").await;
+    assert_eq!(client.reply().await, "220 mx.test ESMTP mr-moqui");
+    assert!(proxied.takes_peer("127.0.0.1".parse().unwrap()));
+    assert!(
+        !proxied.takes_peer("192.0.2.10".parse().unwrap()),
+        "a client is no proxy"
+    );
+    assert!(!proxied.allows("127.0.0.1".parse().unwrap()), "a proxy is no client");
 }
 
 /// A STARTTLS acceptor on a generated `localhost` certificate in a runtime directory of its own, and a client
@@ -753,8 +775,8 @@ fn allow_list_entries_and_paths_parse() {
     assert_eq!(strip_keyword("from: <a@x.org>", "FROM:"), Some("<a@x.org>"));
 }
 
-/// A fake Rspamd: `/checkv2` answers "add header" for a message whose text has `Buy now`, "reject" for `Wire money`,
-/// "no action" for the rest.
+/// A fake Rspamd: `/checkv2` answers "add header" for a message whose text has `Buy now`, "reject" for `Wire money`, also
+/// "reject" for `Told <the recipients it was named> from <the sender>`, "no action" for the rest.
 async fn fake_rspamd() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -763,6 +785,7 @@ async fn fake_rspamd() -> String {
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stream);
                 let mut length = 0_usize;
+                let (mut from, mut recipients) = (String::new(), std::collections::BTreeSet::new());
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
@@ -771,6 +794,10 @@ async fn fake_rspamd() -> String {
                     if let Some((name, value)) = line.trim_end().split_once(':') {
                         if name.eq_ignore_ascii_case("content-length") {
                             length = value.trim().parse().unwrap_or(0);
+                        } else if name.eq_ignore_ascii_case("from") {
+                            from = value.trim().to_string();
+                        } else if name.eq_ignore_ascii_case("rcpt") {
+                            recipients.insert(value.trim().to_string());
                         }
                     }
                     if line == "\r\n" {
@@ -784,7 +811,9 @@ async fn fake_rspamd() -> String {
                 let text = String::from_utf8_lossy(&body);
                 let action = if text.contains("Buy now") {
                     "add header"
-                } else if text.contains("Wire money") {
+                } else if text.contains("Wire money")
+                    || text.contains(&format!("Told {} from {from}\r\n", recipients.len()))
+                {
                     "reject"
                 } else {
                     "no action"
@@ -963,11 +992,117 @@ async fn rspamd_is_never_asked_at_a_link_local_address() {
     ] {
         let asked = rspamd(url, b"Subject: x\r\n\r\nHello\r\n", &session, "Q1", &[]);
         let err = match tokio::time::timeout(Duration::from_secs(5), asked).await {
-            Ok(answer) => answer.err().unwrap_or_default(),
+            Ok(answer) => answer.err().map(|failure| failure.to_string()).unwrap_or_default(),
             Err(_) => "no answer in 5 seconds: a connection was tried".to_string(),
         };
         assert!(err.contains("link-local"), "{url}: {err}");
     }
+}
+
+/// Rspamd's answer depends on whom a mail is from and to, so it is told every address whole: one over RFC 5321's lengths
+/// is refused, and past the recipients a request holds the next is for another message. With no verdict since a limit of
+/// ours was reached (ASVS 4.2.5), the sender is told to try again.
+#[tokio::test]
+async fn rspamd_is_told_every_address_whole_or_the_mail_is_not_taken() {
+    fn limit(name: &str) -> usize {
+        let setting = moqui_core::context::conf_env::setting(&format!("resource-facade@outbound-max-{name}"));
+        setting.trim().parse().unwrap_or(0)
+    }
+    // as a server's boot does, which another test here may have done
+    moqui_lib::outbound_limits::install(|| moqui_lib::outbound_limits::Limits {
+        max_uri_length: limit("uri-length"),
+        max_header_bytes: limit("header-bytes"),
+        max_connections: limit("connections"),
+    });
+    let with_conf = |conf: &str| {
+        moqui_core::context::ExecutionContextFactory::test_context_in(
+            conf,
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        )
+    };
+    let shipped = with_conf(&format!(
+        r#"<moqui-conf><resource-facade outbound-max-header-bytes="{}"/></moqui-conf>"#,
+        moqui_lib::outbound_limits::Limits::SHIPPED.max_header_bytes
+    ));
+    let entered = shipped.enter();
+    let mut config = config("10.9.9.9");
+    config.allowed = Vec::new();
+    config.max_recipients = 1000;
+    config.internet = Some(Internet {
+        max_per_ip: 5,
+        per_minute: 30,
+        rspamd_url: fake_rspamd().await,
+        spam_fields: Vec::new(),
+        records: Some(Arc::new(moqui_mail::dns::Records::offline())),
+        max_messages: 100,
+        max_bytes: 1 << 20,
+        messages_per_hour: 1000,
+        bytes_per_hour: 1 << 30,
+    });
+    let (address, fake, _stop) = start(config).await;
+    let mut client = Client::connect(address).await;
+    client.reply().await;
+    client.command("EHLO gw.example.org").await;
+    // an address of `length` octets, `local` of them before its @
+    let long = |local: String, length: usize| {
+        let labels = format!("{}.", "d".repeat(49)).repeat(6);
+        let domain = &labels[labels.len() - (length - local.len() - 1 - "test".len())..];
+        format!("{local}@{domain}test")
+    };
+    // a mailing's bounce address holds its recipient's, so real ones have a local part over the RFC's 64
+    let mailing = "bounces+12345678-1a2b-christopher.montgomery=engineering.example.com@em1234.mail.example.net";
+    assert!(mailing.split('@').next().unwrap().len() > 64);
+    assert_eq!(client.command(&format!("MAIL FROM:<{mailing}>")).await, "250 2.1.0 Ok");
+    client.command("RSET").await;
+    let refused = long("a".repeat(10), 255);
+    let answer = client.command(&format!("MAIL FROM:<{refused}>")).await;
+    assert_eq!(answer, "501 5.1.7 Sender address too long");
+    let from = long("a".repeat(128), 254);
+    assert_eq!(client.command(&format!("MAIL FROM:<{from}>")).await, "250 2.1.0 Ok");
+    let refused = long("many".to_string(), 255);
+    let answer = client.command(&format!("RCPT TO:<{refused}>")).await;
+    assert_eq!(answer, "501 5.1.3 Recipient address too long");
+    // as the forum's address for replies: the route's own, `+` and a token of 32 characters
+    let reply = format!(
+        "many-{}+{}@example.com",
+        "community.announcements.and.questions",
+        "t".repeat(32)
+    );
+    assert!(reply.split('@').next().unwrap().len() > 64);
+    assert_eq!(client.command(&format!("RCPT TO:<{reply}>")).await, "250 2.1.5 Ok");
+    let mut taken = 1;
+    let answer = loop {
+        let to = long(format!("many{taken:060}"), 254);
+        let answer = client.command(&format!("RCPT TO:<{to}>")).await;
+        if answer != "250 2.1.5 Ok" {
+            break answer;
+        }
+        taken += 1;
+    };
+    assert_eq!(answer, "452 4.5.3 Too many recipients");
+    assert!(taken >= 100, "RFC 5321 4.5.3.1.8: {taken}");
+    // the fake rejects a message only when it was told what the text says
+    let text = format!("Subject: Hi\r\nFrom: ann@example.org\r\n\r\nTold {taken} from {from}\r\n.\r\n");
+    client.command("DATA").await;
+    client.send(&text).await;
+    assert_eq!(client.reply().await, "550 5.7.1 Rejected as spam");
+
+    // Rspamd's URL is longer than a request may have here: a limit of ours, so not taken as not spam
+    drop(entered);
+    let short = with_conf(r#"<moqui-conf><resource-facade outbound-max-uri-length="10"/></moqui-conf>"#);
+    let _entered = short.enter();
+    client.command("MAIL FROM:<ann@example.org>").await;
+    client.command("RCPT TO:<sales@example.com>").await;
+    client.command("DATA").await;
+    client
+        .send("Subject: Hi\r\nFrom: ann@example.org\r\n\r\nHello\r\n.\r\n")
+        .await;
+    assert_eq!(
+        client.reply().await,
+        "451 4.3.0 Spam check not available, try again later"
+    );
+    assert!(fake.delivered.lock().unwrap().is_empty());
 }
 
 /// Internet mode with Rspamd not reached: the mail is taken (fail open, logged), as not spam.
@@ -1011,7 +1146,9 @@ async fn internet_mode_takes_the_mail_when_rspamd_is_not_reached() {
 /// Internet mode settings with the hourly limits given, the rest as the conf's defaults.
 fn hourly(messages_per_hour: u64, bytes_per_hour: u64) -> Internet {
     let records = moqui_mail::dns::Records::offline();
-    records.fix_txt("example.org", "v=spf1 ip4:127.0.0.1 -all").unwrap();
+    records
+        .fix_txt("example.org", "v=spf1 ip4:127.0.0.1 ip4:192.0.2.0/24 -all")
+        .unwrap();
     Internet {
         max_per_ip: 5,
         per_minute: 30,
@@ -1089,6 +1226,7 @@ async fn internet_mode_limits_the_mail_of_an_hour_by_address_and_by_sender() {
     by_sender.allowed = Vec::new();
     by_sender.authserv_id = "mx.test".to_string();
     by_sender.proxy_protocol = true;
+    by_sender.proxies = vec![AllowedNet::parse("127.0.0.1").unwrap()];
     by_sender.max_connections = 10;
     by_sender.internet = Some(hourly(2, 1 << 20));
     let (address, fake, _stop) = start(by_sender).await;
@@ -1128,6 +1266,26 @@ async fn internet_mode_limits_the_mail_of_an_hour_by_address_and_by_sender() {
         client.command("MAIL FROM:<bob@example.org> SIZE=10").await,
         "250 2.1.0 Ok"
     );
+}
+
+/// In internet mode a message that could not be stored just now is answered 451, and the sender's next try on the same
+/// connection is taken.
+#[tokio::test]
+async fn internet_mode_takes_a_message_again_after_a_temporary_failure() {
+    let mut internet = config("10.9.9.9");
+    internet.allowed = Vec::new();
+    internet.authserv_id = "mx.test".to_string();
+    internet.internet = Some(hourly(1000, 1 << 30));
+    let (address, _fake, _stop) = start(internet).await;
+    let mut client = hello(address, "").await;
+    assert_eq!(client.command("MAIL FROM:<ann@example.org>").await, "250 2.1.0 Ok");
+    assert_eq!(client.command("RCPT TO:<fail@example.com>").await, "250 2.1.5 Ok");
+    assert_eq!(client.command("DATA").await, "354 End data with <CR><LF>.<CR><LF>");
+    client
+        .send("From: ann@example.org\r\nSubject: Hi\r\n\r\nHello\r\n.\r\n")
+        .await;
+    assert_eq!(client.reply().await, "451 4.3.0 Message not stored, try again later");
+    send_one(&mut client, "ann@example.org", &["sales@example.com"]).await;
 }
 
 /// SEC-MAIL-07: an account over its mailbox quota is answered 452 4.2.2 at RCPT, which is not an error even in internet
@@ -1193,6 +1351,67 @@ fn an_hourly_window_forgets_mail_older_than_an_hour() {
     assert_eq!(hour.0.len(), 1);
     hour.expire(later + HOUR);
     assert!(hour.is_empty());
+}
+
+/// A sender's allowance is its address's wherever its domain has its mail sent from; mail SPF did not pass for is
+/// counted by the network it came from.
+#[test]
+fn a_sender_is_counted_as_itself_when_spf_passed() {
+    let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+    assert_eq!(
+        sender_key(" Ann@Example.org ", None).as_deref(),
+        Some("ann@example.org")
+    );
+    let from = |client: &str| sender_key("ann@example.org", Some(ip(client)));
+    assert_eq!(from("192.0.2.1"), from("192.0.2.200"));
+    assert_ne!(from("192.0.2.1"), from("198.51.100.1"));
+    assert_ne!(from("192.0.2.1"), sender_key("ann@example.org", None));
+    assert_eq!(sender_key("", None), None);
+    assert_eq!(sender_key("", Some(ip("192.0.2.1"))), None);
+    assert_eq!(network_of(ip("2001:db8:1:2::5")), ip("2001:db8:1::"));
+    assert_eq!(network_of(ip("::ffff:192.0.2.7")), ip("192.0.2.0"));
+}
+
+/// The hosts of one network share a quarter of the connections, behind PROXY too, and another network's have theirs; a
+/// client named in `allowed-addresses` has no such share.
+#[tokio::test]
+async fn internet_mode_keeps_connections_for_other_networks() {
+    let mut open = config("10.9.9.9");
+    open.allowed = Vec::new();
+    open.proxy_protocol = true;
+    open.proxies = vec![AllowedNet::parse("127.0.0.1").unwrap()];
+    open.max_connections = 8;
+    open.internet = Some(Internet {
+        max_per_ip: 1,
+        ..hourly(100, 1 << 20)
+    });
+    let (address, _fake, _stop) = start(open.clone()).await;
+    let _one = hello(address, "192.0.2.1").await;
+    let _two = hello(address, "192.0.2.2").await;
+    let mut three = Client::connect(address).await;
+    three.send("PROXY TCP4 192.0.2.3 127.0.0.1 40000 25\r\n").await;
+    assert_eq!(
+        three.reply().await,
+        "421 4.7.0 Too many connections from your address, try again later"
+    );
+    let _other = hello(address, "198.51.100.1").await;
+
+    open.allowed = vec![AllowedNet::parse("192.0.2.0/24").unwrap()];
+    let (address, _fake, _stop) = start(open).await;
+    let mut named = Vec::new();
+    for host in 1..=4 {
+        named.push(hello(address, &format!("192.0.2.{host}")).await);
+    }
+}
+
+/// Rspamd is asked with the names as the client gave them, an internationalized address in UTF-8.
+#[test]
+fn the_names_rspamd_is_asked_with_are_in_utf8() {
+    assert_eq!(header_text("gw.example.org"), "gw.example.org");
+    assert_eq!(
+        header_text("jos\u{e9}@example.org").as_bytes(),
+        "jos\u{e9}@example.org".as_bytes()
+    );
 }
 
 #[test]

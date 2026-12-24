@@ -1246,6 +1246,22 @@ const ROOM_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 ///
 /// Returns the database's error; the listener answers 451 then.
 pub fn has_room(facade: &EntityFacade, settings: &EdgeSettings, node: &str, incoming: u64) -> Result<bool, Error> {
+    has_room_within(facade, settings, node, incoming, settings.mail_percent)
+}
+
+/// [`has_room`] under `percent` of the cap: what an edge node asks for other work strangers may send (stanzas of other
+/// XMPP servers), whose smaller share leaves mail and the paired node's own kinds theirs.
+///
+/// # Errors
+///
+/// Returns the database's error.
+pub fn has_room_within(
+    facade: &EntityFacade,
+    settings: &EdgeSettings,
+    node: &str,
+    incoming: u64,
+    percent: u64,
+) -> Result<bool, Error> {
     let kept = lock(&WAITING)
         .get(node)
         .filter(|room| room.at.elapsed() < ROOM_TTL)
@@ -1271,7 +1287,7 @@ pub fn has_room(facade: &EntityFacade, settings: &EdgeSettings, node: &str, inco
             (waiting, cap)
         }
     };
-    Ok(room_under(waiting, incoming, cap, settings.mail_percent))
+    Ok(room_under(waiting, incoming, cap, percent))
 }
 
 /// A pairing's waiting bytes and size cap as [`has_room`] last read them.

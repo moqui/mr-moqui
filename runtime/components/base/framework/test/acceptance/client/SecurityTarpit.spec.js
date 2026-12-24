@@ -1,6 +1,6 @@
 // A01 tarpit velocity over HTTP, ported from Moqui Java (framework/test/test_z_tarpit.py). These skip while
 // tarpit-enabled is false: conf/MoquiLoadTestConf.xml, which moqui test-client framework --serve uses, turns the
-// screen, transition and service tarpits off, and runtime/conf/MoquiProductionConf.xml leaves them on.
+// screen, transition and service tarpits off. ./moq test-limits runs them on a server with the tarpits on, where a skip fails.
 
 // The fixture user can log in from here, else the feature skips. A session of its own, not logged out: a REST logout
 // ends every session of the user (UserAccount.hasLoggedOut).
@@ -40,11 +40,11 @@ feature("A01 the dashboard is 429 after the ALL_SCREENS burst", {
 // test_z_tarpit.py: test_transition_tarpit_for_sec_tap_user_returns_429
 // ClientFixtures: sec.tap.user, 3 hits in 60 seconds on component://webroot/screen/webroot/apps.xml/setPreference.
 feature("A01 setPreference is 429 under sec.tap.user's transition tarpit", {
-    given() { requireFixture("sec.tap.user", "SecTapUser1!!") },
+    given() { requireFixture("sec.tap.user", "Yarrow-ridge-74!") },
     when() {
         const s = session()
         const login = s.post("/rest/login", {
-            form: { username: "sec.tap.user", password: "SecTapUser1!!" },
+            form: { username: "sec.tap.user", password: "Yarrow-ridge-74!" },
             accept: "json",
             csrf: false,
         })

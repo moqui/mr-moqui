@@ -16,6 +16,7 @@
 //! touched, and what keeps it from being made. The merge commit itself ([`Landing::make`]) is made of the commits and the tree
 //! that were shown, beside the working tree, which is then brought forward to it. What a pair lands in is the caller's: a main tree, or another worktree of the repository.
 
+// hemp: dev-aide:process/LandWorktree
 use std::path::{Path, PathBuf};
 
 use moqui_core::entity::EntityFacade;

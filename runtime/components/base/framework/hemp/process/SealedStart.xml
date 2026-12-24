@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Open a sealed server" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Secrets#a48zz"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.approve#InstanceUnseal"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.store#InstanceSealBundle"/>
+    <link type="implements" artifact="service:org.moqui.dev.InstanceLinkServices.send#InstanceSealedShare"/>
+    <trigger>A server starts whose secrets are sealed.</trigger>
+    <step id="t7k7s"><text>Answer nothing but its state and the ways to open it.</text></step>
+    <step id="ty6br"><text>Take shares of the holders until there are enough, or an approval by the instance that
+        manages it over their paired link.</text></step>
+    <step id="tqwi3"><text>Where the environment asks for an approval, wait for one; use it once.</text></step>
+    <step id="tz13d"><text>Open the keyring in memory and start.</text></step>
+</process-outline>

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Screen Flow Diagram" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>User Interface Design › Screen Flow Diagram (plans/Dev-HEMP.md §7.2, H26): derived from a component's
-        outlines, never edited; a transition is changed on its element in Screen Outlines.</description>
+    <description>User Interface Design › Screen Flow Diagram: derived from a component's outlines, never edited; a
+        transition is changed on its element in Screen Outlines.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/Flow.xml"/>
     <link type="code" file="src/hemp/outline/flow.rs"/>
     <section id="sl1ne" title="Head">
@@ -52,10 +52,14 @@ along with this software (see the LICENSE.md file). If not, see
                 labelled with the element; a target in another component ends at a node named with that component, as
                 the book draws an external reference; drawn in the browser as Mermaid</shows>
             <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="designs" ref="story/DesignUserInterface#akvw0"/>
+            <link type="designs" ref="story/DesignUserInterface#arke8"/>
         </element>
         <element id="ej518" kind="table" label="Transitions">
             <shows>each transition's outline, its element and the outline it goes to: the diagram in the terminal</shows>
             <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="designs" ref="story/DesignUserInterface#akvw0"/>
+            <link type="designs" ref="story/DesignUserInterface#arke8"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Flow.xml#FlowEdgeRows"/>
             <field id="fsvds" label="From"><description>the outline the transition leaves</description></field>
             <field id="fzfr5" label="By"><description>the element whose response it is</description></field>

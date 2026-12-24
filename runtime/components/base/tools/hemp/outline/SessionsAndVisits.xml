@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Sessions and visits" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/Sessions.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Visit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Visit/VisitList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Visit/VisitDetail.xml"/>
+    <section id="sj6zm" title="Sessions">
+        <element id="e9cof" kind="table" label="Sessions">
+            <shows>who is signed in now or was in the last days, on which device, from where and when last seen</shows>
+            <interaction>narrowed by user; sessions chosen</interaction>
+            <link type="designs" ref="story/AdministerSignIn#azr0z"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Sessions.xml#SessionFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Sessions.xml#SessionList"/>
+        </element>
+        <element id="ep5j2" kind="button" label="Sign out">
+            <response>the next request of each chosen session goes to the sign-in page; its user can sign in
+                again</response>
+            <link type="designs" ref="story/AdministerSignIn#av4jy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Sessions.xml#RevokeSelected"/>
+        </element>
+    </section>
+    <section id="sfd0f" title="Visits">
+        <element id="eacim" kind="table" label="Visits by user">
+            <shows>for the instance administrator the users with visits in a period, how many, the first and the
+                last</shows>
+            <link type="designs" ref="story/AdministerSignIn#azr0z"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Sessions.xml#VisitUserList"/>
+        </element>
+        <element id="e0qnn" kind="table" label="Visits">
+            <shows>each visit with its user, addresses and program</shows>
+            <interaction>found by date, user, session or address; one chosen</interaction>
+            <link type="designs" ref="story/AdministerSignIn#azr0z"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Visit/VisitList.xml#VisitList"/>
+        </element>
+        <element id="eqw72" kind="table" label="Visit">
+            <shows>where the visit came from and its requests with their duration</shows>
+            <interaction>Get Client IP Data chosen</interaction>
+            <response>the place and provider of the address show</response>
+            <link type="designs" ref="story/AdministerSignIn#azr0z"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Visit/VisitDetail.xml#VisitRequestTraceList"/>
+        </element>
+    </section>
+</screen-outline>

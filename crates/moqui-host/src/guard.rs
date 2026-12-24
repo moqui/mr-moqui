@@ -179,7 +179,7 @@ pub(crate) fn publish(factory: &moqui_core::context::ExecutionContextFactory, gu
 
 /// `factory`'s web listeners' guard, once `http::listen` made it: before then (an SSH connection while the server
 /// starts), none.
-#[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "ssh", feature = "xmpp")), allow(dead_code))]
 pub(crate) fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Option<Arc<Guard>> {
     let slot = factory.extension_if_present::<Published>()?;
     let weak = moqui_lib::sync::lock(&slot.0).clone();
@@ -451,6 +451,12 @@ impl Guard {
             .unwrap_or(false)
     }
 
+    /// Whether `peer` is a trusted proxy, whose connections are those of its clients.
+    #[cfg_attr(not(any(feature = "edge", feature = "xmpp")), allow(dead_code))]
+    pub(crate) fn trusts(&self, peer: IpAddr) -> bool {
+        self.conf().addressing.is_trusted(peer.to_canonical())
+    }
+
     /// A connection from `peer`, before the TLS handshake: `None` closes it, for a denied or banned client or one
     /// over `max-per-client`. A trusted proxy and an exempt client are not counted.
     pub(crate) fn admit(self: &Arc<Self>, peer: IpAddr) -> Option<ConnectionSlot> {
@@ -568,11 +574,8 @@ impl Guard {
     /// The client of a request from `peer` with `headers`.
     pub(crate) fn client_of(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         let conf = self.conf();
-        let header = conf.addressing.header();
-        let value = (!header.is_empty())
-            .then(|| headers.get(header).and_then(|value| value.to_str().ok()))
-            .flatten();
-        conf.addressing.resolve(peer, value)
+        let named = crate::http::client_header(headers, &conf.addressing);
+        conf.addressing.resolve(peer, named.as_deref())
     }
 
     /// The rules and rate limits for a request from `client` (through `peer`) to `host` (its `Host`, as
@@ -596,7 +599,9 @@ impl Guard {
         let denied = self.denied(client, Some(host));
         if denied.is_some() || self.banned(key) {
             self.counts.denied.fetch_add(1, Ordering::Relaxed);
-            self.count_rule(denied.as_deref().unwrap_or(BANNED));
+            let rule = denied.as_deref().unwrap_or(BANNED);
+            self.count_rule(rule);
+            log_refused(client, rule);
             return Err(Refused {
                 response: Box::new(refusal(403, "forbidden", close, None)),
             });
@@ -645,8 +650,9 @@ impl Guard {
         })
     }
 
-    /// Adaptive load shedding check for a request that passed static rules and rate limits: exempts probes, OTLP
-    /// ingest routes (which shed by `IngestKey`), and `client-rule action="exempt"` clients. Never feeds ban rules.
+    /// Adaptive load shedding check for a request that passed static rules and rate limits: exempts probes and
+    /// `client-rule action="exempt"` clients. Never feeds ban rules. A request the OTLP receiver takes is not asked here
+    /// ([`Self::client_load`]).
     pub(crate) fn check_load(
         &self,
         client: IpAddr,
@@ -678,6 +684,17 @@ impl Guard {
                 })
             }
         }
+    }
+
+    /// The load shedding decision for a request the OTLP receiver takes that shows no ingest key known to be good: it
+    /// counts against its client, and is shed with it, as any other request. The receiver counts one with a good key
+    /// against the key.
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn client_load(&self, client: IpAddr, declared_bytes: u64) -> crate::shed::Decision {
+        if self.shedder.mode() == crate::shed::ShedMode::Off || self.exempt(client, None) {
+            return crate::shed::Decision::Allow;
+        }
+        self.shedder.check(&self.key(client), declared_bytes)
     }
 
     /// Record how long a request waited in the request pool queue before a worker took it.
@@ -792,7 +809,7 @@ impl Guard {
         };
         self.counts.rate_limited.fetch_add(1, Ordering::Relaxed);
         self.count_rule(&format!("rate-limit {name}"));
-        tracing::debug!("web protection: rate limit {name} refused a request from {client}");
+        log_refused(client, &format!("rate-limit {name}"));
         self.record_key(key, client, Event::RateLimited);
         let seconds = wait.div_ceil(1_000_000_000).max(1);
         Err(Refused {
@@ -829,7 +846,7 @@ impl Guard {
     fn deny(&self, key: IpAddr, client: IpAddr, rule: &str, response: Response) -> Refused {
         self.counts.denied.fetch_add(1, Ordering::Relaxed);
         self.count_rule(rule);
-        tracing::debug!("web protection: a request from {client} was denied by {rule}");
+        log_refused(client, rule);
         self.record_key(key, client, Event::Denied);
         Refused {
             response: Box::new(response),
@@ -1163,6 +1180,13 @@ impl Guard {
                 addressing.header()
             );
         }
+        if !self.conf().enabled && moqui_core::listeners::public_without_limits(factory) {
+            tracing::warn!(
+                "this production server is reached over the network with no limit on each client (sign-in attempts, \
+                 requests, connections): name the proxy in front in the webroot webapp's trusted-proxies, or with none \
+                 set its web-protection enabled=\"true\" (false says that something in front limits)"
+            );
+        }
         let shed_mode = self.shedder.mode();
         if shed_mode != crate::shed::ShedMode::Off && !self.conf().enabled {
             tracing::warn!(
@@ -1194,13 +1218,23 @@ impl Guard {
     }
 }
 
-/// Routes that the HTTP edge shedder never sheds: health/metrics probes, recovery callbacks, and OTLP ingest paths
-/// (which shed by `IngestKey` inside the telemetry receiver).
+/// Routes that the HTTP edge shedder never sheds: health and metrics probes. The cluster's `/cluster/{topic}` is not
+/// one: its members post to a listener of their own (`cluster_edge/listen.rs`), so on this one it is a client's path as
+/// any other is (SEC-CLU-201). Nor are the OTLP receiver's by their path alone ([`ingest_path`]).
 fn is_shed_exempt_path(path: &str) -> bool {
-    matches!(
-        path,
-        "/health" | "/metrics" | "/v1/traces" | "/v1/logs" | "/v1/metrics" | "/v1/annotations" | "/v1/recovery"
-    ) || path.starts_with("/cluster/")
+    matches!(path, "/health" | "/metrics")
+}
+
+/// Whether `path` is one of the OTLP receiver's, over gRPC (`Some(true)`) or HTTP (`Some(false)`): a request it takes is
+/// shed by its ingest key inside the receiver (`monitor/receiver.rs`), one it does not take as any other.
+pub(crate) fn ingest_path(path: &str) -> Option<bool> {
+    match path {
+        "/v1/traces" | "/v1/logs" | "/v1/metrics" | "/v1/annotations" | "/v1/recovery" => Some(false),
+        "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+        | "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
+        | "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export" => Some(true),
+        _ => None,
+    }
 }
 
 /// A 503 for adaptive load shedding: carries `Retry-After` and `X-Moqui-Overload: load-shed`.
@@ -1211,6 +1245,12 @@ fn load_shed_response(retry_after: u64) -> Response {
         axum::http::HeaderValue::from_static(crate::shed::OVERLOAD_VALUE),
     );
     response
+}
+
+/// Log a request web protection refused by `rule`, a few lines a minute from one client.
+fn log_refused(client: IpAddr, rule: &str) {
+    use moqui_core::security_events::{note_refusal, REFUSED_PROTECTION};
+    note_refusal(REFUSED_PROTECTION, &client.to_canonical().to_string(), rule);
 }
 
 /// A short plain response for a refusal: `Retry-After` when `retry` is given, `Connection: close` when `close`.

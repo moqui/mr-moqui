@@ -14,17 +14,18 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- One remote A2A agent: its card URL, the agents that may delegate, its limits, its credential (set, never shown) and
     a test that reads its card as a delegation would. -->
+<!-- hemp: tools:outline/RemoteAgents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Remote Agent" default-menu-index="2" default-menu-include="false">
 
     <parameter name="remoteId" required="true"/>
 
-    <transition name="storeAgent"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
+    <transition name="storeAgent" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"/>
         <default-response url="." parameter-map="{remoteId:remoteId}"/></transition>
-    <transition name="setCredential"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"
+    <transition name="setCredential" method="post"><service-call name="org.moqui.agent.RemoteAgentServices.store#AgentRemoteA2a"
             in-map="{remoteId:remoteId, authKind:authKind, authSecret:authSecret, authUsername:authUsername, authHeader:authHeader}"/>
         <default-response url="." parameter-map="{remoteId:remoteId}"/></transition>
-    <transition name="testAgent"><actions>
+    <transition name="testAgent" method="post"><actions>
             <service-call name="org.moqui.agent.RemoteAgentServices.test#AgentRemoteA2a" in-map="{remoteId:remoteId}" out-map="tested"/>
             <message>${tested?.ok == 'Y' ? 'Card read: ' + tested.message + ' (' + tested.binding + ' ' + tested.interfaceUrl + ')' : 'Card not read: ' + tested?.message}</message></actions>
         <default-response url="." parameter-map="{remoteId:remoteId}"/></transition>
@@ -37,6 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Remote Agent ${remoteId} (tool a2a__${remoteId})"/><box-toolbar>
             <link url="testAgent" text="Read Card"/></box-toolbar><box-body>
+            <!-- hemp: tools:outline/RemoteAgents#eiazd -->
             <form-single name="EditAgent" map="remote" transition="storeAgent">
                 <field name="remoteId"><default-field><display/></default-field></field>
                 <field name="remoteName"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -56,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Credential"/><box-body>
+            <!-- hemp: tools:outline/RemoteAgents#eiazd -->
             <form-single name="SetCredential" transition="setCredential">
                 <field name="remoteId"><default-field><hidden/></default-field></field>
                 <field name="authKind"><default-field title="Kind"><drop-down><option key="bearer"/><option key="basic"/>

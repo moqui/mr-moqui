@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="System message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dmlnh">
+        <text>System Message is incoming or outgoing, of one type, with one remote system, and has a status, its
+            text and its number of tries.</text>
+        <link type="designs" ref="story/SystemMessages#auak5"/>
+        <link type="designs" ref="story/SystemMessages#almzz"/>
+        <link type="designs" ref="story/SystemMessages#a72bk"/>
+        <link type="implements" artifact="entity:moqui.service.message.SystemMessage"/>
+    </statement>
+    <statement id="d3o88">
+        <text>System Message Type has the services that send, receive and handle its messages.</text>
+        <link type="designs" ref="story/SystemMessages#a6oyy"/>
+        <link type="implements" artifact="entity:moqui.service.message.SystemMessageType"/>
+    </statement>
+    <statement id="d73q0">
+        <text>System Message Remote has the partner's address and how each side proves who it is.</text>
+        <link type="designs" ref="story/SystemMessages#a0ik2"/>
+        <link type="implements" artifact="entity:moqui.service.message.SystemMessageRemote"/>
+    </statement>
+    <statement id="d611v">
+        <text>System Message can have the message that confirms it. (ackMessageId)</text>
+        <link type="designs" ref="story/SystemMessages#ad8iv"/>
+        <link type="implements" artifact="field:moqui.service.message.SystemMessage.ackMessageId"/>
+    </statement>
+    <statement id="d5bsm">
+        <text>System Message has each error of its tries.</text>
+        <link type="designs" ref="story/SystemMessages#aew1o"/>
+        <link type="implements" artifact="entity:moqui.service.message.SystemMessageError"/>
+    </statement>
+</data-concept>

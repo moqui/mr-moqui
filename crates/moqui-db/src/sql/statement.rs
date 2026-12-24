@@ -32,6 +32,7 @@ use super::ident::{
     clip_length, clip_name, is_mysql, is_sqlite, physical_column_name, physical_name, placeholders, quote_column,
     quote_ident as quote_alias, quote_list, quote_physical_ident as quote_ident, shrink_name,
 };
+use super::json::{json_column, merge_expression, selected_key};
 use super::Statement;
 
 /// The row lock a select takes until the transaction ends.
@@ -310,21 +311,30 @@ fn write_from(out: &mut Writer<'_>, entity: &EntityDefinition, shadows: &[TableS
     Ok(())
 }
 
-/// The column a field name maps to on a plain entity, and whether it is text.
-pub(crate) fn entity_column(entity: &EntityDefinition, dialect: &Dialect, field: &FieldRef) -> Column {
+/// The column a field name maps to on a plain entity, and whether it is text. A name such as `customFields.severity` is a
+/// key of a json field ([`EntityDefinition::json_key`]).
+pub(crate) fn entity_column(entity: &EntityDefinition, dialect: &Dialect, field: &FieldRef) -> Result<Column, Error> {
     if field.expr.is_some() || field.entity_alias.is_some() {
-        return Column::plain(dialect, field);
+        return Ok(Column::plain(dialect, field));
     }
-    match entity.field(&field.name) {
+    Ok(match entity.field(&field.name) {
         Some(definition) => Column {
             sql: quote_column(dialect, &definition.column_name),
             text: Some(definition.is_text()),
             java_type: entity.java_type_of(&field.name).map(str::to_string),
             fts: (definition.field_type == FTS_TYPE)
                 .then(|| quote_ident(dialect, &fts_column_name(definition, dialect))),
+            json: None,
         },
-        None => Column::plain(dialect, field),
-    }
+        None => match entity.json_key(&field.name)? {
+            Some(key) => json_column(dialect, &quote_column(dialect, column_name(entity, key.field())), &key)?,
+            None => Column::plain(dialect, field),
+        },
+    })
+}
+
+fn is_json(entity: &EntityDefinition, name: &str) -> bool {
+    entity.field(name).is_some_and(FieldDefinition::is_json)
 }
 
 fn column_name<'a>(entity: &'a EntityDefinition, name: &'a str) -> &'a str {
@@ -378,7 +388,8 @@ pub fn supports_insert_rows(dialect: &Dialect) -> bool {
 }
 
 /// `UPDATE table SET col = ? WHERE ...`. The caller binds the `SET` values, then the statement's
-/// params. An empty condition omits `WHERE`.
+/// params. An empty condition omits `WHERE`. A json column is not replaced: its value is a merge patch of the keys to
+/// change, put on what the row holds when the statement runs ([`merge_expression`]).
 pub fn update(
     entity: &EntityDefinition,
     dialect: &Dialect,
@@ -396,11 +407,16 @@ pub fn update(
         if index > 0 {
             out.push(", ");
         }
-        out.push(&quote_column(dialect, column_name(entity, column)));
+        let quoted = quote_column(dialect, column_name(entity, column));
+        out.push(&quoted);
         out.push(" = ");
-        out.push(dialect.placeholder);
+        if is_json(entity, column) {
+            out.push(&merge_expression(dialect, &quoted, dialect.placeholder)?);
+        } else {
+            out.push(dialect.placeholder);
+        }
     }
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     Ok(out.finish())
 }
 
@@ -409,7 +425,7 @@ pub fn delete(entity: &EntityDefinition, dialect: &Dialect, condition: Option<&C
     let mut out = Writer::new(dialect);
     out.push("DELETE FROM ");
     out.push(&quote_ident(dialect, &entity.table_name));
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     Ok(out.finish())
 }
 
@@ -477,9 +493,9 @@ pub fn select_with(
                 selected.push(FieldRef::new(&order.field.name));
             }
         }
-        out.push(&select_list(entity, dialect, &selected));
+        out.push(&select_list(entity, dialect, &selected)?);
     } else {
-        out.push(&select_list(entity, dialect, fields));
+        out.push(&select_list(entity, dialect, fields)?);
     }
     out.push(" FROM ");
     write_from(&mut out, entity, &options.shadows)?;
@@ -488,12 +504,12 @@ pub fn select_with(
 
 /// `SELECT <fields> FROM <table>` of a select that is not distinct, the part of [`select_with`] that does not change
 /// with the condition. Empty `fields` selects every field. For [`select_with_head`].
-pub fn select_head(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> String {
+pub fn select_head(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> Result<String, Error> {
     let mut head = String::from("SELECT ");
-    head.push_str(&select_list(entity, dialect, fields));
+    head.push_str(&select_list(entity, dialect, fields)?);
     head.push_str(" FROM ");
     head.push_str(&quote_ident(dialect, &entity.table_name));
-    head
+    Ok(head)
 }
 
 /// [`select_with`] after a [`select_head`] of the same entity and dialect, so a find that renders the same columns again
@@ -530,8 +546,15 @@ fn select_tail(
     page: LimitOffset,
     options: &SelectOptions,
 ) -> Result<Statement, Error> {
-    where_clause(&mut out, entity, condition)?;
-    let columns = |field: &FieldRef| Ok(entity_column(entity, dialect, field));
+    where_clause(&mut out, entity, condition, &options.shadows)?;
+    let columns = |field: &FieldRef| {
+        let mut column = entity_column(entity, dialect, field)?;
+        // a distinct select is ordered by what it selects, a json key's whole value
+        if options.distinct && column.json.take().is_some() {
+            column.sql = selected_key(dialect, column.sql, field, order_by, false);
+        }
+        Ok(column)
+    };
     out.order_by(order_by, page.is_set(), &columns)?;
     out.page(page);
     lock_rows(&mut out, options.lock);
@@ -553,17 +576,20 @@ pub(crate) fn lock_rows(out: &mut Writer<'_>, lock: Lock) {
     out.push(text);
 }
 
-fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> String {
+fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> Result<String, Error> {
     let all: Vec<FieldRef>;
     let fields = if fields.is_empty() {
         // Not with a `text-fts` field: its table has the generated full-text column, which is no field.
-        // Nor with a vector field: its columns are no fields either, and a vector is large.
+        // Nor with a vector field: its columns are no fields either, and a vector is large. Nor with a json field: the
+        // index of one of its keys can have a generated column.
         if entity.vectors.is_empty()
             && entity.fields.iter().all(|field| {
-                physical_column_name(dialect, &field.column_name) == field.name && field.field_type != FTS_TYPE
+                physical_column_name(dialect, &field.column_name) == field.name
+                    && field.field_type != FTS_TYPE
+                    && !field.is_json()
             })
         {
-            return "*".to_string();
+            return Ok("*".to_string());
         }
         all = entity.fields.iter().map(|field| FieldRef::new(&field.name)).collect();
         &all
@@ -575,9 +601,12 @@ fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]
         if index > 0 {
             sql.push_str(", ");
         }
-        let column = entity_column(entity, dialect, field);
+        let column = entity_column(entity, dialect, field)?;
         sql.push_str(&column.sql);
-        if field.expr.is_none()
+        if let Some(name) = entity.json_key(&field.name)?.map(|key| key.name()) {
+            sql.push_str(" AS ");
+            sql.push_str(&quote_alias(dialect, &name));
+        } else if field.expr.is_none()
             && field.entity_alias.is_none()
             && physical_column_name(dialect, column_name(entity, &field.name)) != field.name
         {
@@ -585,7 +614,7 @@ fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]
             sql.push_str(&quote_alias(dialect, &field.name));
         }
     }
-    sql
+    Ok(sql)
 }
 
 /// `SELECT COUNT(*) FROM table WHERE ...`. No `ORDER BY` and no limit.
@@ -614,30 +643,33 @@ pub fn count_with(
     if wrapped {
         let fields: Vec<FieldRef> = options.fields.iter().map(FieldRef::new).collect();
         out.push("SELECT COUNT(*) FROM (SELECT DISTINCT ");
-        out.push(&select_list(entity, dialect, &fields));
+        out.push(&select_list(entity, dialect, &fields)?);
     } else {
         out.push("SELECT COUNT(*)");
     }
     out.push(" FROM ");
     write_from(&mut out, entity, &options.shadows)?;
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &options.shadows)?;
     if wrapped {
         out.push(") TEMP_NAME");
     }
     Ok(out.finish())
 }
 
+/// ` WHERE ` and `condition` on the rows of `entity`'s table, or nothing. A table another entity has in it is read as
+/// `shadows` have it.
 pub(crate) fn where_clause(
     out: &mut Writer<'_>,
     entity: &EntityDefinition,
     condition: Option<&Condition>,
+    shadows: &[TableShadow],
 ) -> Result<(), Error> {
     let Some(condition) = condition else {
         return Ok(());
     };
     let dialect = out.dialect;
-    let columns = |field: &FieldRef| Ok(entity_column(entity, dialect, field));
-    let mut inner = Writer::new(dialect);
+    let columns = |field: &FieldRef| entity_column(entity, dialect, field);
+    let mut inner = Writer::reading(dialect, Some(&entity.table_name), shadows);
     inner.condition(condition, &columns)?;
     let rendered = inner.finish();
     if !rendered.sql.is_empty() {
@@ -654,7 +686,9 @@ pub fn supports_upsert(dialect: &Dialect) -> bool {
 }
 
 /// Insert, or update the given columns on a primary key conflict, in one statement. Postgres and SQLite write
-/// `ON CONFLICT (pk) DO UPDATE SET`, MySQL `ON DUPLICATE KEY UPDATE`; see [`supports_upsert`].
+/// `ON CONFLICT (pk) DO UPDATE SET`, MySQL `ON DUPLICATE KEY UPDATE`; see [`supports_upsert`]. A json column of a row that
+/// is there is merged as [`update`] merges it; its value is also what a new row gets, so it has no null keys and cannot
+/// remove one.
 pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &[&str]) -> Result<String, Error> {
     if !supports_upsert(dialect) {
         return Err(Error::new(format!("database {} has no upsert statement", dialect.name)));
@@ -669,12 +703,11 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
         .iter()
         .copied()
         .filter(|column| !pk_owned.contains(column) && !entity.field(column).is_some_and(|f| f.is_creation_stamp()))
-        .map(|column| column_name(entity, column))
         .collect();
     if is_mysql(dialect) {
         sql.push_str(" ON DUPLICATE KEY UPDATE ");
         let targets: Vec<&str> = if updates.is_empty() {
-            vec![column_name(entity, pk.first().copied().unwrap_or(first_column))]
+            vec![pk.first().copied().unwrap_or(first_column)]
         } else {
             updates
         };
@@ -682,11 +715,15 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
             if index > 0 {
                 sql.push_str(", ");
             }
-            let quoted = quote_column(dialect, column);
+            let quoted = quote_column(dialect, column_name(entity, column));
             sql.push_str(&quoted);
-            sql.push_str(" = VALUES(");
-            sql.push_str(&quoted);
-            sql.push(')');
+            sql.push_str(" = ");
+            let given = format!("VALUES({quoted})");
+            sql.push_str(&if is_json(entity, column) {
+                merge_expression(dialect, &quoted, &given)?
+            } else {
+                given
+            });
         }
         return Ok(sql);
     }
@@ -709,10 +746,16 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
         if index > 0 {
             sql.push_str(", ");
         }
-        let quoted = quote_column(dialect, column);
+        let quoted = quote_column(dialect, column_name(entity, column));
         sql.push_str(&quoted);
-        sql.push_str(" = EXCLUDED.");
-        sql.push_str(&quoted);
+        sql.push_str(" = ");
+        let given = format!("EXCLUDED.{quoted}");
+        sql.push_str(&if is_json(entity, column) {
+            let stored = format!("{}.{quoted}", quote_ident(dialect, &entity.table_name));
+            merge_expression(dialect, &stored, &given)?
+        } else {
+            given
+        });
     }
     Ok(sql)
 }
@@ -935,6 +978,13 @@ pub fn index_is_unique(index: &IndexDefinition, dialect: &Dialect) -> bool {
     index.unique && dialect.use_indexes_unique && (index.conditions.is_empty() || has_partial_indexes(dialect))
 }
 
+/// Whether `dialect` makes `index` at all: a `gin` index is of Postgres only, and a btree over a whole JSON document, all
+/// another database could make of it, would answer no find.
+#[must_use]
+pub fn index_applies(index: &IndexDefinition, dialect: &Dialect) -> bool {
+    index.method != IndexMethod::Gin || is_postgres(dialect)
+}
+
 /// Whether `dialect` makes `index` with its condition, over part of the rows.
 #[must_use]
 pub fn index_is_partial(index: &IndexDefinition, dialect: &Dialect) -> bool {
@@ -954,8 +1004,10 @@ pub fn index_marks(entity: &EntityDefinition, index: &IndexDefinition, dialect: 
         let column = physical_column_name(dialect, column_name(entity, name));
         marks.push(format!("<include {column}>"));
     }
-    if index.method == IndexMethod::Brin {
-        marks.push("<brin>".to_string());
+    match index.method {
+        IndexMethod::Btree => {}
+        IndexMethod::Brin => marks.push("<brin>".to_string()),
+        IndexMethod::Gin => marks.push("<gin>".to_string()),
     }
     if index.nulls_equal && index_is_unique(index, dialect) {
         marks.push("<nulls equal>".to_string());
@@ -988,8 +1040,17 @@ pub fn create_index(entity: &EntityDefinition, index: &IndexDefinition, dialect:
     sql.push_str(&quote_ident(dialect, &index.name));
     sql.push_str(" ON ");
     sql.push_str(&quote_ident(dialect, &entity.table_name));
-    if postgres && index.method == IndexMethod::Brin {
-        sql.push_str(" USING brin");
+    if !index_applies(index, dialect) {
+        return Err(Error::new(format!(
+            "index {} is a gin index, which database {} has no form of",
+            index.name, dialect.name
+        )));
+    }
+    match index.method {
+        IndexMethod::Btree => {}
+        IndexMethod::Brin if postgres => sql.push_str(" USING brin"),
+        IndexMethod::Brin => {}
+        IndexMethod::Gin => sql.push_str(" USING gin"),
     }
     sql.push_str(" (");
     let orders = postgres || is_mysql(dialect) || is_sqlite(dialect);
@@ -998,6 +1059,9 @@ pub fn create_index(entity: &EntityDefinition, index: &IndexDefinition, dialect:
             sql.push_str(", ");
         }
         sql.push_str(&quote_column(dialect, column_name(entity, name)));
+        if index.method == IndexMethod::Gin {
+            sql.push_str(" jsonb_path_ops");
+        }
         if orders && index.descending.contains(name) {
             sql.push_str(" DESC");
         }

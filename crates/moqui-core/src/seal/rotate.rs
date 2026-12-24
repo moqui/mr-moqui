@@ -89,9 +89,9 @@ pub enum RekeyAuth {
     /// The current `passphrase` seal's passphrase; a wrong one is counted as at `unseal`.
     Passphrase(Zeroizing<String>),
     /// The current seal is the `dev` seal, which has no secret: its file holds its root key, so whoever could read
-    /// the file had the key. The rekey makes a new root key, moves the bootstrap secrets, the `SecretValue` data key and
-    /// the keyring's key onto it (as `rotate-root`), and makes the recovery shares; the data keys themselves predate it
-    /// (`moqui operator rotate field` makes new ones).
+    /// the file had the key. The rekey makes a new root key, moves the bootstrap secrets onto it with a new `SecretValue`
+    /// data key and a new keyring key (as `rotate-root`), and makes the recovery shares; the keyring's data keys
+    /// themselves predate it (`moqui operator rotate all --emergency` makes new ones).
     Dev,
 }
 
@@ -257,9 +257,9 @@ impl Keeper {
         inner.file = Some(seal);
         self.opened(inner, root);
         tracing::warn!(
-            "Rekeyed off the dev seal: a new root key wrapped by the {} method, and recovery shares made. The field \
-             data keys predate it (the dev seal's file held what wraps them): `moqui operator rotate field` makes new \
-             ones",
+            "Rekeyed off the dev seal: a new root key wrapped by the {} method, and recovery shares made. The \
+             keyring's keys and the stored secrets predate it (the dev seal's file held what wraps them): `moqui \
+             operator rotate all --emergency` makes new keys",
             request.method.name()
         );
         Ok(issued)
@@ -277,6 +277,8 @@ impl Keeper {
             .file
             .clone()
             .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        // the new root key goes under the method this file names, so the file is one the keeper wrote
+        super::check_mac(&old, &old_root)?;
         let kind = MethodKind::parse(old.method_kind())?;
         let root = RootKey::random()?;
         let (method, issued) =
@@ -292,8 +294,9 @@ impl Keeper {
         Ok((seal, root, issued))
     }
 
-    /// Make a new root key and rewrap everything under it, authorized by the recovery shares (plans/archive/Sealed-Secrets.md
-    /// §3.3); the new `seal.json` replaces the old one in one rename.
+    /// Make a new root key, with a new keyring key and `SecretValue` data key, and seal the bootstrap secrets again under
+    /// it, authorized by the recovery shares (plans/archive/Sealed-Secrets.md §3.3); the new `seal.json` replaces the old
+    /// one in one rename, and the database's rows are moved to the new keys after it ([`super::settle`]).
     ///
     /// # Errors
     ///
@@ -312,7 +315,11 @@ impl Keeper {
         inner.file = Some(seal);
         self.opened(&mut inner, root);
         inner.previous_proof = previous;
-        tracing::warn!("Rotated the root key: seal.json holds the new wraps; export the recovery bundle again");
+        tracing::warn!(
+            "Rotated the root key: seal.json holds the new wraps, and new keys the rows of the keyring and of the stored \
+             secrets are moved to. Export the recovery bundle again; a database backup made before needs the bundle made \
+             before"
+        );
         Ok(issued)
     }
 }

@@ -2427,7 +2427,18 @@ module.exports = {
             this.meshAction('set', { positionOut: !!box.positionOut, latitudeE6: e6(box.latitude), longitudeE6: e6(box.longitude), kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
                 host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
-        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
+        // linking asks a recent sign-in, which a new device key does not have (as turnContactsOn), and once more if the
+        // server still asks
+        meshLink() {
+            const reauth = moqui.reauth;
+            return (reauth ? reauth.ensure() : Promise.resolve()).then(() => this.meshAction('link')).then((linked) => {
+                if (linked && linked.reasonCode === 'reauthRequired' && reauth) return reauth.confirm().then(() => this.meshAction('link'));
+            }).catch((err) => {
+                if (err && err.reasonCode === 'cancelled') return;
+                this.failed((err && err.errors) || err);
+            });
+        },
+        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said; answers what a link did
         meshAction(action, setting) {
             this.meshBox.busy = true;
             this.meshBox.result = action === 'link' ? t('Linking: the code goes from your radio to the server radio') : '';
@@ -2436,10 +2447,12 @@ module.exports = {
                 this.meshStatus = (answer && answer.status) || this.meshStatus;
                 const linked = answer && answer.linked;
                 if (!linked) this.meshBox.result = said[action] || '';
+                else if (linked.reasonCode === 'reauthRequired') this.meshBox.result = t('Confirm it is you to link this radio');
                 else if (linked.commandKey === 'kept') this.meshBox.result = t('Linked, with a command key for server commands from it.');
                 else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
                 else this.meshBox.result = t('Linked.');
-            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+                return linked;
+            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then((linked) => { this.meshBox.busy = false; return linked; });
         },
         // ---- speech on this computer: the models, read as the dialog opens and every second while one downloads ----
         openSpeech() {
@@ -3826,7 +3839,7 @@ module.exports = {
                                         class: "m-shell-mesh-link",
                                         label: _ctx.t('Link this radio'),
                                         loading: _ctx.meshBox.busy,
-                                        onClick: $event => (_ctx.meshAction('link'))
+                                        onClick: _ctx.meshLink
                                       }, null, 8, ["label", "loading", "onClick"]))
                                     : _createCommentVNode("", true),
                                   _createVNode(_component_q_btn, {
@@ -8966,6 +8979,17 @@ const roomTemplate = `
                         </q-item-section>
                     </q-item>
                 </q-list>
+                <!-- people of other XMPP servers who were taken out, for the owner and moderators -->
+                <q-list v-if="canModerate && removedMembers.length" dense class="m-chat-removed">
+                    <q-item-label header>{{t('Taken out of the room')}}</q-item-label>
+                    <q-item v-for="person in removedMembers" :key="person.chatActorId">
+                        <q-item-section avatar><m-avatar :name="person.name" size="32px"></m-avatar></q-item-section>
+                        <q-item-section><q-item-label>{{person.name}}</q-item-label>
+                            <q-item-label v-if="person.name !== person.remoteJid" caption>{{person.remoteJid}}</q-item-label></q-item-section>
+                        <q-item-section side><q-btn flat dense no-caps size="sm" color="primary" class="m-chat-invite-back" :label="t('Invite back')"
+                                :loading="invitingBack === person.chatActorId" :disable="!!invitingBack" @click="inviteBack(person)"></q-btn></q-item-section>
+                    </q-item>
+                </q-list>
             </div>
 
             <div v-else-if="side === 'pinned'" class="col scroll" style="min-height:0" data-pane="pinned">
@@ -9433,7 +9457,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
+            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -10226,6 +10250,7 @@ const chatRoom = {
             this.member = member;
             this.access = json.access || {};
             this.members = json.memberList || [];
+            this.removedMembers = json.removedList || [];
             this.members.forEach((person) => { if (person.name) this.names[person.userId] = person.name; });
             if (moqui.chat) moqui.chat.watchUsers(this.members.map((person) => person.userId));
             this.loadTrust();
@@ -12129,6 +12154,15 @@ const chatRoom = {
             }, () => { this.addPeople.busy = false; });
         },
         setRole(person, roleEnumId) { this.post('setRole', { chatRoomId: this.roomId, userId: person.userId, roleEnumId }).then(() => this.reloadMeta(), () => {}); },
+        inviteBack(person) {
+            if (needsConnection()) return;
+            this.invitingBack = person.chatActorId;
+            this.post('inviteBack', { chatRoomId: this.roomId, remoteJid: person.remoteJid }).then(() => {
+                this.invitingBack = '';
+                moqui.notifyMessages([{ type: 'success', message: fill(t('{name} is invited and may join again'), { name: person.name }) }]);
+                this.reloadMeta();
+            }, () => { this.invitingBack = ''; });
+        },
         removeMember(person) {
             if (needsConnection()) return;
             this.confirm(t('Take out of the room?'), fill(t('{name} no longer sees the room or hears of it.'), { name: person.name }), t('Take out'), true).then(() => {
@@ -18565,7 +18599,81 @@ module.exports = {
                                                     }), 128))
                                                   ]),
                                                   _: 1
-                                                })
+                                                }),
+                                                (_ctx.canModerate && _ctx.removedMembers.length)
+                                                  ? (_openBlock(), _createBlock(_component_q_list, {
+                                                      key: 3,
+                                                      dense: "",
+                                                      class: "m-chat-removed"
+                                                    }, {
+                                                      default: _withCtx(() => [
+                                                        _createVNode(_component_q_item_label, { header: "" }, {
+                                                          default: _withCtx(() => [
+                                                            _createTextVNode(_toDisplayString(_ctx.t('Taken out of the room')), 1)
+                                                          ]),
+                                                          _: 1
+                                                        }),
+                                                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.removedMembers, (person) => {
+                                                          return (_openBlock(), _createBlock(_component_q_item, {
+                                                            key: person.chatActorId
+                                                          }, {
+                                                            default: _withCtx(() => [
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_m_avatar, {
+                                                                    name: person.name,
+                                                                    size: "32px"
+                                                                  }, null, 8, ["name"])
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_item_label, null, {
+                                                                    default: _withCtx(() => [
+                                                                      _createTextVNode(_toDisplayString(person.name), 1)
+                                                                    ]),
+                                                                    _: 2
+                                                                  }, 1024),
+                                                                  (person.name !== person.remoteJid)
+                                                                    ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                                        key: 0,
+                                                                        caption: ""
+                                                                      }, {
+                                                                        default: _withCtx(() => [
+                                                                          _createTextVNode(_toDisplayString(person.remoteJid), 1)
+                                                                        ]),
+                                                                        _: 2
+                                                                      }, 1024))
+                                                                    : _createCommentVNode("", true)
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024),
+                                                              _createVNode(_component_q_item_section, { side: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_btn, {
+                                                                    flat: "",
+                                                                    dense: "",
+                                                                    "no-caps": "",
+                                                                    size: "sm",
+                                                                    color: "primary",
+                                                                    class: "m-chat-invite-back",
+                                                                    label: _ctx.t('Invite back'),
+                                                                    loading: _ctx.invitingBack === person.chatActorId,
+                                                                    disable: !!_ctx.invitingBack,
+                                                                    onClick: $event => (_ctx.inviteBack(person))
+                                                                  }, null, 8, ["label", "loading", "disable", "onClick"])
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024)
+                                                            ]),
+                                                            _: 2
+                                                          }, 1024))
+                                                        }), 128))
+                                                      ]),
+                                                      _: 1
+                                                    }))
+                                                  : _createCommentVNode("", true)
                                               ]))
                                             : (_ctx.side === 'pinned')
                                               ? (_openBlock(), _createElementBlock("div", {
@@ -26447,11 +26555,19 @@ module.exports = {
             }, moqui.handleAjaxError);
         },
         unsubscribe(message) {
-            this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => {
-                this.post('unsubscribe', { emailMessageId: message.emailMessageId }).then((json) => {
-                    if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
-                }, () => {});
-            });
+            const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
+                if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
+                if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
+            }, () => {});
+            // a list that asks for a message has one question, with that message in it
+            if (message.unsubscribeMethod === 'mailto') leave(false);
+            else this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => leave(false));
+        },
+        confirmUnsubscribeMail(mail) {
+            const lines = [t('Stop getting mail from this list? It asks for this message from your address:'), '', t('To') + ': ' + mail.to,
+                t('Subject') + ': ' + mail.subject, t('Text') + ': ' + mail.body];
+            if (mail.isOwnDomain) lines.push('', t('This address is in your own mail domain.'));
+            return this.confirm(t('Unsubscribe'), lines.join('\n'), t('Send'));
         },
         blockSender(message) {
             const who = message.from ? this.personFull(message.from) : '';
@@ -26999,7 +27115,7 @@ module.exports = {
         // a confirmation (Quasar's Dialog plugin): resolves on OK; Cancel, Esc or a click outside resolves nothing
         confirm(title, message, okLabel, danger) {
             return new Promise((resolve) => {
-                this.$q.dialog({ title, message, ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
+                this.$q.dialog({ title, message, style: 'white-space:pre-line;overflow-wrap:anywhere', ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
                     cancel: { label: t('Cancel'), flat: true, noCaps: true } }).onOk(() => resolve());
             });
         },

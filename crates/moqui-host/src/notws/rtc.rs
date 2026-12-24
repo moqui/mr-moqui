@@ -24,6 +24,8 @@
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a `join` with `direct` (no offer) binds the leg for a
 //! one-to-one call whose media goes peer to peer (`bind#Connection` refuses it, `notDirect`, unless the call is on that
 //! path), and only such a binding sends `peer` frames, which the call's media node passes to the other direct leg.
+//! A leg's joins, its frames the media node negotiates for (offers, candidates, tracks, layers), and its user's joins and
+//! leaves of any leg, each have a rate, answered `rateLimited` past it ([`within_rate`]).
 //! While a socket carries a call it is pinged every 10 seconds instead of 30 (`notws.rs`).
 //!
 //! A `join` runs `CallServices.bind#Connection` as the socket's user on a request worker: the leg must be theirs and in
@@ -66,6 +68,18 @@ const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 const MAX_FRAME: usize = 128 * 1024;
 /// The bindings one socket keeps (one per call it is in or was in): past this the oldest is released for a new one.
 const MAX_BINDINGS: usize = 4;
+/// The joins a leg sends a minute, and at once: a page joins again at most every few seconds while its network fails.
+const JOINS_A_MINUTE: u32 = 20;
+/// The joins a user (or a guest) sends a minute over all their pages, whatever legs they name, and the leaves: each is
+/// a service call, of a leg this server may know nothing of.
+const USER_JOINS_A_MINUTE: u32 = 240;
+const USER_LEAVES_A_MINUTE: u32 = 60;
+/// The frames of [`is_media_frame`] a leg sends a minute, and at once: a join's candidates, and the layers of every
+/// tile of a large call chosen again and again, are a few hundred.
+const MEDIA_FRAMES_A_MINUTE: u32 = 600;
+/// The sockets one guest's credential has open: past it the oldest is closed for the new one, which is the page's
+/// after its connection was lost.
+const MAX_GUEST_SOCKETS: usize = 4;
 
 static SIGNAL: OnceLock<moqui_core::notify::Subscription> = OnceLock::new();
 
@@ -92,6 +106,44 @@ struct Binding {
 /// network's NAT keeps the call's signaling path.
 pub(super) fn in_call(slot_id: u64) -> bool {
     lock(bindings()).get(&slot_id).is_some_and(|list| !list.is_empty())
+}
+
+/// A frame that has the media node negotiate or choose again for its leg.
+fn is_media_frame(op: &str) -> bool {
+    matches!(op, "offer" | "answer" | "candidate" | "publish" | "subscribe")
+}
+
+/// Whether `user` (a socket's `user_id`: an account, or a guest's own call and leg) may send the frame `op` of a leg
+/// now: a leg's joins, and its frames of [`is_media_frame`], each have a rate over all the sockets the user has, and so
+/// have the user's joins and leaves of any leg. Each rate is counted by the user who sends. The other frames have theirs
+/// at the media node.
+fn within_rate(user: &str, call: &str, leg: &str, op: &str) -> bool {
+    type Buckets = OnceLock<Mutex<HashMap<(String, String, String), super::Bucket>>>;
+    static JOINS: Buckets = OnceLock::new();
+    static USER_JOINS: Buckets = OnceLock::new();
+    static LEAVES: Buckets = OnceLock::new();
+    static MEDIA: Buckets = OnceLock::new();
+    let within = |buckets: &Buckets, call: &str, leg: &str, a_minute: u32| {
+        let key = (user.to_string(), call.to_string(), leg.to_string());
+        super::take(buckets.get_or_init(Default::default), &key, a_minute)
+    };
+    match op {
+        "join" => within(&USER_JOINS, "", "", USER_JOINS_A_MINUTE) && within(&JOINS, call, leg, JOINS_A_MINUTE),
+        "leave" => within(&LEAVES, "", "", USER_LEAVES_A_MINUTE),
+        op if is_media_frame(op) => within(&MEDIA, call, leg, MEDIA_FRAMES_A_MINUTE),
+        _ => true,
+    }
+}
+
+fn rate_error(slot: &Slot, call: &str, leg: &str, id: &Json) {
+    error(
+        slot,
+        call,
+        leg,
+        id,
+        "rateLimited",
+        "too many call frames: wait a moment",
+    );
 }
 
 fn bindings() -> &'static Mutex<HashMap<u64, Vec<Binding>>> {
@@ -157,6 +209,7 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
         return true;
     }
     match op.as_str() {
+        "join" | "leave" if !within_rate(&slot.user_id, &call, &leg, &op) => rate_error(slot, &call, &leg, &id),
         "join" => join(factory, slot, Who::User(slot.user_id.clone()), call, leg, id, frame),
         "leave" => leave(factory, slot, Who::User(slot.user_id.clone()), call, leg, id, frame),
         "release" => release_binding(factory, slot, &call, &leg),
@@ -181,6 +234,10 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
                     "notDirect",
                     "this call goes through the media server",
                 );
+                return true;
+            }
+            if !within_rate(&slot.user_id, &call, &leg, &op) {
+                rate_error(slot, &call, &leg, &id);
                 return true;
             }
             if op == "follow" && matches!(frame["action"].as_str(), Some("navigate" | "locate")) {
@@ -985,14 +1042,14 @@ fn deliver_signal(message: &TopicMessage) {
                 }
                 Some("agentMessage") => {
                     if let Some(message) = body.get("message").filter(|m| m.is_object()) {
-                        if let Err(code) = crate::rtc::agent::send(&text("callLegId"), message) {
+                        if let Err(code) = crate::rtc::agent::send(&room, &text("callLegId"), message) {
                             tracing::debug!("call agent message for {} not sent: {code}", text("callLegId"));
                         }
                     }
                     return;
                 }
                 Some("stopAgent") => {
-                    crate::rtc::agent::stop(&text("callLegId"));
+                    crate::rtc::agent::stop(&room, &text("callLegId"));
                     return;
                 }
                 Some("recording") => {
@@ -1212,11 +1269,14 @@ async fn run_guest(
         id,
         user_id: format!("guest:{call}:{leg}"),
         session_id: "guest".to_string(),
-        topics: Mutex::new(std::collections::HashSet::new()),
+        topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
     });
     super::register(&slot);
+    for old in past_guest_sockets(&slot.user_id) {
+        old.overflow.notify_one();
+    }
     let scope = GuestScope {
         call: call.clone(),
         leg: leg.clone(),
@@ -1277,6 +1337,19 @@ async fn run_guest(
     socket_closed(&factory, id);
 }
 
+/// The oldest sockets of a guest past [`MAX_GUEST_SOCKETS`].
+fn past_guest_sockets(user_id: &str) -> Vec<Arc<Slot>> {
+    let sockets = lock(super::sockets());
+    let Some(ids) = sockets.by_user.get(user_id) else {
+        return Vec::new();
+    };
+    let past = ids.len().saturating_sub(MAX_GUEST_SOCKETS);
+    ids[..past]
+        .iter()
+        .filter_map(|id| sockets.by_id.get(id).cloned())
+        .collect()
+}
+
 /// Tells a guest's page its link does not work, and closes the socket.
 async fn refuse_guest(mut socket: axum::extract::ws::WebSocket, code: &str) {
     use axum::extract::ws::{CloseFrame, Message};
@@ -1317,6 +1390,9 @@ fn guest_frame(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, scope: 
         );
         return;
     }
+    if !within_rate(&slot.user_id, &scope.call, &scope.leg, &op) {
+        return rate_error(slot, &scope.call, &scope.leg, &id);
+    }
     let who = Who::Guest(scope.credential.clone());
     match op.as_str() {
         "join" => join(factory, slot, who, scope.call.clone(), scope.leg.clone(), id, frame),
@@ -1348,6 +1424,57 @@ fn guest_frame(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, scope: 
 #[cfg(test)]
 mod tests {
     use super::{keep, Binding, MAX_BINDINGS};
+
+    /// A page that joins with its candidates and tracks, chooses layers and joins again is within a leg's rates; past
+    /// them its frames wait, and another leg's do not.
+    #[test]
+    fn a_legs_joins_and_media_frames_have_a_rate_of_their_own() {
+        let take_as = |user: &str, leg: &str, op: &str, times: usize| {
+            (0..times).filter(|_| super::within_rate(user, "rate", leg, op)).count()
+        };
+        let take = |leg: &str, op: &str, times: usize| take_as("rate-ann", leg, op, times);
+        for _ in 0..3 {
+            assert_eq!(take("a", "join", 1), 1);
+            assert_eq!(take("a", "candidate", 40), 40);
+            assert_eq!(take("a", "publish", 3), 3);
+            assert_eq!(take("a", "subscribe", 100), 100);
+        }
+        assert!(take("a", "join", 40) <= super::JOINS_A_MINUTE as usize);
+        assert_eq!(take("b", "join", 5), 5);
+        // each user's joins of a leg are their own count, and so are their leaves
+        assert_eq!(take_as("rate-bob", "a", "join", 1), 1);
+        assert_eq!(take("a", "leave", 5), 5);
+        assert!(take("a", "leave", 100) <= super::USER_LEAVES_A_MINUTE as usize);
+        assert_eq!(take_as("rate-bob", "b", "leave", 1), 1);
+    }
+
+    /// A guest's newest sockets stay: their page's, after its connection was lost and came back.
+    #[test]
+    fn a_guests_newest_sockets_stay_open() {
+        let user = "guest:sockets:leg";
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let ids: Vec<u64> = (0..=super::MAX_GUEST_SOCKETS)
+            .map(|_| {
+                let id = super::super::NEXT_SOCKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                super::super::register(&std::sync::Arc::new(super::Slot {
+                    id,
+                    user_id: user.to_string(),
+                    session_id: "guest".to_string(),
+                    topics: Default::default(),
+                    tx: tx.clone(),
+                    overflow: tokio::sync::Notify::new(),
+                }));
+                id
+            })
+            .collect();
+        let past: Vec<u64> = super::past_guest_sockets(user).iter().map(|slot| slot.id).collect();
+        assert_eq!(past, ids[..1]);
+        super::super::unregister(ids[0]);
+        assert!(super::past_guest_sockets(user).is_empty());
+        for id in ids {
+            super::super::unregister(id);
+        }
+    }
 
     fn binding(call: &str, leg: &str, generation: u64) -> Binding {
         Binding {

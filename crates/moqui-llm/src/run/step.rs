@@ -60,7 +60,7 @@ use crate::{int_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{fence, is_transaction_conflict, EntityFacade, EntityValue};
-use moqui_core::user::withhold::Withheld;
+use moqui_core::user::withhold::{self, Withheld};
 
 /// A tool result over this many characters is cut when the model gives no `result-cap-chars`.
 const DEFAULT_RESULT_CAP: usize = 8000;
@@ -285,17 +285,17 @@ fn append_in_tx(
     Ok(message_id)
 }
 
-/// The model of a step ([`model::of_run`]).
+/// The model of a step ([`model::of_run_kept`]).
 fn resolve_target(
     llm: &crate::LlmFacade,
     facade: &EntityFacade,
     agent: &AgentDef,
     run: &RunRow,
-) -> Result<(Target, bool), Error> {
+) -> Result<(Target, model::Keeps), Error> {
     if !llm.enabled() {
         return Err(Error::new("the llm-facade is disabled"));
     }
-    model::of_run(&llm.registry(facade), facade, agent, run)
+    model::of_run_kept(&llm.registry(facade), facade, agent, run)
 }
 
 /// Where a call goes again when `reply` says `target`'s endpoint could not be reached ([`provider::ProviderError::unreachable`])
@@ -307,11 +307,15 @@ pub(crate) fn unreachable_fallback(
     reply: &provider::Reply,
     local_only: bool,
 ) -> Option<Target> {
-    let unreachable = reply.finish.error().is_some_and(provider::ProviderError::unreachable);
-    let nothing = reply.text.is_empty() && reply.tool_calls.is_empty() && reply.usage.output == 0;
-    (unreachable && nothing)
+    unreachable(reply)
         .then(|| registry.unreachable_fallback(target, local_only))
         .flatten()
+}
+
+/// Whether `reply` says that its endpoint could not be reached, with nothing of an answer before.
+fn unreachable(reply: &provider::Reply) -> bool {
+    let nothing = reply.text.is_empty() && reply.tool_calls.is_empty() && reply.usage.output == 0;
+    nothing && reply.finish.error().is_some_and(provider::ProviderError::unreachable)
 }
 
 /// What a worker at its turns is asked in its last step.
@@ -1057,6 +1061,8 @@ struct Turn {
     target: Option<Target>,
     /// Its calls keep to endpoints marked local, by its agent's rule or its manager's.
     local_only: bool,
+    /// It does only while a local model can take them, as its conversation is private.
+    by_private: bool,
     /// The tool calls a run on this model may make: its `max-tool-calls`, else 12 for the small variant and 30.
     model_tool_calls: u32,
     /// What the side calls spent and the run's totals do not have yet.
@@ -1144,10 +1150,11 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         quietly(|| transition(&facade, &mut sink, run_id, RunState::Working, &Change::default()))?;
     }
     let llm = crate::facade(factory);
-    let (target, local_only) = match resolve_target(&llm, &facade, &agent, &run) {
+    let (target, keeps) = match resolve_target(&llm, &facade, &agent, &run) {
         Ok(found) => found,
         Err(error) => return fail(&facade, &mut sink, run_id, "no_model", &error.to_string()),
     };
+    let local_only = keeps.is_local();
     let variant = target.model.behavior.prompt_variant;
     let policy = quietly(|| ToolPolicy::load(&facade, &agent.agent_id))?;
     // the tools turned off when the conversation started stay out of its list, so the list never changes; one turned
@@ -1253,6 +1260,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         per_tool,
         target: Some(target.clone()),
         local_only,
+        by_private: keeps == model::Keeps::Private,
         model_tool_calls,
         side: std::sync::Mutex::new(SideSpend::default()),
         closing: None,
@@ -1383,6 +1391,27 @@ fn login(user: &UserRef) -> Result<(), Error> {
     moqui_core::user::internal_login_user(&user.username).map_err(|error| Error::new(error.to_string()))
 }
 
+/// Who the context entered on this thread is signed in as, and what narrows them: what the user turned off for agents and
+/// the scope of a narrow credential.
+type Identity = (Option<String>, Option<Arc<Withheld>>, Option<String>);
+
+fn identity() -> Result<Identity, Error> {
+    let user_id = moqui_core::user::current_user_id().map_err(|error| Error::new(error.to_string()))?;
+    Ok((user_id, withhold::withheld(), withhold::floor_scope()))
+}
+
+/// Be `user`, narrowed as `before`, again on the context entered on this thread, after a tool whose service signed in as
+/// someone else there (the job's own work for another user), whether or not it signed back in: a sign-in as another user
+/// drops the narrowing. The rest of the step is the run's user's.
+fn keep_identity(user: &UserRef, before: &Identity) -> Result<(), Error> {
+    if identity()? == *before {
+        return Ok(());
+    }
+    login(user)?;
+    ExecutionContext::with_current(|ec| ec.set_agent_origin(ec.carried_origin()));
+    Ok(())
+}
+
 fn tool_counts(facade: &EntityFacade, run_id: &str) -> Result<HashMap<String, u32>, Error> {
     let mut counts = HashMap::new();
     for row in facade
@@ -1445,8 +1474,11 @@ impl Turn {
         let holder = self.sink.holder().clone();
         // where the next call goes, which decides what it may be told of a worker that keeps to local models
         let kept = quietly(|| super::wall::kept_to(&facade, &self.run.conversation_id))?;
-        let mut calls = fallen_back(&self.factory, &run_id, target, self.local_only)
+        let private = quietly(|| crate::private::of(&facade, &self.run.conversation_id))?;
+        let mut calls = self
+            .fallen_back(target)
             .filter(|fallback| super::wall::may_read(kept.as_deref(), fallback))
+            .filter(|fallback| private.as_ref().is_none_or(|private| private.may_go(fallback)))
             .unwrap_or_else(|| target.clone());
         let (mut held_local, mut goes, mut told_events) = (false, None, Vec::new());
         let mut moved = false;
@@ -1545,6 +1577,7 @@ impl Turn {
         // the conversation has a local worker's words from here on, so no call of this step goes elsewhere either
         let target = if held_local || moved {
             self.local_only |= held_local;
+            self.by_private &= !held_local;
             self.target = Some(calls.clone());
             &calls
         } else {
@@ -2033,15 +2066,44 @@ impl Turn {
         options
     }
 
+    /// Where this step's calls go in place of `target`, whose endpoint the run found down. A private conversation's may be
+    /// elsewhere, which its caller checks against what its user was told.
+    fn fallen_back(&self, target: &Target) -> Option<Target> {
+        fallen_back(
+            &self.factory,
+            &self.run.run_id,
+            target,
+            self.local_only && !self.by_private,
+        )
+    }
+
+    /// End the run before it sends a private conversation to `target`, elsewhere and not told of yet: its user is told now,
+    /// and their next message goes there ([`crate::private`]).
+    fn stop_private(&mut self, private: &crate::private::Privacy, target: &Target) -> Result<Next, Error> {
+        quietly(|| crate::private::tell(&self.facade, private, target))?;
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let text = crate::private::told_text(target);
+        fail(&facade, &mut self.sink, &run_id, crate::private::TOLD_CODE, &text)
+    }
+
     fn call_model(&mut self, target: &Target, started: Instant) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
         let kept = quietly(|| super::wall::kept_to(&facade, &self.run.conversation_id))?;
-        let may_read = |target: &Target| super::wall::may_read(kept.as_deref(), target);
-        let remembered = fallen_back(&self.factory, &run_id, target, self.local_only).filter(may_read);
+        // read at each call: its user may have made it private, or been told where it goes, since the step began
+        let private = quietly(|| crate::private::of(&facade, &self.run.conversation_id))?;
+        let may_read = |target: &Target| {
+            super::wall::may_read(kept.as_deref(), target)
+                && private.as_ref().is_none_or(|private| private.may_go(target))
+        };
+        let remembered = self.fallen_back(target).filter(may_read);
         let target = remembered.as_ref().unwrap_or(target);
-        if self.local_only && !target.endpoint.local {
+        if let Some(private) = private.as_ref().filter(|private| !private.may_go(target)) {
+            return self.stop_private(private, target);
+        }
+        if self.local_only && !self.by_private && !target.endpoint.local {
             let text = format!("this run keeps to local models, and model {} is not", target.model.id);
             return fail(&facade, &mut self.sink, &run_id, "no_model", &text);
         }
@@ -2266,7 +2328,28 @@ impl Turn {
         let registry = llm.registry(&facade);
         let fallback = unreachable_fallback(&registry, target, &reply, self.local_only)
             .filter(may_read)
-            .or_else(|| unreachable_fallback(&registry, target, &reply, true).filter(|_| kept.is_some()));
+            .or_else(|| {
+                unreachable_fallback(&registry, target, &reply, true).filter(|_| kept.is_some() || private.is_some())
+            });
+        // no other local model for a private conversation: where it would go without that, when its user was told of it
+        let fallback = match (&private, fallback) {
+            (Some(private), None) if unreachable(&reply) => {
+                match model::elsewhere(&registry, &facade, &self.agent, &self.run)
+                    .filter(|next| next.endpoint.id != target.endpoint.id)
+                {
+                    Some(next) if may_read(&next) => Some(Target {
+                        fell_back_from: Some(target.model.id.clone()),
+                        ..next
+                    }),
+                    Some(next) if super::wall::may_read(kept.as_deref(), &next) => {
+                        self.settle_side()?;
+                        return self.stop_private(private, &next);
+                    }
+                    _ => None,
+                }
+            }
+            (_, fallback) => fallback,
+        };
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
@@ -2929,6 +3012,7 @@ impl Turn {
         let facade = self.facade.clone();
         // the user may have changed it while the model wrote these calls
         self.mode = quietly(|| crate::approval::mode::of_run(&facade, &self.run))?;
+        let who = identity()?;
         let mut index = 0;
         while index < calls.len() {
             if self.local.cancel.is_canceled() {
@@ -2998,7 +3082,10 @@ impl Turn {
                         (None, _) => ToolOutcome::Failed(format!("There is no tool named {} now.", call.name)),
                         _ => ToolOutcome::Failed("No answer came for this call.".to_string()),
                     };
-                    if let Some(pause) = self.finish_call(call, outcome)? {
+                    let kept = keep_identity(&self.user, &who);
+                    let pause = self.finish_call(call, outcome)?;
+                    kept?;
+                    if let Some(pause) = pause {
                         return self.pause(pause);
                     }
                     index += 1;
@@ -3068,12 +3155,15 @@ impl Turn {
                 }
                 outcomes
             };
+            let kept = keep_identity(&self.user, &who);
             let mut paused = None;
             for ((call, _, _), outcome) in prepared.iter().zip(outcomes) {
                 if let Some(pause) = self.finish_call(call, outcome)? {
                     paused.get_or_insert(pause);
                 }
             }
+            // what the calls came to is stored first; a user who cannot sign in again ends the run
+            kept?;
             if let Some(pause) = paused {
                 return self.pause(pause);
             }
@@ -3913,6 +4003,15 @@ pub(crate) fn invoke(
     let _kept_in = super::wall::shut(&ctx).then(fence::keep_in);
     if let Some(refused) = super::wall::refuse_out(&mut ctx, tool, input) {
         return refused;
+    }
+    let mut asked = |ctx: &mut TurnContext<'_>, args: Json| {
+        catch_unwind(AssertUnwindSafe(|| tool.call(ctx, args))).unwrap_or_else(|_| {
+            tracing::error!("agent tool {name} panicked");
+            ToolOutcome::Failed(TOOL_PANICKED.to_string())
+        })
+    };
+    if let Some(outcome) = crate::private::outside(&mut ctx, tool, &args, input, &mut asked) {
+        return outcome;
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| match input {
         Some(input) => tool.resume(&mut ctx, args, input),

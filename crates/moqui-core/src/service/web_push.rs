@@ -17,7 +17,9 @@
 //!
 //! - `store#WebPushSubscription`, `delete#WebPushSubscription` and `get#WebPushStatus` work on the current user's
 //!   subscriptions only. A browser's endpoint stored for another user moves to them, so a push never crosses an
-//!   account switch; logout deletes the visit's subscriptions ([`forget_visit`]).
+//!   account switch; logout deletes the visit's subscriptions ([`forget_visit`]), and so does the end of its session by
+//!   a password change, a revoke or a limit ([`forget_sessions`]); one that only timed out keeps them, and its browser
+//!   stores its own again after the next sign-in ([`get_status`]).
 //! - [`queue`], from [`crate::notify::NotificationMessage::send`] once a persisted message's rows are written, runs
 //!   `send#WebPush` on a service worker for the recipients who want push on the topic and have a subscription.
 //! - `send#WebPush` encrypts a small payload (title, link, topic, the message id; never the message body) for each
@@ -37,7 +39,7 @@
 //! reconnects. Without the `web-push` feature the Web Push services answer that push is not supported; FCM needs only
 //! HTTP.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "web-push")]
 use std::time::Duration;
 
@@ -190,8 +192,12 @@ fn get_status(
     if let Some(endpoint) = text(parameters, "endpoint") {
         let found = active()?
             .eq("endpointHash", Value::string(endpoint_hash(&endpoint)))
-            .count()?;
-        out.insert("subscribed".to_string(), Value::Bool(found > 0));
+            .one()?;
+        // one its browser stored in an earlier session is not this session's: the browser stores it again, so it ends with
+        // the session the browser has now
+        let visit_id = crate::user::visit_id().ok().flatten().unwrap_or_default();
+        let subscribed = found.is_some_and(|row| field(&row, "visitId") == visit_id);
+        out.insert("subscribed".to_string(), Value::Bool(subscribed));
     }
     Ok(out)
 }
@@ -706,6 +712,41 @@ pub(crate) fn forget_visit(facade: &EntityFacade, user_id: &str, visit_id: &str)
     }
 }
 
+/// Delete the browser subscriptions of the sessions of `user_id` that are ended: those the `visits` stored, or with none
+/// every one but the `kept` visit's, one that names no visit too. A native app's registration ends with its device key.
+/// In the caller's transaction, as the end of the visits; a failure is logged.
+pub(crate) fn forget_sessions(
+    facade: &EntityFacade,
+    user_id: &str,
+    visits: Option<&BTreeSet<String>>,
+    kept: Option<&str>,
+) {
+    use moqui_db::sql::Condition;
+    if visits.is_some_and(BTreeSet::is_empty) || !defined(facade) {
+        return;
+    }
+    let of_sessions = match (visits, kept) {
+        (Some(visits), _) => Some(Condition::is_in("visitId", visits.iter().map(Value::string).collect())),
+        (None, Some(kept)) => Some(Condition::or(vec![
+            Condition::is_null("visitId"),
+            Condition::not_equals("visitId", Value::string(kept)),
+        ])),
+        (None, None) => None,
+    };
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let deleted = facade.find(SUBSCRIPTION).and_then(|find| {
+        let find = find.eq("userId", Value::string(user_id)).condition(web_provider());
+        match of_sessions {
+            Some(condition) => find.condition(condition),
+            None => find,
+        }
+        .delete_all()
+    });
+    if let Err(err) = deleted {
+        tracing::error!(user_id, error = %err, "the Web Push subscriptions of ended sessions were not deleted");
+    }
+}
+
 /// The subscription entity is in the model. A model without it (a test facade of a few entity files) sends no push,
 /// and the caller's transaction sees no failed query.
 fn defined(facade: &EntityFacade) -> bool {
@@ -932,7 +973,16 @@ fn send_web_push(
             keys.iter().map(Value::string).collect(),
         ));
     }
-    let rows = find.list()?;
+    let mut rows = find.list()?.into_values();
+    // a registration whose secret could not be decrypted is sent nothing for now, and it is no failure of its own
+    rows.retain(|row| match row.secret_text("authSecret") {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::warn!("Push not sent: {err}");
+            tally.count(false);
+            false
+        }
+    });
     let (native, rest): (Vec<&EntityValue>, Vec<&EntityValue>) = rows
         .iter()
         .partition(|row| field(row, "pushProviderEnumId") == PROVIDER_FCM);

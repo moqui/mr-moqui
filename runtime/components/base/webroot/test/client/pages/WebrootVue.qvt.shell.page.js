@@ -443,6 +443,14 @@ test("a record opened from a list row walks that list's page: where it is of the
         console.warn = () => {};
         try { moqui.handleAjaxError({ status: 401 }); } finally { moqui.webrootVue = savedRoot; console.warn = warn; }
         assert.deepEqual([walk.load(), asked], [null, 2]);
+        // a sign-in the dialog's password or code did not finish: the server's reason is shown and the password asked again
+        const shown = [];
+        const savedNotify = moqui.notifyMessages;
+        moqui.notifyMessages = (messages, errors) => { shown.push(errors); return true; };
+        vm.reLoginCheckShow = options.methods.reLoginCheckShow;
+        try { options.methods.reLoginRefused.call(vm, { status: 401, json: { errorCode: 401, errors: "Not signed in" } }); }
+        finally { moqui.notifyMessages = savedNotify; }
+        assert.deepEqual([shown, asked], [["Not signed in"], 3]);
     } finally {
         off();
         walk.save(null);
@@ -890,6 +898,93 @@ test("shell indicators: set, update, a note, remove, plain text only, and every 
     assert.equal(indicators.list()[0].text, "Spec", "no note left");
     indicators.clear();
 });
+
+// Runs work with a shell that signs out: what it told, where it went, and what of the user it ended (push, the crypto store, a hook).
+const signingOut = async (scope, work) => {
+    const saved = { scope: moqui.storageScope, request: moqui.request, push: moqui.push, crypto: moqui.crypto };
+    delete globalThis.moquiDesktop;
+    const seen = { told: [], went: [], ended: [] };
+    const hook = () => seen.ended.push("hook");
+    const shell = () => {
+        const vm = makeRoot({}, { userId: "U1" });
+        vm.leaveTo = (url) => seen.went.push(url);
+        vm.$q = { notify: (note) => seen.told.push(note.type) };
+        vm.shell = Object.assign({}, vm.shell, { logoutUrl: "/Login/logout" });
+        return vm;
+    };
+    try {
+        moqui.storageScope = scope;
+        moqui.push = { endHere: async () => { seen.ended.push("push"); } };
+        moqui.crypto = { close: async () => { seen.ended.push("crypto"); } };
+        moqui.beforeLogoutHooks.add(hook);
+        moqui.claimUnsent("U1");
+        await work(seen, shell);
+    } finally {
+        moqui.beforeLogoutHooks.delete(hook);
+        moqui.request = saved.request;
+        moqui.push = saved.push;
+        moqui.crypto = saved.crypto;
+        moqui.removeUnsent();
+        await moqui.draftSeal.forget();
+        [":moqui.drafts.turn", ":moqui.unsent.user"].forEach((key) => localStorage.removeItem(scope + key));
+        moqui.storageScope = saved.scope;
+    }
+};
+
+test("a sign-out ends what the browser has of the user once the server answered, and nothing when it did not", () => signingOut("s6", async (seen, shell) => {
+    const vm = shell();
+    const draft = () => moqui.drafts.get("boss.chat.draft.R1");
+    await moqui.drafts.put("boss.chat.draft.R1", "unsent");
+    // no answer, a refusal of the server, and a sign-out that failed there: still signed in, and all as it was
+    for (const status of [0, 503, 400]) {
+        moqui.request = () => Promise.reject({ ok: false, status });
+        await vm.signOutNow();
+        assert.equal(draft(), "unsent", "status " + status);
+        assert.equal(await moqui.drafts.put("boss.chat.draft.R2", "written after " + status), true, "a later draft is kept too");
+        assert.equal(moqui.unsentCount(), 2);
+        assert.deepEqual(seen.ended, [], "push, the crypto store and the hooks go on");
+        assert.deepEqual(seen.went, [], "the page stays");
+    }
+    assert.deepEqual(seen.told, ["negative", "negative", "negative"]);
+    // it answers, though the browser takes itself for offline
+    const asked = [];
+    moqui.request = (url) => { asked.push(url, moqui.unsentCount(), seen.ended.length); return Promise.resolve({ status: 200, json: { redirectUrl: "https://id.example.com/end" } }); };
+    Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
+    try { await vm.signOutNow(); } finally { delete navigator.onLine; }
+    assert.deepEqual(asked, ["/Login/logout", 2, 0], "nothing was ended before the answer");
+    assert.equal(moqui.unsentCount(), 0);
+    assert.deepEqual(seen.ended.slice().sort(), ["crypto", "hook", "push"]);
+    assert.deepEqual(seen.went, ["https://id.example.com/end"]);
+    // a session that had ended by itself is signed out as well
+    moqui.claimUnsent("U1");
+    await moqui.drafts.put("boss.chat.draft.R1", "unsent");
+    moqui.request = () => Promise.reject({ ok: false, status: 401 });
+    await shell().signOutNow();
+    assert.equal(moqui.unsentCount(), 0);
+    assert.equal(seen.went[1], "/");
+}));
+
+test("a second click on Logout waits for the first, whose address it goes to, in a browser with no AbortSignal.timeout too", () => signingOut("s9", async (seen, shell) => {
+    const timeout = AbortSignal.timeout, vm = shell(), asked = [];
+    let answer = null;
+    // the server signs out once: asked again it knows nobody
+    moqui.request = (url, options) => {
+        asked.push(options.signal instanceof AbortSignal);
+        return asked.length === 1 ? new Promise((resolve) => { answer = resolve; }) : Promise.reject({ ok: false, status: 401 });
+    };
+    const click = () => vm.logoutClick({ preventDefault() {}, currentTarget: null });
+    AbortSignal.timeout = undefined;
+    try {
+        const clicks = [click(), click()];
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        answer({ status: 200, json: { redirectUrl: "https://id.example.com/end" } });
+        await Promise.all(clicks);
+        await click();
+    } finally { AbortSignal.timeout = timeout; }
+    assert.deepEqual(asked, [true]);
+    assert.deepEqual(Array.from(new Set(seen.went)), ["https://id.example.com/end"]);
+    assert.deepEqual(seen.told, []);
+}));
 
 test("the server's indicators: set from /shellIndicators, one no longer answered taken off, and read again on a push they name", async () => {
     const indicators = moqui.shellIndicators;
@@ -1658,7 +1753,7 @@ test("peek's Open full walks the page's rows, and a reopened keep-open dialog sh
     document.body.appendChild(host);
     const root_ = { currentLinkUrl: "/qapps/app/Orders?statusId=Open", recordWalk: null, urls: [],
         getLinkPath: (url) => url.replace(/^\/apps/, "/qapps"), setUrl(url) { this.urls.push(url); } };
-    const views = (rows, key) => ({ peek: { url: "/apps/app/Order", keyField: "orderId", parameters: { tab: "x" } }, peekKey: key, rows,
+    const views = (rows, key) => ({ peek: { url: "/apps/app/Order", keyField: "orderId", parameters: { tab: "x" } }, peekKey: key, viewRows: rows,
         peekKeyOf: (row) => row.orderId, $el: host, $root: root_ });
     try {
         qvt.components["m-list-views"].methods.openFull.call(views([{ orderId: "O3" }, { orderId: "O4" }, { _moquiRowType: "total" }], "O4"));

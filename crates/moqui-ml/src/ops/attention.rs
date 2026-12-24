@@ -34,6 +34,8 @@
 //!   order as the general path, within f32 rounding of it. The general path (a GPU, half precision, a prefill)
 //!   multiplies by a cache's view in place where the backend takes its strides, makes no causal mask when every query
 //!   sees every key (a step over a cache), and no floor when nothing is masked.
+//! - The general path holds at most [`SCORES_BYTES`] of scores at once: more queries go in blocks, each over all of
+//!   the keys, with the same result. An image's 4,096 tokens over 30 heads would take 2 GiB of f32 scores whole.
 
 use candle_core::{CpuStorage, Layout, Storage};
 use rayon::prelude::*;
@@ -46,6 +48,9 @@ const OP: &str = "scaled_dot_product_attention";
 
 /// The most queries per head the direct path takes.
 pub const FEW_QUERIES: usize = 4;
+
+/// The most bytes of f32 scores the general path holds at once.
+pub const SCORES_BYTES: usize = 256 << 20;
 
 /// Below this many multiply-adds the direct path stays on the calling thread.
 const PARALLEL_FROM: usize = 1 << 17;
@@ -83,6 +88,9 @@ pub struct SdpaOptions<'a> {
     pub causal: Causal,
     /// The scale of the scores; `1 / sqrt(d)` when `None`.
     pub scale: Option<f64>,
+    /// Keys, values and scaled queries are known to fit f16, so the products may be taken in it (their sums in f32)
+    /// where a kernel does so: CUDA's tensor cores for f32 operands without a mask. Elsewhere it changes nothing.
+    pub half: bool,
 }
 
 /// `softmax(q @ k.T * scale + mask) @ v`, with grouped-query heads and an optional causal mask.
@@ -92,6 +100,18 @@ pub fn scaled_dot_product_attention(q: &Tensor, k: &Tensor, v: &Tensor, opts: &S
 
 /// [`scaled_dot_product_attention`], by the direct path where it applies when `direct`.
 fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) -> Result<Tensor> {
+    sdpa_within(q, k, v, opts, direct, SCORES_BYTES)
+}
+
+/// [`sdpa`] with at most `scores_bytes` of scores at once on the general path (one query's at the least).
+fn sdpa_within(
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    opts: &SdpaOptions,
+    direct: bool,
+    scores_bytes: usize,
+) -> Result<Tensor> {
     let operands = [("query", q), ("key", k), ("value", v)];
     let fail = |m: String| Error::op(OP, &operands, m);
     let rank = q.rank();
@@ -209,6 +229,58 @@ fn sdpa(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions, direct: bool) ->
                 }
             }
         }
+    }
+
+    // On CUDA, where the caller allows f16 products: flash attention on the tensor cores.
+    if let (true, true, Some(diagonal), None) = (direct, opts.half, diagonal, opts.attn_mask) {
+        if let (Some(qc), Some(kc), Some(vc)) = (q4.as_candle(), k4.as_candle(), v4.as_candle()) {
+            let fused = candle_nn::fused::sdpa_half(qc, kc, vc, scale as f32, diagonal)
+                .map_err(tensor::Error::from)
+                .op(OP, &all)?;
+            if let Some(out) = fused {
+                let out = Tensor::from_candle(out).op(OP, &all)?;
+                return if rank == 3 {
+                    out.squeeze(0).op(OP, &all)
+                } else {
+                    Ok(out)
+                };
+            }
+        }
+    }
+
+    let block = (scores_bytes / (b * hq * skv * work.size_in_bytes()).max(1)).max(1);
+    if sq > block {
+        let blocks = || -> Result<Tensor> {
+            let mut parts = Vec::with_capacity(sq.div_ceil(block));
+            for first in (0..sq).step_by(block) {
+                let n = block.min(sq - first);
+                // a mask with a row per query gives the block its rows; one that broadcasts over them serves as it is
+                let mask = match opts.attn_mask {
+                    Some(m) if m.rank() >= 2 && m.dims()[m.rank() - 2] == sq => {
+                        Some(m.narrow(m.rank() - 2, first, n).op(OP, &all)?)
+                    }
+                    other => other.cloned(),
+                };
+                let part = SdpaOptions {
+                    attn_mask: mask.as_ref(),
+                    causal: opts
+                        .causal
+                        .diagonal(sq, skv)
+                        .map_or(Causal::None, |d| Causal::Offset(d + first as isize)),
+                    scale: opts.scale,
+                    half: false,
+                };
+                let queries = q4.narrow(2, first, n).op(OP, &all)?;
+                parts.push(sdpa_within(&queries, &k4, &v4, &part, false, scores_bytes)?);
+            }
+            Tensor::cat(&parts, 2).op(OP, &all)
+        };
+        let out = blocks()?;
+        return if rank == 3 {
+            out.squeeze(0).op(OP, &all)
+        } else {
+            Ok(out)
+        };
     }
 
     let compute = || -> tensor::Result<Tensor> {
@@ -424,6 +496,18 @@ fn few_queries(
 #[cfg(test)]
 pub(crate) fn general_path(q: &Tensor, k: &Tensor, v: &Tensor, opts: &SdpaOptions) -> Result<Tensor> {
     sdpa(q, k, v, opts, false)
+}
+
+/// The general path holding at most `scores_bytes` of scores, for the test that holds its blocks to the whole.
+#[cfg(test)]
+pub(crate) fn general_path_within(
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    opts: &SdpaOptions,
+    scores_bytes: usize,
+) -> Result<Tensor> {
+    sdpa_within(q, k, v, opts, false, scores_bytes)
 }
 
 /// A `(sq, skv)` mask of 0 where key `j <= i + diagonal` and `-inf` elsewhere, made on `device`.

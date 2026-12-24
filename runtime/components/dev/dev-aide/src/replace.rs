@@ -24,6 +24,7 @@
 //! others are still written. Open tabs are the client's: the Workspace leaves out a file with unsaved changes in a
 //! tab and reads the others again after.
 
+// hemp: dev-aide:outline/Workspace
 use std::collections::BTreeSet;
 
 use moqui_core::context::{Error, ExecutionContext};

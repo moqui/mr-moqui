@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator backs up, takes in and gives out data"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's Data and Resources. Data of single entities is loaded and exported in Tools.</description>
+    <activity id="anm18" actors="framework:Administrator">
+        <action>reviews what is backed up, what is not and how the last backup went</action>
+    </activity>
+    <activity id="a5g1m" actors="framework:Administrator">
+        <condition>Before a large change</condition>
+        <action>has a backup made now, and records why</action>
+    </activity>
+    <break/>
+    <activity id="a5tsi" actors="framework:Administrator">
+        <action>reviews what was taken in, by whom and with what result</action>
+    </activity>
+    <activity id="a2la6" actors="framework:Administrator">
+        <condition>If rows were refused</condition>
+        <action>reviews each row and its reason, and takes the list out as a file</action>
+    </activity>
+    <activity id="a324e" actors="framework:Administrator">
+        <condition>When the cause is put right</condition>
+        <action>takes the failed rows in again</action>
+    </activity>
+    <break/>
+    <activity id="aeyib" actors="framework:Administrator">
+        <action>reviews what was given out and which reports were delivered</action>
+    </activity>
+    <activity id="ahfsq" actors="framework:Administrator">
+        <action>chooses what to give out and which fields, reviews how much it is, and takes it out as a file</action>
+    </activity>
+    <break/>
+    <activity id="am3ut" actors="framework:Administrator">
+        <action>creates a git repository, or a copy of one kept elsewhere, and changes its settings</action>
+    </activity>
+    <activity id="alqmh" actors="framework:Administrator">
+        <action>copies a repository in or out, checks what it holds and frees space</action>
+    </activity>
+    <activity id="aojae" actors="framework:Administrator">
+        <action>reviews a repository's branches, commits and updates, and repeats the rules an update failed on</action>
+    </activity>
+    <activity id="amjgs" actors="framework:Administrator">
+        <condition>If a file was deleted by mistake</condition>
+        <action>puts it back, or deletes it for good</action>
+    </activity>
+</process-story>

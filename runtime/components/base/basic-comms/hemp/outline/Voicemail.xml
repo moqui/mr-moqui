@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Voicemail" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The messages callers left, and what they hear.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/Voicemail.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/VoicemailTui.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/Phone.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/PhoneTui.xml"/>
+    <section id="sas92" title="Message">
+        <element id="en6go" kind="button" label="Play">
+            <shows>who called and when, and the message as text</shows>
+            <response>it is marked as heard; the terminal shows the text only</response>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a3rir"/>
+            <link type="designs" ref="framework:story/CallRouting#athil"/>
+            <link type="designs" ref="framework:story/CallRouting#azzt0"/>
+        </element>
+        <element id="em18o" kind="button" label="Call back">
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+        </element>
+        <element id="es45j" kind="button" label="Download, Mark unheard, Delete, Put back">
+            <response>a deleted message waits in the trash, from where it can be put back or deleted for good</response>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="framework:story/CallRouting#athil"/>
+        </element>
+    </section>
+    <section id="s5ejz" title="Phone settings">
+        <element id="e57jg" kind="label" label="My numbers">
+            <shows>the numbers that reach the user</shows>
+            <link type="designs" ref="story/CallsAndVoicemail#asrpn"/>
+        </element>
+        <element id="er68y" kind="form" label="Greeting">
+            <interaction>a greeting recorded, uploaded, or written to be spoken</interaction>
+            <response>callers hear it from then on</response>
+            <link type="designs" ref="story/CallsAndVoicemail#aj1t2"/>
+        </element>
+        <element id="eusar" kind="form" label="PIN">
+            <response>with it the user hears their messages from any phone</response>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="designs" ref="framework:story/CallRouting#athil"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneTui.xml#PinForm"/>
+        </element>
+        <element id="eggys" kind="form" label="Notices">
+            <interaction>whether mail tells of a new message, and what it carries</interaction>
+            <link type="designs" ref="story/CallsAndVoicemail#an25z"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/PhoneTui.xml#NoticeForm"/>
+        </element>
+    </section>
+</screen-outline>

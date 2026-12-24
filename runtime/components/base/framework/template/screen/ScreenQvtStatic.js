@@ -613,15 +613,18 @@
             }
             if (at(n, "disabled")) out[":disable"] = X(at(n, "disabled"), n, "disabled");
             tipOf(n, out);
-            if (at(n, "default-transition")) {
-                const info = remote(n, at(n, "default-transition"));
-                Object.assign(out, {
-                    "default-url": info.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
-                    ":depends-on": info.dependsOn, ":default-parameters": info.params
-                });
-            }
-            Object.assign(out, bindAttrs(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            Object.assign(out, defaultAttrs(n), bindAttrs(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
             w("<m-text-line" + A(out) + "></m-text-line>");
+        };
+
+        // The default-transition of a text line or a text area.
+        const defaultAttrs = (n) => {
+            if (!at(n, "default-transition")) return {};
+            const info = remote(n, at(n, "default-transition"));
+            return {
+                "default-url": info.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
+                ":depends-on": info.dependsOn, ":default-parameters": info.params
+            };
         };
 
         // A scan field (scan-input), as ScreenQvt.js writes it: the scanResolve transition with the form and field names and the
@@ -671,7 +674,8 @@
                 } else note("record-transition", n, at(n, "record-transition"));
             }
             tipOf(n, out);
-            Object.assign(out, bindOnly(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            const bound = at(n, "default-transition") ? bindAttrs : bindOnly;
+            Object.assign(out, defaultAttrs(n), bound(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
             w("<m-text-area" + A(out) + "></m-text-area>");
         };
 
@@ -1094,7 +1098,10 @@
                 const attrs = Object.assign({ ":href": href, ":disable": disable, ":aria-label": accessibleLabel, target: at(n, "target-window") || null, "load-id": at(n, "dynamic-load-id") || null, class: textLink ? cls("m-link-text", style) : null }, confirmAttr);
                 if (!toScreen) {
                     // a transition (a download) is the browser's to follow, as in ScreenQvt
-                    if (found && found.isTransition) attrs["data-browser-navigation"] = true;
+                    if (found && found.isTransition) {
+                        attrs["data-browser-navigation"] = true;
+                        if (at(n, "recent-auth") === "true") attrs["data-recent-auth"] = true;
+                    }
                     attrs[":href"] = "(" + disable + ")?undefined:(" + href + ")";
                     attrs[":aria-disabled"] = disable;
                     attrs[":tabindex"] = "(" + disable + ")?-1:undefined";
@@ -1113,7 +1120,8 @@
                     "<input" + A({ type: "image", ":disabled": disable, ":src": exp(at(img, "url"), img, "url", false), ":alt": exp(at(img, "alt") || "image", img, "alt", true) }) + ">" :
                     "<q-btn" + A(Object.assign({ dense: true, "no-caps": true, type: "submit", ":disable": disable, ":aria-label": accessibleLabel, flat: hiddenLink ? true : null, unelevated: hiddenLink ? null : true },
                         hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr, keyAttrs(keyOf(n)))) + ">" + tooltip + body + keyHint(keyOf(n)) + "</q-btn>";
-                const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null };
+                const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null,
+                    "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null };
                 if (dynamic) {
                     delete attrs.action;
                     attrs[":action"] = dynamicPath(n, "url");
@@ -1233,6 +1241,7 @@
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
+            if (at(n, "tooltip")) textAttr(out, "tooltip", at(n, "tooltip"), n, true);
             w(withCondition(n, "<m-dynamic-dialog" + A(out) + "></m-dynamic-dialog>"));
         };
 
@@ -1328,9 +1337,11 @@
             const initial = layeredInitial([targetOf(n, withInline(found, [])), passThroughOf(n), hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(at(n, "name"))]])]);
             const attrs = {
                 name: at(n, "name"), id: at(n, "name"), action: found.path, ":disable": disableOf(n, found), method: isForm && found.method === "get" ? "GET" : null, "read-only": isForm && found.readOnly ? true : null,
-                "focus-field": at(n, "focus-field") || null, "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                [isDynamic(at(n, "focus-field")) ? ":focus-field" : "focus-field"]: at(n, "focus-field") ? isDynamic(at(n, "focus-field")) ? exp(at(n, "focus-field"), n, "focus-field", false) : at(n, "focus-field") : null,
+                "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? at(n, "background-reload-id") || null : null, "submit-hide-id": isForm ? at(n, "background-hide-id") || null : null,
+                "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,
                 ":fields-initial": initial, "v-slot:default": "formProps"
             };
             if (at(n, "body-parameters")) attrs[":body-parameter-names"] = js_(at(n, "body-parameters").split(",").map((item) => item.trim()).filter((item) => item));
@@ -1528,7 +1539,8 @@
             if (st.multi) return false;
             const initial = layeredInitial([hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(name)], ["pageIndex", "$mq.str(" + scopeRef("pageIndex") + "||0)"]])]);
             w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial,
-                ":focus-field": cfg.focus ? "rowFocusField" : null, "v-slot:default": "formProps" }) + ">");
+                ":focus-field": cfg.focus ? "rowFocusField" : null, "recent-auth": at(n, "recent-auth") === "true" ? true : null,
+                "v-slot:default": "formProps" }) + ">");
             return true;
         };
 
@@ -1899,7 +1911,11 @@
             const orderOptions = [];
             columnOf(n, headerFields).filter((f) => f.orderBy).forEach((f) => {
                 const ci = f.orderBy === "case-insensitive" ? "^" : "";
-                orderOptions.push("{value:" + sq(ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Asc)") + "}", "{value:" + sq("-" + ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Desc)") + "}");
+                const pair = ["{value:" + sq(ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Asc)") + "}", "{value:" + sq("-" + ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Desc)") + "}"];
+                // a field its hide condition hides is not offered to order by either
+                const hide = at(f.field, "hide");
+                if (hide) orderOptions.push("...(" + X(hide, f.field, "hide") + "?[]:[" + pair.join(",") + "])");
+                else orderOptions.push(...pair);
             });
             push();
             st.owner = name + "_header";
@@ -1910,9 +1926,13 @@
             const fields = columnOf(n, headerFields);
             fields.forEach((f) => {
                 if (!f.find || f.submit) return;
+                // nor to find by
+                const hide = at(f.field, "hide");
+                if (hide) w('<template v-if="!' + e(X(hide, f.field, "hide")) + '">');
                 w('<div class="q-ma-sm">');
                 f.find();
                 w("</div>");
+                if (hide) w("</template>");
             });
             w('</div><div class="m-find-sort"><m-drop-down' + A({ name: "orderByField", id: name + "_header_orderByField", ":label": loc("Order By"), multiple: true, "allow-empty": true, ":options": "[" + orderOptions.join(",") + "]", "v-model": "formProps.fields.orderByField" }) + '></m-drop-down></div><div class="m-dialog-actions">');
             w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm"' + A({ ":label": loc("Clear Parameters") }) + "></q-btn>");
@@ -1995,7 +2015,7 @@
         // The actions of the selected rows, in the menu of the head: each action's form-single, in a dialog when it has one, posting the
         // selected ids through the checkbox set (Java's formListSelectedRowCard).
         const selectionSlot = (selection) => {
-            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section horizontal class="q-pa-sm">');
+            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section class="row q-pa-sm">');
             kids(selection.node, "action").forEach((action) => {
                 const dialog = first(action, "dialog");
                 const form = first(action, "form-single");
@@ -2874,7 +2894,7 @@
         "render-mode": renderModeMacro,
         "text": textMacro,
         "render-dynamic-form": noteMacro("dynamic-form", "form"),
-        "form-list-user-columns": stmt((node, children) => children),
+        "form-for-user": stmt((node, children) => children),
 
         "container": containerMacro,
         "container-box": containerBoxMacro,

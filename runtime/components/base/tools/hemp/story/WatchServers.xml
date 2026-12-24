@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Operator watches the servers and applications"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Traces, logs, metrics, errors, checks and releases (docs/tools/Monitoring.md). How the telemetry is
+        recorded is in fw:story/Telemetry.</description>
+    <activity id="a965w" actors="framework:Operator">
+        <action>reviews the state of the servers and applications</action>
+    </activity>
+    <activity id="ag7x0" actors="framework:Operator">
+        <action>reviews which services, operations and artifacts take the time</action>
+    </activity>
+    <activity id="anvo0" actors="framework:Operator">
+        <action>reviews the errors, how often each happened and since when</action>
+    </activity>
+    <activity id="avn68" actors="framework:Operator">
+        <action>finds a slow or failed request and each step in it</action>
+    </activity>
+    <activity id="au0yb" actors="framework:Operator">
+        <action>searches the logs and reads the entries around one</action>
+    </activity>
+    <activity id="a92no" actors="framework:Operator">
+        <action>follows a figure over time</action>
+    </activity>
+    <activity id="a12xt" actors="framework:Operator">
+        <action>reviews how pages do in the users' browsers</action>
+    </activity>
+    <activity id="aep07" actors="framework:Operator">
+        <condition>If they may see recorded sessions</condition>
+        <action>watches one</action>
+    </activity>
+    <activity id="aae12" actors="framework:Operator">
+        <action>compares two times or two versions</action>
+    </activity>
+    <activity id="aaez3" actors="framework:Operator">
+        <condition>When a new version is running</condition>
+        <action>reviews what became slower or fails more, and its new errors</action>
+    </activity>
+    <activity id="a10x6" actors="framework:Operator">
+        <action>reviews the media helpers and how many locations are shared</action>
+    </activity>
+    <break/>
+    <activity id="a3swi" actors="framework:Operator">
+        <action>records an address to be tried regularly and reviews how each try went</action>
+    </activity>
+    <activity id="adxc7" actors="framework:Operator">
+        <action>records which other programs send figures or are read</action>
+    </activity>
+    <activity id="a51be" actors="framework:Operator">
+        <condition>If a program is to send no more</condition>
+        <action>ends its key</action>
+    </activity>
+    <activity id="aj3ca" actors="framework:Operator">
+        <condition>If more detail is needed for a while</condition>
+        <action>changes what is recorded for a limited time and takes the change back</action>
+    </activity>
+</process-story>

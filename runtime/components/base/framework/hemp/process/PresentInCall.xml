@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Have an agent present in a call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/AgentWork#apw6m"/>
+    <link type="designs" ref="story/AgentWork#a83ig"/>
+    <link type="implements" artifact="service:org.moqui.agent.PresenterServices.start#PresenterSession"/>
+    <link type="implements" artifact="service:org.moqui.agent.PresenterServices.request#Presenter"/>
+    <link type="implements" artifact="service:org.moqui.agent.PresenterServices.pause#PresenterSession"/>
+    <link type="implements" artifact="service:org.moqui.agent.PresenterServices.end#PresenterSession"/>
+    <trigger>A host of a call asks for a presenter.</trigger>
+    <step id="t1k35"><text>Refuse, and say why, where presenting is off, the call is encrypted from end to end or
+        has a presenter, or the presenter's account may do more than view.</text></step>
+    <step id="tld5g"><text>Let the presenter join the call and its room as a participant, and show its page to the
+        others.</text></step>
+    <step id="tsghy"><text>Take the requests of the host and of those they let direct it, one at a time, each as the
+        one who made it.</text></step>
+    <step id="trr38"><text>End it when a host ends it or the call is over.</text></step>
+</process-outline>

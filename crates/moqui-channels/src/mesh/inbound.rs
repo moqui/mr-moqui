@@ -33,8 +33,9 @@
 //!
 //! - **Admin over a mesh** (plans/archive/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered
 //!   address, every command line (`!<command>`, and a confirmation number when one waits for the address) passes the
-//!   replay checks first (`MeshAdminServices.accept#Line`: the sender timestamp, the line's hash, an app's command MAC,
-//!   the wait after failures) and is posted under the event id it was accepted with, by which the node finds it;
+//!   replay checks first (`MeshAdminServices.accept#Line`: the sender timestamp, or the packet's id where the network's
+//!   messages carry no time, the line's hash, an app's command MAC, the wait after failures) and is posted
+//!   under the event id it was accepted with, by which the node finds it;
 //!   `unlock` and `where` pass them too and are answered here, never posted to a room (a code stays out of the room);
 //!   `lock` and `lock all` are taken whatever the address's state, since they only take access away.
 //!
@@ -42,8 +43,11 @@
 
 use std::collections::BTreeMap;
 
-use moqui_lib::object::Value;
-use moqui_mesh::{ChannelRef, MeshError, MeshNetwork, NetworkTraits, NodeKey, SenderMatch};
+use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_lib::error::Error as LibError;
+use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::sync::lock;
+use moqui_mesh::{ChannelRef, MeshError, MeshNetwork, NetworkTraits, NodeKey, PacketMark, SenderMatch};
 use serde_json::{json, Value as Json};
 
 use super::fit::fit;
@@ -96,6 +100,15 @@ fn short_hash(text: &str) -> String {
         .collect()
 }
 
+/// The part of an event's id that says which of its sender's messages it is, from what the message's own packet carries:
+/// the same each time the packet is heard, however late. A message whose packet carries nothing goes by when it was heard.
+fn mark_text(mark: PacketMark, sent_at: u32) -> String {
+    match mark {
+        PacketMark::Id(id) => format!("p{id:08x}"),
+        PacketMark::SenderTime | PacketMark::None => sent_at.to_string(),
+    }
+}
+
 /// One direct message's sender and the work of its line.
 struct Incoming<'a> {
     inner: &'a Inner,
@@ -104,6 +117,7 @@ struct Incoming<'a> {
     hex: String,
     name: String,
     sent_at: u32,
+    mark: PacketMark,
     /// The line as it came, with an app's MAC suffix: what the replay checks read.
     raw: String,
     sender: Json,
@@ -142,14 +156,29 @@ impl Incoming<'_> {
         crate::call(&format!("{MESH_ADMIN}.{service}"), params(values)).map(|out| json_of(&out))
     }
 
-    /// The id a line of this message is posted under.
-    fn event_id(&self, text: &str) -> String {
+    /// The id this message is posted under, whichever room its line goes to: its sender's key, what its packet carries
+    /// and the line as it came (a radio that begins its packet ids anew says other words under one).
+    fn event_id(&self) -> String {
         format!(
             "dm:{}:{}:{}",
             self.hex.get(..12).unwrap_or_default(),
-            self.sent_at,
-            short_hash(text)
+            mark_text(self.mark, self.sent_at),
+            short_hash(&self.raw)
         )
+    }
+
+    /// The sender's own time for the message, in seconds; none on a network whose messages carry none, never when it
+    /// was heard.
+    fn sender_stamp(&self) -> Option<i64> {
+        (self.mark == PacketMark::SenderTime).then(|| i64::from(self.sent_at))
+    }
+
+    /// The packet's id, on a network whose messages carry one in place of a time.
+    fn packet_id(&self) -> Option<i64> {
+        match self.mark {
+            PacketMark::Id(id) => Some(i64::from(id)),
+            PacketMark::SenderTime | PacketMark::None => None,
+        }
     }
 
     /// The replay checks of this message's line (§4.6 item 6), kept under `event_id` when it is to be posted: true
@@ -157,15 +186,15 @@ impl Incoming<'_> {
     fn accepted(&self, event_id: Option<&str>) -> bool {
         let out = self.call_admin(
             "accept#Line",
-            json!({"externalKey": self.hex, "senderStamp": i64::from(self.sent_at), "text": self.raw,
-                "externalEventId": event_id, "chatBridgeId": self.bridge()}),
+            json!({"externalKey": self.hex, "senderStamp": self.sender_stamp(), "packetId": self.packet_id(),
+                "text": self.raw, "externalEventId": event_id, "chatBridgeId": self.bridge()}),
         );
         match out.as_ref().ok().and_then(|out| word(out, "outcome")) {
             Some("accepted") => true,
             // seen before, a counter used before, an earlier timestamp: dropped with no answer
             Some("dropped") => false,
-            // a radio whose clock is ahead is told so, and its line not taken
-            Some("clockAhead") => {
+            // a radio whose clock is ahead, or whose message came without its packet's id, is told so, its line not taken
+            Some("clockAhead" | "noMark") => {
                 self.reply(out.as_ref().ok().and_then(|out| word(out, "text")).unwrap_or(REFUSED));
                 false
             }
@@ -201,7 +230,7 @@ impl Incoming<'_> {
     fn call_as_user(&self, service: &str, values: Json) -> Result<Json, String> {
         let user = word(&self.sender, "userId").unwrap_or_default().to_string();
         moqui_core::user::as_user(&user, || self.call(service, values))
-            .unwrap_or_else(|| Err(format!("user {user} not found")))
+            .unwrap_or_else(|| Err(format!("user {user} not found, or their account is closed")))
     }
 
     fn linked(&self) -> bool {
@@ -318,7 +347,7 @@ impl Incoming<'_> {
             ) {
                 Ok(out) if word(&out, "reasonCode").is_none() => {
                     // the replay checks first, under the id it is posted as, so the node finds it accepted
-                    if self.accepted(Some(&self.event_id(&command))) {
+                    if self.accepted(Some(&self.event_id())) {
                         self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
                     }
                 }
@@ -327,13 +356,17 @@ impl Incoming<'_> {
             },
             Line::Unlock(code) if linked => {
                 if self.accepted(None) {
-                    self.admin("unlock#Session", json!({"externalKey": self.hex, "code": code}));
+                    self.admin(
+                        "unlock#Session",
+                        json!({"externalKey": self.hex, "code": code, "senderStamp": self.sender_stamp()}),
+                    );
                 }
             }
             // it only takes access away: taken whatever the address's state
             Line::Lock { all } if linked => self.admin(
                 "lock#Session",
-                json!({"externalKey": self.hex, "all": all, "text": self.raw, "senderStamp": i64::from(self.sent_at)}),
+                json!({"externalKey": self.hex, "all": all, "text": self.raw, "senderStamp": self.sender_stamp(),
+                    "packetId": self.packet_id()}),
             ),
             Line::Where if linked => {
                 if self.accepted(None) {
@@ -388,7 +421,7 @@ impl Incoming<'_> {
     /// `post#Line` of `text` to the follow tagged `tag` (else the room used last), under this message's event id, with
     /// the `clientRef` an app's line gives.
     fn post_line(&self, tag: Option<i64>, text: &str, client_ref: Option<&str>) -> Result<Json, String> {
-        let event = self.event_id(text);
+        let event = self.event_id();
         let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "tagNum": tag, "text": text,
             "externalEventId": event, "originDate": i64::from(self.sent_at) * 1000, "displayName": self.name,
             "clientRef": client_ref});
@@ -434,7 +467,7 @@ impl Incoming<'_> {
             return refused("notFound");
         };
         // a command to the node: the replay checks first, under the id it is posted as
-        if tag == 0 && !self.accepted(Some(&self.event_id(text))) {
+        if tag == 0 && !self.accepted(Some(&self.event_id())) {
             return;
         }
         let client_ref = format!("mesh.{reference}");
@@ -566,7 +599,7 @@ pub fn direct(
     session: &Session,
     from: &NodeKey,
     sender_key: Option<&NodeKey>,
-    sent_at: u32,
+    (sent_at, mark): (u32, PacketMark),
     text: &str,
 ) -> String {
     let bridge = &session.row.chat_bridge_id;
@@ -609,6 +642,7 @@ pub fn direct(
         hex,
         name: name.clone(),
         sent_at,
+        mark,
         raw: text.to_string(),
         sender,
     };
@@ -705,8 +739,55 @@ pub fn channel_sender(traits: &NetworkTraits, from: Option<&NodeKey>, text: &str
     (name, text.trim().to_string())
 }
 
+/// Whether another radio of ours posted `event` to the room that `external_room` of `bridge` is mapped to: two radios
+/// that hear one packet of a channel both carry to one room post it once.
+fn heard_by_another(facade: &EntityFacade, bridge: &str, external_room: &str, event: &str) -> Result<bool, LibError> {
+    let open = |field: &str, value: &str| {
+        facade
+            .find("moqui.chat.ChatRoomBridge")?
+            .eq(field, Value::string(value))
+            .eq("thruDate", Value::Null)
+            .disable_authz()
+            .list()
+    };
+    let field = |row: &EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+    let ours = open("chatBridgeId", bridge)?;
+    let Some(ours) = ours
+        .values()
+        .iter()
+        .find(|row| field(row, "externalRoomId") == external_room)
+    else {
+        return Ok(false);
+    };
+    for other in open("chatRoomId", &field(ours, "chatRoomId"))?.values() {
+        let (other_bridge, room) = (field(other, "chatBridgeId"), field(other, "externalRoomId"));
+        if other_bridge == bridge || !room.starts_with("ch:") {
+            continue;
+        }
+        let posted = facade
+            .find("moqui.chat.ChatEventExternal")?
+            .eq("chatBridgeId", Value::string(other_bridge))
+            .eq("externalRoomId", Value::string(room))
+            .eq("externalEventId", Value::string(event))
+            .disable_authz()
+            .one()?;
+        if posted.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A channel message on `channel`: to the room mapped to that channel, as its sender ([`channel_sender`]).
-pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, sent_at: u32, text: &str) {
+pub fn channel(
+    inner: &Inner,
+    session: &Session,
+    facade: &EntityFacade,
+    channel: &ChannelRef,
+    from: Option<&NodeKey>,
+    (sent_at, mark): (u32, PacketMark),
+    text: &str,
+) {
     let Some(room) = session.radio.channel_of(channel) else {
         return;
     };
@@ -721,7 +802,26 @@ pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, 
         return;
     }
     let bridge = &session.row.chat_bridge_id;
-    let event = format!("ch:{channel}:{sent_at}:{}", short_hash(text));
+    let event = match (mark, from) {
+        // by its sending node and packet, whatever slot the channel has on this radio
+        (PacketMark::Id(_), Some(node)) => {
+            format!("ch:{}:{}:{}", node.to_hex(), mark_text(mark, sent_at), short_hash(text))
+        }
+        _ => format!("ch:{channel}:{}:{}", mark_text(mark, sent_at), short_hash(text)),
+    };
+    // this node's radios one at a time, so of two that hear a packet at once the second finds it posted
+    let alone = matches!(mark, PacketMark::Id(_)).then(|| lock(&inner.channel_post));
+    if alone.is_some() {
+        match heard_by_another(facade, bridge, &room, &event) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => {
+                tracing::warn!(
+                    "Mesh radio of bridge {bridge}: whether another radio posted {event} was not read: {error}"
+                );
+            }
+        }
+    }
     let item = json!({"itemId": "1", "type": "message", "externalRoomId": room, "externalEventId": event,
         // a name with no key behind it: nothing verifies it (plans/archive/Chat-Mesh.md §4.3)
         "externalUserId": format!("name:{name}"), "displayName": name, "text": said,
