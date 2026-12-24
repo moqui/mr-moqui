@@ -125,9 +125,11 @@ not.
   succeeded and nothing is stored under the key. Caches are per repository, each with two marks. `protectedRef`: a run for a protected ref wrote
   it; such a run reads only these, since its steps work on what they restore. `mayHoldSecrets`: a run for a protected
   ref wrote it, or a job on a branch no rule protects that was given secrets (an environment whose `allowedRefs` names
-  it) or restored such a cache; an untrusted run never reads these. Any other trusted run reads all, and each kind has its
-  own cache under a key. No run reads a cache stored before there were two marks: the first trusted run after the upgrade
-  makes a new one. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
+  it) or restored such a cache; an untrusted run never reads these. Any other trusted run reads all, one marked to hold no
+  secrets first. A run that finds a cache it may read stores none; an untrusted run stores none and has one only when a job
+  on an unprotected branch stored it that had no secrets and restored no marked cache. So in a repository with a protected
+  `main`, whose caches the branches' runs restore, untrusted runs mostly build without caches. No run reads a cache stored
+  before there were two marks. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
   is an error of the file.
 - **`artifact`**: files uploaded when the steps have run, also of a failed job, as one tar.gz download with a size, a
   checksum and an expiry (`retention-days`).

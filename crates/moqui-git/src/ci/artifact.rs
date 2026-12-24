@@ -103,9 +103,9 @@ fn days(name: &str, default: u64) -> i64 {
 /// The cache a run reads for `key`, by its two marks: `protectedRef`, a protected run wrote it, and `mayHoldSecrets`, the
 /// job that wrote it may have had secrets. A run for a protected ref reads only what such a run wrote: its steps work on
 /// what they restore, with the ref's secrets, and another branch's job is whoever may push there. An untrusted run reads
-/// only what is marked to hold none, and stores none itself. Any other trusted run reads all, those no protected run wrote
-/// first. A cache stored before there were two marks has no `mayHoldSecrets` and no run reads it: the next trusted run
-/// stores one beside it, and it goes when it expires.
+/// only what is marked to hold none, and stores none itself. Any other trusted run reads all: first one marked to hold
+/// none, which leaves its job's own caches unmarked, then one no protected run wrote. A cache stored before there were two
+/// marks has no `mayHoldSecrets` and no run reads it: a trusted run stores one beside it, and it goes when it expires.
 pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result<Option<EntityValue>, Error> {
     let _rows = crate::rows_guard();
     let protected = is_yes(run, "protectedRef");
@@ -125,7 +125,7 @@ pub fn find_cache(entity: &EntityFacade, run: &EntityValue, key: &str) -> Result
             _ => false,
         })
         .collect();
-    rows.sort_by_key(|row| is_yes(row, "protectedRef") != protected);
+    rows.sort_by_key(|row| (is_yes(row, "mayHoldSecrets"), is_yes(row, "protectedRef") != protected));
     Ok(rows.first().map(|row| (*row).clone()))
 }
 
@@ -198,6 +198,31 @@ fn record_failures(entity: &EntityFacade, job_run_id: &str, blobs: &BlobStore, i
     Ok(())
 }
 
+/// Whether the running job `job_run_id` is noted to have had secrets ([`note_secrets`]).
+fn noted_secrets(entity: &EntityFacade, job_run_id: &str) -> Result<bool, Error> {
+    Ok(super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)?.is_some_and(|row| is_yes(&row, "mayHoldSecrets")))
+}
+
+/// Whether the run's repository keeps a cache under `key` with these two marks.
+fn cache_stored(
+    entity: &EntityFacade,
+    run: &EntityValue,
+    key: &str,
+    protected: bool,
+    may_hold_secrets: bool,
+) -> Result<bool, Error> {
+    let stored = entity
+        .find(RUN_ARTIFACT)?
+        .eq("repositoryId", opt(field(run, "repositoryId")))
+        .eq("artifactKind", Value::string("cache"))
+        .eq("cacheKey", Value::string(key))
+        .eq("protectedRef", yes_no(protected))
+        .eq("mayHoldSecrets", yes_no(may_hold_secrets))
+        .limit(1)
+        .list()?;
+    Ok(!stored.is_empty())
+}
+
 /// Store an upload of the running job `job` of `run` from `input`, at most the kind's size limit. The artifact's id;
 /// `None` for a cache whose key is already stored (the first one written stands).
 ///
@@ -215,12 +240,10 @@ pub fn store(
     let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     // a cache's two marks (find_cache): who wrote it, and whether secrets may be in it, as a protected run's or that of
     // a job given secrets on a branch no rule protects (an environment's allowedRefs) may have left them. A job's are
-    // those noted while it ran (note_secrets) and those it would be given now
+    // those noted while it ran (note_secrets), read again once the upload is in, and those it would be given now
     let protected = is_yes(run, "protectedRef");
-    let may_hold_secrets = protected
-        || (upload.kind == Kind::Cache
-            && super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id)?
-                .is_some_and(|row| is_yes(&row, "mayHoldSecrets")))
+    let mut may_hold_secrets = protected
+        || (upload.kind == Kind::Cache && noted_secrets(entity, &job_run_id)?)
         || (upload.kind == Kind::Cache && {
             let spec: serde_json::Value =
                 serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
@@ -233,16 +256,7 @@ pub fn store(
         let Some(key) = upload.cache_key.filter(|key| !key.is_empty() && key.len() <= 200) else {
             return Err(Error::new("a cache needs a key of at most 200 characters"));
         };
-        let stored = entity
-            .find(RUN_ARTIFACT)?
-            .eq("repositoryId", opt(field(run, "repositoryId")))
-            .eq("artifactKind", Value::string("cache"))
-            .eq("cacheKey", Value::string(key))
-            .eq("protectedRef", yes_no(protected))
-            .eq("mayHoldSecrets", yes_no(may_hold_secrets))
-            .limit(1)
-            .list()?;
-        if !stored.is_empty() {
+        if cache_stored(entity, run, key, protected, may_hold_secrets)? {
             return Ok(None);
         }
     }
@@ -326,6 +340,12 @@ pub fn store(
             })
         }
     };
+    if upload.kind == Kind::Cache && !may_hold_secrets && noted_secrets(entity, &job_run_id)? {
+        may_hold_secrets = true;
+        if cache_stored(entity, run, upload.cache_key.unwrap_or_default(), protected, true)? {
+            return Ok(None);
+        }
+    }
     let now = super::now_millis();
     let retention = match upload.kind {
         Kind::Artifact => upload

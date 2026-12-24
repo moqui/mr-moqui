@@ -732,7 +732,8 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
 }
 
 /// A cache stored before there were two marks is read by no run, and the next one under the key is stored beside it. A
-/// job noted to have had secrets, its own or those of a cache it restored, stores its caches marked so.
+/// job noted to have had secrets, its own or those of a cache it restored, stores its caches marked so, and a branch's run
+/// takes one marked to hold none first.
 #[test]
 fn a_cache_is_read_by_its_marks_and_marked_by_what_its_job_had() {
     let fixture = operator_fixture("ci-cache-unmarked", "");
@@ -782,7 +783,7 @@ fn a_cache_is_read_by_its_marks_and_marked_by_what_its_job_had() {
     assert_eq!(found(&protected), Some(own));
     let branch = store(&run);
     assert_eq!(found(&untrusted), Some(branch.clone()));
-    assert_eq!(found(&run), Some(branch));
+    assert_eq!(found(&run), Some(branch.clone()));
     artifact::note_secrets(&entity, &job).unwrap();
     let marked = store(&run);
     let row = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &marked)
@@ -792,4 +793,5 @@ fn a_cache_is_read_by_its_marks_and_marked_by_what_its_job_had() {
         (text(&row, "protectedRef"), text(&row, "mayHoldSecrets")),
         ("N".into(), "Y".into())
     );
+    assert_eq!(found(&run), Some(branch));
 }
