@@ -157,6 +157,7 @@ fn storage_of_imported_histories() {
             &[
                 ("repositoryId", Value::string(id)),
                 ("source", Value::string(source.to_string_lossy())),
+                ("trustedSource", Value::Bool(true)),
             ],
         );
         let imported = started.elapsed();

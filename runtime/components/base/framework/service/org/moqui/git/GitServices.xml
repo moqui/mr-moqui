@@ -190,6 +190,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a
                 URL to fetch (HTTPS; file and ssh run the system git and ssh); the repository's remoteUrl when
                 empty (one that is not https or http needs GIT_REPOSITORY_ADMIN)</description></parameter>
+            <parameter name="trustedSource" type="Boolean" default="false"><description>For a call with authorization
+                disabled: the source is the caller's own and not an address it was given, so it may be another repository,
+                a directory or a URL that is not HTTPS. Ignored with authorization on, where the user's rights are
+                asked.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="headCommitId"/>

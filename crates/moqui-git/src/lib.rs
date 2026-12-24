@@ -1687,7 +1687,7 @@ impl GitProvider {
                     format!("no source to import git repository {repository_id} from"),
                 )
             })?;
-        let mut scratch = None;
+        let mut _scratch = None;
         let (from, branch): (Box<dyn GitStore>, String) = if let Some(other) = source.strip_prefix("git://") {
             let other = other.trim_matches('/');
             if other == repository_id {
@@ -1726,13 +1726,13 @@ impl GitProvider {
                 std::process::id(),
                 jiff::Timestamp::now().as_millisecond()
             ));
-            // an http(s) source was checked for public addresses (import_source_allowed): the fetch connects only to one,
-            // so a name that resolves to an internal address by then is refused, unless webhook-private-network allows
-            // them. Another scheme is a TERMINAL_HOST holder's, who may name an internal host.
-            let checked_public = from_caller
-                && (source.starts_with("https://") || source.starts_with("http://"))
-                && !mirror::private_network();
-            let _deny = checked_public.then(fs::deny_internal);
+            // removed when this ends, however it does
+            _scratch = Some(Scratch(path.clone()));
+            // an http(s) source connects only to a public address, as a mirror's fetch does, unless
+            // webhook-private-network allows internal ones: a caller's was checked for one (import_source_allowed), and
+            // a name that resolves to an internal address by now is refused. Another scheme is a TERMINAL_HOST or
+            // GIT_REPOSITORY_ADMIN holder's, who may name an internal host.
+            let _deny = (http_url(&source) && !mirror::private_network()).then(fs::deny_internal);
             // the token stored for the repository's remoteUrl goes only to that address: a caller's other source is
             // fetched with none, or its host would be offered the token once it asks (SEC-GIT-86)
             let own_remote = definition.remote_url.as_deref().map(str::trim) == Some(source.as_str());
@@ -1751,7 +1751,6 @@ impl GitProvider {
                     err.with_kind(ErrorKind::General)
                 }
             })?;
-            scratch = Some(path.clone());
             (Box::new(fs::FsStore::open(&path)?), definition.branch.clone())
         };
         // a branch missing from a source the caller named is their refusal; from the repository's own remoteUrl, its
@@ -1761,13 +1760,7 @@ impl GitProvider {
         } else {
             ErrorKind::General
         };
-        let outcome = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing);
-        if let Some(path) = scratch {
-            if let Err(err) = std::fs::remove_dir_all(&path) {
-                tracing::warn!("cannot remove {}: {err}", path.display());
-            }
-        }
-        outcome
+        self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing)
     }
 
     fn copy_branch(
