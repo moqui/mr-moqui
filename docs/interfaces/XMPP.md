@@ -478,13 +478,14 @@ count only, at most once a minute. The app servers are other XMPP servers, so th
 ## What is served
 
 Service discovery answers one list (`moqui-xmpp` `features.rs`), and `session::tests::every_advertised_feature_answers`
-sends a request for each advertised feature and checks it is served.
+sends a request for each advertised feature and checks it is served. A query for the server's software version (XEP-0092)
+is answered `service-unavailable`: any user of a federated server may ask.
 
 | | Served |
 | --- | --- |
 | Streams | RFC 6120 c2s (STARTTLS, SASL, binding), RFC 7395 WebSocket, XEP-0368 direct TLS, XEP-0198 stream management with resumption |
 | Sign-in | SCRAM-SHA-256(-PLUS), PLAIN over TLS, XEP-0388 SASL2, XEP-0386 Bind 2, XEP-0484 FAST, XEP-0440 tls-exporter |
-| IM | RFC 6121 (roster of direct rooms, presence), XEP-0030, XEP-0115 (resolved for PEP notifications), XEP-0199, XEP-0092, XEP-0280, XEP-0191, XEP-0054 (read only: the name) |
+| IM | RFC 6121 (roster of direct rooms, presence), XEP-0030, XEP-0115 (resolved for PEP notifications), XEP-0199, XEP-0280, XEP-0191, XEP-0054 (read only: the name) |
 | Rooms | XEP-0045 (members-only and public rooms, no configuration or private messages), XEP-0249, XEP-0410 |
 | History | XEP-0313 (rooms and the user's archive, RSM, `start` and `end`) |
 | Messages | XEP-0308, XEP-0424, XEP-0444, XEP-0461, XEP-0333 (displayed), XEP-0085, XEP-0359, XEP-0066 links to uploads |

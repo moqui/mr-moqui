@@ -387,7 +387,6 @@ fn config_of(bind: &XmppBind, live: &XmppLive) -> Config {
     config.upload_max_bytes = live.upload_max_bytes;
     config.resume_timeout = live.resume_timeout;
     config.fast_token_lifetime = live.fast_token_lifetime;
-    config.software_version = env!("CARGO_PKG_VERSION").to_string();
     config.turn_enabled = live.turn_enabled;
     config.routed_rate = live.routed_rate;
     config.routed_burst = live.routed_burst;

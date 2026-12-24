@@ -749,10 +749,15 @@
                 believed from any peer.
             csp-append: directives added to every screen response's Content-Security-Policy (with a semicolon), or the
                 whole policy where none is set; empty adds none. The Desktop app's sidecar sets upgrade-insecure-requests,
-                so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). -->
+                so a page's http:// loads of other hosts go over https there too (SEC-CLI-105).
+            static-types-append: file extensions, comma separated (csv,zip), served from beside a screen besides those a
+                page loads (styles, scripts, fonts, images, audio, video, html, txt, json, pdf, wasm). A file of any other
+                type there, or with no extension, is a 404; sources (xml, sql, properties, templates) always are.
+            show-version: true shows the version of MR Moqui in the account menu and gives it to the browser and desktop
+                clients; false leaves it out for everyone, and System shows it to those who may open it. -->
         <webapp name="webroot" http-port="" http-host="" https-port="" https-host="" https-enabled="false"
                 http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
-                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append=""
+                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append="" static-types-append="" show-version="true"
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
                 qvt-static-only="false" transfer-workers="4"

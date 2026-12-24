@@ -4,7 +4,7 @@ The SSH listener, the admin shell, the terminal UI and terminal sessions. `/term
 
 ## SSH and the TUI
 
-The SSH server is one `TcpListener`. SFTP, git, the admin shell, `apps`, `agent-apps`, and the SSH cluster channel are channels on it. `moqui tui` with no `--serve` and no `--server` opens no port (`docs/ui/TUI.md`).
+The SSH server is one `TcpListener`. It greets with `SSH-2.0-Moqui`, no name or version of the library and none of Moqui's version. SFTP, git, the admin shell, `apps`, `agent-apps`, and the SSH cluster channel are channels on it. `moqui tui` with no `--serve` and no `--server` opens no port (`docs/ui/TUI.md`).
 
 On in the default conf, with HTTPS the only listener a server opens (plans/archive/Runtime-Config.md §3.9): `ssh-server@enabled` `true`, `ssh-server@port` `2222`, `ssh-server@host` `0.0.0.0` (every IPv4 address), `ssh-server@access` `open`, so anyone who reaches 2222 gets the sign-in dialog. `0` binds an ephemeral port; an empty port is refused at the boot (the switch turns it off), and an empty host is `127.0.0.1`. `./moq run` merges the dev conf, which sets `ssh-server@host` to `127.0.0.1`. `MoquiProductionConf.xml` sets nothing, so a production server listens on every address; `MoquiDemoConf.xml` and the demo component turn it off, and so does the desktop node. The `ssh` feature is in Dev, Enterprise, and Maximal. Lite leaves it out. `moqui tui --serve` starts this listener together with the web listeners the conf turns on (HTTPS by default) and the cluster listener, as the conf says.
 

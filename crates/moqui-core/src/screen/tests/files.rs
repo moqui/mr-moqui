@@ -234,6 +234,49 @@ fn traversal_hidden_sources_and_links_out_of_the_directory_are_not_found() {
     }
 }
 
+/// v5.0.0-13.4.7: a file beside a screen of a type no page loads is not found, unless the conf's `static-types-append`
+/// names the type, and a source is not found even then.
+#[test]
+fn a_file_of_a_type_no_page_loads_is_not_found_unless_the_conf_adds_the_type() {
+    let site = Site::new("types");
+    for name in [
+        "notes.md",
+        "backup.zip",
+        "VERSION",
+        "app.js.bak",
+        "data.csv",
+        "conf.properties",
+    ] {
+        std::fs::write(site.dir.join("Site").join(name), "left here").unwrap();
+    }
+    let status = |world: &World, path: &str| serve_at(&world.factory, request("GET", path), &site.root).status;
+    {
+        let world = World::open("");
+        for name in [
+            "notes.md",
+            "backup.zip",
+            "VERSION",
+            "app.js.bak",
+            "data.csv",
+            "conf.properties",
+        ] {
+            assert_eq!(status(&world, &format!("/{name}")), 404, "{name}");
+        }
+        assert_eq!(status(&world, "/js/app.js"), 200);
+    }
+    let world = World::open(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" static-types-append="csv, zip,properties"/></webapp-list></moqui-conf>"#,
+    );
+    for (name, expected) in [
+        ("data.csv", 200),
+        ("backup.zip", 200),
+        ("notes.md", 404),
+        ("conf.properties", 404),
+    ] {
+        assert_eq!(status(&world, &format!("/{name}")), expected, "{name}");
+    }
+}
+
 #[test]
 fn a_screen_with_a_render_mode_extension_still_beats_a_missing_file() {
     let site = Site::new("screen-wins");

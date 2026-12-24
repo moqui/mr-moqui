@@ -25,6 +25,9 @@ along with this software (see the LICENSE.md file). If not, see
         - A path that ends in a transition (a download, a file, a PDF opened in a new tab; /qapps/<screen>/<transition>):
           the shell answered in place of the transition. sri.buildUrl of the path under /apps says whether it is one; a
           screen's path stays here and opens in the shell.
+        - A path that names a file no app has (/qapps/none.css): the shell answered it with its page and a 200, which a
+          browser or a cache takes for the file. It is a 404 (OWASP ASVS 14.2.5); a screen that takes extra path (a wiki
+          page, a file of a repository) is one the path finds, so it stays.
         Only a GET or HEAD: a redirect would turn a POST into a GET. The location is this request's own path under /apps,
         never one the request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The
         answer is a 302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's
@@ -38,12 +41,20 @@ along with this software (see the LICENSE.md file). If not, see
             const tail = qappsMatch[1] || ''
             const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
             let transition = false
+            let missingFile = false
             if (!documentMode && tail.length > 1) {
                 try {
-                    transition = sri.buildUrl('/apps' + tail).isTransition()
+                    const target = sri.buildUrl('/apps' + tail)
+                    transition = target.isTransition()
+                    missingFile = !transition && !target.isScreenUrl() && /\.[a-z][a-z0-9]{1,11}$/i.test(tail)
                 } catch (err) {
                     transition = false
                 }
+            }
+            if (missingFile) {
+                const missing = new Error('Not found')
+                missing.moquiErrorKind = 'NotFound'
+                throw missing
             }
             if (documentMode || transition) {
                 const query = String(qappsRequest.queryString || '')
@@ -93,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rumSettings = ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call().settings || null
                 const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings })
                 config.pageTraceId = ''
-                config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: ec.factory.moquiVersion, clientApi: 4 }
+                config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: config.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}
                 config.server.features = { nativePush: { providers: ['fcm', 'unifiedpush'], fcmConfigured: push.fcmConfigured === true,
                     registered: push.registered === true, encrypted: true, ack: true }, placeRef: true }

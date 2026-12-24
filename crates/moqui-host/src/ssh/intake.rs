@@ -234,6 +234,10 @@ pub(super) struct Shared {
     pub(super) cluster_posts: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
+/// What the server calls itself before a client has signed in, in place of russh's own name and version (OWASP ASVS
+/// 13.4.6). The protocol asks for the version of SSH and a name.
+pub(super) const SERVER_ID: &str = "SSH-2.0-Moqui";
+
 /// The russh settings one bind serves with, one for each access mode, all with the host key read at that bind
 /// (plans/archive/Runtime-Config.md §8.4): a connection takes the one for the mode it sees at accept.
 pub(super) struct Configs {
@@ -248,6 +252,7 @@ impl Configs {
     pub(super) fn new(key: &PrivateKey) -> Self {
         let config = |access: Access| {
             Arc::new(russh::server::Config {
+                server_id: russh::SshId::Standard(SERVER_ID.into()),
                 keys: vec![key.clone()],
                 methods: MethodSet::from(super::live::offered(access, cfg!(feature = "tui"))),
                 inactivity_timeout: Some(IDLE),
