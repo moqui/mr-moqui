@@ -21,6 +21,8 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::document::service::info",
         "moqui_core::document::service::read_document",
         "moqui_core::document::service::search",
+        "moqui_core::resource::malware::services::check_scanner_readiness",
+        "moqui_core::resource::malware::services::scan_file",
         "moqui_core::service::backup::backup_embedded_database",
         "moqui_core::service::backup::get_backup_destination",
         "moqui_core::service::bucket::adjust_bucket_counter",

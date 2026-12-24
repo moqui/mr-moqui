@@ -724,15 +724,16 @@ function run() {
 }
 
 // ===== using it =====
+const hasCode = row => !!row.codeHash
 // compare#RecoveryCode, only through ec.user.checkCountedRecoveryCode: the account's gate is passed and a wrong code counts as
 // a failed sign-in. The code is one account's, at one site when it was asked for there, for its own time, while the account is
 // as it was. It holds the row to the end of the transaction and changes nothing.
 function compareCode(p) {
     const given = text(p.code).replace(/\D/g, "")
-    const found = openRows(text(p.userId)).find(row => row.statusId === READY && row.codeHash)
+    const found = openRows(text(p.userId)).find(row => row.statusId === READY && hasCode(row))
     const row = found && lockRow(found.factorRecoveryId)
     const stands =
-        row && row.statusId === READY && !!row.codeHash && toMillis(row.expireDate) > nowMillis() &&
+        row && row.statusId === READY && hasCode(row) && toMillis(row.expireDate) > nowMillis() &&
         (!row.siteId || row.siteId === text(p.siteId)) && !stopped(row, accountOf(row.userId))
     if (!stands || !given) {
         // the work of a comparison, so the time does not tell whether a recovery waits
