@@ -243,10 +243,11 @@ impl Drop for SavedSql {
 /// While this is held [`assert_recent_auth`] asks nobody: a rule gives what is written, not the person whose request it is
 /// part of (an account's groups at a hire, or at the invitation a person accepts), or that person was asked as the work
 /// began. Puts back the one before when dropped.
-pub(crate) struct Answered(bool);
+pub struct Answered(bool);
 
 impl Answered {
-    pub(crate) fn enter() -> Self {
+    #[must_use = "the answer ends when it is dropped"]
+    pub fn enter() -> Self {
         Self(ANSWERED.with(|slot| slot.replace(true)))
     }
 }

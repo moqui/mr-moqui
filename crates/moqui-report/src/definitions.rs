@@ -252,11 +252,22 @@ fn sql_sources(definition: &Json) -> Vec<&Json> {
 }
 
 /// Ask the person who has the definition `id` read now, in a sign-in the server makes, for the recent sign-in its SQL asks
-/// for, as the SQL Runner does when it is opened (docs/security/Recent-Auth.md). The read itself is then under
-/// [`moqui_core::service::SavedSql`].
+/// for, as the SQL Runner does when it is opened (docs/security/Recent-Auth.md): its own, or that of a workbook it shows. The
+/// read itself is then under [`moqui_core::service::SavedSql`].
 pub(crate) fn ask_for_sql(ec: &ExecutionContext, id: &str) -> Result<(), Error> {
-    if read_unchecked(ec, id)?.is_some_and(|definition| !sql_sources(&definition).is_empty()) {
-        moqui_core::service::assert_opened_tool(moqui_core::service::OpenedTool::SqlRunner)?;
+    let mut seen = BTreeSet::new();
+    let mut shown = BTreeSet::from([id.to_owned()]);
+    while let Some(id) = shown.pop_first() {
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(definition) = read_unchecked(ec, &id)? else {
+            continue;
+        };
+        if !sql_sources(&definition).is_empty() {
+            return moqui_core::service::assert_opened_tool(moqui_core::service::OpenedTool::SqlRunner);
+        }
+        references(&definition["body"], &mut shown);
     }
     Ok(())
 }

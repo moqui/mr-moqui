@@ -420,12 +420,16 @@ feature("a person who writes conf signed in a moment ago, whatever writes it; th
         }
         fileRef(conf).putText("<moqui-conf/>\n")
         fileRef("shop/notes.txt").putText("one\n")
+        fileRef("shop/notes.xml").putText("<moqui-conf/>\n")
         signedInAgo(60)
         const old = {
             save: save("<moqui-conf><!-- old --></moqui-conf>\n"),
             create: tell("create#File", {path: "store/MoquiConf.xml", text: "<moqui-conf/>\n"}),
             rename: tell("rename#Path", {path: conf, to: "shop/kept.xml"}),
             remove: tell("delete#Path", {path: "shop"}),
+            // as a screen, which no rule says the file is
+            moveScreen: tell("move#Screen", {path: "shop/notes.xml", to: "store/MoquiConf.xml"}),
+            removeScreen: tell("remove#Screen", {path: conf, confirm: "true"}),
             replace: tell("replace#Files", {query: "moqui-conf", replacement: "other",
                 files: JSON.stringify([{path: conf, hash: ws("get#File", {rootId, path: conf}).hash, matches: [0]}])})
         }

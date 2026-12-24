@@ -104,6 +104,9 @@ impl Target for EntityTarget<'_> {
         if moqui_core::user::current_user_id()?.is_none() || facade.sim_active() {
             return Err(Error::new("A named import operator on a clean target is required"));
         }
+        // the grants of the old database, which the operator of a command on the server's host moves: nobody is there to ask,
+        // and a run takes longer than a sign-in is recent
+        let _moved = moqui_core::service::Answered::enter();
         let _scope = WriteSwitches {
             disable_entity_eca: true,
             disable_audit_log: true,

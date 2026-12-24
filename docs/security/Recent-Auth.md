@@ -89,7 +89,7 @@ agent's tool and a script meet the same check:
 | --- | --- | --- |
 | Data exports: Tools' Export and AutoEdit export, Browse's list and a data view as a file or with no page limit (`ListExport.js`), a data document's records, the data grid's file, a Calc workbook opened from Tools, a snapshot (`export#EntityDataSnapshot` and its job), System › Data › Export data (`run#ExportRequest`) | each export | a report's, a list's or a dataset's own download in an application, which has its own rules; the grid's pages and entity REST, which read a page at a time |
 | Backups: `run#Backup`, `backup#EmbeddedDatabase`, the start or a change of its job, and a change of where backups go (`BackupDestination.js`, besides `ADMIN_BACKUP_DOWNLOAD`). A backup is downloaded and restored on the server's host, by no page | each | the schedule |
-| The SQL Runner, and any other SQL a person writes: a data grid, a Calc sheet or an ETL mapping over SQL, a workbook with new SQL as it is saved, and a report of one sent now (`ask_for_sql`) | when it is opened | each run after that; a workbook on its schedule (`SavedSql`), whose SQL was asked about as it was saved, or came by a repository's own pull |
+| The SQL Runner, and any other SQL a person writes: a data grid, a Calc sheet or an ETL mapping over SQL, a workbook with new SQL as it is saved, and a report of one, or of a dashboard that shows one, sent now (`ask_for_sql`) | when it is opened | each run after that; a workbook on its schedule (`SavedSql`), whose SQL was asked about as it was saved, or came by a repository's own pull |
 | The command line (`js` is code on the server, as Moqui Java's Groovy shell), its lines sent by chat, and an expression in an ETL mapping | when it is opened | each line after that; an SSH connection, whose sign-in opened it; the Desktop app's own node in process |
 | Components: `load#Component`, `load#ComponentData`, `deploy#Component`, `update#Component`, `remove#Component` | each | a preview, a scan, discarding a staged one; the command line's own commands, a start, an attested deploy |
 | Conf: `save#ConfFile`; in Dev-AIDE a save, new file, move, delete or replace of a file of `runtime/conf` or a `MoquiConf.xml` (`Context::confirm_conf`) | each save, when the text can be saved | `reload#Conf`, which reads the files the server has; an agent's write, which its tier and approvals allow; a worktree or a hosted branch, which is not loaded; what git writes (a pull, a merge's own files, a discard) |
@@ -102,7 +102,8 @@ opened it is asked itself, and refused, so opening is not only the page's matter
 tool does not open the other.
 
 **What a rule gives** asks nobody: a sign-in through a provider, a hire's or a withdrawn separation's groups, the groups of
-an invitation as it is accepted (who invited was asked), a service team's group, a seed load, a job, a setup service. A
+an invitation as it is accepted (who invited was asked), a service team's group, a seed load, a job, a setup service, the
+import of a Moqui Java database (a command on the server's host). A
 service marks such a write with `UserSecurityChecks.recentAuthAnswered(() => ...)`; an import whose rows give access is asked
 once for the file (`TransferTarget.recentAuth`). A service of an application that gives access or takes a copy of
 everything calls `UserSecurityChecks.assertRecentAuth()` ([JS-Globals](../dev/JS-Globals.md)).
