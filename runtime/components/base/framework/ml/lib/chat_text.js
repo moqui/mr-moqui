@@ -254,9 +254,14 @@ function reply(model, o, tools, ids, started, onToken) {
         const text = model.tok.decode(from ? r.generated.slice(from) : r.generated)
         const whole = settled + text.slice(before.length)
         if (r.generated.length - from >= WINDOW && !text.endsWith("�")) {
-            settled = whole
-            from = r.generated.length - WINDOW / 8
-            before = model.tok.decode(r.generated.slice(from))
+            // from where a character starts: a decoder that joins byte tokens takes none of a run that starts within one
+            const start = r.generated.length - WINDOW / 8
+            const head = model.tok.decode(r.generated.slice(start))
+            if (!head.includes("�")) {
+                settled = whole
+                from = start
+                before = head
+            }
         }
         return whole
     }
