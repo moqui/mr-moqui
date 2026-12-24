@@ -2650,13 +2650,14 @@
         inject: { mScreen: { default: null } },
         props: { id: String, url: { type: String, required: true }, color: String, buttonText: String, buttonClass: String, title: String, width: String,
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
-            shortcut: String, keepOpen: Boolean, keepValues: String },
+            tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
         provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
-                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span></q-btn>' +
+                    ' :aria-label="!buttonText ? (tooltip || title) : undefined"' +
+                    ' :data-shortcut="shortcut || undefined" :aria-keyshortcuts="shortcut ? moqui.keymap.shortcutAria(shortcut) : undefined"><span v-if="shortcut" class="m-kbd m-shortcut" aria-hidden="true">{{shortcut}}</span><q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip></q-btn>' +
                 '<m-dialog ref="dialog" v-model="isShown" :id="id" :title="title" :color="color" :width="width" :instant="reopened"><component :is="curComponent"></component></m-dialog>' +
             '</span>',
         methods: {

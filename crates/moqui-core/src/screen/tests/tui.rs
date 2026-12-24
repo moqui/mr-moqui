@@ -891,6 +891,7 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
             <form-single name="Plain"><field name="a"><default-field><text-line/></default-field></field></form-single>
             <dynamic-dialog id="Dd" button-text="Open" transition="dlg"/>
             <dynamic-dialog id="Dt" button-text="Open" title="Edit It" transition="dlg"/>
+            <dynamic-dialog id="Di" button-text="" icon="sym_o_edit" tooltip="Edit the entry" transition="dlg"/>
         </widgets></screen>"#,
         BTreeMap::new(),
     );
@@ -959,6 +960,8 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
         .collect();
     assert_eq!(dialogs[0]["title"], json!("Open"));
     assert_eq!(dialogs[1]["title"], json!("Edit It"));
+    // an icon is no name in a terminal: its tooltip is
+    assert_eq!(dialogs[2]["button"], json!("Edit the entry"));
     let model = client_model(&body);
     let kinds: Vec<String> = client_nodes(&model)
         .iter()

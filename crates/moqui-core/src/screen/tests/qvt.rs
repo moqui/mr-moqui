@@ -921,7 +921,8 @@ fn row_selection_multi_forms_find_dialogs_and_the_options_of_a_drop_down() {
     assert!(out.contains("editor-type=\"md\""), "{out}");
     // a text line and a text area ask for their default text with the field it depends on
     assert_eq!(
-        out.matches(r#"/treeItems" default-load-init :depends-on="{'pick':'pick'}""#).count(),
+        out.matches(r#"/treeItems" default-load-init :depends-on="{'pick':'pick'}""#)
+            .count(),
         2,
         "{out}"
     );

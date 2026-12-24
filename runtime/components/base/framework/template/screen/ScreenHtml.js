@@ -914,7 +914,7 @@
 
         const dialogOpen = (n, id, text, extra) => {
             const iconClass = at(n, "icon") || "fa fa-share";
-            // a container-dialog's tooltip is the button's title
+            // a dialog's tooltip is the button's title
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             return "<button" + A({
                 type: "button", id: id + "-button", "data-dialog": id, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,

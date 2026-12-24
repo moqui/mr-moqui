@@ -1340,8 +1340,8 @@
             }
             w("<m-dynamic-dialog" + A({
                 id, url: url.getUrlWithParams(), color, width: at(n, "width") || null, "button-text": buttonText, "button-icon": buttonIcon,
-                "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText, "open-dialog": ctx("_openDialog") === id ? true : null,
-                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
+                "button-class": cls(st.inList ? "m-btn-flat" : null, buttonStyle), title: x(at(n, "title")) || buttonText,
+                tooltip: x(at(n, "tooltip")) || null, "open-dialog": ctx("_openDialog") === id ? true : null, shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null,
                 "keep-values": at(n, "keep-open") === "true" ? xn(at(n, "keep-values")) || null : null
             }) + "></m-dynamic-dialog>");
         };

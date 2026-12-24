@@ -398,6 +398,8 @@ $w("]");
     };
     const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
     const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
+    // a widget's tooltip as code, "" without one: the name of a button that has only an icon
+    const tooltipText = (node) => (attr(node, "tooltip") ? `String(${S.expandExpr(attr(node, "tooltip"))} || "")` : '""');
     // keep-open on a dialog: it stays open after a good submit, its form started again but for the keep-values fields
     // (plans/archive/MR-Upgrade-Framework.md F7)
     const keepProp = (node) => {
@@ -423,7 +425,7 @@ $w("]");
         return `(() => {
             let $text = ${!attr(node, "entity-name") && !attr(node, "text-map") && (attr(node, "text") || "").indexOf("${") < 0 ? `$xc(${jsString(attr(node, "text") || "")})` : S.linkTextExpr(node)};
             if ($text == null || $text === "null") $text = "";${attr(node, "encode") === "false" ? " $text = $htmlPlain($text, true);" : ""}
-            ${attr(node, "icon") ? `if (!String($text).trim()) $text = $iconLabel(${jsString(attr(node, "icon"))}, ${attr(node, "tooltip") ? `String(${S.expandExpr(attr(node, "tooltip"))} || "")` : '""'});` : ""}
+            ${attr(node, "icon") ? `if (!String($text).trim()) $text = $iconLabel(${jsString(attr(node, "icon"))}, ${tooltipText(node)});` : ""}
             const $made = sri.makeUrlByType(${jsString(attr(node, "url") || "")}, ${jsString(attr(node, "url-type") || "transition")}, ${S.nodeLit(node, true)}, ${jsString(attr(node, "expand-transition-url") || "true")});
             const $link = {t:"link",id:$uid(${linkIdExpr(node, inList)}),text:String($text),url:$made ? ($made.getUrlWithParams() || "") : ""};
             ${attr(node, "target-window") ? `if (String(${S.expandNoL10nExpr(attr(node, "target-window"))} || "") === "_blank") $link.browser = true;` : ""}
@@ -967,7 +969,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                 ${condition ? `if (!(${condition})) return "";` : ""}
                 const $made = sri.makeUrlByType(${jsString(attr(widget, "transition") || "")}, "transition", ${S.nodeLit(widget, true)}, "true");
                 let $button = String(${S.expandExpr(attr(widget, "button-text") || "")} || "");${attr(widget, "icon") ? `
-                if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, "");` : ""}
+                if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, ${tooltipText(widget)});` : ""}
                 return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}${keepProp(widget)}};
             })()`;
         }
@@ -1991,7 +1993,7 @@ ${children}$closeChildren();
         "dynamic-dialog": stmt((node) => guarded(node, `{
     const $made = sri.makeUrlByType(${jsString(attr(node, "transition") || "")}, "transition", ${S.nodeLit(node, true)}, "true");
     let $button = String(${S.expandExpr(attr(node, "button-text") || "")} || "");${attr(node, "icon") ? `
-    if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, "");` : ""}
+    if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, ${tooltipText(node)});` : ""}
     $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}${keepProp(node)}});
 }
 `)),

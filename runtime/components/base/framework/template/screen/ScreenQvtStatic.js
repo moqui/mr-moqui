@@ -1237,6 +1237,7 @@
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
+            if (at(n, "tooltip")) textAttr(out, "tooltip", at(n, "tooltip"), n, true);
             w(withCondition(n, "<m-dynamic-dialog" + A(out) + "></m-dynamic-dialog>"));
         };
 
