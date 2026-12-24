@@ -305,6 +305,17 @@ fn is_asked_by_conf(service: &str) -> bool {
         .any(|name| super::call::whole_name(name) == service)
 }
 
+/// The names of the conf's `recent-auth-job` elements that are no service's: a job of the one that was meant asks nobody.
+/// The start of the server logs each.
+#[must_use]
+pub fn undefined_recent_auth_jobs() -> Vec<String> {
+    ExecutionContext::with_current(|ec| ec.factory().authz_names("recent-auth-job"))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| !super::call::is_service_defined(name, None))
+        .collect()
+}
+
 /// Whether a job of `service` (however its name is written) with `parameters` is one of [`ASKED_AT_JOB_START`] or of a
 /// component's ([`is_asked_by_conf`]).
 fn asked_at_start(service: &str, parameters: &BTreeMap<String, Value>) -> bool {

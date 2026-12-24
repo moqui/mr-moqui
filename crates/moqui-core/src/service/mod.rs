@@ -139,7 +139,7 @@ pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, ru
 pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 pub use recent_auth::{
     ask_for_sign_in, asks_a_person, assert_opened_tool, assert_person_confirmed, require_opened_tool,
-    require_recent_auth, Answered, OpenedTool, SavedSql,
+    require_recent_auth, undefined_recent_auth_jobs, Answered, OpenedTool, SavedSql,
 };
 pub(crate) use recent_auth::{assert_job_change, assert_recent_auth, job_asks, StartConfirmed};
 #[cfg(feature = "http")]
