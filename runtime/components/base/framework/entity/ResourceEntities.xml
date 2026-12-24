@@ -487,7 +487,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mergeMethodEnumId" type="id"><description>The method it merges by: the repository's default when empty</description></field>
         <field name="deleteSourceBranch" type="text-indicator"/>
         <field name="mergedDate" type="date-time"/>
-        <field name="mergedByUserId" type="id"/>
+        <field name="mergedByUserId" type="id"><description>Who merged it: by merge#MergeRequest, or with the push that brought its head to
+            the target (mergeUpdateId); empty when that is not known, and for a change that no user made</description></field>
+        <field name="mergeUpdateId" type="id"><description>The change (GitUpdate) of the target that brought the head, when that merged it and
+            not merge#MergeRequest</description></field>
         <field name="mergeCommitId" type="text-medium"/>
         <field name="closedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
