@@ -47,6 +47,19 @@ pub struct SampleOptions {
     pub min_p: Option<f64>,
 }
 
+/// The least temperature that is not greedy: under it the logits over it are no longer numbers, and the highest had all of
+/// the probability well before.
+const LEAST_TEMPERATURE: f64 = 1e-6;
+
+/// The temperature asked for as [`SampleOptions`] takes it: 0, greedy, for one too small to divide by.
+pub fn temperature(asked: f64) -> f64 {
+    if asked > 0.0 && asked < LEAST_TEMPERATURE {
+        0.0
+    } else {
+        asked
+    }
+}
+
 impl Default for SampleOptions {
     fn default() -> Self {
         SampleOptions {
@@ -286,7 +299,7 @@ pub fn sparse_probabilities_of(
     let mut seen = if penalized(opts) { previous.to_vec() } else { Vec::new() };
     seen.sort_unstable();
     seen.dedup();
-    if top.len() <= k + seen.len() {
+    if top.len() <= k.saturating_add(seen.len()) {
         return Err(format!(
             "{} candidates for a top-k of {k} after {} previous tokens",
             top.len(),

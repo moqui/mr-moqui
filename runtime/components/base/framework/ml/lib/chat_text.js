@@ -150,7 +150,14 @@ function prompt_of(model, messages, tools, thinking, all, base, extra) {
     // `extra`: other arguments the template takes (Qwen4's `reasoning_effort`)
     const opts = Object.assign({}, extra || {}, {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token})
     if (tools && tools.length) opts.tools = neutral(model, tools)
-    const text = ec.ml.chat_template(model.template, safe, opts)
+    let text
+    try {
+        text = ec.ml.chat_template(model.template, safe, opts)
+    } catch (e) {
+        // more text than a template may give: as many tokens as the context, so the caller answers context_overflow
+        if (!model.context || !String((e && e.message) || e).includes("the rendered text passes")) throw e
+        return {text: "", ids: new Array(model.context).fill(0), base: 0}
+    }
     const ids = model.tok.encode(text, {add_special_tokens: false})
     if (!base) return {text, ids}
     // the messages alone (no generation prompt): the part of the prompt a later turn starts with
@@ -188,14 +195,17 @@ function common_prefix(a, b) {
     return i
 }
 
+// The tokens of a reply decoded again with each new one.
+const WINDOW = 64
+
 function is_high_surrogate(code) {
     return code >= 0xd800 && code <= 0xdbff
 }
 
-function first_stop(text, stops) {
+function first_stop(text, stops, from) {
     let at = -1
     for (const s of stops) {
-        const i = text.indexOf(s)
+        const i = text.indexOf(s, from)
         if (i >= 0 && (at < 0 || i < at)) at = i
     }
     return at
@@ -234,6 +244,22 @@ function reply(model, o, tools, ids, started, onToken) {
     // such a reply's text starts with the tag the prompt opened, so a reader sees a whole thought (Qwen4's template
     // opens <think> itself)
     const opened = thinking_now ? model.tok.decode([model.think_open]) : ""
+    // The text decoded so far, in time that grows with the reply and not with its square: `settled` is that of the tokens
+    // before a window, and the window's own is what comes after `before`, the text of its first tokens, which are in
+    // `settled` too and are decoded again for what a decoder makes of a token by the one before it.
+    let settled = ""
+    let from = 0
+    let before = ""
+    const decoded = () => {
+        const text = model.tok.decode(from ? r.generated.slice(from) : r.generated)
+        const whole = settled + text.slice(before.length)
+        if (r.generated.length - from >= WINDOW && !text.endsWith("�")) {
+            settled = whole
+            from = r.generated.length - WINDOW / 8
+            before = model.tok.decode(r.generated.slice(from))
+        }
+        return whole
+    }
     const emit = at => {
         // never between the halves of a surrogate pair (a stop string's hold may end there)
         const upto = at < r.text.length && at > 0 && is_high_surrogate(r.text.charCodeAt(at - 1)) ? at - 1 : at
@@ -290,8 +316,9 @@ function reply(model, o, tools, ids, started, onToken) {
             }
         }
         r.generated.push(id)
-        r.text = opened + model.tok.decode(r.generated)
-        const stop_at = stops.length ? first_stop(r.text, stops) : -1
+        const had = r.text.length
+        r.text = opened + decoded()
+        const stop_at = stops.length ? first_stop(r.text, stops, Math.max(0, had - hold - 8)) : -1
         if (stop_at >= 0) {
             r.text = r.text.slice(0, stop_at)
             emit(r.text.length)
