@@ -31,7 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
                         out-map="reauthOut" transaction="force-new"/>
                 <check-errors/>
-                <if condition="reauthOut.codeNeeded"><message type="warning">${reauthOut.codeText}</message><return/></if>
+                <!-- an error, so that the terminal keeps what was typed -->
+                <if condition="reauthOut.codeNeeded"><return error="true" message="${reauthOut.codeText}"/></if>
             </if>
             <service-call name="org.moqui.dev.ComponentServices.save#ConfFile" out-map="saved"
                     in-map="{fileIndex:fileIndex, text:fileText, expectedHash:expectedHash}"/>
