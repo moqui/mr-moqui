@@ -89,6 +89,7 @@ fn failure_text(label: &str, err: &Error) -> String {
 /// a JSON document, else [`encode_html`]. The text may quote what the request sent, and a Vue page is a template the
 /// client compiles: the encoding writes a brace as a character reference, so `{{ }}` is not an expression to run.
 fn write_error_text(state: &RenderState, text: &str) {
+    state.list_rows.failed(text);
     let body = if state.output_kind == OutputKind::Json {
         json_error_array(text)
     } else {
@@ -315,6 +316,9 @@ pub fn render_section_include(state: &RenderState, runner: &dyn Runner, include:
 }
 
 fn render_section_of(state: &RenderState, runner: &dyn Runner, def: &Arc<ScreenDef>, name: &str) -> Result<(), Error> {
+    if state.list_rows.done() {
+        return Ok(());
+    }
     if !name.is_empty() && !def.sections.contains_key(name) {
         if let Some(other) = extended_section_screen(state, def, name)? {
             let previous = state.override_def.replace(Some(Arc::clone(&other)));

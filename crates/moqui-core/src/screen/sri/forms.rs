@@ -265,6 +265,9 @@ fn form_map_frame(fields: moqui_lib::object::ValueMap) -> ContextFrame {
 ///
 /// Returns an error when the form, its find, its row actions or a field `from` fails.
 pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result<(usize, Option<usize>), Error> {
+    if state.list_rows.skips(name) {
+        return Ok(no_rows(state));
+    }
     let form = form_of(state, name)?;
     if crate::screen::agent_render() {
         if let Some(field) = ai_off_find(&form)? {
@@ -273,12 +276,7 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
                 "form-list {} shows an agent no rows: found or sorted by {field}",
                 form.name
             );
-            let mut lists = state.form_lists.borrow_mut();
-            lists.push(Some(FormRows {
-                rows: Vec::new(),
-                stream: None,
-            }));
-            return Ok((lists.len() - 1, Some(0)));
+            return Ok(no_rows(state));
         }
     }
     if streamed && form.aggregation.is_none() {
@@ -296,6 +294,16 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
     let mut lists = state.form_lists.borrow_mut();
     lists.push(Some(FormRows { rows, stream: None }));
     Ok((lists.len() - 1, Some(count)))
+}
+
+/// The handle and the count of a list opened with no rows.
+fn no_rows(state: &RenderState) -> (usize, Option<usize>) {
+    let mut lists = state.form_lists.borrow_mut();
+    lists.push(Some(FormRows {
+        rows: Vec::new(),
+        stream: None,
+    }));
+    (lists.len() - 1, Some(0))
 }
 
 /// The rows a list may draw with no page keys before the log says so (`screen-facade@list-warn-rows`) when that is not
