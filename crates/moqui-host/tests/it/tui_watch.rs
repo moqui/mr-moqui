@@ -13,15 +13,17 @@
  */
 //! Entity Watch in the terminal client against a served runtime (docs/logic/Entity-Watch.md, "The terminal"): one session in
 //! the server's process, as over SSH, and one over HTTP, on the same record. Each is told who else is there and when the other
-//! saves, and what a session watched ends with it. The session itself is tested in `moqui-tui/tests/watch.rs`.
+//! saves, they fill in its form together, and what a session watched ends with it. The session itself is tested in `moqui-tui/tests/watch.rs`.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "tui"))]
 
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use moqui_core::context::ExecutionContextFactory;
 use moqui_host::tui::HostLink;
 use moqui_host::tui_remote::HttpLink;
+use moqui_lib::object::{to_plain_string, Value};
 use moqui_tui::{Key, KeyPress, Push, ScreenLink, Session, Subscription};
 
 const SCREEN_PATH: &str = "/apps/tuiwatch?emailMessageId=TW_1";
@@ -53,6 +55,7 @@ const SCREEN: &str = r#"<screen require-authentication="true" default-menu-title
         <form-single name="Message" transition="update" map="message">
             <field name="emailMessageId"><default-field><hidden/></default-field></field>
             <field name="subject"><default-field><text-line/></default-field></field>
+            <field name="body"><default-field><text-area/></default-field></field>
             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
         </form-single>
     </widgets>
@@ -104,7 +107,7 @@ impl Terminal {
         self.turn();
     }
 
-    fn subject_key(&self) -> String {
+    fn key_of(&self, name: &str) -> String {
         let fields = &self.session.index().fields;
         assert!(
             !fields.is_empty(),
@@ -112,25 +115,39 @@ impl Terminal {
             self.session.path(),
             self.session.message()
         );
-        fields
-            .values()
-            .find(|field| field.name == "subject")
-            .unwrap()
-            .id
-            .clone()
+        fields.values().find(|field| field.name == name).unwrap().id.clone()
+    }
+
+    fn subject_key(&self) -> String {
+        self.key_of("subject")
+    }
+
+    fn body(&self) -> String {
+        self.session.buffer(&self.key_of("body")).to_string()
     }
 
     fn subject(&self) -> String {
         self.session.buffer(&self.subject_key()).to_string()
     }
 
-    /// Type `text` after the subject and save it.
-    fn save(&mut self, text: &str) {
+    /// Type `text` after the subject.
+    fn write(&mut self, text: &str) {
         let key = self.subject_key();
         assert!(self.session.focus_key(&key));
         for ch in text.chars() {
             self.press(Key::Char(ch));
         }
+    }
+
+    /// Edit the form together with the others, or stop.
+    fn together(&mut self) {
+        self.session.press(&KeyPress::with_alt(Key::Char('e')), &self.link);
+        self.turn();
+    }
+
+    /// Type `text` after the subject and save it.
+    fn save(&mut self, text: &str) {
+        self.write(text);
         let button = self
             .session
             .index()
@@ -166,6 +183,19 @@ fn until(what: &str, both: &mut [&mut Terminal], done: impl Fn(&[&mut Terminal])
         both.iter_mut().for_each(|one| one.turn());
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn stored_subject(factory: &Arc<ExecutionContextFactory>) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let find = factory
+        .entity()
+        .unwrap()
+        .find("moqui.basic.email.EmailMessage")
+        .unwrap();
+    let message = find.eq("emailMessageId", Value::string("TW_1")).one().unwrap().unwrap();
+    message.get("subject").map(to_plain_string).unwrap_or_default()
 }
 
 #[test]
@@ -213,6 +243,45 @@ fn two_terminals_on_one_record_are_told_of_each_other() {
     assert_eq!(john.changed(), "", "a save of its own");
     ana.press(Key::F(5));
     assert_eq!(ana.subject(), "First by Ana, then John");
+
+    // they fill in the form together: each has what the other types, and one saves for both
+    john.together();
+    until("Ana is told that John would", &mut [&mut john, &mut ana], |both| {
+        both[1].people() == "John Doe edits a form here, Alt+E joins"
+    });
+    ana.together();
+    until("both edit it", &mut [&mut john, &mut ana], |both| {
+        both[0].people() == "Editing with Ana Watch" && both[1].people() == "Editing with John Doe"
+    });
+    // in a longer text at once, each at another place: what each typed is kept
+    for (one, key, text) in [(&mut john, Key::Home, "John: "), (&mut ana, Key::End, " by Ana")] {
+        assert!(one.session.focus_key(&one.key_of("body")));
+        one.press(key);
+        text.chars().for_each(|ch| one.press(Key::Char(ch)));
+    }
+    until("both have both texts", &mut [&mut john, &mut ana], |both| {
+        both.iter().all(|one| one.body() == "John: Text by Ana")
+    });
+    ana.write(" and Ana");
+    until("John has what Ana typed", &mut [&mut john, &mut ana], |both| {
+        both[0].subject() == "First by Ana, then John and Ana"
+    });
+    john.save(".");
+    let key = ana.subject_key();
+    until("Ana's form is saved too", &mut [&mut john, &mut ana], |both| {
+        both[1].subject() == "First by Ana, then John and Ana." && !both[1].session.is_dirty(&key)
+    });
+    assert_eq!(
+        (john.changed().as_str(), john.subject().as_str()),
+        ("", "First by Ana, then John and Ana.")
+    );
+    assert_eq!(stored_subject(factory), "First by Ana, then John and Ana.");
+    john.together();
+    ana.together();
+    until("both have stopped", &mut [&mut john, &mut ana], |both| {
+        both[0].people() == "Also here: Ana Watch" && both[1].people() == "Also here: John Doe"
+    });
+    assert_eq!(ana.changed(), "", "what was saved for both");
 
     // to type is told, and to leave
     let key = ana.subject_key();

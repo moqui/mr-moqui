@@ -2181,7 +2181,8 @@ level at the path itself (no walk down the default subscreens), which is how the
 - **Actions.** `link`: `text`, `url` with its parameters, `kind` (the `link-type`), `method`, `confirm`, `btnType`, `icon` (a Material Symbols
   name), `badge`, `tooltip`, `disabled`, and `label`, the title of the form-single field it is the widget of. A hidden-form link posts.
 - **Forms.** `form`: `name`, `kind`, `transitionUrl` (empty for a find form, which asks for the screen again with its fields), `method` (`post` to a transition; `get` when the form goes to a screen, which the client opens with the fields as parameters), `hidden`
-  `[{name, value}]` (credential names left out), `submitMessage`, `backgroundReloadId`, `backgroundHideId`, its fields and layout rows in `c`.
+  `[{name, value}]` (credential names left out), `submitMessage`, `backgroundReloadId`, `backgroundHideId`, `coEdit` (its key, entity and record id, when others may
+  [fill it in too](../logic/Entity-Watch.md#editing-a-form-together)), its fields and layout rows in `c`.
   A form with a file field has `multipart`.
   `formList`: `columns` `[{title, orderBy, printWidth, printWidthType, align}]`, `rows` `[{id, selectId, cells, hidden}]` (a cell is text, one
   node, or an array of the parts of a column that stacks several fields), `paging` `{index, size, count, maxIndex, rangeLow, rangeHigh}`,

@@ -47,10 +47,15 @@ impl Session {
     /// F5 in a dialog with a body of its own reads that again too, when it is another by now.
     pub(super) fn reload_changed_bodies(&mut self) {
         for id in self.watch_changed_dialogs() {
-            if let Some(url) = self.index.dynamic.get(&id).map(|info| info.url.clone()) {
-                self.rereading.insert(id.clone());
-                self.request_fragment(&id, &url);
-            }
+            self.reread_body(&id);
+        }
+    }
+
+    /// Read the body of an open dialog or a container again, with the focus where it is.
+    pub(super) fn reread_body(&mut self, id: &str) {
+        if let Some(url) = self.index.dynamic.get(id).map(|info| info.url.clone()) {
+            self.rereading.insert(id.to_string());
+            self.request_fragment(id, &url);
         }
     }
 
@@ -362,6 +367,8 @@ impl Session {
                     self.edits.set(field, crate::model::clean_text(&plain));
                 }
             }
+            // another chose what it depends on, and their text of it comes too
+            Some(Widget::TextLine { .. } | Widget::TextArea { .. }) if self.together_keeps(field) => {}
             Some(Widget::TextLine { .. }) if !plain.is_empty() => {
                 self.set_buffer(field, crate::model::clean_text(&plain));
             }

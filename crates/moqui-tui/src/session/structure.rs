@@ -938,7 +938,10 @@ impl Session {
                 out.push(had.leave);
             }
         }
+        // the parts first: a form is shared by one who shows it
         out.extend(self.watch_say());
+        self.together_step(Instant::now());
+        out.append(&mut self.frames_out);
         out
     }
 

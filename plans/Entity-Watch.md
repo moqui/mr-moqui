@@ -24,7 +24,7 @@ them edit one form together. The version checks some services already do stay as
 - **The shared draft holds only the record's own fields.** The task form also has a private note and the person's own hours; sharing those would show the note and log one person's time as another's.
 - **Not every form co-edits from the start.** It works by itself where a form's fields match its record, and is declared on the main edit forms. Most forms take script-built values.
 - **New rows:** a line added to an open order is noticed (its owner counts as changed). A new row that would match some list's filter is not.
-- **Later, not now:** the plain html client, drive text files. The terminal: P13.
+- **Later, not now:** the plain html client, drive text files. Knowledge pages in the terminal: P13.
 
 ## Design
 
@@ -230,6 +230,8 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 - **What stands for a session:** over HTTP the login key, as for any client. A terminal in the server's process (SSH, the browser terminal) has neither a session nor a key: its link does, and what it watches ends with it.
 - **What a terminal compares** is the document of a part without what no one sees: hidden values, messages, parameters. So a stamp alone that others changed is not told, and a save is refused until F5. The browser renews it without a word.
 - **Forms together** with the browser's room and messages, and a Knowledge page read live, then edited, through the services of section 12.
+- **In a form together** the terminal has the browser's part (`together.rs`, `session/together.rs`): `ScreenTui.js` names the same forms and the same kinds of values as `ScreenQvt.js`, which a test holds
+  them to. Alt+E begins, joins and stops. What another typed is no edit of the user's: leaving the screen asks about their own alone. A formatted text is left out, as the terminal does not edit it.
 
 ## Phases
 
@@ -251,7 +253,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
 | P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
 | P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24 |
-| P13 Terminal together | forms edited together, Knowledge pages live | Planned |
+| P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Forms done 2026-12-24; Knowledge pages planned |
 
 ## Measured
 

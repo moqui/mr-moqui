@@ -129,6 +129,12 @@ impl Session {
         if form.writes && !self.watch_may_save(&form, save) {
             return;
         }
+        if form.writes {
+            if let Some(by) = self.together_held(form_id) {
+                self.set_message(format!("{by} is saving this form, save again in a moment"), true);
+                return;
+            }
+        }
         let keys = form
             .fields
             .iter()
@@ -151,6 +157,7 @@ impl Session {
                 fields,
             },
         );
+        self.together_saving(form_id);
     }
 
     /// The find dialog of a list: the list again with its header fields as parameters.
@@ -207,6 +214,13 @@ impl Session {
 
     pub(super) fn transition_reply(&mut self, result: Result<TransitionOutcome, LinkError>) {
         let submitted = self.submitted.take();
+        let done = matches!(&result, Ok(outcome)
+            if outcome.messages.errors.is_empty() && outcome.messages.validation_errors.is_empty());
+        // the fields others fill in too: they keep what they show, which is of the draft
+        let shared = submitted
+            .as_ref()
+            .map(|submitted| self.together_saved(&submitted.form, done))
+            .unwrap_or_default();
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(err) => {
@@ -296,7 +310,8 @@ impl Session {
                 .as_ref()
                 .map(|(_, names)| self.kept_keys(&done.form, names))
                 .unwrap_or_default();
-            let dropped: Vec<String> = done.keys.iter().filter(|key| !kept.contains(key)).cloned().collect();
+            let stays = |key: &&String| kept.contains(key) || shared.contains(*key);
+            let dropped: Vec<String> = done.keys.iter().filter(|key| !stays(key)).cloned().collect();
             self.edits.drop_keys(&dropped);
             for key in &dropped {
                 self.cursors.remove(key);
@@ -454,6 +469,8 @@ impl Session {
     }
 
     pub(super) fn apply_choices(&mut self, field: &str, choices: Vec<Choice>) {
+        // another chose what these options depend on, and their choice of this one comes too
+        let kept = self.together_keeps(field);
         let value = self.buffer(field).to_string();
         let multiple = matches!(self.field_widget(field), Some(Widget::DropDown { multiple: true, .. }));
         let combo = matches!(self.field_widget(field), Some(Widget::DropDown { combo: true, .. }));
@@ -473,7 +490,7 @@ impl Session {
                     choices.insert(0, current.clone());
                 }
             }
-        } else if !value.is_empty() && !combo && !multiple && !known {
+        } else if !value.is_empty() && !combo && !multiple && !known && !kept {
             // a value the options do not hold goes: an edit after an edit, else where the screen starts (a start load
             // leaves the screen unchanged)
             if self.edits.is_dirty(field) {
@@ -484,7 +501,7 @@ impl Session {
         }
         // A drop-down left with no value takes the first choice where the browser's does (forms::takes_first): a value
         // the screen starts with when the user has not touched it, else an edit as the choice that emptied it was.
-        let first = (!search && self.buffer(field).is_empty())
+        let first = (!search && !kept && self.buffer(field).is_empty())
             .then(|| {
                 self.field_widget(field)
                     .and_then(|widget| forms::takes_first(widget, &choices))

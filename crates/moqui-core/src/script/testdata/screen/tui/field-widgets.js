@@ -13,9 +13,13 @@ try {
     }
     let $transitionUrl = "";
     let $formWrites = false;
-    $openChildren({t:"form",id:$uid("AllFields"),name:"AllFields",kind:"single",excludeEmptyFields:false,multipart:true,transitionUrl:$transitionUrl,domId:(String("AllFields" ?? "") + $sec()),writes:$formWrites,method:"",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""});
+    // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = "" === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("AllFields", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("AllFields"),name:"AllFields",kind:"single",excludeEmptyFields:false,multipart:true,transitionUrl:$transitionUrl,domId:(String("AllFields" ?? "") + $sec()),writes:$formWrites,method:"",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:"",...($shared ? {coEdit:$shared} : {})});
     $openChildren({t:"row",id:$uid("AllFields.l0")});
-$emit((() => {
+{
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"firstName"},"parent":{"name":"form-single","attrs":{"name":"AllFields","map":"fv"},"parent":{"name":"widgets","attrs":{}}}}});
@@ -33,7 +37,10 @@ $emit((() => {
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["firstName", "text"]);
+}
 if ($isAgent()) $emit({t:"field",id:$uid("AllFields.bio"),name:"bio",title:String(ec.l10n.localize("About") || ""),w:{kind:"display",text:$aiOffText()}});
 else {
 $emit((() => {
@@ -58,6 +65,8 @@ $emit((() => {
 }
 $closeChildren();
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }

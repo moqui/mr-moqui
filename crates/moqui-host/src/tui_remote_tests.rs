@@ -303,6 +303,22 @@ fn screen_redirects_keep_session_cookies_in_memory_with_their_scope() {
         .all(|request| request.headers.get("login_key").map(String::as_str) == Some("K1")));
 }
 
+/// The server knows a frame of a form filled in together by its first name, whatever its values hold.
+#[test]
+fn a_frame_of_a_form_begins_with_its_kind() {
+    let frame = serde_json::json!({ "field": "a", "form": "set", "value": { "form": "x" } });
+    assert_eq!(
+        socket_text(&frame),
+        r#"{"form":"set","field":"a","value":{"form":"x"}}"#
+    );
+    assert_eq!(
+        socket_text(&serde_json::json!({ "form": "join" })),
+        r#"{"form":"join"}"#
+    );
+    let other = serde_json::json!({ "topic": "calc:1", "a": 1 });
+    assert_eq!(socket_text(&other), other.to_string());
+}
+
 #[test]
 fn a_tui_sign_in_with_no_key_is_refused_and_nothing_is_kept() {
     let (base, _) = fake_server(|_| (200, vec![], r#"{"loggedIn": true}"#.to_string()));

@@ -533,6 +533,8 @@ fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
 fn a_word_of_entity_watch_is_no_notification() {
     let push = socket_push(&serde_json::json!({ "watch": "news", "tab": "t", "scopes": [] }));
     assert_eq!((push.topic.as_str(), push.frame), (WATCH_TOPIC, true));
+    let push = socket_push(&serde_json::json!({ "form": "set", "tab": "t", "key": "k", "field": "topic" }));
+    assert_eq!((push.topic.as_str(), push.frame), (WATCH_TOPIC, true));
     let note = socket_push(&serde_json::json!({ "topic": "Note", "watch": "x", "message": {}, "title": "Hello" }));
     assert_eq!(
         (note.topic.as_str(), note.title.as_str(), note.frame),

@@ -20,7 +20,7 @@
 //! name the server knows it by) and the number of the load it shows. Requests are marked as they go out
 //! ([`Session::take_requests`]), so whatever asks for a part needs to know nothing of this.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ use crate::keys::Action;
 use crate::link::{LinkCall, LinkError, Reply};
 use crate::model::Node;
 use crate::nav::level_path;
-use crate::state::{Confirm, ConfirmKind, Purpose, Request, Save, TypedOver};
+use crate::state::{Confirm, Purpose, Request, Save, TypedOver};
 use crate::watch::{Look, Mark, TabAsk, Watched};
 
 /// The seconds before a part is looked at again while changes to it go on.
@@ -51,6 +51,8 @@ const MAX_PARTS: usize = 64;
 const RETRIES: u8 = 3;
 /// The wait before a failed one is.
 const RETRY: Duration = Duration::from_secs(15);
+/// The server takes a part's word on what its user may edit in a form for a little over three minutes.
+const RENEW_SHARED: Duration = Duration::from_secs(110);
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -171,6 +173,8 @@ struct Flown {
 struct Person {
     name: String,
     editing: bool,
+    /// What the server calls them where they fill in a form together.
+    marks: Vec<String>,
 }
 
 /// What the title line says of the screen: the whole text, and what is left of it where there is no room.
@@ -178,6 +182,8 @@ struct Person {
 pub struct Notice {
     pub text: String,
     pub short: String,
+    /// What the user may do about it, after the text where there is room for both.
+    pub hint: String,
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +216,8 @@ pub(super) struct Watch {
     changer_at: Json,
     /// A form is saved though its screen changed.
     save_anyway: bool,
+    /// The parts with a form filled in together, which are read again soon enough that the server knows the user may.
+    shared: BTreeSet<Key>,
 }
 
 impl Default for Watch {
@@ -235,6 +243,7 @@ impl Default for Watch {
             changer: String::new(),
             changer_at: Json::Null,
             save_anyway: false,
+            shared: BTreeSet::new(),
         }
     }
 }
@@ -252,7 +261,7 @@ fn part_of(spread: Duration) -> Duration {
     Duration::from_millis(RandomState::new().build_hasher().finish() % (millis + 1))
 }
 
-fn text_of(value: &Json, name: &str) -> String {
+pub(super) fn text_of(value: &Json, name: &str) -> String {
     value.get(name).and_then(Json::as_str).unwrap_or_default().to_string()
 }
 
@@ -375,6 +384,9 @@ impl Watch {
             .filter(|(_, part)| part.live())
             .filter_map(|(key, part)| {
                 let told = part.told.as_ref().is_some_and(|told| told.changed);
+                if part.mark == Mark::Watched && part.due.is_none() && self.shared.contains(key) {
+                    return Some((key.clone(), part.at + RENEW_SHARED));
+                }
                 let at = match part.due {
                     Some(due) if !(idle && part.lapsed && !told) => due,
                     // what a screen gives once cannot be asked again
@@ -452,7 +464,7 @@ impl Session {
             return None;
         }
         self.watch_keep_shown();
-        let editing = self.edits.any_dirty();
+        let editing = self.has_own_edits();
         let watch = &mut self.watch;
         let mut live: Vec<&Part> = watch.parts.values().filter(|part| part.live()).collect();
         if live.is_empty() && !watch.spoke {
@@ -543,7 +555,10 @@ impl Session {
         let kind = text_of(message, "watch");
         match kind.as_str() {
             // the channel is there, or there again
-            "open" => self.watch.said = None,
+            "open" => {
+                self.watch.said = None;
+                self.together_lost(Instant::now());
+            }
             "off" => {
                 self.watch.spoke = false;
                 self.watch_end();
@@ -887,9 +902,16 @@ impl Session {
                 let person = Person {
                     name: person_name(person),
                     editing: flag_of(person, "editing"),
+                    marks: Some(text_of(person, "mark"))
+                        .filter(|mark| !mark.is_empty())
+                        .into_iter()
+                        .collect(),
                 };
                 match people.iter_mut().find(|known| known.name == person.name) {
-                    Some(known) => known.editing |= person.editing,
+                    Some(known) => {
+                        known.editing |= person.editing;
+                        known.marks.extend(person.marks);
+                    }
                     None => people.push(person),
                 }
             }
@@ -903,8 +925,7 @@ impl Session {
     /// That the screen changed since it was read, and by whom.
     pub fn changed_notice(&self) -> Option<Notice> {
         let records = self.watch.waiting()?;
-        let chords = self.keys.chords(Action::Refresh);
-        let key = chords.first().map_or_else(|| "F5".to_string(), |press| press.label());
+        let key = self.key_label(Action::Refresh);
         let by = if !self.watch.changer.is_empty() {
             format!(" by {}", self.watch.changer)
         } else if !records.is_empty() && records.iter().all(|(_, by)| *by == By::You) {
@@ -915,11 +936,23 @@ impl Session {
         Some(Notice {
             text: format!("Changed{by}, {key} reads it"),
             short: format!("Changed ({key})"),
+            hint: String::new(),
         })
     }
 
-    /// Who else has the screen's records open.
+    /// The key of an action, as the notices name it.
+    pub(super) fn key_label(&self, action: Action) -> String {
+        let chords = self.keys.chords(action);
+        chords
+            .first()
+            .map_or_else(|| action.title().to_string(), |press| press.label())
+    }
+
+    /// Who fills in a form with the user, or offers to, else who else has the screen's records open.
     pub fn people_notice(&self) -> Option<Notice> {
+        if let Some(notice) = self.together_notice() {
+            return Some(notice);
+        }
         let watch = &self.watch;
         if watch.people.is_empty() {
             return None;
@@ -938,7 +971,18 @@ impl Session {
         Some(Notice {
             text: format!("Also here: {}{more}", named.join(", ")),
             short: format!("+{count} here"),
+            hint: self.together_hint(),
         })
+    }
+
+    /// The name of one who fills in a form with the user, when the user may see it.
+    pub(super) fn name_of_mark(&self, mark: &str) -> String {
+        let person = self
+            .watch
+            .people
+            .iter()
+            .find(|person| person.marks.iter().any(|one| one == mark));
+        person.map_or_else(|| "Someone".to_string(), |person| person.name.clone())
     }
 
     // ---- fields and saves ----
@@ -953,52 +997,77 @@ impl Session {
     /// The screen comes again with `fresh` values: each field typed in whose value is another now is asked about. The text
     /// typed stays until it is answered.
     pub(super) fn ask_typed_over(&mut self, fresh: &BTreeMap<String, String>) {
-        let mut asked: Vec<TypedOver> = self
+        let asked: Vec<TypedOver> = self
             .edits
             .changed_under(fresh)
             .into_iter()
+            .filter(|key| !self.together_settled(key))
             .map(|key| {
-                let node = key.split('#').next().unwrap_or(&key);
-                let shown = |value: &str| {
-                    let choices = self.index.choices(node);
-                    let label = choices
-                        .iter()
-                        .find(|choice| choice.value == value)
-                        .map(|choice| &choice.label);
-                    label
-                        .filter(|label| !label.is_empty())
-                        .cloned()
-                        .unwrap_or_else(|| value.to_string())
-                };
-                let field = self.index.fields.get(node);
-                TypedOver {
-                    label: field
-                        .map(|field| {
-                            if field.title.is_empty() {
-                                &field.name
-                            } else {
-                                &field.title
-                            }
-                        })
-                        .cloned()
-                        .unwrap_or_else(|| node.to_string()),
-                    mine: shown(self.edits.get(&key)),
-                    theirs: shown(fresh.get(&key).map(String::as_str).unwrap_or_default()),
-                    key,
-                }
+                let theirs = fresh.get(&key).map(String::as_str).unwrap_or_default();
+                self.typed_over(&key, self.edits.get(&key), theirs, false)
             })
             .collect();
         // the last pushed is the first asked
-        asked.reverse();
-        for field in asked {
-            // one still open for the field is asked with the newer value
-            self.overlays.retain(|overlay| match overlay {
-                Overlay::Confirm(confirm) => {
-                    !matches!(&confirm.kind, ConfirmKind::Changed(open) if open.key == field.key)
-                }
-                _ => true,
+        for field in asked.into_iter().rev() {
+            self.ask_typed(field);
+        }
+    }
+
+    /// The question about the field `key`, in which the user typed `mine` and another `theirs`. `draft`: it shows the
+    /// other's now.
+    pub(super) fn typed_over(&self, key: &str, mine: &str, theirs: &str, draft: bool) -> TypedOver {
+        let node = key.split('#').next().unwrap_or(key);
+        let shown = |value: &str| {
+            let choice = self.index.choices(node).iter().find(|choice| choice.value == value);
+            let label = choice
+                .map(|choice| choice.label.clone())
+                .filter(|label| !label.is_empty());
+            label.unwrap_or_else(|| value.to_string())
+        };
+        let field = self.index.fields.get(node);
+        let title = field.map(|field| {
+            if field.title.is_empty() {
+                &field.name
+            } else {
+                &field.title
+            }
+        });
+        TypedOver {
+            key: key.to_string(),
+            label: title.cloned().unwrap_or_else(|| node.to_string()),
+            mine: shown(mine),
+            theirs: shown(theirs),
+            draft: draft.then(|| mine.to_string()),
+        }
+    }
+
+    /// The parts of the screen that `form` is in: one, or for a body within a body both.
+    fn parts_of(&self, form: &FormInfo) -> Vec<Key> {
+        let within = |id: &str| form.id.strip_prefix(id).is_some_and(|rest| rest.starts_with('/'));
+        let bodies: Vec<Key> = self
+            .watch
+            .parts
+            .keys()
+            .filter(|key| matches!(key, Key::Fragment(id) if within(id)))
+            .cloned()
+            .collect();
+        if !bodies.is_empty() {
+            return bodies;
+        }
+        let holds = |nodes: &[Node]| {
+            let mut found = false;
+            // by its fields, as a list's rows are forms with no node of their own
+            crate::model::walk(nodes, &mut |node| {
+                found |= matches!(node, Node::Field { id, .. } if form.fields.contains(id));
             });
-            self.overlays.push(Overlay::Confirm(Confirm::changed(field)));
+            found
+        };
+        if let Some(level) = self.nav.parents().iter().find(|level| holds(&level.model.c)) {
+            vec![Key::Parent(level.model.screen.path.clone())]
+        } else if holds(&self.model().c) {
+            vec![Key::Leaf]
+        } else {
+            Vec::new()
         }
     }
 
@@ -1009,32 +1078,58 @@ impl Session {
             return true;
         }
         let changed = |key: &Key| self.watch.parts.get(key).is_some_and(|part| part.changed.is_some());
-        let within = |id: &str| form.id.strip_prefix(id).is_some_and(|rest| rest.starts_with('/'));
-        let fragments: Vec<&Key> = self
-            .watch
-            .parts
-            .keys()
-            .filter(|key| matches!(key, Key::Fragment(id) if within(id)))
-            .collect();
-        let holds = |nodes: &[Node]| {
-            let mut found = false;
-            // by its fields, as a list's rows are forms with no node of their own
-            crate::model::walk(nodes, &mut |node| {
-                found |= matches!(node, Node::Field { id, .. } if form.fields.contains(id));
-            });
-            found
-        };
-        let stale = if !fragments.is_empty() {
-            fragments.into_iter().any(changed)
-        } else if let Some(level) = self.nav.parents().iter().find(|level| holds(&level.model.c)) {
-            changed(&Key::Parent(level.model.screen.path.clone()))
-        } else {
-            holds(&self.model().c) && changed(&Key::Leaf)
-        };
+        let stale = self.parts_of(form).iter().any(changed);
         if stale {
             self.overlays.push(Overlay::Confirm(Confirm::stale(save())));
         }
         !stale
+    }
+
+    // ---- for the forms filled in together ----
+
+    pub(super) fn watches(&self) -> bool {
+        self.watch.on
+    }
+
+    pub(super) fn watch_tab(&self) -> &str {
+        &self.watch.tab
+    }
+
+    /// The body, of a dialog or a container, that the form is in.
+    pub(super) fn form_body(&self, form: &str) -> Option<String> {
+        let form = self.index.forms.get(form)?;
+        self.parts_of(form).into_iter().find_map(|key| match key {
+            Key::Fragment(id) => Some(id),
+            _ => None,
+        })
+    }
+
+    /// These forms are filled in together: their parts are read again while they are.
+    pub(super) fn watch_share(&mut self, forms: &[String]) {
+        let forms = forms.iter().filter_map(|form| self.index.forms.get(form));
+        let shared: BTreeSet<Key> = forms.flat_map(|form| self.parts_of(form)).collect();
+        if shared != self.watch.shared {
+            self.watch.shared = shared;
+            self.watch_schedule();
+        }
+    }
+
+    /// A form is about to be joined: its part is read again when the server's word on it is an old one.
+    pub(super) fn watch_part_is_fresh(&mut self, form: &str, now: Instant) {
+        let keys = self
+            .index
+            .forms
+            .get(form)
+            .map(|form| self.parts_of(form))
+            .unwrap_or_default();
+        for key in keys {
+            if let Some(part) = self.watch.parts.get_mut(&key) {
+                if part.due.is_none() && now.duration_since(part.at) > RENEW_SHARED {
+                    part.due = Some(now);
+                }
+            }
+        }
+        self.watch_schedule();
     }
 
     /// The answer to that question was to save anyway.

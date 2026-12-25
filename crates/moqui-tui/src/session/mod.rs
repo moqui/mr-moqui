@@ -47,6 +47,7 @@ mod shell;
 mod shortcuts;
 mod structure;
 mod submit;
+mod together;
 mod walk;
 mod watch;
 
@@ -254,6 +255,8 @@ pub enum Timer {
     Watch,
     /// Ask who else has the screen's records open.
     WatchPeople,
+    /// Send what was typed in a form filled in together, or join it again.
+    Together,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -470,6 +473,8 @@ pub struct Session {
     assist: crate::assist::Assist,
     /// What the server tells of changes to the screen (Entity Watch).
     watch: watch::Watch,
+    /// The forms of the screen filled in together with others.
+    together: together::Together,
 }
 
 impl Session {
@@ -563,6 +568,7 @@ impl Session {
             preview_tops: BTreeMap::new(),
             assist: crate::assist::Assist::default(),
             watch: watch::Watch::default(),
+            together: together::Together::default(),
         };
         session.reindex(false);
         session.show_model_messages();
@@ -962,6 +968,7 @@ impl Session {
             Timer::Palette => self.request_palette(),
             Timer::Assist => self.assist_poll(false),
             Timer::Watch => self.watch_turn(now),
+            Timer::Together => self.together_step(now),
             Timer::WatchPeople => self.watch_people_turn(),
             Timer::Component(id) => {
                 if self.component_poll_enabled(&id) {
@@ -1797,6 +1804,7 @@ impl Session {
             Action::FindPrev => self.find_next(false),
             Action::Messages => self.overlays.push(Overlay::Messages),
             Action::Tray => self.open_tray(0),
+            Action::Together => self.toggle_together(),
             Action::EditRow => self.edit_row(),
             Action::Info => self.overlays.push(Overlay::Info),
             Action::Prompt => self.prompt(),
@@ -1850,7 +1858,7 @@ impl Session {
             Action::Log if self.log_offered => self.log_open = !self.log_open,
             Action::Log => self.set_message("The log is not offered in this session.".to_string(), false),
             Action::Quit => {
-                if self.edits.any_dirty() {
+                if self.has_own_edits() {
                     self.overlays.push(Overlay::Confirm(Confirm::leave(Then::Quit)));
                 } else {
                     self.quit = true;
@@ -1969,7 +1977,7 @@ impl Session {
     }
 
     fn back(&mut self) {
-        if self.edits.any_dirty() {
+        if self.has_own_edits() {
             self.overlays.push(Overlay::Confirm(Confirm::leave(Then::Back)));
             return;
         }
@@ -2194,7 +2202,7 @@ impl Session {
             self.open = Some(url.to_string());
             return;
         }
-        if self.edits.any_dirty() {
+        if self.has_own_edits() {
             self.overlays
                 .push(Overlay::Confirm(Confirm::leave(Then::Navigate(url.to_string()))));
             return;
@@ -2609,6 +2617,7 @@ impl Session {
         }
         self.edits.load(fresh, keep);
         if !keep {
+            self.together_remade();
             self.start_loads.clear();
         }
         for (field, choices) in &self.start_loads {

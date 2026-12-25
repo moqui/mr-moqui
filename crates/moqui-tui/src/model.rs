@@ -500,6 +500,9 @@ pub enum Node {
         /// The name of its `focus-field`: the field the cursor goes back to when its submit answers with this screen.
         #[serde(default, rename = "focusField", skip_serializing_if = "String::is_empty")]
         focus_field: String,
+        /// What the form is known by to those who may fill it in together: a key, the entity and the id of its record.
+        #[serde(default, rename = "coEdit", skip_serializing_if = "String::is_empty")]
+        co_edit: String,
         #[serde(default)]
         c: Vec<Node>,
     },

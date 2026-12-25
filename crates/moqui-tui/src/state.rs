@@ -301,6 +301,15 @@ impl Edits {
         }
     }
 
+    /// What a field shows is saved: it is what the field came with, and no edit.
+    pub fn stands(&mut self, key: &str) {
+        self.dirty.remove(key);
+        self.starts.remove(key);
+        if let Some(value) = self.buffers.get(key) {
+            self.originals.insert(key.to_string(), value.clone());
+        }
+    }
+
     /// Forget the edits of these keys, as after their form was saved.
     pub fn drop_keys<'a>(&mut self, keys: impl IntoIterator<Item = &'a String>) {
         for key in keys {
@@ -377,6 +386,8 @@ pub struct TypedOver {
     /// The value typed and the one the server has now, as the field shows them.
     pub mine: String,
     pub theirs: String,
+    /// In a form filled in together the field shows the other's value until this one, as it was typed, is kept.
+    pub draft: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -447,6 +458,11 @@ impl Confirm {
             from: 0,
             seen: 0,
         }
+    }
+
+    /// Whether it asks about what was typed in the field `key`.
+    pub fn is_about(&self, key: &str) -> bool {
+        matches!(&self.kind, ConfirmKind::Changed(field) if field.key == key)
     }
 
     pub fn stale(save: Save) -> Self {

@@ -152,6 +152,13 @@ impl Session {
                 }
             }
             (ConfirmKind::Ask(_), "Yes") | (ConfirmKind::Stale, "Save anyway") => self.run_then(confirm.then.clone()),
+            (ConfirmKind::Changed(field), "Keep mine") => {
+                if let Some(mine) = field.draft.clone() {
+                    self.set_buffer(&field.key, mine);
+                }
+            }
+            // the draft has it already, or what became of it since
+            (ConfirmKind::Changed(field), "Take theirs") if field.draft.is_some() => {}
             (ConfirmKind::Changed(field), "Take theirs") => {
                 let theirs = self.edits.original(&field.key).to_string();
                 self.set_buffer(&field.key, theirs);

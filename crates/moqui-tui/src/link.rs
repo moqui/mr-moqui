@@ -190,6 +190,8 @@ pub struct ShellInfo {
     /// Whether the server tells of changes to what a screen shows and the user left it on (`ENTITY_WATCH`); None from a
     /// server that does not say.
     pub entity_watch: Option<bool>,
+    /// How the user's numbers and times are written, for the forms filled in together.
+    pub locale: crate::together::Locale,
 }
 
 /// A quick create item or a palette action: what it is called, and the screen or form it opens.

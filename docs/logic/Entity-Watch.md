@@ -122,6 +122,10 @@ record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded 
   by one: **Keep mine** (Enter or Esc) or **Take theirs**.
 - A save on a screen that is said to have changed asks first: **Read it first**, **Save anyway** or Cancel.
 - A stamp alone that others changed shows nothing, so nothing is said. A save is then refused as before, and goes through after F5.
+- **Forms filled in together.** With others at the record Alt+E is **Edit together**, or joins those who already do, whether they
+  are at a browser or a terminal; Alt+E again stops. The title line says **Editing with Ana**, and a name stands after the field its
+  user is in. It works as [above](#editing-a-form-together): one draft, one save, and what each types in a text area is kept. A
+  field both typed in is asked about: **Keep mine** or **Take theirs**. A formatted text, which the terminal only shows, is left out.
 - The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
   it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
 

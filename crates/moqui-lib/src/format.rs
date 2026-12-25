@@ -45,7 +45,7 @@ fn spanish_with_point(region: &str) -> bool {
 }
 
 /// Grouping and decimal separators for a locale such as `en_US`, `de` or `fr-CA`.
-fn separators(locale: &str) -> (&'static str, &'static str) {
+pub fn separators(locale: &str) -> (&'static str, &'static str) {
     let language = locale.split(['_', '-']).next().unwrap_or("");
     let region = locale.split(['_', '-']).nth(1).unwrap_or("");
     match (language, region) {

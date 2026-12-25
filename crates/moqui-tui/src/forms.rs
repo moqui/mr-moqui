@@ -109,6 +109,8 @@ pub struct FormInfo {
     /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
     /// screen.
     pub focus_field: String,
+    /// What it is known by to those who may fill it in together ([`Node::Form`]'s `co_edit`); empty when it is not shared.
+    pub co_edit: String,
     /// A list's row: a data row's form, or a first, second or last row with its own transition (the form node's `kind`
     /// `row`, an entry list's add row), where a word typed would press a screen key's letter.
     pub list_row: bool,
@@ -349,8 +351,8 @@ impl Index {
                     writes,
                     list,
                     focus_field,
+                    co_edit,
                     c,
-                    ..
                 } => {
                     let mut fields = Vec::new();
                     let mut focus = String::new();
@@ -391,6 +393,7 @@ impl Index {
                             dom_id: dom_id.clone(),
                             writes: *writes,
                             focus_field: focus,
+                            co_edit: co_edit.clone(),
                             list_row: kind == "row",
                         },
                     );
@@ -1136,7 +1139,18 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         dom_id: list.dom_id.clone(),
         writes: list.writes,
         focus_field: String::new(),
+        co_edit: String::new(),
         list_row: true,
+    }
+}
+
+/// Whether the value of `field`, or what it offers, is asked for with that of the field `name`.
+pub fn depends_on(field: &FieldInfo, name: &str) -> bool {
+    match &field.widget {
+        Widget::DropDown { depends_on, .. }
+        | Widget::TextLine { depends_on, .. }
+        | Widget::TextArea { depends_on, .. } => depends_on.values().any(|dep| names_field(dep, name, &field.name)),
+        _ => false,
     }
 }
 
@@ -1548,6 +1562,11 @@ fn strftime_of(format: &str) -> Option<String> {
         index += run;
     }
     Some(out)
+}
+
+/// The format of a date field as `strftime`; none when it holds what this does not map.
+pub fn strftime(format: &str, date_type: &str) -> Option<String> {
+    strftime_of(&date_pattern(format, date_type))
 }
 
 fn date_pattern(format: &str, date_type: &str) -> String {

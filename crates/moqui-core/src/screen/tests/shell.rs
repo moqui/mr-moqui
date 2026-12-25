@@ -636,7 +636,8 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         data["tui"],
         json!({"breakpoints": {"md": 110}, "colors": {"primary": "#1976d2", "negative": "#c10015"},
             "keys": {"back": "f3 | alt+left", "refresh": "f5"}, "drawerOpen": null, "mouse": null,
-            "keyScheme": "classic"})
+            "keyScheme": "classic", "entityWatch": true, "locale": "en_US",
+            "timeZone": crate::l10n::server_time_zone_name()})
     );
     let text = logged(&lines);
     assert!(

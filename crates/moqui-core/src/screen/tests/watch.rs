@@ -23,7 +23,7 @@ use moqui_lib::object::Value;
 use super::{header_value, request, webroot, World};
 use crate::screen::{serve_at, RenderOrigin};
 use crate::watch::check::CHECK_HEADER;
-use crate::watch::{form_text, record_key, Credential, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
+use crate::watch::{form_text, record_key, Credential, Form, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
 use crate::web::{WebRequest, WebResponse};
 
 const JOB: &str = "moqui.basic.print.PrintJob";
@@ -407,7 +407,7 @@ fn only_a_check_the_server_asked_for_is_no_tarpit_hit() {
 
 /// A form of a record is known by the same key to all who have it open, and says which fields its user may edit there: not
 /// what is only shown, hidden, disabled, a password, encrypted in some entity, or said to be the user's own. A form that adds a record, one
-/// of a script's map that names no entity, and one turned off are their user's alone.
+/// of a script's map that names no entity, and one turned off are their user's alone. At a terminal they are the same forms.
 #[test]
 fn a_form_of_a_record_says_what_its_user_may_edit() {
     let page = Page::open("forms");
@@ -491,4 +491,13 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
     assert_eq!(again, [forms[0].1.key, forms[1].1.key]);
     // a request that is no tab's draws the form as it always was
     assert!(!page.get("/Forms.qvt", "").body_text().contains("co-edit="));
+
+    let body = page.get("/Forms.tui", "t3;;s1;1").body_text();
+    let there = page.world.facade.watches().take_new_forms();
+    let known = |forms: &[(TabKey, Arc<Form>)]| -> Vec<_> {
+        forms.iter().map(|(_, form)| (form.key, form.fields.clone())).collect()
+    };
+    assert_eq!(known(&there), known(&forms), "{body}");
+    assert_eq!(body.matches("\"coEdit\"").count(), 2, "{body}");
+    assert!(!page.get("/Forms.tui", "").body_text().contains("coEdit"));
 }

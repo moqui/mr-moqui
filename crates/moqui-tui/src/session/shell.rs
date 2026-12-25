@@ -251,7 +251,12 @@ impl Session {
     /// The screen's record: the last `context` of the levels shown, the leaf's after its parents', as (entity, id,
     /// title). Quick create sends it, and offers the kinds that need one only while there is one.
     pub fn screen_record(&self) -> Option<(String, String, String)> {
-        let mut found = None;
+        self.screen_records().pop()
+    }
+
+    /// The records of the levels shown, as [`Self::screen_record`] has the last of them.
+    pub(super) fn screen_records(&self) -> Vec<(String, String, String)> {
+        let mut found = Vec::new();
         for model in self.nav.models() {
             crate::model::walk(&model.c, &mut |node| {
                 if let Node::Context {
@@ -259,7 +264,7 @@ impl Session {
                 } = node
                 {
                     if !entity.is_empty() && !record.is_empty() {
-                        found = Some((entity.clone(), record.clone(), title.clone()));
+                        found.push((entity.clone(), record.clone(), title.clone()));
                     }
                 }
             });
@@ -1167,7 +1172,9 @@ impl Session {
     /// reads a counter.
     pub fn on_push(&mut self, push: &crate::link::Push) {
         if push.frame {
-            if push.topic == crate::link::WATCH_TOPIC {
+            if push.message.get("form").is_some() {
+                self.together_push(&push.message);
+            } else if push.topic == crate::link::WATCH_TOPIC {
                 self.watch_push(&push.message);
             } else {
                 self.component_push(push);

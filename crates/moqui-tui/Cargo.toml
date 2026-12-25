@@ -23,6 +23,8 @@ pulldown-cmark = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# What two people typed in one text at a time is merged by its words.
+similar = { workspace = true }
 revue = { workspace = true, optional = true, default-features = false, features = ["markdown"] }
 
 [dev-dependencies]

@@ -256,7 +256,12 @@ fn notices(session: &Session) -> Vec<(String, String)> {
         Some(notice) => format!("{}  ", if short { &notice.short } else { &notice.text }),
         None => String::new(),
     };
-    let mut out = vec![(of(&changed, false), of(&people, false))];
+    let hint = people.as_ref().map(|people| people.hint.as_str()).unwrap_or_default();
+    let mut out = Vec::new();
+    if let Some(people) = people.as_ref().filter(|_| !hint.is_empty()) {
+        out.push((of(&changed, false), format!("{}{hint}  ", people.text)));
+    }
+    out.push((of(&changed, false), of(&people, false)));
     if people.is_some() {
         out.push((of(&changed, false), of(&people, true)));
     }
@@ -1144,6 +1149,13 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
                 1,
             ))
             .unwrap_or(0);
+        }
+        // who else is in the field, in a form filled in together
+        let others = session.others_in(key);
+        if !others.is_empty() {
+            let names = format!(" {}", others.join(", "));
+            let room = usize::from(paint.right.saturating_sub(col));
+            col += u16::try_from(paint.text(col, y, &names, Look::role(Role::Info), room)).unwrap_or(0);
         }
         // A value Assist filled is tagged, so color is not the only cue (plan 4.11).
         if session.assist_filled(key) {

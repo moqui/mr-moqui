@@ -32,6 +32,7 @@ mod nav;
 mod session;
 mod state;
 mod theme;
+mod together;
 #[cfg(feature = "ui")]
 mod ui;
 mod watch;
@@ -79,6 +80,7 @@ pub use state::{
     AssistApproval, Confirm, ConfirmKind, Edits, Finished, Lanes, Purpose, Request, Save, Then, TypedOver,
 };
 pub use theme::{Depth, Glyph, Role, Theme};
+pub use together::Locale;
 #[cfg(feature = "ui")]
 pub use ui::{
     from_revue, render_text, run_local, run_session, save_download, snapshot, Agent, AgentAnswer, AgentSnapshot,

@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! Entity Watch in the terminal (docs/logic/Entity-Watch.md, "The terminal"): what the session says to the server of what it
-//! shows, the quiet looks after news, what the title line says, and the questions for what was typed over a value that
-//! others changed.
+//! shows, the quiet looks after news, what the title line says, the questions for what was typed over a value that
+//! others changed, and a form filled in with them.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -64,7 +64,9 @@ impl Server {
             "c": [
                 { "t": "text", "id": "count", "text": format!("Seen {}", count.unwrap_or(0)) },
                 { "t": "dynamicDialog", "id": "View", "url": "/view", "button": "View", "title": "View it" },
-                { "t": "form", "id": "F", "name": "F", "transitionUrl": "/apps/app/Task/update", "writes": true, "c": [
+                { "t": "form", "id": "F", "name": "F", "transitionUrl": "/apps/app/Task/update", "writes": true, "coEdit": "k1 Task T1", "c": [
+                    { "t": "field", "id": "F.memo", "name": "memo", "title": "Memo",
+                        "w": { "kind": "textArea", "value": "One two", "editorType": "md" } },
                     { "t": "field", "id": "F.name", "name": "name", "title": "Name",
                         "w": { "kind": "textLine", "value": *self.name.lock().unwrap() } },
                     { "t": "field", "id": "F.note", "name": "note", "title": "Note",
@@ -467,6 +469,217 @@ fn the_others_at_the_record_are_named() {
     assert_eq!(server.people_asked()[0].get("lastChange"), None);
     push(&mut session, json!({ "watch": "people", "tab": tab, "records": [] }));
     assert_eq!(session.people_notice(), None);
+}
+
+fn said(session: &mut Session, tab: &str, message: Value) {
+    let mut message = message;
+    message["tab"] = json!(tab);
+    message["key"] = json!("k1");
+    push(session, message);
+}
+
+/// The frames of the form that went out by `millis` from now, without the key and the tab, which all have.
+fn forms(session: &mut Session, tab: &str, millis: u64) -> Vec<Value> {
+    let mut out = session.take_frames();
+    session.on_time(Instant::now() + Duration::from_millis(millis));
+    out.extend(session.take_frames());
+    let of_form = out.into_iter().filter(|frame| frame.get("form").is_some());
+    of_form
+        .map(|mut frame| {
+            assert_eq!((&frame["tab"], &frame["key"]), (&json!(tab), &json!("k1")));
+            let fields = frame.as_object_mut().unwrap();
+            fields.remove("tab");
+            fields.remove("key");
+            frame
+        })
+        .collect()
+}
+
+/// The user joins those who edit the form, with their draft `values`.
+fn together(session: &mut Session, server: &Server, values: Value) -> String {
+    let (tab, _, _) = part(server);
+    // the turn of the loop in which the screen came
+    session.take_frames();
+    session.press(&KeyPress::with_alt(Key::Char('e')), server);
+    assert_eq!(forms(session, &tab, 0), [json!({ "form": "join" })]);
+    let joined = json!({ "form": "joined", "fields": { "name": "text", "note": "text", "memo": "long" }, "values": values,
+        "peers": [["m2", "name"]], "saving": null, "had": null });
+    said(session, &tab, joined);
+    tab
+}
+
+fn people(session: &Session) -> String {
+    session.people_notice().map(|notice| notice.text).unwrap_or_default()
+}
+
+/// A form is filled in with the others from the user's word on it: theirs is in the fields as it comes, the user's goes to
+/// them, and the user stays where they are in a text that others change before them.
+#[test]
+fn a_form_is_filled_in_with_the_others() {
+    let server = Server::new();
+    let mut session = open(&server);
+    session.take_frames();
+    let (tab, _, _) = part(&server);
+    *server.people.lock().unwrap() = json!({ "recordList": [{ "entity": "Task", "id": "T1", "more": 0,
+        "people": [{ "name": "Ana", "mark": "m2", "editing": true }] }] });
+    push(
+        &mut session,
+        json!({ "watch": "people", "tab": tab, "records": [["Task", "T1"]] }),
+    );
+    pass_time(&mut session, &server);
+    assert_eq!(session.people_notice().unwrap().hint, ", Alt+E edits together");
+    said(&mut session, &tab, json!({ "form": "open", "peers": ["m2"] }));
+    assert_eq!(people(&session), "Ana edits a form here, Alt+E joins");
+    assert!(
+        forms(&mut session, &tab, 300).is_empty(),
+        "nothing is shared before that"
+    );
+
+    together(&mut session, &server, json!({ "name": ["Wall", "1-2"] }));
+    assert_eq!(
+        (session.buffer("F.name"), people(&session).as_str()),
+        ("Wall", "Editing with Ana")
+    );
+    assert_eq!(session.others_in("F.name"), ["Ana"]);
+    session.focus_key("F.memo");
+    press(&mut session, &server, Key::End);
+    typed(&mut session, &server, "!");
+    let sent = forms(&mut session, &tab, 400);
+    assert_eq!(sent[0], json!({ "form": "focus", "field": "memo" }));
+    assert_eq!(sent[1]["edit"], json!([[7, 0, "!"]]));
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "ack", "field": "memo", "no": 1, "version": "2-1" }),
+    );
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "set", "field": "memo", "value": "Zero, One two!", "version": "3-2" }),
+    );
+    typed(&mut session, &server, "?");
+    assert_eq!(session.buffer("F.memo"), "Zero, One two!?");
+
+    // what only the others typed is no edit of the user's to keep or to drop
+    let sent = forms(&mut session, &tab, 400);
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "version": "4-1" }),
+    );
+    session.press(&KeyPress::with_alt(Key::Char('e')), &server);
+    assert_eq!(forms(&mut session, &tab, 0), [json!({ "form": "leave" })]);
+    assert_eq!(
+        session.buffer("F.name"),
+        "Wall",
+        "what the form shows is the user's now"
+    );
+    said(&mut session, &tab, json!({ "form": "open", "peers": ["m2"] }));
+    assert_eq!(people(&session), "Ana edits a form here, Alt+E joins");
+}
+
+/// Of a field both typed in the user says which it is; a screen gone to again begins with the draft.
+#[test]
+fn a_field_both_typed_in_is_asked_about_as_the_user_joins() {
+    let server = Server::new();
+    let mut session = open(&server);
+    session.focus_key("F.name");
+    typed(&mut session, &server, "s");
+    let tab = together(&mut session, &server, json!({ "name": ["Wall", "1-2"] }));
+    let Some(ConfirmKind::Changed(field)) = question(&session) else {
+        panic!("{:?}", session.top_overlay());
+    };
+    assert_eq!((field.mine.as_str(), field.theirs.as_str()), ("Fences", "Wall"));
+    assert_eq!(session.buffer("F.name"), "Wall");
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(session.buffer("F.name"), "Fences");
+    let sent = forms(&mut session, &tab, 400);
+    assert!(
+        sent.contains(&json!({ "form": "set", "field": "name", "no": 1, "value": "Fences" })),
+        "{sent:?}"
+    );
+
+    // F5 keeps the draft, and asks nothing about what another typed
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "ack", "field": "name", "no": 1, "version": "2-1" }),
+    );
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "set", "field": "name", "value": "Hedge", "version": "3-2" }),
+    );
+    *server.name.lock().unwrap() = "Gate".to_string();
+    press(&mut session, &server, Key::F(5));
+    assert_eq!((question(&session), session.buffer("F.name")), (None, "Hedge"));
+}
+
+/// One save is of all: nobody saves while another does, the others' forms stand on what was saved with no question, and
+/// what the user typed while their save was on its way is kept for the next.
+#[test]
+fn a_save_is_of_the_one_draft() {
+    let server = Server::new();
+    let mut session = open(&server);
+    let tab = together(&mut session, &server, json!({ "name": ["Wall", "1-2"] }));
+    said(&mut session, &tab, json!({ "form": "saving", "by": "m2" }));
+    session.focus_key("F.save");
+    press(&mut session, &server, Key::Enter);
+    assert!(
+        session.message().contains("is saving this form"),
+        "{}",
+        session.message()
+    );
+    assert!(server.saved.lock().unwrap().is_empty());
+
+    *server.name.lock().unwrap() = "Wall".to_string();
+    let before = server.asked.lock().unwrap().len();
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "saved", "ok": true, "by": "m2", "fields": { "name": "1-2" } }),
+    );
+    assert!(!session.is_dirty("F.name"));
+    forms(&mut session, &tab, 0);
+    session.run_now(&server);
+    assert!(
+        server.asked.lock().unwrap().len() > before,
+        "the screen is read again by itself"
+    );
+    assert_eq!((question(&session), changed(&session).as_str()), (None, ""));
+
+    // the user saves: all of it, and the others are told what
+    session.focus_key("F.note");
+    typed(&mut session, &server, "!");
+    session.focus_key("F.save");
+    session.on_key(&KeyPress::plain(Key::Enter));
+    let sent = forms(&mut session, &tab, 0);
+    let note = json!({ "form": "set", "field": "note", "no": 1, "value": "Along the road!" });
+    assert_eq!(sent[sent.len() - 2..], [note, json!({ "form": "saving" })]);
+    said(
+        &mut session,
+        &tab,
+        json!({ "form": "ack", "field": "note", "no": 1, "version": "5-1" }),
+    );
+    session.focus_key("F.memo");
+    typed(&mut session, &server, "More ");
+    let sent = forms(&mut session, &tab, 0);
+    let saved = sent
+        .iter()
+        .find(|frame| frame["form"] == "saved")
+        .expect("the others are told");
+    assert_eq!(
+        (&saved["ok"], &saved["fields"]["note"]),
+        (&json!(true), &json!("5-1")),
+        "{sent:?}"
+    );
+    let posted = server.saved.lock().unwrap();
+    assert_eq!(
+        (posted.len(), posted[0]["name"].as_str(), posted[0]["note"].as_str()),
+        (1, "Wall", "Along the road!")
+    );
+    assert!(session.is_dirty("F.memo") && session.buffer("F.memo").contains("More "));
+    assert!(!session.is_dirty("F.note"));
 }
 
 /// Neither a server that turned it off nor a user who did is asked or told anything more.

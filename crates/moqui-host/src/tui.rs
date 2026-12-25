@@ -912,7 +912,7 @@ pub(crate) fn frame_push(frame: &serde_json::Value) -> Push {
 pub(crate) fn socket_push(body: &serde_json::Value) -> Push {
     if body.get("message").is_some() {
         push_of(body)
-    } else if body.get("watch").is_some() {
+    } else if body.get("watch").is_some() || body.get("form").is_some() {
         Push {
             topic: WATCH_TOPIC.to_string(),
             ..frame_push(body)
@@ -1692,6 +1692,13 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
         .get("tui")
         .and_then(|tui| tui.get("entityWatch"))
         .and_then(serde_json::Value::as_bool);
+    let text = |name: &str| data.get("tui")?.get(name)?.as_str().filter(|text| !text.is_empty());
+    let (thousands, decimal) = moqui_lib::format::separators(text("locale").unwrap_or("en_US"));
+    shell.locale = moqui_tui::Locale {
+        decimal: decimal.to_string(),
+        thousands: thousands.to_string(),
+        zone: text("timeZone").and_then(|name| jiff::tz::TimeZone::get(name).ok()),
+    };
 }
 
 /// The path and query of a redirect's location: a full url keeps what follows its host.

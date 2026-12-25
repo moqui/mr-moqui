@@ -368,6 +368,20 @@ impl Pushes for RemotePushes {
     }
 }
 
+/// A frame as it is written on the socket. The server knows one of a form filled in together by its first name.
+fn socket_text(frame: &serde_json::Value) -> String {
+    let text = frame.to_string();
+    let Some((kind, mut rest)) = frame.get("form").zip(frame.as_object().cloned()) else {
+        return text;
+    };
+    rest.remove("form");
+    let rest = serde_json::Value::Object(rest).to_string();
+    match rest.strip_prefix('{') {
+        Some("}") | None => format!("{{\"form\":{kind}}}"),
+        Some(rest) => format!("{{\"form\":{kind},{rest}"),
+    }
+}
+
 /// The rooms the client joined, by room and client, each with its join frame: sent again on each new socket, as the
 /// browser's sheet joins again when its socket opens (the server let the old socket's go). No place is sent with
 /// them: the server takes a join after looking at the room and a place at once, so a place sent behind its join would
@@ -485,7 +499,7 @@ impl Http {
             for frame in outgoing.try_iter() {
                 rooms.note(&frame);
                 socket
-                    .send(tungstenite::Message::Text(frame.to_string().into()))
+                    .send(tungstenite::Message::Text(socket_text(&frame).into()))
                     .map_err(|err| err.to_string())?;
             }
             match socket.read() {

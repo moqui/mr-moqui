@@ -6144,6 +6144,7 @@ dependencies = [
  "revue",
  "serde",
  "serde_json",
+ "similar",
  "unicode-width 0.2.3",
 ]
 

@@ -36,8 +36,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
     }
     const $focusName = ec.resource.expand("name", "");
 if ($focusName && $focusName !== "null") sri.setFocusField("NewForm" + "." + $focusName);
-$openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("NewForm" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:ec.resource.expand("Saved"),backgroundReloadId:"",backgroundHideId:"New",focusField:($focusName && $focusName !== "null" ? $focusName : "")});
-    $emit((() => {
+// for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("NewForm", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("NewForm" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:ec.resource.expand("Saved"),backgroundReloadId:"",backgroundHideId:"New",focusField:($focusName && $focusName !== "null" ? $focusName : ""),...($shared ? {coEdit:$shared} : {})});
+    {
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}});
@@ -55,8 +59,13 @@ $openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeE
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["name", "text"]);
+}
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }
