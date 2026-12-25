@@ -57,6 +57,10 @@ struct Heard {
     answers: VecDeque<(i64, String)>,
     /// When the server's radio was last heard, ms since the epoch.
     server_heard_ms: Option<i64>,
+    /// When a line was last left out, as its sender's prefix begins the keys of two of the radio's contacts.
+    shared_prefix_ms: Option<i64>,
+    /// Why the radio's contacts were not read, so who sends to it is not known; none once they were.
+    contacts_error: Option<String>,
     config: MeshConfig,
 }
 
@@ -271,6 +275,8 @@ impl RadioLink {
             "batteryMv": connection.battery_mv,
             "serverHeardMs": heard.server_heard_ms,
             "lastError": connection.last_error,
+            "sharedPrefixMs": heard.shared_prefix_ms,
+            "contactsError": heard.contacts_error,
             "poll": self.setting.poll,
             "directMax": config.direct_max,
             "follows": follows,
@@ -389,6 +395,14 @@ fn sender_of(link: &RadioLink, from: &NodeKey, sender_key: Option<&NodeKey>) -> 
     if resolved.is_err() {
         resolved = link.core.resolve_sender(from);
     }
+    let contacts_error = resolved.as_ref().err().map(ToString::to_string);
+    let is_shared = matches!(resolved, Ok(SenderMatch::Ambiguous));
+    link.note(|heard| {
+        heard.contacts_error = contacts_error;
+        if is_shared {
+            heard.shared_prefix_ms = Some(now_ms());
+        }
+    });
     match resolved {
         Ok(SenderMatch::One { key, .. }) => Some(key.to_hex()),
         Ok(SenderMatch::None) => Some(from.to_hex()),

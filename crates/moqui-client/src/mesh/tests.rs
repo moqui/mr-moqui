@@ -655,6 +655,10 @@ fn a_line_whose_sender_two_contacts_could_be_is_left_out() {
     );
     server.say(&mine, "1 Bob Brown: from whom?");
     wait_for("the line to be read", || mine.waiting() == 0);
+    // the radio's status says that one was left out
+    wait_for("the mark", || {
+        link.status(&link.config())["sharedPrefixMs"].as_i64().is_some()
+    });
     // the other gone, the server's radio is known by its prefix again
     mine.delete_contact(&twin_key);
     wait_for("the contact to go", || {

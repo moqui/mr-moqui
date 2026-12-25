@@ -815,6 +815,8 @@ struct Heard {
     messages: VecDeque<Json>,
     contacts: Vec<Json>,
     read: Option<Instant>,
+    /// The contacts were not read at the last look, which the row says.
+    unread: bool,
 }
 
 /// The work one radio brings on this node. See the module notes.
@@ -1225,6 +1227,9 @@ impl Session {
             self.heard.read = Some(Instant::now());
             match self.radio.core.contacts() {
                 Ok(mut contacts) => {
+                    if std::mem::take(&mut self.heard.unread) {
+                        fields.push(("lastError".to_string(), Value::Null));
+                    }
                     super::health::note_heard(
                         &self.radio,
                         contacts.iter().map(|contact| contact.last_heard),
@@ -1247,10 +1252,19 @@ impl Session {
                         })
                         .collect();
                 }
-                Err(error) => tracing::warn!(
-                    "Mesh radio of bridge {}: its contacts were not read: {error}",
-                    self.row.chat_bridge_id
-                ),
+                Err(error) => {
+                    tracing::warn!(
+                        "Mesh radio of bridge {}: its contacts were not read: {error}",
+                        self.row.chat_bridge_id
+                    );
+                    // who sends to it is not known until they are: its row says why
+                    fields.push((
+                        "lastError".to_string(),
+                        Value::string(format!("Its contacts were not read: {error}")),
+                    ));
+                    fields.push(("lastErrorDate".to_string(), stamp(now_millis())));
+                    self.heard.unread = true;
+                }
             }
         }
         let heard = json!({"contacts": self.heard.contacts, "messages": self.heard.messages});
