@@ -1592,6 +1592,15 @@ impl Upstream<'_> {
         note_events(&events, outcome);
     }
 
+    /// The whole answer `json` for the caller, or the error it tells: some servers send one with a status of success.
+    fn answered(&self, json: &Json, outcome: &mut Outcome) {
+        if let Some(error) = error_in(json) {
+            return self.fail(outcome, error);
+        }
+        self.read_body(json, outcome);
+        outcome.reply = Some(Reply::json(200, json));
+    }
+
     fn fail(&self, outcome: &mut Outcome, error: ProviderError) {
         outcome.reply = Some(upstream_error(&error, &self.target.model.id));
         outcome.error = Some(error);
@@ -1631,10 +1640,7 @@ impl Upstream<'_> {
                 outcome.response = Some(posted.body.clone());
                 if (200..300).contains(&posted.status) {
                     match serde_json::from_str::<Json>(&posted.body) {
-                        Ok(json) => {
-                            self.read_body(&json, &mut outcome);
-                            outcome.reply = Some(Reply::json(200, &json));
-                        }
+                        Ok(json) => self.answered(&json, &mut outcome),
                         Err(problem) => self.fail(
                             &mut outcome,
                             ProviderError::new(ErrorClass::Server, format!("the response is not JSON: {problem}")),
@@ -1693,10 +1699,7 @@ impl Upstream<'_> {
             let (text, _) = provider::read_capped(stream, &limits, cancel, provider::MAX_JSON_BODY);
             outcome.response = Some(text.clone());
             match serde_json::from_str::<Json>(&text) {
-                Ok(json) => {
-                    self.read_body(&json, &mut outcome);
-                    outcome.reply = Some(Reply::json(200, &json));
-                }
+                Ok(json) => self.answered(&json, &mut outcome),
                 Err(problem) => self.fail(
                     &mut outcome,
                     ProviderError::new(ErrorClass::Server, format!("the response is not JSON: {problem}")),
@@ -2436,9 +2439,13 @@ impl Upstream<'_> {
 /// The error a frame of a stream tells: an `error` object in any of the shapes a server puts it in, also inside the
 /// response of a `response.failed` event. The caller gets the gateway's own words for it ([`upstream_error`]).
 fn error_of(data: &str) -> Option<ProviderError> {
-    let frame: Json = serde_json::from_str(data).ok()?;
-    let (code, kind, message) = provider::classify::error_fields(&frame)
-        .or_else(|| provider::classify::error_fields(frame.get("response")?))?;
+    error_in(&serde_json::from_str(data).ok()?)
+}
+
+/// [`error_of`] of JSON that is read already: a frame's, or a whole answer's.
+fn error_in(frame: &Json) -> Option<ProviderError> {
+    let (code, kind, message) =
+        provider::classify::error_fields(frame).or_else(|| provider::classify::error_fields(frame.get("response")?))?;
     let class = provider::classify::classify_error(None, code.as_deref(), kind.as_deref(), &message);
     let mut error = ProviderError::new(class, message);
     error.code = code.or(kind);

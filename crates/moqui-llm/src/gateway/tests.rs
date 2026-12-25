@@ -1402,15 +1402,24 @@ fn a_call_that_was_sent_counts_its_prompt_and_a_streams_error_is_told_in_the_gat
         "data: [DONE]\n\n"
     );
     let (broken, _) = audio_endpoint(200, "text/event-stream", frames.as_bytes().to_vec());
+    // an error with a status of success, to a call that streams and to one that does not
+    let died = br#"{"error": {"message": "worker http://10.9.9.9 died", "type": "server_error"}}"#;
+    let (whole_error, _) = audio_endpoint(200, "application/json", died.to_vec());
+    let (stream_error, _) = audio_endpoint(200, "application/json", died.to_vec());
     let ctx = moqui_core::context::ExecutionContextFactory::test_context_with_conf(&format!(
         r#"<moqui-conf><llm-facade enabled="true">
         <endpoint id="whole" protocol="chat-completions" url="{whole}"/>
         <endpoint id="streamed" protocol="chat-completions" url="{streamed}"/>
         <endpoint id="broken" protocol="chat-completions" url="{broken}"/>
         <endpoint id="closed" protocol="chat-completions" url="http://127.0.0.1:9"/>
+        <endpoint id="whole-error" protocol="chat-completions" url="{whole_error}"/>
+        <endpoint id="stream-error" protocol="chat-completions" url="{stream_error}"/>
+        <model id="whole-error" endpoint="whole-error" name="m"/>
+        <model id="stream-error" endpoint="stream-error" name="m"/>
         <model id="whole" endpoint="whole" name="m"/><model id="streamed" endpoint="streamed" name="m"/>
         <model id="broken" endpoint="broken" name="m"/><model id="closed" endpoint="closed" name="m"/>
         <gateway enabled="true" require-client="false">
+        <alias name="whole-error" model="whole-error"/><alias name="stream-error" model="stream-error"/>
         <alias name="whole" model="whole"/><alias name="streamed" model="streamed"/>
         <alias name="broken" model="broken"/><alias name="closed" model="closed"/></gateway></llm-facade></moqui-conf>"#
     ));
@@ -1473,6 +1482,14 @@ fn a_call_that_was_sent_counts_its_prompt_and_a_streams_error_is_told_in_the_gat
     let (kept, row) = ask("closed", false, None);
     assert_eq!(kept.reply.unwrap().status, 502);
     assert_eq!((tokens(&row), estimated(&row)), (0, false), "{row:?}");
+
+    for (model, stream) in [("whole-error", false), ("stream-error", true)] {
+        let (kept, row) = ask(model, stream, None);
+        let reply = kept.reply.unwrap();
+        assert_eq!(reply.status, 502, "{model}");
+        assert!(!reply.body.to_string().contains("10.9.9.9"), "{model}");
+        assert!(crate::text_of(&row, "errorText").unwrap().contains("died"), "{row:?}");
+    }
 
     let (kept, row) = ask("broken", true, None);
     let told = String::from_utf8(kept.bytes).unwrap();
