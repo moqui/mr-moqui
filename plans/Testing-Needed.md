@@ -339,6 +339,10 @@ The parts of the security review's last findings that need a device, a build or 
 | The container's start on a real volume: a fresh one, one restored by root, an env file mounted read only that uid 1000 can read, and one it cannot | [Security-Review2](Security-Review2.md#findings-by-area) SEC-SUP-208 |
 | The browser worker from a package on a Linux host: the unit starts, the worker opens a page, and it does not see `/opt/moqui/db` or the conf | [Security-Review2](Security-Review2.md#findings-by-area) SEC-SUP-209 |
 | Two devices of one account renewing their keys at the same moment, on Postgres and on MySQL: both stay signed in | [Security-Review2](Security-Review2.md#findings-by-area) SEC-ADM-207 |
+| The TPM seal on a real host (or swtpm): with systemd 250 to 255, and 256 or later, as root and as the server's user: `init --method tpm` binds PCR 7 or refuses, a change of Secure Boot stops the seal from opening, the recovery shares open it; and the host's move from 255 to 256 | [Security-Review2](Security-Review2.md#findings-by-area) SEC-DAT-213 |
+| Two members of a cluster on a restored database: the alert, `moqui operator secret accept` on one member, and the other takes it | [Security-Review2](Security-Review2.md#findings-by-area) SEC-DAT-214 |
+| On Linux: `moqui operator` and `moqui vault` are not dumpable and leave no core file; root at a runtime of the user `moqui`: the command's record is in the journal (`journalctl -t moqui`) | [Security-Review2](Security-Review2.md#findings-by-area) SEC-DAT-216, SEC-DAT-218 |
+| `moqui operator recovery-shares` by a member of the operator group; a managed instance that never had a set for its holders makes one and sends it; and a holder replaced over a live link gets a share of a new split | [Run-Deploy](../docs/Run-Deploy.md) |
 | Product search: the time of the shop's and the catalog's search on a large catalog | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Build and release

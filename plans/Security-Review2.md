@@ -18,8 +18,8 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 114 Medium findings listed from it are fixed, and 104 Low ones are fixed or accepted, each with its row;
-> 127 Low and 122 Info are open.
+> 15 High and 114 Medium findings listed from it are fixed, and 111 Low ones are fixed or accepted, each with its row;
+> 120 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 127, by area ([below](#open-low-findings)), and about 115 smaller points from the
+- **The open Low findings**: 120, by area ([below](#open-low-findings)), and about 110 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -862,7 +862,7 @@ is added later, and the counts with it.
 | CLI | | 4 | 1 | 22 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
 | COM | | 16 | 9 | 14 | 10 | 49 |
-| DAT | | 5 | 6 | 20 | 17 | 48 |
+| DAT | | 5 | 13 | 13 | 17 | 48 |
 | DEV | 1 | 4 | 2 | 10 | 11 | 28 |
 | FIL | 1 | 6 | 1 | 9 | 4 | 21 |
 | GIT | | 7 | 7 | 1 | 2 | 17 |
@@ -876,7 +876,7 @@ is added later, and the counts with it.
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 8 | 6 | 8 | 35 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **114** | **104** | **127** | **122** | **482** |
+| **All** | **15** | **114** | **111** | **120** | **122** | **482** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -1101,6 +1101,13 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-DAT-210 | framework `entity/TerminalEntities.xml` | The generic data tools can set the system account of a person's terminal, past the service's checks | Low | confirmed, fixed 2026-12-23: refused, by the same mark (N7-5) |
 | SEC-DAT-211 | framework `entity/Security.eecas.xml` | Two kinds of stored script have no rule that asks for `DATABASE_ADMIN` | Low | confirmed, fixed 2026-12-23: both have it (N18a-2) |
 | SEC-DAT-212 | `moqui-core/src/seal/mod.rs` | An older form of the seal's file is still opened when the recovery shares are given | Low | confirmed, accepted: it is how an older instance is recovered, and the documents say so (K1a-5) |
+| SEC-DAT-213 | `moqui-core/src/seal/methods/tpm.rs` | A TPM seal opened on its machine whatever system was started there | Low | confirmed, fixed 2026-12-24: a new one is bound to PCR 7 (Secure Boot), and one that states no such binding is refused; the packaged unit on a new systemd is open in Remaining-Work (K1a-3) |
+| SEC-DAT-214 | `moqui-core/src/seal/secrets.rs` | An earlier row of a stored secret, put back in the database, was used again | Low | confirmed, fixed 2026-12-24: `seal.json` keeps each one's newest generation and refuses an earlier; after a restore an operator lists and accepts them (K1a-6) |
+| SEC-DAT-215 | `moqui-core/src/seal/mod.rs` | The number of share holders could be lowered from the server's own `.env` file | Low | confirmed, fixed 2026-12-24: it comes from the conf files, or the environment that started the server (K1a-7) |
+| SEC-DAT-216 | `moqui-host/src/lib.rs`, `parent_seal.rs` | The commands that handle the root key were readable by other processes of the server's user | Low | confirmed, fixed 2026-12-24: they have the server's own limits from their start: no dump, no core file (K1a-8) |
+| SEC-DAT-217 | `moqui-core/src/seal/methods/tpm.rs` | `systemd-creds` was started with the server's environment | Low | confirmed, fixed 2026-12-24: it gets the few variables it needs (K1a-9) |
+| SEC-DAT-218 | `moqui-host/src/operator/commands.rs` | Exports of the recovery bundle and refused commands left no record, and the others did not name the operator | Low | confirmed, fixed 2026-12-24: each command is recorded with the user that ran it, however it ends (K1c-3) |
+| SEC-DAT-219 | `moqui-host/src/operator/client.rs` | An export into a file that was there kept that file's mode | Low | confirmed, fixed 2026-12-24: it is written to a new file of the operator's own and moved there (K1c-4) |
 | SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)); live since 2026-12-22, when the demo went from rc2 to the latest code |
 | SEC-DEV-202 | `components/dev/demo/test/Demo.spec.js` | The spec that checks what the demo's ADMIN keeps reads four base components, not the add-ons, which give it 177 permissions and 37 grants | Medium | fixed: each is listed, and a new one fails the spec |
 | SEC-DEV-203 | `moqui-host/src/devtools_cmd.rs`; `moqui-core/src/context/factory.rs` | Commands that only read another project did more of its start than reading | High | confirmed, fixed 2026-12-23: they start it for its files only (N9-1) |
@@ -1312,8 +1319,8 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-127 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 115 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+120 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 110 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
@@ -1325,14 +1332,14 @@ them up. When one is fixed in master its row joins the table above, and its area
 | CLI | The browser pages, the desktop app and the phone app | 22 |
 | CLU | Managed instances and links between servers | 7 |
 | COM | Chat, calls, location sharing and mesh radios | 14 |
-| DAT | The seal, vaults and stored credentials | 20 |
+| DAT | The seal, vaults and stored credentials | 13 |
 | DEV | Dev AIDE and components | 10 |
 | FIL | Files, shares and the terminal | 9 |
 | GIT | Hosted repositories | 1 |
 | OUT | Media and the browser worker | 4 |
 | SCR | Reading data files | 1 |
 | TLS | Maps, workbooks, co-editing and the data tools | 6 |
-| **All** | | **127** |
+| **All** | | **120** |
 
 ### Info findings of December 23
 
