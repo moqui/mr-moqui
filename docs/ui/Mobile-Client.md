@@ -1079,7 +1079,10 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   site Rust's rules give, else the app's label) and, after the unlock, updates a matching item's password or saves a
   new sign-in in an open vault (`Native.autofillSave`: `host_set_password`, `host_new_login`). A browser's sign-in
   is saved for its site (a known browser only), an app's for `androidapp://<package>#sha256=<fingerprint>` of its
-  current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
+  current signer (`AutofillFields.certificates` puts it first). A form that is a web page in an app that is not a known
+  browser is neither: the app is not added to a sign-in and the sign-in is not saved, since the app may show any
+  site (`Request::not_the_apps`), and the screen says to use the vault. The picker names the site or the app, and marks
+  a sign-in kept for an http address "not secure (http)". The password goes to Rust once, as its own UTF-8
   bytes, and is cleared in Kotlin and in Rust.
 - **The vault in the autofill's and the provider's processes.** A process the OS started for them alone gets the
   device memory keys and the vault's sweep, as the app's start sets them. Each of the app's processes locks every

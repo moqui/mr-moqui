@@ -216,6 +216,7 @@ impl Caller {
         autofill::Request {
             package: self.package.clone(),
             certificates: self.certificates.clone(),
+            web: web_domain.is_some(),
             web_domain,
             web_scheme,
         }
@@ -225,7 +226,7 @@ impl Caller {
     pub(crate) fn save_request(&self) -> Value {
         let request = self.fill_request();
         json!({ "package": request.package, "certificates": request.certificates,
-                "webDomain": request.web_domain, "webScheme": request.web_scheme })
+                "web": request.web, "webDomain": request.web_domain, "webScheme": request.web_scheme })
     }
 
     /// Whether this caller may use a passkey of the relying party id `rp_id` in the vault `vault_id`: a browser's

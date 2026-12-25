@@ -5,6 +5,7 @@
     <string name="autofill_label">MR Moqui vault</string>
     <string name="autofill_unlock">Sign in with MR Moqui</string>
     <string name="autofill_pick">Pick a sign-in</string>
+    <string name="autofill_not_secure">not secure (http)</string>
     <string name="autofill_connection_http">This page\'s connection is not encrypted (http).</string>
     <string name="autofill_connection_unknown">The browser does not say whether this page\'s connection is encrypted: check that its address starts with https before you pick.</string>
     <string name="autofill_save">Save this sign-in in your vault</string>

@@ -32,7 +32,8 @@ import java.lang.ref.WeakReference
  * screen, [KeyVault], asked over this activity), lists the sign-ins Rust's rules give the app or site (src/autofill.rs),
  * and on the person's pick answers the OS one dataset with the username and password, read again and checked against
  * the request in Rust. An app with no sign-in of its own can be added to one ("Add this app"), a durable change to the
- * item; a browser's site is not added here. An item's one-time code goes to the clipboard marked sensitive.
+ * item; a browser's site is not added here, nor an app whose form is a web page. An item's one-time code goes to the
+ * clipboard marked sensitive.
  *
  * Its save mode ([EXTRA_SAVE], the OS's save request): the sign-in typed is held in the process ([AutofillSave]); the
  * person names it, and after the unlock picks a vault for a new sign-in or a matching one whose password is updated
@@ -144,8 +145,8 @@ class AutofillActivity : Activity() {
     }
 
     /**
-     * A new sign-in's name: the site Rust's rules give (a known browser's, never a domain an app's own web view
-     * claims), else the app's label, else its package.
+     * What a request is for, and a new sign-in's name: the site Rust's rules give (a known browser's, never a domain an
+     * app's own web view claims), else the app's label, else its package.
      */
     private fun defaultName(site: String?): String {
         site?.let { return it }
@@ -197,11 +198,15 @@ class AutofillActivity : Activity() {
         // items the vault left out as older copies than this phone has seen: the one looked for may be among them
         val leftOut = answer.optString("leftOut", "").takeIf { it.isNotBlank() && it != "null" }?.let { "\n$it" } ?: ""
         if (items == null || items.length() == 0) {
-            note.text = (if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app") + leftOut
-            if (site == null) showOthers()
+            // why the app may not be added to a sign-in: its form is a web page (src/autofill.rs `not_the_apps`)
+            val notAdded = answer.optString("notAdded", "").takeIf { it.isNotBlank() && it != "null" }
+            note.text = (if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app") +
+                (if (site == null && notAdded != null) "\n$notAdded" else "") + leftOut
+            if (site == null && notAdded == null) showOthers()
             return
         }
-        note.text = getString(R.string.autofill_pick) + (site?.let { " for $it" } ?: "") + when (answer.optString("connection")) {
+        // the site, or the app the sign-ins are for
+        note.text = getString(R.string.autofill_pick) + " for " + defaultName(site) + when (answer.optString("connection")) {
             // said before the pick: over http, or where the browser does not say, others on the network may read it
             "http" -> "\n" + getString(R.string.autofill_connection_http)
             "unknown" -> "\n" + getString(R.string.autofill_connection_unknown)
@@ -209,7 +214,9 @@ class AutofillActivity : Activity() {
         } + leftOut
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
-            list.addView(button(itemLabel(item)) { pick(item.optString("vaultId"), item.optString("itemId")) })
+            // an item for the site's http address: said beside it, as the desktop's picker does
+            val insecure = if (item.optBoolean("insecure")) " · " + getString(R.string.autofill_not_secure) else ""
+            list.addView(button(itemLabel(item) + insecure) { pick(item.optString("vaultId"), item.optString("itemId")) })
         }
     }
 
