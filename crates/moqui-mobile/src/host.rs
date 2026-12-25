@@ -118,6 +118,9 @@ struct Shown {
     /// The host itself is showing the shell (its first load, a sign-out, the way back), until the shell's load begins:
     /// only then may a navigation with no page yet go to the shell's origin.
     host_shell: bool,
+    /// The server page the host itself opens (the shell's link to it among others), until its document is asked for:
+    /// that request has no `Referer`.
+    opened: Option<String>,
 }
 
 impl PageState {
@@ -153,6 +156,7 @@ impl PageState {
         shown.left = None;
         // any load began: the host's own showing of the shell, if it was one, is over
         shown.host_shell = false;
+        shown.opened = None;
         shown.origin = Some(url.origin().ascii_serialization());
         shown.to = None;
         shown.nonce = None;
@@ -161,6 +165,33 @@ impl PageState {
     /// The host shows the shell (not a page): a navigation to the shell's origin is its own until the load begins.
     pub(crate) fn host_shows_shell(&self) {
         moqui_lib::sync::lock(&self.shown).host_shell = true;
+    }
+
+    /// A new WebView was made and loads the shell, as its first load is: the app's start, or the activity made again (a
+    /// renderer gone), whose page before, a server's perhaps, is no more.
+    pub(crate) fn webview_made(&self) {
+        let mut shown = moqui_lib::sync::lock(&self.shown);
+        shown.origin = None;
+        shown.nonce = None;
+        shown.left = None;
+        shown.opened = None;
+        shown.to = Some(SHELL_ORIGIN.to_string());
+        shown.host_shell = true;
+    }
+
+    /// The host opens the server page `url`.
+    fn host_opens(&self, url: &Url) {
+        let mut page = url.clone();
+        page.set_fragment(None);
+        moqui_lib::sync::lock(&self.shown).opened = Some(page.to_string());
+    }
+
+    /// Whether the document asked for at `url` is the one the host opens; once.
+    pub(crate) fn take_opened(&self, url: &str) -> bool {
+        moqui_lib::sync::lock(&self.shown)
+            .opened
+            .take_if(|opened| opened == url)
+            .is_some()
     }
 
     /// Where a navigation comes from, for [`goes`]: the origin shown; with none (a load under way), the shell's only
@@ -725,6 +756,9 @@ impl MobileHost {
 
     /// The one webview goes to `url`.
     fn show(&self, url: &Url) {
+        if url.origin().ascii_serialization() == APP_ORIGIN {
+            self.page.host_opens(url);
+        }
         match self.app.get_webview_window(MAIN) {
             Some(window) => {
                 if let Err(err) = window.navigate(url.clone()) {

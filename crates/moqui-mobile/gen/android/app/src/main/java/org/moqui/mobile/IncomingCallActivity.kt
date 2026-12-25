@@ -13,6 +13,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -37,6 +38,9 @@ class IncomingCallActivity : Activity() {
     private var askedFor: String? = null
     /** Why the ring of [askedFor] ended while the question was open, once it did. */
     private var overReason: String? = null
+    /** The call drawn, and until when (elapsedRealtime) its buttons take no press ([CallRules.ringPressFrom]). */
+    private var drawn: String? = null
+    private var pressFrom = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +59,8 @@ class IncomingCallActivity : Activity() {
         // made again (the phone turned) under the question: its answer comes to this one
         askedFor = savedInstanceState?.getString(ASKED_FOR)
         overReason = savedInstanceState?.getString(OVER_REASON)
+        drawn = savedInstanceState?.getString(DRAWN)
+        pressFrom = savedInstanceState?.getLong(PRESS_FROM) ?: 0L
         show(intent)
     }
 
@@ -62,6 +68,8 @@ class IncomingCallActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString(ASKED_FOR, askedFor)
         outState.putString(OVER_REASON, overReason)
+        outState.putString(DRAWN, drawn)
+        outState.putLong(PRESS_FROM, pressFrom)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -90,6 +98,8 @@ class IncomingCallActivity : Activity() {
     private fun showRinging(): Boolean {
         val call = CallManager.call(CallRules.ringShown(id, CallManager.ringingIds())) ?: return false
         id = call.id
+        pressFrom = CallRules.ringPressFrom(drawn, call.id, SystemClock.elapsedRealtime(), pressFrom)
+        drawn = call.id
         CallManager.ringScreenShown(this)
         setContentView(layout(call))
         return true
@@ -149,6 +159,13 @@ class IncomingCallActivity : Activity() {
                 setColor(color)
             }
             setOnClickListener { action() }
+            // the screen changed to this call just now: disabled, as TalkBack says too
+            val wait = pressFrom - SystemClock.elapsedRealtime()
+            if (wait > 0) {
+                isEnabled = false
+                alpha = 0.4f
+                postDelayed({ isEnabled = true; alpha = 1f }, wait)
+            }
         }
         val size = LinearLayout.LayoutParams(dp(140), dp(64)).apply { setMargins(dp(16), 0, dp(16), 0) }
         buttons.addView(button("Decline", Color.rgb(211, 47, 47)) { decline() }.apply { contentDescription = "Decline" }, size)
@@ -234,6 +251,8 @@ class IncomingCallActivity : Activity() {
             }
         )
         Log.i(CallManager.TAG, "The call $asked was over before its Answer was allowed")
+        // the question hid the change of the call, which the person sees only now
+        drawn = asked
         if (showRinging()) {
             // another call rings on this screen
             Toast.makeText(this, text, Toast.LENGTH_LONG).show()
@@ -251,5 +270,7 @@ class IncomingCallActivity : Activity() {
     private companion object {
         const val ASKED_FOR = "askedFor"
         const val OVER_REASON = "overReason"
+        const val DRAWN = "drawn"
+        const val PRESS_FROM = "pressFrom"
     }
 }

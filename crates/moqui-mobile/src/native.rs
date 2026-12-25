@@ -1439,6 +1439,17 @@ mod entries {
         crate::download_ask::gate().tapped(std::time::Instant::now());
     }
 
+    /// `Native.webViewMade()`: the activity has a new WebView, which loads the shell.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_webViewMade<'caller>(
+        _env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+    ) {
+        if let Some(host) = super::host() {
+            host.page.webview_made();
+        }
+    }
+
     /// `Native.rendererGone()`: whether the page that went had a call to leave.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_rendererGone<'caller>(

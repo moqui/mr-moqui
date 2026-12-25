@@ -36,6 +36,8 @@ object Native {
     @JvmStatic external fun decline(dataDir: String, callSessionId: String, account: String): String?
     /** The person tapped the page ([MainActivity.dispatchTouchEvent]): it may save one file with no question. */
     @JvmStatic external fun pageTapped()
+    /** The activity has a new WebView, which loads the shell ([MainActivity.onWebViewCreate]). */
+    @JvmStatic external fun webViewMade()
     /** The page went with its renderer: whether it had a call, which [leaveLost] then leaves. */
     @JvmStatic external fun rendererGone(): Boolean
     /** Leave the calls of the page that went, on their account's server: what happened. */

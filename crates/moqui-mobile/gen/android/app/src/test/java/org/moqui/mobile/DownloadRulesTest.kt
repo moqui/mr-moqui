@@ -86,6 +86,33 @@ class DownloadRulesTest {
         assertFalse(TapWatch.presses(KeyEvent.KEYCODE_VOLUME_UP))
     }
 
+    /** The name the person is asked about is the one the file is saved under. */
+    @Test
+    fun aNameWithNoEndingGetsItsTypes() {
+        val ofType = { type: String -> mapOf("application/vnd.android.package-archive" to "apk", "text/csv" to "csv")[type] }
+        assertEquals("invoice.apk", DownloadRules.whole("invoice", "application/vnd.android.package-archive", ofType))
+        assertEquals("Users.csv", DownloadRules.whole("Users", "Text/CSV; charset=utf-8", ofType))
+        assertEquals("a.txt", DownloadRules.whole("a.txt", "text/csv", ofType))
+        assertEquals("LICENSE", DownloadRules.whole("LICENSE", "application/octet-stream", ofType))
+        assertEquals("LICENSE", DownloadRules.whole("LICENSE", "", ofType))
+        // and MediaStore adds none to it: the type kept is the ending's
+        assertEquals("text/csv", DownloadRules.type("Users.csv", "text/plain") { "text/csv" })
+    }
+
+    /** A question that went with its activity, or was answered, is not dismissed again: Android throws at that. */
+    @Test
+    fun aQuestionIsDismissedOnceAndNotOnceItIsGone() {
+        var dismissed = 0
+        val open = OpenQuestion { dismissed++ }
+        open.close()
+        open.close()
+        assertEquals(1, dismissed)
+        val answered = OpenQuestion { dismissed++ }
+        answered.gone()
+        answered.close()
+        assertEquals(1, dismissed)
+    }
+
     @Test
     fun aNameTakenIsNumbered() {
         val there = setOf("a.txt", "a (1).txt", "b")

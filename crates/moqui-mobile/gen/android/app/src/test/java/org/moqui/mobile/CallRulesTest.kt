@@ -224,4 +224,16 @@ class CallRulesTest {
         assertEquals("a", CallRules.ringShown(null, listOf("a", "b")))
         assertNull(CallRules.ringShown("a", emptyList()))
     }
+
+    /** A press meant for a call that has just ended, or a second one on Decline, must not reach the next call. */
+    @Test
+    fun theRingScreensButtonsRestWhenItChangesItsCall() {
+        val first = CallRules.ringPressFrom(null, "a", 5_000, 0)
+        assertTrue("the first call is answered at once", first <= 5_000)
+        val changed = CallRules.ringPressFrom("a", "b", 6_000, first)
+        assertEquals(7_000, changed)
+        assertEquals("a redraw does not end it", 7_000, CallRules.ringPressFrom("b", "b", 6_500, changed))
+        assertEquals("nor begin it again", 7_000, CallRules.ringPressFrom("b", "b", 9_000, changed))
+        assertEquals("another call, another second", 7_600, CallRules.ringPressFrom("b", "c", 6_600, changed))
+    }
 }

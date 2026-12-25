@@ -362,11 +362,14 @@ struct Asked {
 }
 
 impl Asked {
-    /// Whether the download may be saved as `name`: the shell's, one that follows a tap, or one the person says yes to.
-    /// Waits for the answer.
-    fn allowed(&self, name: &str) -> bool {
+    /// Whether the download may be saved as `name`, of the server's type `kind`: the shell's, one that follows a tap, or
+    /// one the person says yes to. Waits for the answer.
+    fn allowed(&self, name: &str, kind: &str) -> bool {
         self.shell || {
-            let allowed = gate().allows(self.began, |page| ask(name, page));
+            let server = crate::native::host()
+                .and_then(|host| host.page.app_server())
+                .unwrap_or_default();
+            let allowed = gate().allows(self.began, &server, |page| ask(name, kind, &server, page));
             if !allowed {
                 log::info!("Downloads: a file that followed no tap is not saved");
             }
@@ -384,18 +387,16 @@ impl Asked {
     }
 }
 
-/// Ask the person whether the page's file `name` is saved, in the app's own dialog, naming the server.
-fn ask(name: &str, page: u64) -> Answer {
-    let server = crate::native::host()
-        .and_then(|host| host.page.app_server())
-        .unwrap_or_default();
+/// Ask the person whether the page's file `name` of the type `kind` is saved, in the app's own dialog, naming the server
+/// and the file as it is saved.
+fn ask(name: &str, kind: &str, server: &str, page: u64) -> Answer {
     #[cfg(target_os = "android")]
-    return crate::android::download_ask(name, &server, page)
+    return crate::android::download_ask(name, kind, server, page)
         .inspect_err(|err| log::error!("Downloads: the question did not show: {err}"))
         .unwrap_or(Answer::NotAsked);
     #[cfg(not(target_os = "android"))]
     {
-        log::info!("No dialog here for {name} of {server} on page {page}");
+        log::info!("No dialog here for {name} ({kind}) of {server} on page {page}");
         Answer::NotAsked
     }
 }
@@ -416,7 +417,7 @@ fn save_answer(name: String, upstream: Upstream, asked: Asked, frame: Option<Str
                 return;
             }
         }
-        if !asked.allowed(&name) {
+        if !asked.allowed(&name, &kind) {
             return;
         }
         let account_here = || {
@@ -664,12 +665,12 @@ pub(crate) async fn download_blob(
                 .unwrap_or_default(),
             shell: origin == SHELL_ORIGIN,
         };
-        blob_part(&place(), page, &asked.account, part, &|name, why| match why {
+        blob_part(&place(), page, &asked.account, part, &|name, kind, why| match why {
             Some(why) => {
                 asked.not_saved(name, why);
                 false
             }
-            None => asked.allowed(name),
+            None => asked.allowed(name, kind),
         })
     })
     .await
@@ -681,14 +682,14 @@ pub(crate) fn blob_page() -> u64 {
     moqui_lib::sync::lock(blobs()).page
 }
 
-/// [`download_blob`] of the page `page`, to `place`. `allowed` says whether the file of this name may be started, or is
-/// told why it is not.
+/// [`download_blob`] of the page `page`, to `place`. `allowed` says whether the file of this name and type may be
+/// started, or is told why it is not.
 pub(crate) fn blob_part(
     place: &Arc<dyn Place>,
     page: u64,
     account: &str,
     part: Part,
-    allowed: &dyn Fn(&str, Option<Why>) -> bool,
+    allowed: &dyn Fn(&str, &str, Option<Why>) -> bool,
 ) -> Result<u32, String> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     if part.data.len() > PART_MAX {
@@ -708,14 +709,14 @@ pub(crate) fn blob_part(
         }
         None => {
             let name = file_name(part.name.as_deref().unwrap_or(""));
+            let kind = part.kind.unwrap_or_default();
             let Some(turn) = Turn::take() else {
-                allowed(&name, Some(Why::Many));
+                allowed(&name, &kind, Some(Why::Many));
                 return Err("Too many downloads at once".to_string());
             };
-            if !allowed(&name, None) {
+            if !allowed(&name, &kind, None) {
                 return Err("The person did not ask for this file".to_string());
             }
-            let kind = part.kind.unwrap_or_default();
             let started = place.start(&name, &kind).inspect_err(|err| {
                 log::error!("Downloads: a file was not started: {err}");
                 place.failed(None, &name, Why::Place);

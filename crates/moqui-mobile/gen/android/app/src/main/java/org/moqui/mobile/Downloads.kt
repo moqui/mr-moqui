@@ -29,8 +29,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.Collections
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * The files the pages download, in the phone's Downloads (src/download.rs, through JNI; docs/ui/Mobile-Client.md,
@@ -63,12 +61,13 @@ object Downloads {
         (context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(context.filesDir, "Download")).apply { mkdirs() }
 
     /**
-     * A new file for [name], a plain name (Rust cleaned it), of the server's [type]: `"<descriptor>\n<id>"`, the
+     * A new file for [given], a plain name (Rust cleaned it), of the server's [type]: `"<descriptor>\n<id>"`, the
      * descriptor Rust's to write and close, the id the one [done] and [failed] take. Throws when the phone has no place.
      */
     @JvmStatic
-    fun start(context: Context, name: String, type: String): String {
+    fun start(context: Context, given: String, type: String): String {
         val app = context.applicationContext
+        val name = whole(given, type)
         sweep(app)
         val opened: ParcelFileDescriptor
         val id: String
@@ -102,8 +101,9 @@ object Downloads {
 
     /** The file [id] is whole: shown to the phone's other apps, and the person told. Throws when it could not be. */
     @JvmStatic
-    fun done(context: Context, id: String, name: String, type: String) {
+    fun done(context: Context, id: String, given: String, type: String) {
         val app = context.applicationContext
+        val name = whole(given, type)
         val uri: Uri
         var shown = name
         if (inMediaStore) {
@@ -200,6 +200,10 @@ object Downloads {
         } ?: emptyList()
     }
 
+    /** [DownloadRules.whole]: the name a file is saved under, and asked about. */
+    internal fun whole(name: String, type: String): String =
+        DownloadRules.whole(name, type) { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+
     private fun typeOf(name: String, type: String): String =
         DownloadRules.type(name, type) { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
 
@@ -284,51 +288,35 @@ object DownloadQuestion {
     /** The page shown, by Rust's count. */
     @Volatile private var page = 0L
     /** The question open. */
-    private var shown: android.app.AlertDialog? = null
+    private var shown: OpenQuestion? = null
 
     /**
-     * `yes` or `no` for the file [name] of the page numbered [page], from the server [server] (empty: the app's own page),
-     * or `notAsked` when the app is not in front. Waits for the answer, so never on the main thread.
+     * `yes` or `no` for the file [name] of the type [type] of the page numbered [page], from the server [server] (empty:
+     * the app's own page), named as it will be saved; or `notAsked` when the app is not in front. Waits for the answer, so
+     * never on the main thread.
      */
     @JvmStatic
-    fun ask(context: Context, name: String, server: String, page: Long): String {
+    fun ask(context: Context, name: String, type: String, server: String, page: Long): String {
         val activity = CallManager.appActivity()
         if (activity == null || !LocationShare.foreground) return "notAsked"
         val app = context.applicationContext
-        val waiting = CountDownLatch(1)
-        var answer = "notAsked"
-        main.post {
-            if (activity.isFinishing || activity.isDestroyed || page < this.page) {
-                waiting.countDown()
-                return@post
-            }
-            answer = "no"
-            val dialog = ObscuredTouches.show(
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle(R.string.download_ask_title)
-                    .setMessage(app.getString(R.string.download_ask_text, server.ifEmpty { app.getString(R.string.app_name) }, name))
-                    .setPositiveButton(R.string.download_ask_save) { _, _ -> answer = "yes" }
-                    .setNegativeButton(R.string.download_ask_no, null)
-                    .setOnDismissListener {
-                        shown = null
-                        waiting.countDown()
-                    }
-            ) { created -> LocationShare.guardWindow(created) }
-            shown = dialog
-            LocationShare.guardSend(dialog)
+        val from = server.ifEmpty { app.getString(R.string.app_name) }
+        val said = AppQuestion.ask(
+            activity, R.string.download_ask_title, app.getString(R.string.download_ask_text, from, Downloads.whole(name, type)),
+            R.string.download_ask_save, R.string.download_ask_no, WAIT_S, wanted = { page >= this.page }, opened = { shown = it },
+        )
+        return when (said) {
+            AppQuestion.Said.YES -> "yes"
+            AppQuestion.Said.NO -> "no"
+            AppQuestion.Said.NOT_SHOWN -> "notAsked"
         }
-        if (!waiting.await(WAIT_S, TimeUnit.SECONDS)) {
-            main.post { shown?.dismiss() }
-            return "no"
-        }
-        return answer
     }
 
     /** The page numbered [page] is the one shown now: the question of a page before it goes. */
     @JvmStatic
     fun page(page: Long) {
         this.page = page
-        main.post { shown?.dismiss() }
+        main.post { shown?.close() }
     }
 }
 
@@ -404,15 +392,26 @@ object DownloadRules {
     private fun extension(name: String): String = name.substringAfterLast('.', "").lowercase()
 
     /**
+     * [name] with the ending of the server's type [given] ([ofType]) when it has none. Given here rather than by
+     * MediaStore, so that the person is asked about the file that is saved: an "invoice" may be an app.
+     */
+    fun whole(name: String, given: String, ofType: (String) -> String?): String {
+        if (extension(name).isNotEmpty()) return name
+        return plain(given)?.let(ofType)?.takeIf { it.isNotEmpty() }?.let { "$name.$it" } ?: name
+    }
+
+    /** The server's type with no parameters, when it is one. */
+    private fun plain(given: String): String? =
+        given.substringBefore(';').trim().lowercase().takeIf { Regex("^[a-z0-9.+-]+/[a-z0-9.+-]+$").matches(it) }
+
+    /**
      * The type a file is kept with: its extension's ([ofExtension]) when that is known, so MediaStore does not add
-     * another extension to the name; the server's ([given]) for a name with none, which then gets one; else none in
-     * particular.
+     * another extension to the name; the server's ([given]) for a name with none; else none in particular.
      */
     fun type(name: String, given: String, ofExtension: (String) -> String?): String {
         val extension = extension(name)
         if (extension.isNotEmpty()) return ofExtension(extension) ?: ANY
-        val plain = given.substringBefore(';').trim().lowercase()
-        return plain.takeIf { Regex("^[a-z0-9.+-]+/[a-z0-9.+-]+$").matches(it) } ?: ANY
+        return plain(given) ?: ANY
     }
 
     private val RUNS = setOf("apk", "apks", "apkm", "xapk", "aab", "apex", "dex", "jar", "sh", "so")

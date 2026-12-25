@@ -1448,20 +1448,23 @@ impl Place for PhoneDownloads {
     }
 }
 
-/// Whether the person wants a file that a page saves with no tap of theirs (`DownloadQuestion.ask`): `name`, from the
-/// server `server`, for the page numbered `page`. Waits for the answer, so never on the main thread.
-pub(crate) fn download_ask(name: &str, server: &str, page: u64) -> Result<Answer, String> {
+/// Whether the person wants a file that a page saves with no tap of theirs (`DownloadQuestion.ask`): `name` of the
+/// type `kind`, from the server `server`, for the page numbered `page`. Waits for the answer, so never on the main thread.
+pub(crate) fn download_ask(name: &str, kind: &str, server: &str, page: u64) -> Result<Answer, String> {
     let answer = with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.DownloadQuestion"))?;
-        let (name, server) = (env.new_string(name)?, env.new_string(server)?);
+        let (name, kind, server) = (env.new_string(name)?, env.new_string(kind)?, env.new_string(server)?);
         let answer = env
             .call_static_method(
                 &class,
                 jni_str!("ask"),
-                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;"),
+                jni_sig!(
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;"
+                ),
                 &[
                     JValue::Object(app),
                     JValue::Object(&name),
+                    JValue::Object(&kind),
                     JValue::Object(&server),
                     JValue::Long(page.cast_signed()),
                 ],

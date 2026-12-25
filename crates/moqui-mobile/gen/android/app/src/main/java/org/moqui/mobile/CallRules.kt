@@ -70,6 +70,20 @@ object CallRules {
      */
     fun ringShown(shown: String?, ringing: List<String>): String? = shown?.takeIf { it in ringing } ?: ringing.firstOrNull()
 
+    /** How long the ring screen's buttons take no press once it shows another call. */
+    const val RING_CHANGED_MS = 1_000L
+
+    /**
+     * Until when the ring screen's Answer and Decline take no press, as it draws the call [shown] at [now] where it drew
+     * [drawn] (null: nothing): a press meant for the call before must not be the next one's. [until] is the time as it was,
+     * which a redraw of the same call keeps.
+     */
+    fun ringPressFrom(drawn: String?, shown: String, now: Long, until: Long): Long = when (drawn) {
+        null -> 0L
+        shown -> until
+        else -> now + RING_CHANGED_MS
+    }
+
     /**
      * Whether the page's own question for [wanted] is answered No without asking again: a permission the person has just
      * refused at this call's Answer ([refused]), until the page has joined the call.

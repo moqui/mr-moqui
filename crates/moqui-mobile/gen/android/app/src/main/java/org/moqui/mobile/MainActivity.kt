@@ -327,6 +327,8 @@ class MainActivity : TauriActivity() {
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    // called by Rust, so its library is there: the page of a WebView before this one (a renderer gone) is no more
+    Native.webViewMade()
     shellExtension.attach(webView)
     val main = Handler(Looper.getMainLooper())
     val callback = object : OnBackPressedCallback(true) {

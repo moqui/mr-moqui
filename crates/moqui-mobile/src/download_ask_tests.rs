@@ -34,16 +34,16 @@ fn a_tap_allows_one_download_and_the_next_is_asked_about() {
     // a page's loop in the one tap
     let first = gate.began(now + Duration::from_secs(1));
     let second = gate.began(now + Duration::from_secs(1));
-    assert!(gate.allows(first, never));
-    assert!(gate.allows(second, |_| Answer::Yes), "asked, and yes");
-    assert!(!gate.allows(gate.began(now), |_| Answer::No));
+    assert!(gate.allows(first, "a", never));
+    assert!(gate.allows(second, "a", |_| Answer::Yes), "asked, and yes");
+    assert!(!gate.allows(gate.began(now), "a", |_| Answer::No));
 
     // two taps, the first's server the slower to answer
     gate.tapped(now);
     let slow = gate.began(now);
     gate.tapped(now);
-    assert!(gate.allows(gate.began(now), never));
-    assert!(gate.allows(slow, never));
+    assert!(gate.allows(gate.began(now), "a", never));
+    assert!(gate.allows(slow, "a", never));
 
     // a file that the page fetched first, and one long after
     gate.tapped(now);
@@ -55,20 +55,20 @@ fn a_tap_allows_one_download_and_the_next_is_asked_about() {
 fn a_no_holds_until_the_page_is_loaded_again() {
     let gate = Gate::default();
     let now = Instant::now();
-    assert!(!gate.allows(gate.began(now), |_| Answer::No));
+    assert!(!gate.allows(gate.began(now), "a", |_| Answer::No));
     // asked, it would be saved: a panic in the question is a refusal, so `never` tells nothing here
-    assert!(!gate.allows(gate.began(now), yes), "not asked again");
+    assert!(!gate.allows(gate.began(now), "a", yes), "not asked again");
     // a tap still allows its own
     gate.tapped(now);
-    assert!(gate.allows(gate.began(now), never));
+    assert!(gate.allows(gate.began(now), "a", never));
     let before = gate.began(now + Duration::from_secs(60));
     gate.page_gone();
-    assert!(!gate.allows(before, yes), "of the page before");
-    assert!(gate.allows(gate.began(now + Duration::from_secs(60)), |_| Answer::Yes));
+    assert!(!gate.allows(before, "a", yes), "of the page before");
+    assert!(gate.allows(gate.began(now + Duration::from_secs(60)), "a", |_| Answer::Yes));
     // the app not in front: this one is refused, and the page may ask later
     let later = now + Duration::from_secs(60);
-    assert!(!gate.allows(gate.began(later), |_| Answer::NotAsked));
-    assert!(gate.allows(gate.began(later), |_| Answer::Yes));
+    assert!(!gate.allows(gate.began(later), "a", |_| Answer::NotAsked));
+    assert!(gate.allows(gate.began(later), "a", |_| Answer::Yes));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn one_question_is_open_at_a_time() {
     let first = {
         let (gate, asked) = (Arc::clone(&gate), Arc::clone(&asked));
         std::thread::spawn(move || {
-            gate.allows(gate.began(Instant::now()), |_| {
+            gate.allows(gate.began(Instant::now()), "a", |_| {
                 asked.fetch_add(1, Ordering::SeqCst);
                 opened.send(()).unwrap();
                 answered.recv().unwrap()
@@ -93,7 +93,7 @@ fn one_question_is_open_at_a_time() {
             let (gate, asked) = (Arc::clone(&gate), Arc::clone(&asked));
             let began = gate.began(Instant::now());
             std::thread::spawn(move || {
-                gate.allows(began, |_| {
+                gate.allows(began, "a", |_| {
                     asked.fetch_add(1, Ordering::SeqCst);
                     Answer::Yes
                 })
@@ -114,17 +114,54 @@ fn one_question_is_open_at_a_time() {
 fn an_answer_for_a_page_that_went_is_a_no() {
     let gate = Gate::default();
     let began = gate.began(Instant::now());
-    assert!(!gate.allows(began, |page| {
+    assert!(!gate.allows(began, "a", |page| {
         assert_eq!(gate.page_gone(), page + 1);
         Answer::Yes
     }));
-    // nor does a no of that page hold for the next
-    let began = gate.began(Instant::now());
-    assert!(!gate.allows(began, |_| {
+}
+
+/// A page that loads itself again after a no, or under the question, is not asked about again until the person taps.
+#[test]
+fn a_no_holds_for_the_pages_that_load_with_no_tap() {
+    let gate = Gate::default();
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    assert!(!gate.allows(gate.began(now), "a", |_| Answer::No));
+    for _ in 0..3 {
+        gate.page_gone();
+        assert!(!gate.allows(gate.began(later), "a", yes));
+    }
+    assert!(
+        gate.allows(gate.began(later), "b", yes),
+        "another server's page is asked about"
+    );
+    // the person uses the page: its download, and a question for one with no tap
+    gate.tapped(now);
+    assert!(gate.allows(gate.began(now), "a", never));
+    assert!(gate.allows(gate.began(later), "a", yes));
+
+    // the page goes under its question
+    assert!(!gate.allows(gate.began(later), "a", |_| {
         gate.page_gone();
         Answer::No
     }));
-    assert!(gate.allows(gate.began(Instant::now()), |_| Answer::Yes));
+    assert!(!gate.allows(gate.began(later), "a", yes));
+    // a tap, then another page
+    gate.tapped(now);
+    assert!(gate.allows(gate.began(later), "a", yes));
+}
+
+/// A tap that may have been in another origin's frame allows nothing, nor a server's page that it goes to first.
+#[test]
+fn a_download_whose_tap_is_not_the_pages_own_is_asked_about() {
+    let gate = Gate::default();
+    let now = Instant::now();
+    gate.tapped(now);
+    assert!(!gate.allows(gate.not_the_pages(gate.began(now)), "a", |_| Answer::NotAsked));
+    gate.page_gone();
+    assert!(!gate.allows(gate.began(now), "a", |_| Answer::NotAsked));
+    gate.tapped(now);
+    assert!(gate.allows(gate.began(now), "a", never), "the next tap is the page's");
 }
 
 #[test]

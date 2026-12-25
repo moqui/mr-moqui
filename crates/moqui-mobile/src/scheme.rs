@@ -236,14 +236,23 @@ fn respond(app: &AppHandle, label: &str, request: tauri::http::Request<Vec<u8>>,
         );
     }
     let referer = request.headers().get("referer").and_then(|value| value.to_str().ok());
+    let main_frame = request.headers().contains_key(MAIN_FRAME_HEADER);
+    let own = crate::download_ask::own_referer(referer, origin);
+    let url = crate::download_ask::page_address(origin, request.uri());
+    let mut began = crate::download_ask::gate().began(std::time::Instant::now());
+    // a frame of another origin may take the whole page to a file: the tap that let it was not the page's
+    let opened = main_frame && crate::native::host().is_some_and(|host| host.page.take_opened(&url));
+    if main_frame && !own && !opened {
+        began = crate::download_ask::gate().not_the_pages(began);
+    }
     let hooks = MobileHooks {
         asker: crate::download::Asker {
-            main_frame: request.headers().contains_key(MAIN_FRAME_HEADER),
-            own: crate::download_ask::own_referer(referer, origin),
-            url: crate::download_ask::page_address(origin, request.uri()),
+            main_frame,
+            own,
+            url,
             account: crate::native::host()
                 .and_then(|host| moqui_client::app::ClientHost::page_account(host.as_ref(), label)),
-            began: crate::download_ask::gate().began(std::time::Instant::now()),
+            began,
         },
     };
     answered(app, label, request, origin, &hooks)

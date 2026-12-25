@@ -473,32 +473,11 @@ object LocationShare {
         val text = context.getString(
             if (share.approximate) R.string.location_confirm_text_approximate else R.string.location_confirm_text, whom, until
         )
-        val waiting = CountDownLatch(1)
-        var send = false
-        var shown: android.app.AlertDialog? = null
-        val main = Handler(Looper.getMainLooper())
-        main.post {
-            if (activity.isFinishing || activity.isDestroyed) {
-                waiting.countDown()
-                return@post
-            }
-            val dialog = ObscuredTouches.show(
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle(R.string.location_confirm_title)
-                    .setMessage(text)
-                    .setPositiveButton(R.string.location_confirm_send) { _, _ -> send = true }
-                    .setNegativeButton(R.string.ask_not_now, null)
-                    .setOnDismissListener { waiting.countDown() }
-            ) { created -> guardWindow(created) }
-            shown = dialog
-            guardSend(dialog)
-        }
-        if (!waiting.await(ASK_WAIT_S, TimeUnit.SECONDS)) {
-            // no answer in a minute: no, and the dialog goes
-            main.post { shown?.dismiss() }
-            return false
-        }
-        return LocationRules.confirmed(send, foreground)
+        // no answer in a minute: no
+        val said = AppQuestion.ask(
+            activity, R.string.location_confirm_title, text, R.string.location_confirm_send, R.string.ask_not_now, ASK_WAIT_S
+        )
+        return LocationRules.confirmed(said == AppQuestion.Said.YES, foreground)
     }
 
     /**

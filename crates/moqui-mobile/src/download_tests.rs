@@ -230,7 +230,7 @@ fn a_pages_own_file_comes_in_parts_and_goes_with_its_page() {
     let folder = Arc::new(Folder::default());
     let place: Arc<dyn Place> = Arc::<Folder>::clone(&folder);
     let page = blob_page();
-    let take = |part: Part| blob_part(&place, page, "a", part, &|_, _| true);
+    let take = |part: Part| blob_part(&place, page, "a", part, &|_, _, _| true);
     let id = take(part(None, Some("../a.txt"), "one ", false)).unwrap();
     assert_eq!(take(part(Some(id), None, "two", true)), Ok(id));
     assert_eq!(folder.told(), ["a.txt saved"]);
@@ -244,10 +244,23 @@ fn a_pages_own_file_comes_in_parts_and_goes_with_its_page() {
     take(part(None, Some("empty.txt"), "", true)).unwrap();
     assert_eq!(folder.told(), ["empty.txt saved"]);
 
-    // the person said no: nothing is started
-    let no = blob_part(&place, page, "a", part(None, Some("no.txt"), "one", true), &|_, _| {
+    // asked about with the page's type, which gives the file its ending
+    let mut typed = part(None, Some("invoice"), "one", true);
+    typed.kind = Some("application/pdf".to_string());
+    let no = blob_part(&place, page, "a", typed, &|name, kind, _| {
+        assert_eq!((name, kind), ("invoice", "application/pdf"));
         false
     });
+    assert!(no.is_err());
+
+    // the person said no: nothing is started
+    let no = blob_part(
+        &place,
+        page,
+        "a",
+        part(None, Some("no.txt"), "one", true),
+        &|_, _, _| false,
+    );
     assert!(no.is_err() && folder.told().is_empty());
     assert_eq!(folder.files.lock().unwrap().len(), 2);
 
@@ -272,7 +285,7 @@ fn a_part_written_after_its_page_went_ends_its_file() {
             page,
             "a",
             part(None, Some("late.txt"), "one", false),
-            &|_, _| {
+            &|_, _, _| {
                 drop_blobs(folder.as_ref());
                 true
             },
@@ -326,7 +339,7 @@ fn a_removed_accounts_downloads_stop_with_no_file_left() {
         blob_page(),
         "removed",
         part(None, Some("c.txt"), "one", false),
-        &|_, _| true,
+        &|_, _, _| true,
     )
     .unwrap();
     stop_account(folder.as_ref(), "removed");
@@ -339,7 +352,7 @@ fn a_removed_accounts_downloads_stop_with_no_file_left() {
             blob_page(),
             "removed",
             part(None, Some("d.txt"), "one", end),
-            &|_, _| {
+            &|_, _, _| {
                 stop_account(folder.as_ref(), "removed");
                 true
             },

@@ -100,11 +100,18 @@ the Kotlin `Downloads`):
 **Whose download it is** (`src/download_ask.rs`). A tap, or Enter, Space or a pad's press, allows one download with no
 question, for ten seconds, so a page may fetch what it saves first. The activity sees the tap
 (`MainActivity.dispatchTouchEvent`), not the page, whose script can call the commands itself. Any other download is asked
-about in the app's own dialog (`DownloadQuestion`), with the file's name and the server's: one question at a time, the
-page's others waiting for its answer. A no, or no answer in a minute, refuses the page's downloads that follow no tap
-until a page loads. With the app not in front the file is refused, without a question. A tap by an accessibility service
+about in the app's own dialog (`DownloadQuestion`), with the server's name and the file's as it will be saved, the ending
+of the server's type with it: one question at a time, the page's others waiting for its answer. A no, or no answer in a
+minute, refuses the page's downloads that follow no tap until another page loads. A page of the same server that loads with
+no tap since the no, as one that loads itself again does, is not asked about either: its downloads are refused until the
+person taps. The question goes with its page and with its activity, as a no (`AppQuestion`, the vault's and the location
+share's too). With the app not in front the file is refused, without a question. A tap by an accessibility service
 (TalkBack) does not reach the activity, so there the question is asked. The shell's own page needs none for the files it
-makes and links; an attachment it goes to does.
+makes and links.
+
+A tap counts for an attachment that the page goes to only when the request's `Referer` is of the page's origin, or when
+the host opened it (a link in the shell): a frame of another origin can take the whole page to a file with a tap in the
+frame. So a link with `rel="noreferrer"`, or on a page whose policy is `no-referrer`, is asked about.
 
 **Frames.** An attachment is saved for the page's main frame and for a frame of the same origin that is not sandboxed;
 another frame's is refused and logged. The WebView does not say which frame asked, so two things are checked: the
@@ -373,7 +380,8 @@ and at the start screen Back leaves the app.
   every configuration change itself (`configChanges`: orientation, size, density, font scale and weight, locale,
   layout direction, colour mode, keyboard, navigation, touchscreen, mcc and mnc), and one made again keeps the client.
 - **The renderer gone** (a crash, or Android ending it for memory): the patched WebView client makes the activity again
-  with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
+  with a new WebView, the client kept as for a configuration change, and the shell loads again, from a server's page too
+  (`PageState::webview_made`); the page's calls end
   here as at any new document, and the host leaves them for the page that could not (`calls::Legs`: the leg of each
   call, held ones too, as the page's `joined` said it; one `leaveCall` each, by the leg's id), so the others hear it at
   once. The leave has five seconds, and a person who comes back is not put out by it: a leave not sent yet is dropped as
@@ -426,7 +434,8 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   that they do not hear it. What was refused at the Answer is not asked again to join (`MainActivity.requestPermissions`).
   When the ring ended while the question was open, the ring screen stays to say so (ended, or answered or declined on
   another device). When another call rings by then the screen shows that one, and its Answer and Decline are that call's
-  (`CallRules.ringShown`).
+  (`CallRules.ringShown`). Each time the screen changes from one call to another the two buttons rest for a second,
+  disabled (`CallRules.ringPressFrom`), so a press meant for the call before does not answer or decline the next.
 - **A network change in a call.** `MainActivity`'s `NetworkWatch` (a `ConnectivityManager` default-network callback,
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no

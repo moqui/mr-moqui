@@ -14,7 +14,8 @@
 
 //! Whether a page's download is the person's (docs/ui/Mobile-Client.md, Downloads). One that follows their tap is saved
 //! with no question; one tap allows one download. Any other is asked about first, by the app's own dialog, one question
-//! at a time: a second waits for the first's answer, and after a no the page's others are refused until a page loads.
+//! at a time: a second waits for the first's answer, and after a no the page's others are refused, and those of the pages
+//! of its server that load after it with no tap of the person's.
 //!
 //! The tap is the native code's word (`MainActivity.dispatchTouchEvent`), never the page's: a page's script can call the
 //! commands itself with any argument.
@@ -48,6 +49,15 @@ pub(crate) struct Began {
     tap: Option<u64>,
 }
 
+/// A no to a page's download.
+#[derive(Debug)]
+struct Refusal {
+    server: String,
+    page: u64,
+    /// The last tap before it.
+    tap: u64,
+}
+
 #[derive(Default)]
 struct State {
     /// The last tap, and when it was.
@@ -57,8 +67,8 @@ struct State {
     used: VecDeque<u64>,
     /// The page shown, counted.
     page: u64,
-    /// The person said no on this page.
-    refused: bool,
+    /// The person said no on this page, or on one of its server before it, with no tap since.
+    refused: Option<Refusal>,
     /// The question is open.
     asking: bool,
 }
@@ -76,6 +86,10 @@ impl Gate {
         let mut state = moqui_lib::sync::lock(&self.state);
         state.tap += 1;
         state.tapped = Some(now);
+        // the person uses the page that came after the no
+        if state.refused.as_ref().is_some_and(|no| no.page != state.page) {
+            state.refused = None;
+        }
     }
 
     /// A download begins: its request came.
@@ -88,14 +102,21 @@ impl Gate {
         }
     }
 
+    /// The page goes to a document that another origin's frame in it may have asked for: the tap may have been in the
+    /// frame, so it allows nothing any more, neither this download nor one of a page that sends the person on to it.
+    pub(crate) fn not_the_pages(&self, began: Began) -> Began {
+        self.take_tap(began);
+        Began { tap: None, ..began }
+    }
+
     /// Whether the download follows a tap that allowed none yet, which it now has.
     pub(crate) fn take_tap(&self, began: Began) -> bool {
         take(&mut moqui_lib::sync::lock(&self.state), began)
     }
 
-    /// Whether the download may be saved: by its tap, else by the answer to `ask`, which is given the page's number.
-    /// Waits while another's question is open, so never on the main thread.
-    pub(crate) fn allows(&self, began: Began, ask: impl FnOnce(u64) -> Answer) -> bool {
+    /// Whether the download of a page of `server` may be saved: by its tap, else by the answer to `ask`, which is given
+    /// the page's number. Waits while another's question is open, so never on the main thread.
+    pub(crate) fn allows(&self, began: Began, server: &str, ask: impl FnOnce(u64) -> Answer) -> bool {
         let mut state = moqui_lib::sync::lock(&self.state);
         if take(&mut state, began) {
             return true;
@@ -106,29 +127,37 @@ impl Gate {
                 .wait(state)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        if state.refused || state.page != began.page {
+        if state.page != began.page || state.refused.as_ref().is_some_and(|no| no.server == server) {
             return false;
         }
         state.asking = true;
+        let tap = state.tap;
         drop(state);
         // a question that panics is over too, or the rest would wait for ever
         let answer =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask(began.page))).unwrap_or(Answer::NotAsked);
         let mut state = moqui_lib::sync::lock(&self.state);
         state.asking = false;
-        let same = state.page == began.page;
-        if same && answer == Answer::No {
-            state.refused = true;
+        if answer == Answer::No {
+            // also when the page went with the question open, as one that loads itself again does
+            state.refused = Some(Refusal {
+                server: server.to_string(),
+                page: began.page,
+                tap,
+            });
         }
         self.changed.notify_all();
-        same && answer == Answer::Yes
+        state.page == began.page && answer == Answer::Yes
     }
 
-    /// Another page loads: a no is forgotten, and what waits for the page before is refused. The new page's number.
+    /// Another page loads: a no is forgotten when the person tapped since, and what waits for the page before is
+    /// refused. The new page's number.
     pub(crate) fn page_gone(&self) -> u64 {
         let mut state = moqui_lib::sync::lock(&self.state);
         state.page += 1;
-        state.refused = false;
+        if state.refused.as_ref().is_some_and(|no| no.tap != state.tap) {
+            state.refused = None;
+        }
         self.changed.notify_all();
         state.page
     }
@@ -178,7 +207,8 @@ pub(crate) fn page_address(origin: &str, uri: &tauri::http::Uri) -> String {
 }
 
 /// Whether a document of `origin` started a request with this `Referer`. A sandboxed frame's document, a `data:` one and
-/// another origin's send none of the page's origin.
+/// another origin's send none of the page's origin; nor does a link with `rel="noreferrer"` or a page whose policy is
+/// `no-referrer`.
 pub(crate) fn own_referer(referer: Option<&str>, origin: &str) -> bool {
     referer
         .and_then(|referer| tauri::Url::parse(referer).ok())

@@ -371,8 +371,9 @@ fn shell_webview(app: &AppHandle, host: &Arc<MobileHost>) -> tauri::Result<()> {
     let load_host = Arc::clone(host);
     let name = serde_json::to_string(&device_name()).unwrap_or_else(|_| "\"\"".to_string());
     let script = format!("window.__moquiDeviceName = {name};\n{BRIDGE}");
-    // the webview's first load is the host's own showing of the shell
-    host.page.host_shows_shell();
+    // the webview's first load is the host's own showing of the shell; a later one's (the activity made again) is told
+    // by the activity (`Native.webViewMade`)
+    host.page.webview_made();
     WebviewWindowBuilder::new(
         app,
         MAIN,
