@@ -470,7 +470,8 @@ last saved as, that text itself, and the users whose changes are in no version y
   (`-` bullets, `**` and `*`, fenced code) and does not hold all of it (the alignment of a table's columns, the title of a
   link, front matter as such), so a version keeps each block that nobody changed byte for byte as the file has it, and
   in a list, a table or a quote each item, row and paragraph (`markdown_keep.rs`). Only a changed one is written as the
-  document writes it, such as a wrapped paragraph in one line.
+  document writes it, such as a wrapped paragraph in one line, after the mark or number that the file's list has. When what stood
+  between two lists goes, the second gets the other mark (`*` after `-`), or they would be read as one.
 - **Adding to an open page.** `CollabServices.append#CollabMarkdown`
   appends a markdown text to the page open on this server (the user's right to change it checked), gives its update to
   the editors and keeps it for the next save, with no version of its own; `appended` false tells the caller to write the page itself
@@ -489,6 +490,7 @@ last saved as, that text itself, and the users whose changes are in no version y
 - **Outside changes.** A page written by anything but its document (the markdown text area, a restore, a service of an app) goes
   into the document too: `update#WikiPage` merges what it writes with the changes that are in no version yet, line by line, and the
   editors see it. When both changed the same lines the write is refused, with the names of those who edit.
+  What a text has of theirs already, as one made from the page as an agent reads it, is not put in again.
 - **Who writes a page twice.** When `update#WikiPage` wrote more than it was given it answers that text as `mergedText`. A caller that
   writes the page again from its own copy, as a text area that saves while its user types, goes on from that text, or gives as `baseText`
   the text its own was made from: what the page has beyond that stays. A text without either takes the others' words out, as
@@ -496,7 +498,8 @@ last saved as, that text itself, and the users whose changes are in no version y
   them it answers the former version, so its next save is told of a conflict.
 - **A file changed past the services** (a git pull, a file copied) is merged into the document by the next agent that reads or edits
   the page, by the next to open it when nobody has it open, and at the latest by the next version. Those who have it open see it
-  then. No one can be asked there, so where both changed the same lines both are in the page, one after the other.
+  then. No one can be asked there, so where both changed the same lines both are in the page, one after the other, a block of code or HTML
+  with all its lines.
 - **Agents.** `CollabServices.get#CollabPage` reads the text as it is now with a revision for each section, and `edit#CollabPage`
   changes it, open or not, all of a call or nothing ([Assist](../ai/Assist.md#pages-edited-together)). An edit is stored in the row
   at once, under the row's lock. The agents at a page are rows of `moqui.resource.CollabDocumentAgent`, which each server looks

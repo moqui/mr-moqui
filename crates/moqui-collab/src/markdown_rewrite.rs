@@ -19,6 +19,7 @@
 //! and put in. So what a person types elsewhere at that moment stays, and so do their caret and what a browser keeps on a
 //! node that markdown has no word for.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -34,15 +35,32 @@ pub fn rewrite(doc: &Doc, markdown: &str) {
     let to = doc.get_or_insert_xml_fragment(FRAGMENT);
     let source = wanted.transact();
     let mut txn = doc.transact_mut();
-    change_children(&mut txn, &to, &source, &from, 0);
+    change_children(&mut txn, &to, &source, &from, (0, false));
 }
 
-/// `markdown` as a document of it would be written.
+/// How often a text is written and read again for it to stay the same.
+const PASSES: usize = 4;
+
+/// `markdown` as a document of it would be written, and a document of that would be too: the few things that read as something
+/// else once they are written are as they are in the end, so that two texts that say the same are compared as the same.
 #[must_use]
 pub fn normal(markdown: &str) -> String {
-    let doc = Doc::new();
-    seed(&doc, markdown);
-    render(&doc).unwrap_or_else(|_| markdown.to_string())
+    let mut blocks = parse(markdown);
+    let mut text = markdown.to_string();
+    for _ in 0..PASSES {
+        let doc = Doc::new();
+        seed_blocks(&doc, &blocks);
+        let Ok(written) = render(&doc) else {
+            return text;
+        };
+        let read = parse(&written);
+        let same = read == blocks || written == text;
+        (blocks, text) = (read, written);
+        if same {
+            break;
+        }
+    }
+    text
 }
 
 fn whole<T: ReadTxn>(txn: &T) -> Page<'_, T> {
@@ -89,13 +107,13 @@ struct Known {
     node: XmlOut,
 }
 
-/// Make the children of `to` those of `from`.
+/// Make the children of `to` those of `from`, both list items when `item`.
 fn change_children<R: ReadTxn>(
     txn: &mut TransactionMut,
     to: &impl XmlFragment,
     source: &R,
     from: &impl XmlFragment,
-    depth: usize,
+    (depth, item): (usize, bool),
 ) {
     let wanted: Vec<(String, XmlOut)> = children(source, from)
         .into_iter()
@@ -111,8 +129,9 @@ fn change_children<R: ReadTxn>(
         if block && !known_texts.contains(text.as_str()) {
             text = normal(&text).trim_end_matches('\n').to_string();
         }
-        // an empty paragraph has no place in markdown: it stays where it is
-        if text.trim().is_empty() && !known_texts.contains(text.as_str()) {
+        // an empty paragraph has no place in markdown, but as the first of an item: it stays where it is
+        let paragraph = matches!(&node, XmlOut::Element(node) if node.tag().as_ref() == "paragraph");
+        if paragraph && text.trim().is_empty() && !known_texts.contains(text.as_str()) && !(item && at == 0) {
             continue;
         }
         let at = u32::try_from(at).unwrap_or(u32::MAX);
@@ -220,6 +239,38 @@ pub(super) fn alike(one: &str, other: &str) -> bool {
     (start + end) * 3 >= one.len().min(other.len())
 }
 
+/// How many further the one is looked for that another was.
+const LOOK: usize = 40;
+
+/// For each of the blocks or lines `is` the one of `was` that became it, in the same order.
+pub(super) fn pair(was: &[&str], is: &[&str]) -> Vec<Option<usize>> {
+    if was.len() == is.len() {
+        return (0..is.len()).map(Some).collect();
+    }
+    let had: Vec<HashSet<&str>> = was.iter().map(|text| words_of(text)).collect();
+    let mut next = 0;
+    is.iter()
+        .map(|text| {
+            let has = words_of(text);
+            // a third of the words of the one with fewer
+            let shared = |had: &HashSet<&str>| {
+                let both = has.intersection(had).count();
+                both > 0 && both * 3 >= has.len().min(had.len())
+            };
+            let became = |at: &usize| alike(was[*at], text) || shared(&had[*at]);
+            let found = (next..was.len()).take(LOOK).find(became)?;
+            next = found + 1;
+            Some(found)
+        })
+        .collect()
+}
+
+/// Which words a text has.
+fn words_of(text: &str) -> HashSet<&str> {
+    let is_word = |word: &&str| word.contains(char::is_alphanumeric);
+    text.split_whitespace().filter(is_word).collect()
+}
+
 /// Make the element `to` what `from`, one of its kind, is.
 fn change_node<R: ReadTxn>(
     txn: &mut TransactionMut,
@@ -252,7 +303,7 @@ fn change_node<R: ReadTxn>(
     if matches!(tag.as_str(), "paragraph" | "heading" | "codeBlock") {
         change_inlines(txn, to, source, from);
     } else {
-        change_children(txn, to, source, from, depth);
+        change_children(txn, to, source, from, (depth, tag == "listItem"));
     }
 }
 
@@ -408,32 +459,88 @@ pub struct Merged {
     pub refused: Vec<String>,
 }
 
+/// The lines of a text as a document is written: a paragraph, an item or a row each. A block of code or HTML is one with all its
+/// lines, which only together are that block.
+fn units(text: &str) -> Vec<&str> {
+    let blocks = Parser::new_ext(text, options()).into_offset_iter();
+    let mut blocks = blocks
+        .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)))
+        .map(|(_, at)| at.start..at.start + text[at].trim_end().len())
+        .peekable();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let line_end = |at: usize| text[at..].find('\n').map_or(text.len(), |end| at + end);
+        let mut end = line_end(from);
+        while let Some(block) = blocks.next_if(|block| block.start <= end) {
+            end = line_end(block.end.max(end));
+        }
+        out.push(&text[from..end]);
+        from = end + 1;
+    }
+    out
+}
+
 /// One stretch of lines changed: those of the base, and those in their place.
 type Change = (Range<usize>, Range<usize>);
 
+/// Where the lines are that are not empty.
+fn that_say(lines: &[&str]) -> Vec<usize> {
+    (0..lines.len()).filter(|at| !lines[*at].trim().is_empty()).collect()
+}
+
+/// What `text` has otherwise than `base`. A line that became another is a change of its own, and what is put in or taken out
+/// one, right after the line before it: so two texts that have the same change are found to. The empty lines are of what is
+/// between two others.
 fn changes(base: &[&str], text: &[&str]) -> Vec<Change> {
-    capture_diff_slices(Algorithm::Myers, base, text)
-        .into_iter()
-        .filter(|op| !matches!(op, DiffOp::Equal { .. }))
-        .map(|op| (op.old_range(), op.new_range()))
-        .collect()
+    let (was, now) = (that_say(base), that_say(text));
+    let old: Vec<&str> = was.iter().map(|at| base[*at]).collect();
+    let new: Vec<&str> = now.iter().map(|at| text[*at]).collect();
+    // the lines that are in both, as they were or as they became
+    let mut both: Vec<(usize, usize)> = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, &old, &new) {
+        let (before, after) = (op.old_range(), op.new_range());
+        let pairs = pair(&old[before.clone()], &new[after.clone()]);
+        let place = |(had, at): (Option<usize>, usize)| Some((was[before.start + had?], now[at]));
+        both.extend(pairs.into_iter().zip(after).filter_map(place));
+    }
+    both.push((base.len(), text.len()));
+    let mut out = Vec::new();
+    let (mut from, mut from_now) = (0, 0);
+    for (at, at_now) in both {
+        let (mut gap, mut gap_now) = (from..at, from_now..at_now);
+        while !gap.is_empty() && !gap_now.is_empty() && base[gap.end - 1] == text[gap_now.end - 1] {
+            (gap.end, gap_now.end) = (gap.end - 1, gap_now.end - 1);
+        }
+        while !gap.is_empty() && !gap_now.is_empty() && base[gap.start] == text[gap_now.start] {
+            (gap.start, gap_now.start) = (gap.start + 1, gap_now.start + 1);
+        }
+        if !gap.is_empty() || !gap_now.is_empty() {
+            out.push((gap, gap_now));
+        }
+        if at < base.len() && base[at] != text[at_now] {
+            out.push((at..at + 1, at_now..at_now + 1));
+        }
+        (from, from_now) = (at + 1, at_now + 1);
+    }
+    out
 }
 
 /// `ours` with what `theirs` changed of `base`, by lines, as a document is written: a paragraph, an item or a row each. What
 /// both put in at one place stays, ours first; what both changed in the same lines is as `ours` has it, and told.
 #[must_use]
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
-    merge_lines(base, ours, theirs, false)
+    merge_lines((&units(base), &units(ours), &units(theirs)), false)
 }
 
 /// `ours` with what `theirs` changed of `base`, where nobody can be asked: what both changed in the same lines is there as each
-/// has it, ours first. With no `base` known, all that either has is there.
+/// has it, ours first, and a block of code or HTML whole. With no `base` known, all that either has is there.
 #[must_use]
 pub fn merge_both(base: Option<&str>, ours: &str, theirs: &str) -> String {
+    let (ours, theirs) = (units(ours), units(theirs));
     if let Some(base) = base {
-        return merge_lines(base, ours, theirs, true).text;
+        return merge_lines((&units(base), &ours, &theirs), true).text;
     }
-    let (ours, theirs): (Vec<&str>, Vec<&str>) = (ours.lines().collect(), theirs.lines().collect());
     // by the lines that say something, each with the empty ones before it
     let ends = |lines: &[&str]| -> Vec<usize> {
         let lines = lines.iter().enumerate().filter(|(_, line)| !line.trim().is_empty());
@@ -450,7 +557,7 @@ pub fn merge_both(base: Option<&str>, ours: &str, theirs: &str) -> String {
     let mut out = Vec::new();
     for op in capture_diff_slices(Algorithm::Myers, &of(&ours, &our_ends), &of(&theirs, &their_ends)) {
         let own = &ours[stretch(&our_ends, op.old_range())];
-        out.extend(own);
+        out.extend(own.iter().map(|line| Cow::Borrowed(*line)));
         if !matches!(op, DiffOp::Equal { .. }) {
             put_beside(&mut out, &theirs[stretch(&their_ends, op.new_range())], own);
         }
@@ -459,16 +566,17 @@ pub fn merge_both(base: Option<&str>, ours: &str, theirs: &str) -> String {
 }
 
 /// Put `piece` after what is in `out`, but for the lines that `there` has: a block of its own, or a row beside a row.
-fn put_beside<'a>(out: &mut Vec<&'a str>, piece: &[&'a str], there: &[&str]) {
-    let row = |line: Option<&&str>| line.is_some_and(|line| line.starts_with('|'));
+fn put_beside<'a>(out: &mut Vec<Cow<'a, str>>, piece: &[&'a str], there: &[&str]) {
     let blank = |line: &&&str| line.trim().is_empty();
     let piece = piece.iter().filter(|line| blank(line) || !there.contains(line));
     let mut piece: Vec<&str> = piece.skip_while(blank).copied().collect();
     piece.truncate(piece.len() - piece.iter().rev().take_while(|line| blank(line)).count());
-    if !piece.is_empty() && !(row(out.last()) && row(piece.first())) {
-        out.push("");
+    let Some(first) = piece.first() else { return };
+    let rows = |last: &Cow<'_, str>| last.starts_with('|') && first.starts_with('|');
+    if out.last().is_some_and(|last| !last.is_empty() && !rows(last)) {
+        out.push(Cow::Borrowed(""));
     }
-    out.extend(piece);
+    out.extend(piece.into_iter().map(Cow::Borrowed));
 }
 
 /// The lines `all` of `base` with `changes` made, those of `text`.
@@ -484,11 +592,63 @@ fn stretch<'a>(base: &[&'a str], all: &Range<usize>, changes: &[Change], text: &
     lines
 }
 
-fn merge_lines(base: &str, ours: &str, theirs: &str, both: bool) -> Merged {
-    let lines = |text| str::lines(text).collect::<Vec<&str>>();
-    let (base, ours, theirs) = (lines(base), lines(ours), lines(theirs));
-    let (mine, others) = (changes(&base, &ours), changes(&base, &theirs));
-    let mut out: Vec<&str> = Vec::new();
+/// The base, ours and theirs, by [`units`], or by the lines of one.
+type Three<'t, 'a> = (&'t [&'a str], &'t [&'a str], &'t [&'a str]);
+
+/// `changes` of `text` without what is put in beside a change of the `others` that has it too: who made that one read it.
+fn without_those_of(
+    base: &[&str],
+    changes: Vec<Change>,
+    text: &[&str],
+    (others, other): (&[Change], &[&str]),
+) -> Vec<Change> {
+    // how many lines that say something are before each
+    let mut places = vec![0];
+    places.extend(base.iter().scan(0, |count, line| {
+        *count += usize::from(!line.trim().is_empty());
+        Some(*count)
+    }));
+    let said = |lines: &[&'_ str]| -> Vec<String> { that_say(lines).iter().map(|at| lines[*at].to_string()).collect() };
+    let has = |(was, now): &Change| {
+        let put_in = said(&text[now.clone()]);
+        let beside = |(of, by): &Change| {
+            let (after, before) = (
+                places[of.end] == places[was.start],
+                places[of.start] == places[was.start],
+            );
+            !of.is_empty()
+                && ((after && said(&other[by.clone()]).ends_with(&put_in))
+                    || (before && said(&other[by.clone()]).starts_with(&put_in)))
+        };
+        was.is_empty() && !put_in.is_empty() && others.iter().any(beside)
+    };
+    changes.into_iter().filter(|change| !has(change)).collect()
+}
+
+/// Whether `lines` have what `changes` made of `base` in `text`, and nothing that it took out. Of lines that were only taken out
+/// that is not known: they may have been changed here.
+fn has_all(lines: &[&str], changes: &[Change], (base, text): (&[&str], &[&str])) -> bool {
+    let says = |line: &&&str| !line.trim().is_empty();
+    if changes
+        .iter()
+        .any(|(_, now)| !text[now.clone()].iter().any(|line| says(&line)))
+    {
+        return false;
+    }
+    let mut there = lines.iter();
+    let mut put_in = changes.iter().flat_map(|(_, now)| &text[now.clone()]).filter(says);
+    let kept = |line: &&str| changes.iter().any(|(_, now)| text[now.clone()].contains(line));
+    let mut taken_out = changes.iter().flat_map(|(was, _)| &base[was.clone()]).filter(says);
+    put_in.all(|line| there.any(|one| one == line)) && taken_out.all(|line| kept(line) || !lines.contains(line))
+}
+
+fn merge_lines<'a>((base, ours, theirs): Three<'_, 'a>, both: bool) -> Merged {
+    let (mine, others) = (changes(base, ours), changes(base, theirs));
+    let mine = without_those_of(base, mine, ours, (&others, theirs));
+    let others = without_those_of(base, others, theirs, (&mine, ours));
+    let mut out: Vec<Cow<'a, str>> = Vec::new();
+    let put =
+        |out: &mut Vec<Cow<'a, str>>, lines: &[&'a str]| out.extend(lines.iter().map(|line| Cow::Borrowed(*line)));
     let mut refused = Vec::new();
     let (mut at, mut next, mut other) = (0, 0, 0);
     let meet = |one: &Change, two: &Change| {
@@ -515,46 +675,73 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, both: bool) -> Merged {
                     break;
                 }
             }
-            out.extend(&base[at..all.start]);
-            let as_ours = stretch(&base, &all, &mine[first..next], &ours);
-            let as_theirs = stretch(&base, &all, &others[second..other], &theirs);
-            let told = (as_ours != as_theirs).then(|| as_ours.join("\n"));
-            out.extend(&as_ours);
-            if let Some(told) = told {
-                if both {
-                    for (_, now) in &others[second..other] {
-                        put_beside(&mut out, &theirs[now.clone()], &as_ours);
+            put(&mut out, &base[at..all.start]);
+            at = all.end;
+            let (mine, others) = (&mine[first..next], &others[second..other]);
+            let as_ours = stretch(base, &all, mine, ours);
+            let as_theirs = stretch(base, &all, others, theirs);
+            // the one that has what the other changed was made from it
+            if has_all(&as_ours, others, (base, theirs)) {
+                put(&mut out, &as_ours);
+                continue;
+            }
+            if has_all(&as_theirs, mine, (base, ours)) {
+                put(&mut out, &as_theirs);
+                continue;
+            }
+            // within one block of code or HTML, by its lines
+            if let (&[was], &[one], &[two]) = (&base[all.clone()], &as_ours[..], &as_theirs[..]) {
+                if [was, one, two].iter().all(|block| block.contains('\n')) {
+                    let lines = |block: &'a str| block.split('\n').collect::<Vec<_>>();
+                    let within = merge_lines((&lines(was), &lines(one), &lines(two)), false);
+                    if within.refused.is_empty() || !both {
+                        out.push(Cow::Owned(within.text.trim_end_matches('\n').to_string()));
+                        refused.extend(within.refused);
+                        continue;
                     }
-                } else {
-                    refused.push(told);
                 }
             }
-            at = all.end;
+            if !both {
+                put(&mut out, &as_ours);
+                refused.push(as_ours.join("\n"));
+                continue;
+            }
+            // what each made of it, and not what one left as it was and the other changed
+            for (_, now) in mine {
+                put_beside(&mut out, &ours[now.clone()], &[]);
+            }
+            for (_, now) in others {
+                put_beside(&mut out, &theirs[now.clone()], &as_ours);
+            }
+            let blank = |lines: &[&str]| lines.last().is_some_and(|line| line.trim().is_empty());
+            if (blank(&as_ours) || blank(&as_theirs)) && out.last().is_some_and(|last| !last.trim().is_empty()) {
+                out.push(Cow::Borrowed(""));
+            }
         } else if (one.0.start, one.0.end) <= (two.0.start, two.0.end) {
             // the same put in by both is one
             if one.0 == two.0 && ours[one.1.clone()] == theirs[two.1.clone()] {
                 other += 1;
             }
-            out.extend(&base[at..one.0.start]);
-            out.extend(&ours[one.1.clone()]);
+            put(&mut out, &base[at..one.0.start]);
+            put(&mut out, &ours[one.1.clone()]);
             (at, next) = (one.0.end, next + 1);
         } else {
-            out.extend(&base[at..two.0.start]);
-            out.extend(&theirs[two.1.clone()]);
+            put(&mut out, &base[at..two.0.start]);
+            put(&mut out, &theirs[two.1.clone()]);
             (at, other) = (two.0.end, other + 1);
         }
     }
     for (was, now) in &mine[next..] {
-        out.extend(&base[at..was.start]);
-        out.extend(&ours[now.clone()]);
+        put(&mut out, &base[at..was.start]);
+        put(&mut out, &ours[now.clone()]);
         at = was.end;
     }
     for (was, now) in &others[other..] {
-        out.extend(&base[at..was.start]);
-        out.extend(&theirs[now.clone()]);
+        put(&mut out, &base[at..was.start]);
+        put(&mut out, &theirs[now.clone()]);
         at = was.end;
     }
-    out.extend(&base[at..]);
+    put(&mut out, &base[at..]);
     let mut text = out.join("\n");
     if !text.is_empty() {
         text.push('\n');

@@ -434,7 +434,24 @@ pub fn read_page_text(key: &str, user_id: &str) -> Result<PageText, Refusal> {
             let (target, file, _) = read_page(page_id, access.on_database)?;
             let (text, unsaved) = {
                 let room = lock(&room);
-                (target.codec.render(&room.doc), !room.unsaved.is_empty())
+                // the room takes what a service or another server stored at its next tick, and who reads after a save has it
+                let newer = row
+                    .as_ref()
+                    .filter(|row| room.stamp.is_none() || stamp_of(row) != room.stamp);
+                let both = newer.filter(|_| target.markdown).and_then(|row| {
+                    let doc = Doc::new();
+                    let mut nesting = nesting::Nesting::for_room(key);
+                    for state in [state_of(&room.doc), bytes_of(row, "stateData")] {
+                        if !state.is_empty() {
+                            merge_checked(key, target.codec, (&doc, &mut nesting), &state).ok()?;
+                        }
+                    }
+                    Some(doc)
+                });
+                (
+                    target.codec.render(both.as_ref().unwrap_or(&room.doc)),
+                    !room.unsaved.is_empty(),
+                )
             };
             let open = unsaved || !stored_editors(key)?.is_empty();
             let text = text.map(|text| {
@@ -661,14 +678,17 @@ fn rewritten(codec: Codec, (doc, nesting): (&Doc, &mut nesting::Nesting), text: 
         return Err(too_large());
     }
     let copy = Doc::new();
-    let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let state = state_of(doc);
     let update = yrs::Update::decode_v1(&state).map_err(|err| Refusal::new(500, format!("not read: {err}")))?;
     let applied = copy.transact_mut().apply_update(update);
     applied.map_err(|err| Refusal::new(500, format!("not read: {err}")))?;
     let before = copy.transact().state_vector();
     markdown::rewrite(&copy, text);
-    let same = markdown::render(&copy).is_ok_and(|now| markdown::normal(&now) == markdown::normal(text));
-    if !same {
+    // against a document of the text alone: what reads as something else once it is written does so in both
+    let wanted = Doc::new();
+    markdown::seed(&wanted, text);
+    let said = |doc: &Doc| markdown::render(doc).ok().map(|now| markdown::normal(&now));
+    if said(&copy) != said(&wanted) {
         return Err(Refusal::new(
             422,
             "the page cannot hold that text: change less of it at a time",
@@ -685,6 +705,11 @@ fn rewritten(codec: Codec, (doc, nesting): (&Doc, &mut nesting::Nesting), text: 
         .apply(doc, checked)
         .map_err(|(status, why)| Refusal::new(status, why))?;
     Ok(update)
+}
+
+/// All of a document, as one update.
+fn state_of(doc: &Doc) -> Vec<u8> {
+    doc.transact().encode_state_as_update_v1(&StateVector::default())
 }
 
 /// A page that is written while it may be open ([`before_write`]).
@@ -787,7 +812,6 @@ pub fn before_write(key: &str, file: &str, base: Option<&str>, text: &str) -> Re
     let mut nesting = nesting::Nesting::for_room(key);
     let mut read =
         |state: &[u8]| !state.is_empty() && merge_checked(key, Codec::Markdown, (&doc, &mut nesting), state).is_ok();
-    let state_of = |doc: &Doc| doc.transact().encode_state_as_update_v1(&StateVector::default());
     if moqui_core::watch::saving_document(key) {
         let own = OWN_SAVE.with(|own| {
             own.borrow()
@@ -996,7 +1020,7 @@ fn store_document(
     text: &str,
     version: Option<&str>,
 ) -> Result<(), Error> {
-    let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let state = state_of(doc);
     row.set("stateData", Value::Bytes(state));
     row.set("snapshotText", markdown::render(doc).map_or(Value::Null, Value::string));
     set_base(&mut row, Codec::Markdown, text, version);

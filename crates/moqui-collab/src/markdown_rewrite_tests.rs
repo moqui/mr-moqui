@@ -263,3 +263,92 @@ fn two_changes_of_the_same_lines_are_both_there() {
         "{all}"
     );
 }
+
+/// A block of code or HTML that both changed is there as each has it, whole.
+#[test]
+fn a_block_of_code_that_both_changed_is_there_twice_and_whole() {
+    let block = |inner: &str| format!("Before.\n\n```js\nfunction a() {{\n{inner}\n}}\n```\n\nAfter.\n");
+    let (base, ours, theirs) = (block("  one()"), block("  two()"), block("  three()"));
+    let both =
+        "Before.\n\n```js\nfunction a() {\n  two()\n}\n```\n\n```js\nfunction a() {\n  three()\n}\n```\n\nAfter.\n";
+    assert_eq!(merge_both(Some(&base), &ours, &theirs), both);
+    assert_eq!(merge_both(None, &ours, &theirs), both);
+    let (ours, theirs) = (base.replace("js", "ts"), base.replace("js\n", "\n// theirs\n"));
+    let merged = merge_both(Some(&base), &ours, &theirs);
+    assert_eq!(merged.matches("```").count(), 4, "{merged}");
+    assert!(
+        merged.contains("```\n// theirs\nfunction a() {\n  one()\n}\n```"),
+        "{merged}"
+    );
+    let html = |inner: &str| format!("<div>\n<p>{inner}</p>\n</div>\n\nAfter.\n");
+    assert_eq!(
+        merge_both(Some(&html("one")), &html("two"), &html("three")),
+        "<div>\n<p>two</p>\n</div>\n\n<div>\n<p>three</p>\n</div>\n\nAfter.\n"
+    );
+    // changes of other lines of it are one still
+    let long = |first: &str, last: &str| format!("```\n{first}\nb\nc\nd\n{last}\n```\n");
+    let merged = merge(&long("a", "e"), &long("A", "e"), &long("a", "E"));
+    assert_eq!((merged.text, merged.refused.len()), (long("A", "E"), 0));
+}
+
+/// What only the other changed beside a line that both did is not there as it was too.
+#[test]
+fn a_line_beside_one_that_both_changed_is_not_left_as_it_was() {
+    let base = "- one\n- two\n- three\n- four\n";
+    let ours = "- one\n- two, ours\n- three, ours\n- four\n";
+    let theirs = "- one\n- two\n- three, theirs\n- four, theirs\n";
+    let merged = merge_both(Some(base), ours, theirs);
+    let items: Vec<&str> = merged.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(
+        items,
+        [
+            "- one",
+            "- two, ours",
+            "- three, ours",
+            "- three, theirs",
+            "- four, theirs"
+        ]
+    );
+    let merged = merge(base, ours, theirs);
+    assert_eq!(merged.refused, ["- three, ours"]);
+}
+
+/// Who writes a page from what they read of it, with what others have not saved yet, has that in it already.
+#[test]
+fn a_text_made_from_the_other_one_has_it_once() {
+    let base = "One.\n\nTwo.\n\nThree.\n";
+    // put in beside the line that the second changed
+    let first = "One.\n\nTwo.\n\nThree.\n\nNew.\n";
+    let second = "One.\n\nTwo.\n\nThree, changed.\n\nNew.\n";
+    // changed, beside another line and one put in
+    let third = "- one, first\n- two\n";
+    let fourth = "- one, first\n- two, second\n- three\n";
+    let middle = "One.\n\nPut in.\n\nTwo.\n\nThree.\n";
+    let after = "One, changed.\n\nPut in.\n\nTwo.\n\nThree.\n";
+    for (base, ours, theirs) in [
+        (base, first, second),
+        ("- one\n- two\n", third, fourth),
+        (base, middle, after),
+        // two lines beside each other, and an empty one between them that is like the one before what is put in
+        (
+            "# One\n\nLast.\n",
+            "# One, first\n\nLast.\n\nPut in.\n",
+            "# One, first\n\nLast, second.\n\nPut in.\n",
+        ),
+        // and one that is nothing like what it was
+        (
+            "One.\n\nTwo.\n",
+            "One.\n\nPut in.\n\nTwo.\n",
+            "One.\n\nPut in.\n\nAnother.\n",
+        ),
+    ] {
+        for both in [merge(base, ours, theirs), merge(base, theirs, ours)] {
+            assert_eq!(both.text, theirs);
+            assert!(both.refused.is_empty(), "{:?}", both.refused);
+        }
+        assert_eq!(merge_both(Some(base), ours, theirs), theirs);
+    }
+    // the same line taken out by one and changed by the other is no such thing
+    let both = merge("- one\n- two\n", "- one\n- two, changed\n", "- one\n");
+    assert_eq!(both.refused, ["- two, changed"]);
+}

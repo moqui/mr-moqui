@@ -35,7 +35,7 @@ fn update(space: &str, page_id: &str, text: &str, more: &[(&str, &str)]) -> BTre
 }
 
 /// The page's file changed past the services, as by a git pull.
-fn write_outside(space: &str, path: &str, text: &str) {
+pub(super) fn write_outside(space: &str, path: &str, text: &str) {
     let info = call(
         "org.moqui.resource.WikiServices.get#WikiPageInfo",
         &[("wikiSpaceId", Value::string(space)), ("pagePath", Value::string(path))],
@@ -48,7 +48,7 @@ fn write_outside(space: &str, path: &str, text: &str) {
 }
 
 /// The save of a document no one has open any more, which an agent's edit held.
-fn end_hold(key: &str) {
+pub(super) fn end_hold(key: &str) {
     crate::lock(&crate::room_of(key).unwrap()).held_until = None;
     crate::tick();
     assert!(crate::room_of(key).is_none());
@@ -266,6 +266,60 @@ fn an_edit_of_one_part_leaves_the_rest_of_the_file_as_it_was() {
             .replace("| 1 | 2 |", "| 1 | 3 |")
             .replace("====\n\n", "====\n\nNew.\n\n")
     );
+}
+
+/// HTML of several lines with an indent, as tables of it are written: such a page is edited, saved and changed outside as any.
+#[test]
+fn a_page_with_indented_html_is_edited_by_every_way_and_keeps_it() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let mut text =
+        "# Plan\n\nOne.\n\n<table>\n\n  <tr>\n    <td>x</td>\n  </tr>\n\n</table>\n\n1)  two\n\n   <!-- of\n   two lines -->\n\nThree.\n"
+            .to_string();
+    let (key, page_id) = team_page("HTMLPAGE", &text);
+    edited(&key, json!([{"find": "One.", "replace": "One, by an agent."}]));
+    // while that is in no version yet
+    update("HTMLPAGE", &page_id, &text.replace("two\n", "two, by a service\n"), &[]);
+    text = text
+        .replace("One.", "One, by an agent.")
+        .replace("two\n", "two, by a service\n");
+    assert_eq!(page_text("HTMLPAGE", "Plan"), text);
+    edited(&key, json!([{"find": "by an agent", "replace": "by an agent again"}]));
+    write_outside("HTMLPAGE", "Plan", &text.replace("Three.", "Three, pulled."));
+    text = text
+        .replace("by an agent", "by an agent again")
+        .replace("Three.", "Three, pulled.");
+    end_hold(&key);
+    assert_eq!(page_text("HTMLPAGE", "Plan"), text);
+}
+
+/// Who saves a page and reads it at once reads what they saved, though the open document takes it in a moment later.
+#[test]
+fn a_page_read_right_after_a_save_has_what_was_saved() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("READ", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    update("READ", &page_id, &TEXT.replace("Intro.", "Saved intro."), &[]);
+    let read = page::read_page_text(&key, "alice").unwrap().text;
+    assert!(read.contains("Saved intro.") && read.contains("From bob."), "{read}");
+    // and written back with another line changed, it has all of it once
+    update("READ", &page_id, &read.replace("None.", "None yet."), &[]);
+    let written = page_text("READ", "Plan");
+    for part in ["Saved intro.", "None yet.", "From bob."] {
+        assert_eq!(written.matches(part).count(), 1, "{part} in {written}");
+    }
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
 }
 
 /// One waits for a document that another holds, and no other document waits with it.
