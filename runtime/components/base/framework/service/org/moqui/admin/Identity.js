@@ -192,7 +192,7 @@ function ipAllowedRefusal(userId, ipAllowed) {
     if (!access.adminMember() && access.ownAddressesLoosened(userId, list))
         return {
             reasonCode: "OWN_ACCOUNT",
-            reason: ec.l10n.localize("Another account administrator lets your own account sign in from more addresses")
+            reason: ec.l10n.localize("Another account administrator, or a member of ADMIN, lets your own account sign in from more addresses")
         }
     const path = administrationPath({accounts: {[userId]: {ipAllowed: list || null}}})
     return path.allowed ? null : {reasonCode: path.reasonCode, reason: path.reason}

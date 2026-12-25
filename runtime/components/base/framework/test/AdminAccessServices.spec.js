@@ -32,6 +32,7 @@ const appAllId = "SPEC_ACC_APP_ALL"
 const appViewId = "SPEC_ACC_APP_VIEW"
 // two launcher groups, whose members see only their part: each denies a section, which a group of the application allows
 const sectionId = "SPEC_ACC_SECTION"
+const rootId = "SPEC_ACC_ROOT"
 const sectionTeamId = "SPEC_ACC_SECTION_TEAM"
 const launcherIds = ["SPEC_ACC_LAUNCH_1", "SPEC_ACC_LAUNCH_2"]
 
@@ -139,7 +140,7 @@ spec({
             readBundleId, appAllId, appViewId, ...launcherIds, sectionTeamId]
         for (const authz of rows("moqui.security.ArtifactAuthz", {artifactGroupId: appGroupId}))
             find("moqui.security.ArtifactAuthzFilter", {artifactAuthzId: authz.artifactAuthzId}).deleteAll()
-        for (const artifactGroupId of [appGroupId, sectionId]) find("moqui.security.ArtifactAuthz", {artifactGroupId}).deleteAll()
+        for (const artifactGroupId of [appGroupId, sectionId, rootId]) find("moqui.security.ArtifactAuthz", {artifactGroupId}).deleteAll()
         for (const entityName of [
             "moqui.security.CapabilityBundleArtifact",
             "moqui.security.CapabilityBundlePermission",
@@ -157,7 +158,7 @@ spec({
             ec.entity.find(entityName).condition("userGroupId", "in", groups).deleteAll()
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [adminId, targetId, admin2Id]).deleteAll()
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", groups).deleteAll()
-        for (const artifactGroupId of [appGroupId, sectionId]) find("moqui.security.ArtifactGroup", {artifactGroupId}).deleteAll()
+        for (const artifactGroupId of [appGroupId, sectionId, rootId]) find("moqui.security.ArtifactGroup", {artifactGroupId}).deleteAll()
         find("moqui.basic.Enumeration", {enumId: preferenceKey}).deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [adminId, targetId, admin2Id]).deleteAll()
         ec.artifactExecution.enableAuthz()
@@ -475,6 +476,11 @@ feature("one leaves a launcher group whose deny keeps nothing that a group they 
             make("moqui.security.ArtifactAuthz", {artifactAuthzId: userGroupId, userGroupId, artifactGroupId: sectionId,
                 authzTypeEnumId, authzActionEnumId: "AUTHZA_ALL"})
         }
+        // each launcher group opens the application the section is of, as the view group does
+        make("moqui.security.ArtifactGroup", {artifactGroupId: rootId, description: "Spec root"})
+        for (const userGroupId of [...launcherIds, appViewId])
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: userGroupId + "_ROOT", userGroupId, artifactGroupId: rootId,
+                authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
         ec.artifactExecution.enableAuthz()
         return as(adminUser, () => {
             const join = userGroupId => invoke(S + "store#Membership", {userGroupId, userId: adminId, reason: "Spec launcher"})
@@ -482,21 +488,26 @@ feature("one leaves a launcher group whose deny keeps nothing that a group they 
                 expectedRevision: joined.revision})
             const [first, second] = launcherIds.map(join)
             const team = join(sectionTeamId)
+            const app = join(appViewId)
             return {
-                joined: [first, second, team].map(out => out.applied),
+                joined: [first, second, team, app].map(out => out.applied),
                 // the other launcher group denies the section still
                 other: leave(launcherIds[0], first),
                 last: leave(launcherIds[1], second),
                 team: leave(sectionTeamId, team),
+                // who is in a group that opens the application would have the section by it
+                shared: leave(launcherIds[1], second),
+                app: leave(appViewId, app),
                 nothingAllowed: leave(launcherIds[1], second)
             }
         })
     },
-    then({joined, other, last, team, nothingAllowed}) {
-        joined == [true, true, true]
+    then({joined, other, last, team, shared, app, nothingAllowed}) {
+        joined == [true, true, true, true]
         other.applied == true
         last.applied == false && last.reasonCode == "OWN_ACCOUNT"
-        team.applied == true && nothingAllowed.applied == true
+        shared.applied == false && shared.reasonCode == "OWN_ACCOUNT"
+        team.applied == true && app.applied == true && nothingAllowed.applied == true
     }
 })
 
@@ -527,6 +538,7 @@ feature("another access administrator adds one to a group that allows a sign-in 
         } finally {
             ec.artifactExecution.disableAuthz()
             limit("")
+            find("moqui.security.UserAccount", {userId: "EX_JOHN_DOE"}).updateAll({ipAllowed: null})
             for (const userGroupId of Object.values(groups)) {
                 find("moqui.security.UserGroupMember", {userGroupId}).deleteAll()
                 find("moqui.security.UserGroup", {userGroupId}).deleteAll()
@@ -541,6 +553,65 @@ feature("another access administrator adds one to a group that allows a sign-in 
         near.applied == true && other.applied == true
         own.reasonCode == "OWN_ACCOUNT"
         narrower == null
+    }
+})
+
+feature("one's own memberships count from their start: what is kept, and each period of a group, is asked of the dates it is for", {
+    when() {
+        const [near, later, far] = ["SPEC_ACC_NEAR", "SPEC_ACC_LATER", "SPEC_ACC_FAR"]
+        const now = Date.now(), day = 86400000
+        ec.artifactExecution.disableAuthz()
+        for (const [userGroupId, ipAllowed] of [[near, "10.0.1.*"], [later, "10.0.*.*"], [far, "10.9.*.*"]]) {
+            make("moqui.security.UserGroup", {userGroupId, description: "Spec dates", groupTypeEnumId: "UgtCustomTeam", ipAllowed})
+            make("moqui.security.CapabilityBundle", {userGroupId, appName: "Spec", description: "Spec dates"})
+        }
+        const member = (userGroupId, from, thru) => make("moqui.security.UserGroupMember", {userGroupId, userId: adminId,
+            fromDate: new Date(now + from * day), thruDate: thru == null ? null : new Date(now + thru * day)})
+        member(near, -1, null)
+        member(far, -1, 2)
+        ec.artifactExecution.enableAuthz()
+        try {
+            return as(adminUser, () => {
+                const {stamp} = ec.resource.script("component://framework/service/org/moqui/admin/Access.js").lib
+                const held = userGroupId => rows("moqui.security.UserGroupMember", {userGroupId, userId: adminId})[0]
+                const end = (userGroupId, days) => {
+                    const row = held(userGroupId)
+                    return invoke(S + "end#Membership", {userGroupId, userId: adminId, userGroupMemberId: row.userGroupMemberId, reason: "Spec dates",
+                        thruDate: days == null ? null : new Date(now + days * day), expectedRevision: stamp(row)})
+                }
+                const propose = (userGroupId, days) => invoke(S + "apply#GrantProposal", {userId: adminId, bundleGroupIdList: [userGroupId],
+                    reason: "Spec dates", fromDate: days == null ? null : new Date(now + days * day)})
+                const out = {
+                    // in date now, so left as it is; a period after it is a new one
+                    again: propose(far), next: propose(far, 3),
+                    nextStored: invoke(S + "store#Membership", {userGroupId: far, userId: adminId, reason: "Spec dates", fromDate: new Date(now + 3 * day)}),
+                    longer: end(far, 4)
+                }
+                ec.artifactExecution.disableAuthz()
+                find("moqui.security.UserGroupMember", {userGroupId: far, userId: adminId}).deleteAll()
+                member(later, 3, null)
+                ec.artifactExecution.enableAuthz()
+                return {...out, nowEnded: end(near), endedThen: end(near, 3)}
+            })
+        } finally {
+            ec.artifactExecution.disableAuthz()
+            for (const userGroupId of [near, later, far]) {
+                find("moqui.security.UserGroupMember", {userGroupId}).deleteAll()
+                find("moqui.security.CapabilityBundle", {userGroupId}).deleteAll()
+                find("moqui.security.UserGroup", {userGroupId}).deleteAll()
+            }
+            ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({again, next, nextStored, longer, nowEnded, endedThen}) {
+        again.applied == true && again.addedGroupIds == []
+        next.applied == false && next.reasonCode == "OWN_ACCOUNT"
+        nextStored.applied == false && nextStored.reasonCode == "OWN_ACCOUNT"
+        longer.applied == false && longer.reasonCode == "MEMBERSHIP_ENDS_SOONER"
+        nowEnded.applied == false && nowEnded.reasonCode == "OWN_ACCOUNT"
+        nowEnded.reason.includes("another access administrator, or a member of ADMIN, ends")
+        // from then the other group's list holds in its place
+        endedThen.applied == true
     }
 })
 
