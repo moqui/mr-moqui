@@ -67,6 +67,9 @@ pub(crate) const PINS: usize = 32;
 /// How old a pin's date may be before it is written again, so not every client config writes the accounts.
 const DATED_EVERY: u64 = 24 * 60 * 60;
 
+/// How far a server's clock moves against this device's before it is kept again.
+const CLOCK_MOVED_MS: u64 = 60_000;
+
 /// The most listed addresses one scan looks up and probes, and the most DNS-SD answers it takes.
 const LISTED: usize = 16;
 const DISCOVERED: usize = 8;
@@ -559,6 +562,31 @@ impl Routes {
             });
         if let Err(err) = checked {
             tracing::debug!("The check of {base}'s name did not start: {err}");
+        }
+    }
+
+    /// The server `base` answered with the `Date` header `date`: how far its clock is ahead of this device's is kept on
+    /// its accounts, when it moved by a minute or more. `now_ms` is this device's time.
+    pub(crate) fn answered_at(&self, base: &str, date: &str, now_ms: i64) {
+        let (Some(accounts), Ok(date)) = (self.accounts.as_ref(), jiff::fmt::rfc2822::parse(date)) else {
+            return;
+        };
+        let offset = date.timestamp().as_millisecond() - now_ms;
+        let mut accounts = lock(accounts);
+        let mut changed = false;
+        for account in accounts.on_server(base) {
+            if account
+                .clock_offset_ms
+                .is_none_or(|kept| kept.abs_diff(offset) >= CLOCK_MOVED_MS)
+            {
+                account.clock_offset_ms = Some(offset);
+                changed = true;
+            }
+        }
+        if changed {
+            if let Err(err) = accounts.save() {
+                tracing::warn!("The clock of {base} was not kept: {err}");
+            }
         }
     }
 

@@ -177,26 +177,33 @@ object CallManager {
             // a phone leg's caller (`callerNumber`, only in the sealed part): their name and photo from the phone's
             // contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), read off the main thread
             val number = data["callerNumber"]?.takeIf { it.isNotBlank() }
-            if (number == null) {
-                onMain { rang(context, data, id, opened, received, null) }
-                return
-            }
             Native.open {
+                val offset = clockOffset(context, opened)
+                if (number == null) {
+                    onMain { rang(context, data, id, opened, received, null, offset) }
+                    return@open
+                }
                 val contact = PhoneBook.lookup(context, number)
                 val photo = PhoneBook.bitmap(context, contact)
-                onMain { rang(context, data, id, opened, received, contact?.name, photo) }
+                onMain { rang(context, data, id, opened, received, contact?.name, offset, photo) }
             }
             return
         }
         val pushId = data["pushId"] ?: ""
         Native.open {
             val account = if (Native.ensure(context)) Native.ringAccount(Native.dataDir(context), pushId) else null
+            val offset = account?.let { clockOffset(context, it) }
             onMain {
                 if (account == null) Log.w(TAG, "A ring of $id that is no one account's here (push $pushId): dropped")
-                else rang(context, data, id, account, received, null)
+                else rang(context, data, id, account, received, null, offset)
             }
         }
     }
+
+    /** How far the clock of `account`'s server was ahead of the phone's at its last answer; null when not known. */
+    private fun clockOffset(context: Context, account: String): Long? =
+        if (!Native.ensure(context)) null
+        else runCatching { Native.clockOffset(Native.dataDir(context), account) }.getOrNull()?.takeIf { it != Long.MIN_VALUE }
 
     /** A ring shown: by the contact's name ([contactName], with its [photo]) when the phone has the caller, else the push's. */
     private fun rang(
@@ -206,6 +213,7 @@ object CallManager {
         account: String,
         received: Long,
         contactName: String?,
+        clockOffset: Long?,
         photo: android.graphics.Bitmap? = null,
     ) {
         val now = System.currentTimeMillis()
@@ -213,13 +221,14 @@ object CallManager {
             Log.i(TAG, "The ring of $id had ended before it came")
             return
         }
-        val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"])
+        if (calls.containsKey(id)) return
+        val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"], clockOffset)
+        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         if (expiresAt <= now) {
             Log.i(TAG, "The ring of $id was over before it came (its end by the server: ${data["expiresAt"]}, the phone's clock: $now)")
+            ChatNotifications.missedRing(context, account, id, caller)
             return
         }
-        if (calls.containsKey(id)) return
-        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         val call = Call(id, account, caller, data["title"]?.take(200) ?: "", data["video"] == "true", expiresAt, State.RINGING)
         call.photo = photo
         calls[id] = call

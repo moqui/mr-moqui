@@ -218,6 +218,13 @@ object ChatNotifications {
         notify(context, "ring-not-opened", ROOM_ID, builder)
     }
 
+    /** A ring of `account` that came once it was over: a missed call of `caller`, one notice for the call. */
+    fun missedRing(context: Context, account: String, callSessionId: String, caller: String) {
+        ensureChannels(context)
+        val payload = JSONObject().put("tag", "missed-ring-$callSessionId")
+        showOther(context, account, payload, context.getString(R.string.chat_missed_call), caller, ChatRules.MISSED)
+    }
+
     private fun manager(context: Context) = NotificationManagerCompat.from(context)
 
     private fun allowed(context: Context): Boolean = manager(context).areNotificationsEnabled()

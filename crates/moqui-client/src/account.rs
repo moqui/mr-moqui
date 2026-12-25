@@ -79,6 +79,10 @@ pub struct Account {
     /// [`crate::mesh`]); none when the user set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio: Option<RadioSetting>,
+    /// How far the server's clock was ahead of this device's when it last answered, in milliseconds, to a minute
+    /// ([`crate::lan::Routes::answered_at`]): whether a ring is late is told by the server's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
 }
 
 /// How long a pin is good after the server last named it over its public name.
@@ -266,6 +270,7 @@ impl Accounts {
                 if account.radio.is_none() {
                     account.radio = kept.radio.take();
                 }
+                account.clock_offset_ms = account.clock_offset_ms.or(kept.clock_offset_ms);
                 *kept = account;
             }
             None => self.stored.accounts.push(account),

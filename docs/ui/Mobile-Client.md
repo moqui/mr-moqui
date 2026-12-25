@@ -418,8 +418,12 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   ringing with the ringtone, and a full-screen intent to `IncomingCallActivity`, the ring on the screen over the lock
   screen. Where Android 14+ does not let the app use full-screen intents (`canUseFullScreenIntent`), or the service
   cannot start, the ring is a notification of its own. It rings for `ringSeconds` from its arrival (the server's time
-  left, not the phone's clock), until the server's `ringEnded` (one that comes first is remembered for two minutes),
-  or the user's Answer or Decline.
+  left, not the phone's clock), at most five minutes, until the server's `ringEnded` (one that comes first is
+  remembered for two minutes, one that says the call is over for half an hour), or the user's Answer or Decline. A push
+  that comes more than ten minutes after the ring's end is not rung but shown as a missed call: past it both by the
+  phone's clock and by the server's, which the phone knows from the `Date` of the server's last answer
+  (`Account::clock_offset_ms`). So a phone with a wrong clock rings, as does one that knows no server time yet
+  (`CallRules.expiresAt`).
 - **Answer** opens the app over the lock screen (`MainActivity` with `setShowWhenLocked` and `setTurnScreenOn`) with
   `org.moqui.mobile:/call?callSessionId=...&nonce=...`. The activity is exported, so any app could send a call link:
   the nonce is one Rust made for this Answer (`Native.callLink`), and Rust takes the link once, within two minutes,

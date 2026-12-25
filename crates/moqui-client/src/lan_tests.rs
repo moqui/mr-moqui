@@ -495,6 +495,33 @@ fn the_same_pins_in_another_order_are_not_written_again() {
     ));
 }
 
+/// How far the server's clock is ahead of this device's, from the `Date` of its answers: kept to a minute.
+#[test]
+fn the_servers_clock_is_kept_as_it_answers() {
+    let dir = scratch("clock");
+    let base = "https://erp.example.test";
+    let accounts = accounts_with(&dir, base, &[], &[], &[]);
+    let routes = Routes::with_discovery(Some(Arc::clone(&accounts)), Box::new(|_| Vec::new()));
+    let kept = || lock(&accounts).get("acct").unwrap().clock_offset_ms;
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+    let then = 784_111_777_000;
+    routes.answered_at(base, "yesterday", then);
+    assert_eq!(kept(), None);
+    routes.answered_at("https://other.example.test", date, then);
+    assert_eq!(kept(), None);
+    routes.answered_at(base, date, then - 7_200_000);
+    assert_eq!(kept(), Some(7_200_000));
+    routes.answered_at(base, date, then - 7_201_500);
+    assert_eq!(kept(), Some(7_200_000), "seconds change nothing");
+    assert_eq!(
+        Accounts::load(&dir).get("acct").unwrap().clock_offset_ms,
+        Some(7_200_000)
+    );
+    routes.answered_at(base, date, then);
+    assert_eq!(kept(), Some(0), "the device's clock set right");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn addresses_heard_by_mesh_are_announced_for_a_pinned_account_and_scanned_at_once() {
     let dir = scratch("mesh");

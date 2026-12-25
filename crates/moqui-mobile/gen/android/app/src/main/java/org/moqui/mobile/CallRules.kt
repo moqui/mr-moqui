@@ -20,8 +20,8 @@ object CallRules {
     /** The longest a ring rings, whatever its push says (the server's longest is minutes too). */
     const val RING_MAX_MS = 5 * 60_000L
 
-    /** A ring this long past the server's end of it is over whatever time it says is left: more than a phone's clock is
-     *  usually wrong by. */
+    /** A ring this long past the server's end of it is over whatever time it says is left; an end farther than this from
+     *  the phone's clock says nothing, as that clock is wrong or the ring is late. */
     const val RING_LATE_MS = 10 * 60_000L
 
     /** How long a ring's end is remembered, for a `ringEnded` that comes before its ring. */
@@ -44,14 +44,20 @@ object CallRules {
     /**
      * When a ring received at [now] ends: from `ringSeconds`, the time left when the server sent it (so the phone's
      * clock does not count), else from the server's `expiresAt`, else after [DEFAULT_RING_MS]; at most [RING_MAX_MS]. At
-     * or before [now] it is over already, as is one whose `expiresAt` is [RING_LATE_MS] past: a push that comes again.
+     * or before [now] it is over already.
+     *
+     * [clockOffset] is how far the server's clock was ahead of the phone's when it last answered (`Native.clockOffset`),
+     * null when that is not known. A ring whose `expiresAt` is [RING_LATE_MS] past is over: a push that comes late or
+     * again. It has to be past by the server's clock and by the phone's own, which may have been set since, so a phone
+     * with a wrong clock rings; with no offset known no ring is late.
      */
-    fun expiresAt(now: Long, ringSeconds: String?, expiresAt: String?): Long {
+    fun expiresAt(now: Long, ringSeconds: String?, expiresAt: String?, clockOffset: Long? = null): Long {
         val end = expiresAt?.toLongOrNull()?.takeIf { it > 0 }
-        if (end != null && end < now - RING_LATE_MS) return now
+        if (end != null && clockOffset != null && end < now - RING_LATE_MS && end < now + clockOffset - RING_LATE_MS) return now
         val left = ringSeconds?.toLongOrNull()?.takeIf { it >= 0 }
         if (left != null) return now + minOf(left, RING_MAX_MS / 1000) * 1000
-        return minOf(end ?: (now + DEFAULT_RING_MS), now + RING_MAX_MS)
+        val here = end?.minus(clockOffset ?: 0L)?.takeIf { it in (now - RING_LATE_MS)..(now + RING_LATE_MS) }
+        return minOf(here ?: (now + DEFAULT_RING_MS), now + RING_MAX_MS)
     }
 
     /**

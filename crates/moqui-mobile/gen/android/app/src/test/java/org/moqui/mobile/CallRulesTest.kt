@@ -14,7 +14,8 @@ class CallRulesTest {
         // the server's end a little past by this phone's clock, or far ahead: the time left counts
         assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "700000"))
         assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "90000000"))
-        assertEquals(7_000L, CallRules.expiresAt(1_000_000, null, "7000"))
+        assertEquals("over a little ago", 700_000L, CallRules.expiresAt(1_000_000, null, "700000"))
+        assertEquals("an end far from the phone's clock says nothing", 1_000_000 + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(1_000_000, null, "7000"))
         assertEquals(1_000_000 + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(1_000_000, "x", null))
         assertEquals(1_000_000L, CallRules.expiresAt(1_000_000, "0", null))
     }
@@ -23,9 +24,30 @@ class CallRulesTest {
     fun aRingIsShownForMinutesAtMostAndNotLongAfterItsCall() {
         val now = 100_000_000L
         assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, "86400", null))
-        assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, null, "${now * 2}"))
-        assertEquals(now + 45_000, CallRules.expiresAt(now, "45", "${now - CallRules.RING_LATE_MS}"))
-        assertEquals("over", now, CallRules.expiresAt(now, "45", "${now - CallRules.RING_LATE_MS - 1}"))
+        assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, null, "${now + CallRules.RING_LATE_MS}"))
+        assertEquals(now + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(now, null, "${now * 2}"))
+        val late = "${now - CallRules.RING_LATE_MS - 1}"
+        assertEquals(now + 45_000, CallRules.expiresAt(now, "45", "${now - CallRules.RING_LATE_MS}", 0L))
+        assertEquals("over", now, CallRules.expiresAt(now, "45", late, 0L))
+    }
+
+    /** The phone's clock is hours wrong: the server's, as its last answer told it, says whether a ring is late. */
+    @Test
+    fun aPhoneWithAWrongClockRings() {
+        val now = 100_000_000L
+        val hour = 3_600_000L
+        val end = "${now - 2 * hour + 40_000}"
+        assertEquals("two hours ahead", now + 45_000, CallRules.expiresAt(now, "45", end, -2 * hour))
+        assertEquals("with no time left said", now + 40_000, CallRules.expiresAt(now, null, end, -2 * hour))
+        assertEquals("two hours behind", now + 45_000, CallRules.expiresAt(now, "45", "${now + 2 * hour + 40_000}", 2 * hour))
+        assertEquals("not known", now + 45_000, CallRules.expiresAt(now, "45", end))
+        assertEquals("not known, with no time left said", now + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(now, null, end))
+        assertEquals("the clock was set right since", now + 45_000, CallRules.expiresAt(now, "45", "${now + 40_000}", 2 * hour))
+        assertEquals("late by both", now, CallRules.expiresAt(now, "45", end, hour))
+    }
+
+    @Test
+    fun aCallThatIsOverRingsNoMore() {
         // a call that is over rings no more; one declined or answered elsewhere rings when the user is called again
         assertEquals(CallRules.OVER_MEMORY_MS, CallRules.endedMemory("ended", true))
         assertEquals(CallRules.OVER_MEMORY_MS, CallRules.endedMemory("ended", false))
