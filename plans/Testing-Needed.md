@@ -351,6 +351,17 @@ The parts of the security review's last findings that need a device, a build or 
 | On Linux: the media and the model helper leave no core dump, also where the system pipes cores to a program; `term-exec --run-as` with the sudoers line of Run-Deploy | [Security-Review2](Security-Review2.md#untested-changes) |
 | Managed instances on a real host with Podman or Docker: a backup, a rotation and an application's login against the database server's certificate, on Postgres and MySQL; a removal and the lock of its database user; two environments with names alike | [Run-Deploy](../docs/Run-Deploy.md), [Security-Review2](Security-Review2.md#findings-by-area) SEC-CLU-220, SEC-CLU-221, SEC-CLU-223 |
 | A shared file saved by a desktop program over WebDAV (a temporary file moved over the old one): its shares and links go on | [Security-Review2](Security-Review2.md#findings-by-area) SEC-FIL-218 |
+| Component deploy against a git server that goes silent, over https and ssh: the fetch ends after 15 minutes | [Component-Deploy](../docs/tools/Component-Deploy.md) |
+| Media: a real job past its limit, a disk that is nearly full, and 200 clips sent at once with others at work; on Linux the media helper's `missing` is empty | [Security-Review2](Security-Review2.md#findings-by-area) SEC-OUT-208, SEC-OUT-209 |
+| Map data of full size (Overture's, a planet's archive, a large GML and Parquet file of a tool) read with the new limits | [Security-Review2](Security-Review2.md#findings-by-area) SEC-TLS-226 to SEC-TLS-230 |
+| A whiteboard in a call of many people, and an editor that was away for a day and comes back with changes | [Security-Review2](Security-Review2.md#findings-by-area) SEC-TLS-226 |
+| On Linux: the model helper under Landlock and seccomp, on a kernel of today and an older one, with a GPU; what the Built-in page says holds it | [Security-Review2](Security-Review2.md#findings-by-area) SEC-AI-239 |
+| Built-in models with pictures: Glimmer's time for an image on a CPU, which is computed and not measured; the chat templates of the catalog's models, each with a tool call | [Built-In-Models](../docs/ai/Built-In-Models.md) |
+| A presenter in a real call on pages with panels, dropdowns and fields: it reads what a person sees, and says what is kept from AI | [Security-Review2](Security-Review2.md#findings-by-area) SEC-AI-232 |
+| Mesh radios, real ones: a channel set by hand stays, one that ended while the server was down is cleared, and "no slot left" is said; a radio with over 1,024 contacts; a radio whose clock is wrong is told so | [Chat-Mesh](../docs/interfaces/Chat-Mesh.md) |
+| JMP, a real account: texts that came while it was closed, minutes and days ago; a drop of the connection in the middle of a long archive | [XMPP](../docs/interfaces/XMPP.md) |
+| XMPP with another server: a photo sent and taken back at once, a correction, and a room with people of three servers; the port for other servers behind a real load balancer | [XMPP](../docs/interfaces/XMPP.md) |
+| Calls over TCP from a slow network, and through a gateway of a provider (candidates over UDP alone) | [Security-Review2](Security-Review2.md#findings-by-area) SEC-COM |
 | Product search: the time of the shop's and the catalog's search on a large catalog | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Build and release
