@@ -52,3 +52,15 @@ jobs:
       # status, log and blame parsed, and its credential fill answered by the dev-aide's helper.
       - name: dev-aide confine and git
         run: 'cargo test -p dev-aide --lib -- confine:: vcs:: git::'
+
+  # The desktop app's print adapter is a PowerShell script no Rust test runs: it lists printers and sends a PDF, a PNG and
+  # a ZPL II job to queues whose port is a file. No Rust build.
+  desktop-print:
+    name: desktop printing
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print to files
+        shell: powershell
+        run: ./scripts/check-windows-print.ps1

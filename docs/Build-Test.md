@@ -392,7 +392,8 @@ its checks of the builds (test-all needs no Node).
   variable set too. `.github/workflows/windows.yml` sets it and runs `cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and the dev-aide's path confinement and git layer
   (`cargo test -p dev-aide --lib -- confine:: vcs:: git::`) on `windows-latest`, which is what compiles
-  `#[cfg(windows)]`.
+  `#[cfg(windows)]`. A second job runs `scripts/check-windows-print.ps1`: the desktop app's print adapter, against
+  queues that print to files.
 
 ### Native code and C libraries
 
@@ -1535,8 +1536,8 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   and the ML helper's Vulkan) fails on the night one is
   published, and `./moq advisories` when one is past its patching goal (neither runs on a push). `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
-  `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
-  push to master and on a pull request. A component's own
+  `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`, and the
+  desktop app's print adapter), on a push to master and on a pull request. A component's own
   repository needs no file and gets `./moq test <component> --junit` as its built-in pipeline. The same rules hold
   there: budgets are not raised, and acceptance is never part of a push's checks. The engine's own opt-in test, one
   container on a real Docker or Podman socket, is `cargo test -p moqui-git --test ci_docker` with
