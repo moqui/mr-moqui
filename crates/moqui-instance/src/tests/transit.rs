@@ -531,6 +531,17 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
     // one to each holder is kept, as deliveries and share rows
     record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap();
     assert_eq!(sys(|| shares::share_report(&facade, &id)).unwrap().len(), 2);
+    // a day's sets have an end; the last one stands
+    for set in 0..9 {
+        create(
+            &facade,
+            "moqui.server.instance.InstanceRecoveryShare",
+            json!({ "appInstanceId": id, "setId": format!("set-{set}"), "shareIndex": 1,
+                    "sentDate": moqui_core::user::now_millis() }),
+        );
+    }
+    let refused = record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap_err();
+    assert!(refused.message().contains("share sets in a day"), "{refused}");
     // only its recipient confirms a share
     login(&bob.0);
     assert!(shares::confirm(&facade, &format!("rs-test-{id}-1"), &"ab".repeat(64)).is_err());
@@ -593,4 +604,36 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
 
     // a bundle that is not a seal bundle is not deposited
     assert!(sys(|| shares::deposit_seal_bundle(&facade, &id, "not a bundle")).is_err());
+}
+
+/// An instance's seal bundle is deposited when it is another one than the last, whatever time it was made at, and not
+/// without end in a day.
+#[test]
+fn a_seal_bundle_is_deposited_once_and_only_so_often() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = super::provision::fleet(&facade, "bundle", moqui_lib::docker::fake::FakeEngine::docker());
+    let app = fleet.instance(
+        &facade,
+        crate::services::NewInstance {
+            instance_image_id: "MoquiLocal".to_string(),
+            instance_name: "app-bundle".to_string(),
+            ..crate::services::NewInstance::default()
+        },
+    );
+    let deposit = |created: &str, wraps: usize| {
+        let bundle = json!({ "format": moqui_core::seal::export::BUNDLE_FORMAT, "version": 1, "created": created,
+                             "seal": { "wraps": wraps } });
+        sys(|| crate::shares::deposit_seal_bundle(&facade, &app, &bundle.to_string()))
+    };
+    assert!(deposit("2026-01-01T00:00:00Z", 0).unwrap().is_some());
+    assert_eq!(deposit("2026-01-02T00:00:00Z", 0).unwrap(), None);
+    for rekeyed in 1..10 {
+        // the binding is the time it was deposited at
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(deposit("2026-01-02T00:00:00Z", rekeyed).unwrap().is_some());
+    }
+    let refused = deposit("2026-01-02T00:00:00Z", 10).unwrap_err();
+    assert!(refused.message().contains("in a day"), "{refused}");
+    assert_eq!(deposit("2026-01-03T00:00:00Z", 9).unwrap(), None);
 }
