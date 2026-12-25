@@ -589,11 +589,12 @@ fn threads_of_an_unsigned_diff_lose_its_code() {
     assert!(body.contains("Rename this:") && body.contains("Thanks"), "{body}");
     assert!(!body.contains("leaked") && !body.contains("secret"), "{body}");
     let html = "<p>Rename <b>this</b>:</p><PRE class=\"a>b\"><code>let secret = 1;</code></PRE>\
-                <blockquote><p>secret</p></blockquote><p>Thanks, <code>secret</code> too</p>";
+                <blockquote><p>secret</p></blockquote><p>Thanks, <code>secret</code> too</p>\
+                <pre>one</code> secret <code>two</pre> secret</code></pre><p>End</p>";
     let threads = json!([{"comments": [{"body": html, "bodyFormat": "html"}]}]);
     assert_eq!(
         super::threads::without_diff(&threads)[0]["comments"][0]["body"],
-        "<p>Rename <b>this</b>:</p>(code left out)(code left out)<p>Thanks, (code left out) too</p>"
+        "<p>Rename <b>this</b>:</p>(code left out)(code left out)<p>Thanks, (code left out) too</p>(code left out)<p>End</p>"
     );
 }
 

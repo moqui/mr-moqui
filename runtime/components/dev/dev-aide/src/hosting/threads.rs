@@ -478,14 +478,15 @@ pub fn without_diff(threads: &Json) -> Json {
     threads
 }
 
-/// `html` with no `pre`, `code` or `blockquote` in it: one that is not closed ends with the text.
+/// `html` with no `pre`, `code` or `blockquote` in it: one that is not closed ends with the text, and an end tag of another
+/// of them closes nothing.
 fn html_without_code(html: &str) -> String {
     let mut out = String::new();
-    // the elements open that hold code
-    let mut open = 0usize;
+    // the elements open that hold code, the innermost last
+    let mut open: Vec<&str> = Vec::new();
     let mut rest = html;
     while let Some((before, tag)) = rest.split_once('<') {
-        if open == 0 {
+        if open.is_empty() {
             out.push_str(before);
         }
         let comment = tag.strip_prefix("!--");
@@ -498,25 +499,27 @@ fn html_without_code(html: &str) -> String {
         let name = inside.trim_start_matches('/');
         let name = name.split(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or("");
         let holds = ["pre", "code", "blockquote"]
-            .iter()
-            .any(|one| name.eq_ignore_ascii_case(one));
+            .into_iter()
+            .find(|one| name.eq_ignore_ascii_case(one));
         match (holds, closes) {
-            (true, true) => open = open.saturating_sub(1),
-            (true, false) => {
-                if open == 0 {
+            (Some(one), true) => {
+                open.pop_if(|innermost| *innermost == one);
+            }
+            (Some(one), false) => {
+                if open.is_empty() {
                     out.push_str("(code left out)");
                 }
-                open += 1;
+                open.push(one);
             }
-            (false, _) if open == 0 && comment.is_none() => {
+            (None, _) if open.is_empty() && comment.is_none() => {
                 out.push('<');
                 out.push_str(inside);
                 out.push('>');
             }
-            (false, _) => {}
+            (None, _) => {}
         }
     }
-    if open == 0 {
+    if open.is_empty() {
         out.push_str(rest);
     }
     out
