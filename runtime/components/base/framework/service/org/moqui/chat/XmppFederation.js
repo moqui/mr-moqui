@@ -58,7 +58,7 @@ const MAX_OCCUPANTS = 2000
 const MAX_DOMAIN_OCCUPANTS = 1000
 /** How long a correction or retraction waits for the message it names, whose files may still be on their way. */
 const CHANGE_WAIT_MINUTES = 10
-/** The most of them that wait: of one person, of one server's people and of everyone. */
+/** The most of them that wait: of one person, of one server's people (its subdomains' with them) and of everyone. */
 const MAX_CHANGES = 5
 const MAX_DOMAIN_CHANGES = 20
 const MAX_ALL_CHANGES = 100
@@ -764,6 +764,16 @@ function transactionIdOf(jid, eventId) {
   return 'xmpp:' + String(ec.resource.digestText(jid + '\n' + eventId, 'sha256')).slice(0, 40)
 }
 
+/** The labels country registries register names under. */
+const REGISTRY_LABELS = ['ac', 'co', 'com', 'edu', 'go', 'gov', 'ne', 'net', 'or', 'org']
+
+/** The domain one party likely holds `domain` under, as the streams of other servers are counted (moqui-xmpp s2s/limits.rs). */
+function parentOf(domain) {
+  const labels = domain.split('.')
+  const isRegistry = labels.length > 1 && labels[labels.length - 1].length === 2 && REGISTRY_LABELS.includes(labels[labels.length - 2])
+  return labels.slice(isRegistry ? -3 : -2).join('.')
+}
+
 /**
  * ingest#Event of a correction or retraction. One whose message is not here yet waits for it a few minutes, some of each
  * person's and of each server's people's (their digests are in the transaction id, which counts them); past those it is
@@ -771,7 +781,7 @@ function transactionIdOf(jid, eventId) {
  */
 function ingestChange(item) {
   const digest = (text, length) => String(ec.resource.digestText(text, 'sha256')).slice(0, length)
-  const server = 'xmpp-change:' + digest(domainOf(item.externalUserId), 16) + ':'
+  const server = 'xmpp-change:' + digest(parentOf(domainOf(item.externalUserId)), 16) + ':'
   const person = server + digest(item.externalUserId, 16) + ':'
   const waiting = (head) => find('moqui.chat.ChatBridgeInbound').condition({ chatBridgeId: FEDERATION, statusId: 'CbiWaiting' })
     .condition('transactionId', 'like', head + '%').count()
