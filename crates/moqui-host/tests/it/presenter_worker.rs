@@ -33,6 +33,9 @@ use tokio_tungstenite::tungstenite::Message;
 const HOME: &str = "<!doctype html><title>Orders</title><h1>Find Orders</h1>\
     <label>Region <input id=region></label>\
     <label>Password <input id=pw type=password></label>\
+    <label>Due <input id=due type=date value=2026-03-04></label>\
+    <label>Count <input id=count type=number value=17></label>\
+    <label>Note <textarea id=note>two words</textarea></label>\
     <label>Attachment <input id=file type=file></label>\
     <button onclick=\"document.getElementById('out').textContent = document.getElementById('region').value + ' shown'\">Show</button>\
     <p id=out>nothing yet</p>";
@@ -250,7 +253,13 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         .await;
         assert_eq!(clicked["ok"], true, "{clicked}");
         let after = ask(&mut socket, &mut id, command(json!({ "action": "read" }))).await;
-        assert!(after["text"].as_str().unwrap().contains("west shown"), "{after}");
+        let after = after["text"].as_str().unwrap();
+        assert!(after.contains("west shown"), "{after}");
+        // a field's own inner parts are part of it: its value is read, and nothing of it is said to be left out
+        for value in ["value=\"west\"", "2026-03-04", "17", "two words"] {
+            assert!(after.contains(value), "{value} in {after}");
+        }
+        assert!(!after.contains("kept from agents"), "{after}");
 
         let secret = ask(
             &mut socket,

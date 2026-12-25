@@ -120,7 +120,9 @@ fn what_is_marked_in_the_page_is_not_in_a_read_nor_in_the_names_made_of_it() {
         node(106, "LabelText", "", &[107]),
         node(107, "textbox", "Password", &[]),
         node(108, "LabelText", "", &[]),
-        node(109, "textbox", "Of 123-45", &[]),
+        node(109, "textbox", "Of 123-45", &[901]),
+        // a part of the field that no copy of the page has
+        node(901, "StaticText", "123-45", &[]),
         node(110, "region", "Orders", &[111]),
         node(111, "StaticText", "123-45", &[]),
         // it came and went while the page was read

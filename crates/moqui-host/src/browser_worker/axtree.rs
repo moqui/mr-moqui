@@ -67,6 +67,8 @@ pub(crate) struct Kept {
     unnamed: HashMap<i64, Option<String>>,
     /// The nodes that the marks were looked for on.
     known: HashSet<i64>,
+    /// Those of them that are inputs and text areas, whose inner parts the browser makes and a copy does not have.
+    fields: HashSet<i64>,
 }
 
 impl Kept {
@@ -153,6 +155,15 @@ impl Kept {
                 .filter_map(|node| Some((id_of(node)?, attribute(node, "aria-label").map(str::to_string))))
                 .collect(),
             known: (0..count).filter_map(id_of).collect(),
+            fields: (0..count)
+                .filter(|node| {
+                    let name = string(names.get(*node)).unwrap_or_default();
+                    ["input", "textarea"]
+                        .iter()
+                        .any(|field| name.eq_ignore_ascii_case(field))
+                })
+                .filter_map(id_of)
+                .collect(),
         })
     }
 
@@ -161,6 +172,7 @@ impl Kept {
         self.closed.extend(other.closed);
         self.unnamed.extend(other.unnamed);
         self.known.extend(other.known);
+        self.fields.extend(other.fields);
     }
 
     /// Why the node `id` is left out, if it is.
@@ -203,7 +215,7 @@ pub(crate) fn render(tree: &Value, url: &str, title: &str, max_chars: usize, kep
         .find(|node| node.get("parentId").is_none())
         .or_else(|| nodes.first());
     if let Some(root) = root {
-        walk(root, &Page { by_id: &by_id, kept }, 0, None, &mut out);
+        walk(root, &Page { by_id: &by_id, kept }, 0, None, None, &mut out);
     }
     if out.cut > 0 {
         let _ = writeln!(
@@ -282,14 +294,27 @@ impl<'a> Page<'a> {
     }
 }
 
-fn walk(node: &Value, page: &Page<'_>, depth: usize, parent_name: Option<&str>, out: &mut Writer) {
+/// `field` is the input or text area the node is in, if any: whether its value is not told.
+fn walk(
+    node: &Value,
+    page: &Page<'_>,
+    depth: usize,
+    parent_name: Option<&str>,
+    mut field: Option<bool>,
+    out: &mut Writer,
+) {
     let ignored = node.get("ignored").and_then(Value::as_bool).unwrap_or(false);
     let role = value_text(node.get("role"));
     let mut name = value_text(node.get("name"));
     let id = node.get("backendDOMNodeId").and_then(Value::as_i64);
     let mut unnamed = false;
     if let (Some(kept), Some(id)) = (page.kept, id) {
-        if let Some(why) = kept.why(id) {
+        // a part of the field it is in, which is not marked; of one whose value is not told nothing is
+        let part = field.filter(|_| !kept.known.contains(&id));
+        if part == Some(true) {
+            return;
+        }
+        if let Some(why) = kept.why(id).filter(|_| part.is_none()) {
             if why != SECRET_FIELD || !page.typed(node, depth, out) {
                 out.left_out(depth, why);
             }
@@ -298,6 +323,9 @@ fn walk(node: &Value, page: &Page<'_>, depth: usize, parent_name: Option<&str>, 
         if let Some(own) = kept.unnamed.get(&id) {
             name = own.clone().unwrap_or_default();
             unnamed = true;
+        }
+        if kept.fields.contains(&id) {
+            field = Some(unnamed);
         }
     }
     let mut child_depth = depth;
@@ -338,7 +366,7 @@ fn walk(node: &Value, page: &Page<'_>, depth: usize, parent_name: Option<&str>, 
         return;
     }
     for child in page.children(node) {
-        walk(child, page, child_depth, named, out);
+        walk(child, page, child_depth, named, field, out);
     }
 }
 
