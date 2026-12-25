@@ -191,6 +191,10 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         &[("cert/default.crt", &cert), ("cert/default.key", &key)],
     );
     let host_s2s = gate.server.xmpp_s2s_address().expect("the s2s port is up");
+    assert!(
+        gate.server.tcp_ports().contains(&host_s2s.port()),
+        "the server names its federation port"
+    );
 
     // the remote server, b.example, trusting only the test CA
     let (tx, mut inbox) = mpsc::unbounded_channel();
