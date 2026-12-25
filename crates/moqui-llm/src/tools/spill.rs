@@ -26,7 +26,7 @@ use moqui_lib::object::Value;
 use serde_json::Value as Json;
 
 use super::format;
-use crate::marks::Marked;
+use crate::marks::{self, Marked};
 use moqui_core::context::ResourceFacade;
 use moqui_core::entity::EntityFacade;
 
@@ -182,7 +182,7 @@ fn preview_of(text: &str, lines: &[String], cap: usize, artifact: &str) -> Strin
     let budget = cap.saturating_sub(footer_of(lines.len()).chars().count() + 1).max(200);
     // JSON with a text of several lines (a file's) previews as the lines it is read by, any other shrinks by values
     if let Some((None, value)) = compact_json(text).filter(|(_, value)| !has_lines(value)) {
-        return format!("{}\n{}", format::shrink(&value, budget), footer_of(0));
+        return format!("{}\n{}", marks::closed(format::shrink(&value, budget)), footer_of(0));
     }
     let mut kept: Vec<String> = Vec::new();
     let mut used = 0;
@@ -198,7 +198,7 @@ fn preview_of(text: &str, lines: &[String], cap: usize, artifact: &str) -> Strin
         kept.push(line.clone());
     }
     let shown = kept.len();
-    format!("{}\n{}", kept.join("\n"), footer_of(shown))
+    format!("{}\n{}", marks::closed(kept.join("\n")), footer_of(shown))
 }
 
 /// A result to be stored as a call's artifact: where, and the whole text. The run writes it with the result, in the
@@ -361,7 +361,7 @@ pub fn read_lines(lines: &[String], artifact: &str, page: &Page<'_>) -> String {
         if size > left {
             if shown == 0 {
                 // a budget too small for one line: some of it, rather than the same page again and again
-                given.push(format::cut(&line, left.saturating_sub(20)));
+                given.push(marks::closed(format::cut(&line, left.saturating_sub(20))));
                 shown = 1;
             }
             break;

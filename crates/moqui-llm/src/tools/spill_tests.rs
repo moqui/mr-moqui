@@ -279,6 +279,21 @@ fn an_untrusted_result_is_marked_in_its_preview_and_on_every_page() {
     );
     assert_eq!(found.matches("</untrusted>").count(), 1, "{found}");
 
+    // a cut inside a string takes its closing mark: the mark is closed before the line on how to read on
+    let mail = crate::prompt::untrusted("mail", &"Hello there. ".repeat(400));
+    for text in [
+        serde_json::json!({"ok": true, "text": mail}).to_string(),
+        mail.replace('\n', " "),
+    ] {
+        let shown = super::preview(&text, 800, "A8");
+        assert!(shown.chars().count() <= 800, "{shown}");
+        let (body, footer) = shown.rsplit_once('\n').unwrap();
+        assert!(
+            body.ends_with("</untrusted>") && footer.starts_with("artifact A8 ("),
+            "{shown}"
+        );
+    }
+
     let own = big_table();
     assert_eq!(
         read_page(

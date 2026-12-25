@@ -45,6 +45,15 @@ fn opening(rest: &str) -> Option<(&str, usize)> {
     Some((name.trim_end_matches('\\'), rest.len() - after.len()))
 }
 
+/// `body`, made of a [`Marked`] text, with a part that it leaves open closed: what the server says after it stands outside.
+pub fn closed(mut body: String) -> String {
+    let last = body.chars().rev().find(|ch| *ch == CLOSE || is_opening(*ch));
+    if last.is_some_and(is_opening) {
+        body.push(CLOSE);
+    }
+    body
+}
+
 fn is_opening(ch: char) -> bool {
     (OPEN..=LAST).contains(&ch)
 }
