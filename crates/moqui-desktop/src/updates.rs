@@ -22,7 +22,9 @@
 //!
 //! **Updates** from the update feed the app was built with (`plugins.updater` in the config, which `./moq desktop
 //! build` adds when `MOQUI_DESKTOP_UPDATER_PUBKEY` and `MOQUI_DESKTOP_UPDATER_ENDPOINT` are set), when the check found a
-//! newer release. A build without a feed has no updater: the plugin fails to start on a config with no `pubkey`.
+//! newer release. A build without a feed has no updater: the plugin fails to start on a config with no `pubkey`. Neither
+//! has an app installed from a `.deb` or `.rpm`, whatever feed it was built with ([`installs_in_place`]): its package
+//! belongs to the system, so the item opens the release page.
 //!
 //! With a feed, a newer release asks the feed: the app reads it itself, over HTTPS and to [`MAX_FEED_BYTES`] at
 //! most ([`fetch_feed`]), as the plugin would read one whole whatever its size, and hands it to the plugin
@@ -237,7 +239,7 @@ async fn check_feed(app: &AppHandle) -> Result<Option<Update>, String> {
     updater.restore_update(feed).map_err(|err| err.to_string())
 }
 
-/// The app was built with an update feed: the updater plugin is registered.
+/// The app has an update feed and installs from it: the updater plugin is registered.
 struct Feed;
 
 /// The tray items and where the update is.
@@ -277,9 +279,17 @@ impl Phase {
     }
 }
 
-/// Register the updater plugin when `config` has an update feed.
+/// Whether an app of this bundle type puts an update in its own place: an AppImage, a macOS app or a Windows installer.
+/// A `.deb` or `.rpm` is installed as root by the system's package tools, from a file any program of the user could
+/// change between the check of its signature and the installation, so the user gets it from the release page.
+fn installs_in_place(bundle: Option<tauri::utils::config::BundleType>) -> bool {
+    use tauri::utils::config::BundleType;
+    !matches!(bundle, Some(BundleType::Deb | BundleType::Rpm))
+}
+
+/// Register the updater plugin when `config` has an update feed and this app takes updates from one.
 pub(crate) fn setup(builder: tauri::Builder, config: &tauri::Config) -> tauri::Builder {
-    if has_feed(config.plugins.0.get("updater")) {
+    if has_feed(config.plugins.0.get("updater")) && installs_in_place(tauri::utils::platform::bundle_type()) {
         builder
             .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(Feed)

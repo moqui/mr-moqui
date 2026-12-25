@@ -117,7 +117,7 @@ nothing of you.
   language is checked. Its Safe Browsing is off.
 - **Updates**, where a build has an update feed (the project's builds have none yet): when the release check finds a
   newer release, the app asks that feed for its update, and installs only one signed by the project's key, after you
-  choose "Install update …".
+  choose "Install update …". An app installed from a `.deb` or `.rpm` asks no feed: its item opens the release page.
 
 ## Removing your data
 

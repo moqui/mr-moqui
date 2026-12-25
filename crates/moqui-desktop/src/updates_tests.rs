@@ -38,6 +38,18 @@ fn feed_needs_a_pubkey_and_https_endpoints() {
 }
 
 #[test]
+fn a_system_package_is_not_updated_in_place() {
+    use tauri::utils::config::BundleType;
+    for package in [BundleType::Deb, BundleType::Rpm] {
+        assert!(!installs_in_place(Some(package)));
+    }
+    for own in [BundleType::AppImage, BundleType::App, BundleType::Dmg, BundleType::Nsis] {
+        assert!(installs_in_place(Some(own)));
+    }
+    assert!(installs_in_place(None), "a run from the source tree");
+}
+
+#[test]
 fn item_follows_the_phase() {
     assert_eq!(Phase::Idle.text(), "Check for updates…");
     assert!(Phase::Idle.enabled());
