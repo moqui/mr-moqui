@@ -677,6 +677,22 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         bed.messages(&room),
         ["Hello", "Hi back", "On my way", "Days ago", "Minutes ago"]
     );
+    // her own text from the archive, sent between those two: she has seen the one before it and not the one after
+    {
+        let _request = context.enter();
+        let _authz = context.disable_authz();
+        let archived = super::Stanza {
+            origin_millis: Some(now() - 86_400_000),
+            ..own("arch-3", "A day ago")
+        };
+        super::take(&bed.facade, &bridge, &account, &archived).unwrap();
+    }
+    let read = bed.field(
+        "moqui.chat.ChatRoomMember",
+        &[("chatRoomId", text(&room)), ("userId", text("alice"))],
+        "lastReadEventSeq",
+    );
+    assert_eq!(read, event("Days ago", "eventSeq").to_string());
     let alice = bed.field(
         "moqui.chat.ChatActor",
         &[("userId", text("alice")), ("kindEnumId", text("CakLocal"))],
@@ -715,7 +731,7 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         super::take(&bed.facade, &bridge, &account, &own("phone-2", "Not mine")).unwrap();
     }
     errors();
-    assert_eq!(bed.messages(&room).len(), 5, "the unowned bridge's echo is not stored");
+    assert_eq!(bed.messages(&room).len(), 6, "the unowned bridge's echo is not stored");
 }
 
 /// While what came since the stream dropped is still to come, the bridge's status keeps that time, over a reconnect and a
