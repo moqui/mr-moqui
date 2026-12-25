@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::edge::owner::Owner;
 use moqui_core::llm_hooks::{SpeechError, SpeechRequest};
 use moqui_lib::error::Error;
 use moqui_llm::local::{Call, LocalError, Opened, Permit, Segment, TranscribeOptions, TranscribeStream, Transcript};
@@ -101,8 +102,12 @@ pub(crate) struct FactoryMeter {
     pub factory: Arc<ExecutionContextFactory>,
     /// Whom the calls count against; none checks no quota (the rows still name no user).
     pub user: Option<String>,
+    /// Whose call it is, the scope its rows are written in.
+    pub owner: Owner,
     /// `call-agent:<callSessionId>`.
     pub client: String,
+    /// What writes a call's row: [`moqui_llm::speech::record_speech_call`], or a test's.
+    pub write: fn(&ExecutionContextFactory, &moqui_llm::speech::SpeechCall<'_>),
 }
 
 impl Meter for FactoryMeter {
@@ -125,6 +130,7 @@ impl Meter for FactoryMeter {
     fn record(&self, target: &Target, used: SpeechUse, took: Duration, outcome: Result<(), &SpeechError>) {
         let factory = Arc::clone(&self.factory);
         let (target, user, client) = (target.clone(), self.user.clone(), self.client.clone());
+        let (owner, write) = (self.owner.clone(), self.write);
         let outcome = outcome.map_err(Clone::clone);
         self.factory.service_pools().spawn("call-agent LlmCall", move || {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -136,7 +142,7 @@ impl Meter for FactoryMeter {
                 took,
                 outcome: outcome.as_ref().map(|_| ()),
             };
-            moqui_llm::speech::record_speech_call(&factory, &call);
+            moqui_core::edge::owner::with(owner, || write(&factory, &call));
             Ok(())
         });
     }

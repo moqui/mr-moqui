@@ -119,6 +119,8 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
     if !crate::common::own_process() {
         return;
     }
+    // the servers' template is made once for all the tests, so its time is not this one's
+    crate::common::build_missing_template();
     let started = Instant::now();
     let authority = authority();
     let (local_cert, local_key) = issue(&authority, &["localhost", "moqui.local"]);

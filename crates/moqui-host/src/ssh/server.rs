@@ -844,6 +844,9 @@ fn credential_live(factory: &ExecutionContextFactory, signed_in: &SignedIn) -> R
         || moqui_core::user::login_key_user_by_hash(&device_key)?.is_some_and(|user_id| user_id == text("userId")))
 }
 
+/// The scope of the app passwords SSH takes, which each operation on the drives has too.
+const APP_PASSWORD_SCOPE: &str = "ssh";
+
 /// What a login by app password is told when it asks for anything but SFTP to the drives.
 const DRIVES_ONLY: &str = "an app password opens the drives over SFTP only; log in with a key or the account password";
 
@@ -853,7 +856,7 @@ const DRIVES_ONLY: &str = "an app password opens the drives over SFTP only; log 
 fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Permissions, SignedIn), CoreError> {
     let by_app_password = moqui_core::user::looks_like_app_password(secret)
         && moqui_core::user::with_client_ip(client_ip, || {
-            moqui_core::user::login_app_password(username, secret, "ssh")
+            moqui_core::user::login_app_password(username, secret, APP_PASSWORD_SCOPE)
         })
         .is_ok();
     let mut standing = None;
@@ -1100,6 +1103,8 @@ impl Connection {
         crate::term::session::Account {
             id: self.user_id.clone(),
             name: self.username.clone().unwrap_or_default(),
+            // a connection with a terminal logged in by a key or the account's password
+            scope: None,
         }
     }
 
@@ -1540,6 +1545,7 @@ impl russh::server::Handler for Connection {
             Backend::Drives {
                 username,
                 user_id: self.user_id.clone(),
+                scope: self.by_app_password.then_some(APP_PASSWORD_SCOPE),
             }
         } else {
             return session.channel_failure(channel);

@@ -49,6 +49,12 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_ANN" fromDate="0"/>
+    <moqui.security.UserGroup userGroupId="XMPP_CONF" description="Chat commands and one sealed permission"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="XMPP_CONF_1" userGroupId="XMPP_CONF" userPermissionId="CHAT_COMMAND" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="XMPP_CONF_2" userGroupId="XMPP_CONF" userPermissionId="CONF_EDIT" fromDate="0"/>
+    <moqui.security.UserGroupMember userGroupId="XMPP_CONF" userId="XMPP_ANN" fromDate="0"/>
+    <moqui.chat.ChatCommand verb="confstatus" serviceName="org.moqui.chat.ChatCommandServices.run#Status" requiredPermission="CONF_EDIT"
+        description="the status, for who edits the conf" sequenceNum="90"/>
     <moqui.security.UserAccount userId="XMPP_BEN" username="xmpp.ben" userFullName="Ben Xmpp"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_BEN" fromDate="0"/>
@@ -420,6 +426,44 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
         .unwrap();
         let reflected = next_where(&mut ann, |el| el.name() == "message" && el.attr("id") == Some("hello-1")).await;
         assert_eq!(reflected.attr("from"), Some(format!("{room_jid}/xmpp.ann").as_str()));
+
+        // lines to the node: a registered command is answered, one whose permission is sealed is not from an app
+        // password's session, and is from the web
+        let mut answers = Vec::new();
+        for (id, line) in [("node-1", "status"), ("node-2", "confstatus")] {
+            ann.send_stanza(stanza(&format!(
+                "<message xmlns='jabber:client' type='chat' to='_node_@moqui.local' id='{id}'><body>{line}</body></message>"
+            )))
+            .await
+            .unwrap();
+            let answer = next_where(&mut ann, |el| {
+                el.name() == "message" && el.attr("from").is_some_and(|from| from.starts_with("_node_@")) && el.has_child("body", "jabber:client")
+            })
+            .await;
+            answers.push(answer.get_child("body", "jabber:client").unwrap().text());
+        }
+        let refused = moqui_core::service::chat_command::REFUSED;
+        assert_ne!(answers[0], refused);
+        assert_eq!(answers[1], refused);
+        let factory_node = Arc::clone(&factory);
+        tokio::task::spawn_blocking(move || {
+            as_user(&factory_node, "xmpp.ann", || {
+                let room = get(&call("org.moqui.chat.ChatCommandServices.open#NodeRoom", &[]), "chatRoomId");
+                call(
+                    "org.moqui.chat.ChatServices.send#Message",
+                    &[("chatRoomId", Value::string(room)), ("body", Value::string("<p>confstatus</p>"))],
+                );
+            });
+        })
+        .await
+        .unwrap();
+        let whole = next_where(&mut ann, |el| {
+            el.name() == "message"
+                && el.attr("from").is_some_and(|from| from.starts_with("_node_@"))
+                && el.has_child("body", "jabber:client")
+        })
+        .await;
+        assert_ne!(whole.get_child("body", "jabber:client").unwrap().text(), refused);
 
         // Ben, on the web, reads it, and answers from the web
         let (factory_web, room_web) = (Arc::clone(&factory), room.clone());

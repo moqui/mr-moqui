@@ -59,9 +59,15 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   from its name: anyone who guesses the name reads it), `ch:Name` a private channel whose 16-byte secret is in the
   bridge's encrypted configuration, `{"channels": {"Name": "<32 hex digits>"}}`. The adapter sets them on the radio's
   slots at connect and when the mappings change; each channel keeps its slot while it is mapped, also over a restart, and
-  nothing is sent on a channel while they are set.
+  nothing is sent on a channel while they are set. One the radio did not take is tried again after two minutes, then
+  after longer waits up to an hour. A mapping that ended leaves its slot empty, also one that ended while the server was
+  down; a channel on the radio that was never this bridge's stays. A new channel goes on an empty slot, or on that of a
+  channel of this bridge that ended; with none left the bridge's row says so (`lastError`) until one is free.
 - **In:** a channel's text is `name: text`, written by the sender's radio; the room gets the text from the name before
-  the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified.
+  the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified. At most
+  50 names new to a bridge become people of their own in a day; past that a new name's lines are those of one person,
+  "Others on the mesh", with the name before the text (`Zoe: on my way`). Whoever takes that person out of a room
+  silences there every name past the day's 50, until they are let in again.
 - **Out:** `Sender: text`. The radio puts its own name first (`HQ: Ann: running late`), so the limit counts it: 160
   bytes in all. A person of another network is named with it (`Ana (XMPP): ...`); every sender's name, a local
   user's too, is cut to 20 characters on the mesh, here and in a follower's `tag sender: text`.
@@ -114,7 +120,7 @@ A direct message to the server's radio is a line:
 | `more` | The rest of the last message that was cut, for an hour, and only while you are still in its room |
 | `help` | The lines, in one message |
 | `!status` | A chat command ([Chat-Commands](../tools/Chat-Commands.md)): it goes to your room with the node, tag 0 (as `0 status`), and the node's answer comes back as `0 <answer>` |
-| `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give |
+| `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give; only of a command sent from this radio |
 | `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted (not from a radio running Meshtastic without a command key: its messages carry no time) ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
 | `lock`, `lock all` | End this radio's admin session; or every session of yours, with admin turned off for all your radios until you turn it on again in Settings |
 | `4821`, `no 4821` | Confirm or decline the command the node asked about (`confirm 4821: ...`), while one waits for this radio |
@@ -133,7 +139,9 @@ address's direct message posts as a local user; a channel's sender is never one.
 unlocked admin session of the radio (`admin`; [Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)).
 Each command line from a registered address passes the replay checks before it is posted (its sender timestamp, or its
 packet's id where the network's messages carry no time, its hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
-event id it was accepted with, by which the node finds it.
+event id it was accepted with, by which the node finds it. `follow`, `unfollow` and `quiet` are taken once and in order by
+the same time or id (`accept#Line` `followOnly`), from a radio linked to no one too: one heard again changes nothing, and a
+radio whose clock is more than 10 minutes ahead is told so, or more than an hour behind (once a day). They need no trusted link, MAC or wait.
 
 **One message, once.** A message is known by its sender's key and what its own packet carries, never by when it was
 heard: the sender's timestamp (MeshCore), or the packet's id (Meshtastic, whose messages carry no time; it shows as sent
@@ -419,11 +427,15 @@ in forms a person does not type.
   server's radios (`radios`: key and name), the user's addresses (`addresses`: `chatAddressId`, key, name,
   `hasCommandKey`), their follows (`follows`: the address's key, `tag`, `chatRoomId`, `roomName`, so a follow line's
   tag names its room), the people of the user's direct rooms whose registered keys allow radio to radio (`allowPeer`) (`peers`: `chatRoomId`,
-  `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms), `directMax` (160) and `refLength` (10). A
+  `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms, none whose messages disappear), `directMax` (160) and `refLength` (10). A
   command key is `/qapps/meshCommandKey` (`create#CommandKey`, with a strong sign-in in the last hour, else
   `reasonCode` `reauthRequired`), and a link code `/qapps/meshLinkCode` (a sign-in in the last five minutes, else the
   same). The command key ends with the device whose app made it: when the app signs out or the device is revoked, the
   key goes and admin commands are off for the radio until its user turns them on again.
+- **Whose line it is.** The app asks its radio which contact sent a direct message, as the server does: one that two
+  contacts could have sent is left out, never taken for the server's or a peer's. The radio's status in the app has when
+  one was last left out (`sharedPrefixMs`), and why its contacts are not read (`contactsError`), as the server's radio has
+  in its last error.
 - **Two apps and no server.** With no IP and no answer from the server's radio, an app writes a direct room's message
   to the other person's key, radio to radio (`~<ref> text`, the ref of its `clientRef`), and both keep it. Only to a
   radio whose owner allowed it: the client config gives a peer's keys only for the addresses whose user turned on

@@ -155,6 +155,9 @@ pub(crate) fn received(bridge: &BridgeInfo, settings: &Settings, text: &Inbound)
     }
     if let Some(at) = text.origin_millis {
         parameters.insert("originMillis".to_string(), Value::I64(at));
+        if text.archived {
+            parameters.insert("archived".to_string(), Value::Bool(true));
+        }
     }
     // RCS: a place and a tapped suggestion, kept on the message (Sms.js makes a place with no words its text)
     let mut metadata = serde_json::Map::new();

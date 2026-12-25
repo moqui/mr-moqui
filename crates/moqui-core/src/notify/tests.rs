@@ -457,6 +457,54 @@ fn a_callers_link_is_not_expanded() {
     assert_eq!(topic.link_text(), Some("go/L1"));
 }
 
+/// A notification's link is a path or a web, mail or phone address, by the browser's rule; the message goes without
+/// another.
+#[test]
+fn a_link_is_a_path_or_a_web_mail_or_phone_address() {
+    use super::message::followable_link;
+    for link in [
+        "/apps/x?next=a:b",
+        "apps/x",
+        "?a=1",
+        "#top",
+        "https://example.com/",
+        "HTTP://example.com/",
+        "mailto:a@example.com",
+        "tel:+15550100",
+        "1:2",
+    ] {
+        assert_eq!(followable_link(link).as_deref(), Some(link));
+    }
+    assert_eq!(followable_link(" /apps/x ").as_deref(), Some("/apps/x"));
+    for link in [
+        "",
+        " ",
+        "javascript:x",
+        " java\nscript:x",
+        "\u{1}data:text/html,x",
+        "/apps\t/x",
+        "/apps/x\n",
+        "https://example.com/\u{7f}",
+        "https://example.com/\u{85}",
+        "file:///x",
+        "app+x.y-z:1",
+    ] {
+        assert_eq!(followable_link(link), None, "{link:?}");
+    }
+    let (ctx, facade) = open();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    topic_row(&facade, "SchemeTopic", &[]);
+    let mut sent = NotificationMessage::new();
+    sent.topic("SchemeTopic")
+        .title_template("Hello")
+        .link("file:///x")
+        .persist(false)
+        .send()
+        .unwrap();
+    assert_eq!((sent.title_text(), sent.link_text()), (Some("Hello"), Some("")));
+}
+
 #[test]
 fn subscriber_receives_one_message() {
     let (ctx, facade) = open();

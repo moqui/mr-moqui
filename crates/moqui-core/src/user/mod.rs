@@ -80,15 +80,15 @@ pub use login::{
     account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed,
     username_account_closed,
 };
-pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
+pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES, XMPP_SCOPE};
 pub use login::{
     app_password_user, apply_header_keys, change_password, check_old_password, get_device_key, get_login_key,
-    header_login_session, internal_login_queued_user, internal_login_user, internal_login_user_verified,
-    issue_device_key, login_anonymous, login_app_password, login_external_user, login_key_user_by_hash,
-    login_request_user, login_ssh_key_user, login_user, login_user_key, login_user_with_code_to_come,
-    login_verified_app_password, logout, logout_anonymous_only, logout_local, looks_like_app_password,
-    new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
-    with_edge_client_ip,
+    header_login_session, internal_login_queued_user, internal_login_scoped, internal_login_user,
+    internal_login_user_verified, issue_device_key, login_anonymous, login_app_password, login_external_user,
+    login_key_user_by_hash, login_request_user, login_ssh_key_user, login_user, login_user_key,
+    login_user_with_code_to_come, login_verified_app_password, logout, logout_anonymous_only, logout_local,
+    looks_like_app_password, new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key,
+    with_client_ip, with_edge_client_ip,
 };
 pub use login::{
     apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,
@@ -183,7 +183,9 @@ pub(crate) fn stored_password_matches(
 /// shares the caller's transaction but not the caller's user, authorization or messages. None when there is no
 /// context, the user is not found, or their account is closed ([`user_account_closed`]: disabled for good or past its
 /// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
-/// another user may see or do (the chat record rule, the approvals a merge request counts).
+/// another user may see or do (the chat record rule, the approvals a merge request counts). Where the user is the
+/// caller, the work is the caller's still: of the same agent, and as narrow (what is turned off for agents, the scope of the
+/// credential they signed in by).
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
     as_account(user_id, false, work)
 }
@@ -215,11 +217,16 @@ fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> 
             None
         }
     }?;
+    let is_own = session::current_user_id().ok().flatten().as_deref() == Some(user_id);
+    let origin = is_own.then(crate::service::pool::current_origin).flatten();
     // a command over a mesh keeps its mark in the user's context too (plans/archive/Chat-Mesh.md §4.6)
     let mesh = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
     let ctx = factory.new_context();
     let _entered = ctx.enter();
     session::set_user(user_id, &username);
+    if origin.is_some() {
+        ctx.set_agent_origin(origin);
+    }
     if let Some(mesh) = mesh {
         ctx.set_mesh_origin(&mesh);
     }

@@ -252,6 +252,9 @@ enum NavigationReply {
 /// The link in this process.
 pub type HostLink = Link<InProcess>;
 
+/// What the user turned off for agents, and the scope of a narrow credential.
+type LinkNarrowing = (Option<Arc<moqui_core::user::withhold::Withheld>>, Option<String>);
+
 /// Each call on the factory's request pool, in a fresh execution context logged in as the link's user.
 #[derive(Clone)]
 pub struct InProcess {
@@ -289,8 +292,10 @@ pub struct InProcess {
     /// The sign-in attempt the last code was sent for ([`moqui_core::user::send_login_code`]), until a login ends it.
     code_attempt: Arc<Mutex<Option<String>>>,
     /// What the user turned off for agents, set on each call's context after its login: an agent's screen session of
-    /// a drawer or terminal run ([`HostLink::set_withheld`]). None for a person's own terminal.
-    withheld: Arc<Mutex<Option<Arc<moqui_core::user::withhold::Withheld>>>>,
+    /// a drawer or terminal run, and the scope it goes by ([`HostLink::set_narrowing`]). None for a person's own terminal.
+    narrowing: Arc<Mutex<LinkNarrowing>>,
+    /// The scope of the narrow credential the link's session was opened with ([`Account::scope`]), which each call keeps.
+    scope: Option<String>,
     /// What stands for the link where a browser has its session, for what its screens watch
     /// ([`moqui_core::watch::of_link`]). Of this process, and never sent.
     link: Arc<str>,
@@ -489,7 +494,8 @@ impl HostLink {
             invalid_login: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             standing: Arc::new(Mutex::new(None)),
             code_attempt: Arc::new(Mutex::new(None)),
-            withheld: Arc::new(Mutex::new(None)),
+            narrowing: Arc::default(),
+            scope: None,
             link: {
                 static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 Arc::from(LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string())
@@ -497,10 +503,14 @@ impl HostLink {
         })
     }
 
-    /// Narrow the next calls by what the user turned off for agents (an agent's screen session of a drawer or terminal
-    /// run; `None` lifts it). Its siblings share it.
-    pub fn set_withheld(&self, withheld: Option<Arc<moqui_core::user::withhold::Withheld>>) {
-        *lock(&self.transport.withheld) = withheld;
+    /// Narrow the next calls by what the user turned off for agents and by the scope of the narrow credential the run
+    /// goes by (an agent's screen session of a drawer or terminal run; `None` lifts each). Its siblings share it.
+    pub fn set_narrowing(
+        &self,
+        withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+        floor_scope: Option<String>,
+    ) {
+        *lock(&self.transport.narrowing) = (withheld, floor_scope);
     }
 
     /// Whether the last login or code request was refused for credentials that were not valid; taken once.
@@ -591,7 +601,8 @@ impl HostLink {
     /// [`Self::weak_as_user`] of an account the caller knows by its id too: each call, the first as well, is that
     /// account's or is refused.
     pub(crate) fn weak_as_account(factory: Weak<ExecutionContextFactory>, account: &Account) -> Self {
-        let link = Self::weak_as_user(factory, account.name.clone());
+        let mut link = Self::weak_as_user(factory, account.name.clone());
+        link.transport.scope.clone_from(&account.scope);
         *lock(&link.transport.user_id) = Some(account.id.clone());
         link
     }
@@ -600,7 +611,11 @@ impl HostLink {
     pub(crate) fn account(&self) -> Option<Account> {
         let name = lock(&self.transport.user).clone()?;
         let id = lock(&self.transport.user_id).clone()?;
-        Some(Account { id, name })
+        Some(Account {
+            id,
+            name,
+            scope: self.transport.scope.clone(),
+        })
     }
 }
 
@@ -660,16 +675,15 @@ impl InProcess {
         let factory = self.factory()?;
         let user_id = Arc::clone(&self.user_id);
         let listener = self.listener.get();
-        let withheld = lock(&self.withheld).clone();
+        let (withheld, floor_scope) = lock(&self.narrowing).clone();
+        let scope = self.scope.clone();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
-                moqui_core::user::internal_login_user(&username)?;
+                moqui_core::user::internal_login_scoped(&username, scope.as_deref())?;
                 // after the login and before the render's frames
-                if withheld.is_some() {
-                    moqui_core::user::withhold::set_withheld(withheld);
-                }
+                moqui_core::user::withhold::set_narrowing(withheld, floor_scope.as_deref());
                 let id = moqui_core::user::current_user_id()?;
                 {
                     // the account the link signed in as; a username given to another since is not this user's

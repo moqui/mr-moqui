@@ -160,6 +160,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         user: crate::term::session::Account {
             id: user_id.clone(),
             name: access.user.username.clone(),
+            scope: access.user.scope().map(str::to_string),
         },
         max_history: None,
     };

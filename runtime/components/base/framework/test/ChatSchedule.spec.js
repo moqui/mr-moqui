@@ -185,6 +185,42 @@ feature("a message the server holds goes at its time as its sender, with its fil
     }
 })
 
+feature("a message made or changed by a narrow credential keeps its scope for the sending; a whole sign-in's has none", {
+    when() {
+        ec.user.internalLoginUser(username(A))
+        signedInAgo(1)
+        const token = ec.service.sync().name("org.moqui.impl.UserServices.create#UserAccessToken").parameters({description: "Schedule spec"})
+            .disableAuthz().call().accessToken
+        const byToken = (name, parameters) => {
+            ec.user.logoutUser()
+            const isIn = ec.user.loginUserKey(token, "git")
+            const out = as(null, SCHED + name, parameters)
+            ec.user.logoutUser()
+            return Object.assign({isIn}, out)
+        }
+        const text = {chatRoomId: shared.team, body: "<p>by a token</p>", sendDate: clock + 30 * MINUTE}
+        const whole = as(A, SCHED + "schedule#Message", text).chatScheduledMessageId
+        const before = scheduled(whole).narrowScope
+        const made = byToken("schedule#Message", text)
+        const narrow = scheduled(made.chatScheduledMessageId)
+        const changed = byToken("update#ScheduledMessage", {chatScheduledMessageId: whole, body: "<p>changed</p>"})
+        const after = scheduled(whole).narrowScope
+        const sent = as(A, SCHED + "send#ScheduledMessageNow", {chatScheduledMessageId: whole})
+        as(A, SCHED + "cancel#ScheduledMessage", {chatScheduledMessageId: made.chatScheduledMessageId})
+        return {made, narrow, before, changed, after, sent}
+    },
+    then({made, narrow, before, changed, after, sent}) {
+        made.isIn
+        made.errors == ""
+        narrow.narrowScope == "git"
+        before == null
+        changed.errors == ""
+        after == "git"
+        sent.errors == ""
+        sent.eventSeq != null
+    }
+})
+
 feature("edit and time before it goes; refused once sent; cancel removes its file; Send now", {
     when() {
         const one = as(A, SCHED + "schedule#Message", {chatRoomId: shared.team, body: "<p>draft</p>", sendDate: clock + 30 * MINUTE}).chatScheduledMessageId

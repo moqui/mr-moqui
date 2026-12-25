@@ -15,7 +15,7 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use super::{parent, Blocks, Limits};
+use super::{parent, Blocks, Limits, Source};
 
 fn address(last: u8) -> IpAddr {
     IpAddr::from([192, 0, 2, last])
@@ -65,6 +65,28 @@ fn domains_of_one_parent_and_of_one_source_share_a_limit() {
     let one_source: Vec<String> = (0..6).map(|n| format!("host{n}.net")).collect();
     assert_eq!(allowed(&one_source, &|_| 100), 4);
     assert!(limits.allow("elsewhere.example", address(200), now));
+    // the servers behind a trusted load balancer are not one source
+    let behind: Vec<String> = (0..6).map(|n| format!("behind{n}.net")).collect();
+    let taken = behind.iter().filter(|domain| limits.allow(domain, Source::Many, now));
+    assert_eq!(taken.count(), 6);
+}
+
+/// The domains of one server have as many streams through a load balancer as one source has, and a place is free again
+/// when its stream ends.
+#[test]
+fn the_streams_of_one_server_through_a_balancer_are_counted() {
+    let limits = Limits::new(1.0, 1.0);
+    let mut places: Vec<_> = (0..super::BALANCED)
+        .map(|n| limits.place(&format!("s{n}.example.org")).expect("a place"))
+        .collect();
+    assert!(places[0].is_of("rooms.example.org") && !places[0].is_of("example.net"));
+    assert!(limits.place("example.org").is_none());
+    assert!(limits.place("example.net").is_some(), "another server has its own");
+    places.pop();
+    let again = limits.place("example.org");
+    assert!(again.is_some() && limits.place("example.org").is_none());
+    drop((places, again));
+    assert!(super::lock(&limits.balanced).is_empty());
 }
 
 #[test]

@@ -720,7 +720,7 @@ fn a_persons_own_bridge_waits_while_their_account_is_closed() {
     assert_eq!(bed.delivery(two, "MA").0, "CdsAccepted");
     let waiting = bed.delivery(two, "MB");
     assert_eq!((waiting.0.as_str(), waiting.2), ("CdsPending", 0));
-    let status = {
+    let status = || {
         let _authz = bed.ctx.disable_authz();
         let row = bed
             .facade
@@ -730,12 +730,13 @@ fn a_persons_own_bridge_waits_while_their_account_is_closed() {
             .one()
             .unwrap()
             .unwrap();
-        ["statusId", "lastError"].map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
+        ["statusId", "lastError", "held"].map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
     };
-    assert_eq!(status, ["CbsNotConnected", super::HELD]);
+    assert_eq!(status(), ["CbsNotConnected", super::HELD, "Y"]);
     set("moqui.security.UserAccount", "userId", "dave", "disabled", text("N"));
     bed.round(2_000);
     assert_eq!(bed.delivery(two, "MB").0, "CdsAccepted");
+    assert_eq!([&status()[0], &status()[2]], ["CbsConnected", "N"]);
 }
 
 /// A job that ran out of time is gone on with after the room it stopped at, so every room has its turn.
@@ -1306,6 +1307,44 @@ fn a_stale_worker_does_not_overwrite_the_next_ones_outcome() {
     assert_eq!((state.as_str(), remote.as_str()), ("CdsAccepted", "net-1"));
     let (state, _, _, _) = finish(3, super::FAILED, None);
     assert_eq!(state, "CdsAccepted");
+}
+
+/// The lease of a delivery goes on while it is being sent, and no more once the node stopped.
+#[test]
+fn a_stop_ends_the_renewing_of_leases() {
+    let bed = bed("stopping", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let seq = bed.send("<p>hello</p>");
+    let _authz = bed.ctx.disable_authz();
+    let find = || {
+        bed.facade
+            .find("moqui.chat.ChatBridgeDelivery")
+            .unwrap()
+            .eq("chatRoomId", text(&bed.room))
+            .eq("eventSeq", Value::I64(seq))
+            .eq("chatRoomBridgeId", text("MB"))
+    };
+    let of_row = |name: &str| find().one().unwrap().unwrap().get(name).map(to_plain_string);
+    let id = of_row("chatBridgeDeliveryId").unwrap();
+    let factory = bed.ctx.factory();
+    let soon = super::now_millis() + 1_000;
+    find()
+        .update_all([
+            ("attemptCount".to_string(), Value::I64(1)),
+            ("leaseOwner".to_string(), text(&super::node_id(factory))),
+            ("leaseExpireDate".to_string(), Value::I64(soon)),
+        ])
+        .unwrap();
+    let worker = super::worker(factory);
+    let _sending = super::Sending::new(&worker, &id, 1);
+    super::renew_leases(factory, &bed.facade);
+    assert!(of_row("leaseExpireDate").unwrap().parse::<i64>().unwrap() > soon + 1_000);
+    let (weak, renewing) = (Arc::downgrade(factory), Arc::clone(&worker));
+    let renewer = std::thread::spawn(move || super::renew_while_running(&weak, &renewing));
+    super::stop_all(factory);
+    renewer.join().unwrap();
+    assert!(worker.state.lock().unwrap().stopped);
 }
 
 /// A transaction sent again while it is still being worked answers its outcomes so far and works nothing twice; a second

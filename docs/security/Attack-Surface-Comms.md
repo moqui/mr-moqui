@@ -133,7 +133,8 @@ still admitted to it.
 
 Call captions (W6, [WebRTC](../interfaces/WebRTC.md#captions)) send call audio out to a speech provider, so they are off
 unless `calls/captions@enabled` is `true`. `start#Captions` and `stop#Captions` (the Calls screen's `startCaptions`,
-`stopCaptions`) need a signed-in user with an answered leg in the call; anyone else gets `notFound`. An end-to-end
+`stopCaptions`) need a signed-in user with an answered leg in the call; anyone else gets `notFound`. An `EXTERNAL_USER`
+turns on neither captions nor Assist or a transcript, which need them (`notAllowed`), and reads those others turned on. An end-to-end
 encrypted call is refused. Every leg, a late joiner's and a guest's too, gets the notice naming the provider before its
 audio is captioned. The provider is the `transcribe-live` model binding, else the `transcribe` one, reached through
 `moqui-llm`'s address guard (a private address needs `allow-private-network`), or a model on the built-in engine's
@@ -237,7 +238,8 @@ nothing for a time is closed, and so is one of which no peer soon took a frame (
 the leg's password); those that wait for that are limited too, in all and from one source. Each carries
 RFC 4571 frames of up to 2,048 bytes into the same SFU, which accepts only what a peer's ICE session takes. The frames
 have a queue of their own with a share for each connection (`rtc/tcp.rs`), of which the media thread takes a few a turn, and some
-signaling commands, before it runs the media and reads UDP again. A connection is read at a limited rate
+signaling commands, before it runs the media and reads UDP again; it writes to a connection without waiting, and
+drops what the connection has no room for. A connection is read at a limited rate
 and closed after many in a row that no peer took. A port that
 did not bind as call media started is opened by the listener registry's retry once it is free, on the running node with
 the same limits ([Runtime-Config](../../plans/archive/Runtime-Config.md) RC11-c).
@@ -433,7 +435,9 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 - **Failed digests block the source.** `authFailureLimit` failures in `authFailureWindowSeconds` from one address
   block it for `authBlockSeconds`: its SIP datagrams and stream messages are
   dropped before a transaction is made, no SIP answer is sent (a STUN Binding request on the UDP port is still
-  answered, and its TCP and TLS connections stay open within the connection caps), and the block is kept in
+  answered, as is a UDP datagram that reads as a request but is malformed: rsipstack answers it 400 itself, before the
+  block and the source's rate are asked, one short answer to one datagram; its TCP and TLS connections stay open within
+  the connection caps), and the block is kept in
   `VoiceAuthFailure` across
   restarts (the engine counts failures in memory and writes only the block). The blocks an edge node's engine reports
   are kept as `edge:<address>` rows apart from the local engines', never handed to them, removed once ended and
@@ -707,7 +711,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   compared in constant time; a node without the secret makes one per process. Every stanza must come `from` a domain
   authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`, `host-unknown`,
   `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`), and shared ones for the domains of one parent,
-  for those at one source address and for all (`s2s/limits.rs`): all are asked before any is taken from, so a server past
+  for those at one source address (but a trusted load balancer's address, which stands for many) and for all (`s2s/limits.rs`): all are asked before any is taken from, so a server past
   its own takes nothing of the others', and past any of them its stream is read no faster. A block list, and a
   limit on the pending dialback verifications and the authenticated domains of a stream; a dialback answer counts only for a request
   the stream made and waits for. The services of other servers' stanzas run at most a part of the request workers at
@@ -786,7 +790,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   by its id, the way it came (federation or the bridge) and the bare JID of its peer (`JingleSignal::is_of`),
   or are answered `item-not-found` (`unknown-session`). Its media is str0m's full ICE with DTLS-SRTP on a port of
   `sip-server@rtp-ports`, so only an endpoint that completed ICE with the leg's credentials and the DTLS fingerprint in
-  the signalling exchanges audio; the remote candidates come from the gateway's stanzas.
+  the signalling exchanges audio. The remote candidates come from the gateway's stanzas, and each gets the leg's ICE
+  checks: a leg takes only UDP ones that name an address a phone can be at (`media_target_allowed`, as for RTP), and at
+  most 32 (`Remotes`).
 - **Federation behind an edge node** (J4, host `src/xmpp/edge_s2s.rs`, `src/xmpp/wire.rs`; off by default,
   `edge@xmpp-s2s-port`). The edge node's 5269 takes any server's stream for its paired nodes' domains, with the same
   stream checks, limits and dialback as above, under its own certificates and dialback secret. What names a JID its
@@ -921,7 +927,9 @@ webhook has no signature: its proof is a secret in the URL's query.
   `ChatEventExternal` row; a STOP or START keyword is applied before that, by the provider's message time:
   `SmsOptOut.keywordDate` holds the time of the last one applied, and an older STOP or START is stale (a HELP, or a STOP
   noted from a provider's refusal, sets no `keywordDate`). The host works a few webhooks of a bridge at once and lets a
-  bounded number wait (`AT_ONCE` and `WAITING` in `channels.rs`), so one bridge's do not hold up another's; an iMessage webhook, once its secret and a repeat of its event are checked, is answered before
+  bounded number wait (`AT_ONCE` and `WAITING` in `channels.rs`), so one bridge's do not hold up another's. A request
+  takes such a place once its signature is good (`webhook_refused`); before that it waits among its sender's own, two of
+  which are checked at once (`CHECKED_AT_ONCE`), except one whose signature only a paired local node checks; an iMessage webhook, once its secret and a repeat of its event are checked, is answered before
   the message it names is read, which the bridge's own thread does, one after the other (`bluebubbles/named.rs`). Its once-only mark is a `ChatBridgeInbound` row with status
   done; the batch clean-up deletes other done rows after 30 days and keeps the `signal:` marks. On an edge node (or an all-in-one
   node for a paired node's bridge) the Twilio and Sinch adapters' signatures cannot be checked, so
@@ -1084,7 +1092,7 @@ names and targets, never arguments.
 
 | Threat | Answer |
 | --- | --- |
-| A replayed message | A message is known by what its sender's packet carries, never by when it was heard: the sender's timestamp (MeshCore) or the packet's id (Meshtastic), with the sender's key. One heard again is the message already posted, whichever room the radio used last, and a command line is kept to be known again (a day and by its order; 30 days where only an id is carried). Single-use unlock codes (a TOTP step is used once too), the confirmation echo and the app's counter stand beside it. Where the messages carry no time of the sender's, nothing says how old one not heard before is: there `unlock` alone is refused without a command key, whoever is marked trusted, and a command whose message has no id either is not taken. |
+| A replayed message | A message is known by what its sender's packet carries, never by when it was heard: the sender's timestamp (MeshCore) or the packet's id (Meshtastic), with the sender's key. One heard again is the message already posted, whichever room the radio used last, and a command line, and one that changes what a radio follows, is kept to be known again (a day and by its order; 30 days where only an id is carried). Single-use unlock codes (a TOTP step is used once too), the confirmation echo and the app's counter stand beside it. Where the messages carry no time of the sender's, nothing says how old one not heard before is: there `unlock` alone is refused without a command key, whoever is marked trusted, and a command whose message has no id either is not taken. |
 | A stolen or copied radio (its key can be exported) | The unlock needs the person's second factor; `lock all`; notices of each unlock. For a user an admin marked trusted, only `lock all` and the notices: the mark trades this defence for access, and the dialog that grants it says so. Its lines and posts go on as the person until it is unlinked: by them, by the account's sign out everywhere or an administrator's revoke of its access, or by a password change that ends the account's keys. The code that links one needs a sign-in in the last five minutes |
 | A revoked or lost phone that made a radio's command key | The command key ends with the device, and admin commands are off for that radio until its user turns them on again |
 | A forged sender | Direct messages are authenticated by the radios; ambiguous prefixes refused; channels never post as a user; a line not accepted by the adapter meets no replay check |

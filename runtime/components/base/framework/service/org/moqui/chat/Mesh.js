@@ -1321,6 +1321,8 @@ function clientMesh() {
           )
         : []
     for (const room of directs) {
+        // its messages disappear: none is written radio to radio, as none is filed (fileRoomOf)
+        if (Number(room.messageTimerSeconds) > 0) continue
         const others = Array.from(
             find(MEMBER).condition("chatRoomId", room.chatRoomId).condition("leftDate", null).list()
         ).filter(row => row.userId !== userId)

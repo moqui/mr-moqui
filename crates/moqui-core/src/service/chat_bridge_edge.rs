@@ -353,21 +353,58 @@ pub(super) fn media_held_by_both(
     Ok(Some(node))
 }
 
-/// A request to `/channels/{chatBridgeId}/webhook` on an edge node. See the module notes.
-pub(super) fn webhook(
+/// The paired node and its replicated copy of the bridge a request to `/channels/{chatBridgeId}/webhook` on an edge node
+/// is for. See the module notes.
+///
+/// # Errors
+///
+/// The answer when there is none, or it cannot be read.
+pub(super) fn paired_bridge(
+    facade: &EntityFacade,
+    bridge_id: &str,
+    request: &WebhookRequest,
+) -> Result<(String, serde_json::Value), WebhookResponse> {
+    let found = host_pairing(facade, request).and_then(|only| replicated_bridge(facade, bridge_id, only.as_deref()));
+    match found {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(WebhookResponse::not_signed()),
+        Err(error) => {
+            tracing::error!("chat bridge {bridge_id}: the edge node could not read its replicated bridge: {error}");
+            Err(WebhookResponse::text(503, "try again later"))
+        }
+    }
+}
+
+/// The signature step of [`paired_webhook`] alone: the refusal of a request that is not the network's, none for one that
+/// goes on, as every one does whose signature only the local node checks.
+pub(super) fn paired_refused(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
     bridge_id: &str,
     request: &WebhookRequest,
-) -> WebhookResponse {
-    let found = host_pairing(facade, request).and_then(|only| replicated_bridge(facade, bridge_id, only.as_deref()));
-    match found {
-        Ok(Some((node, fields))) => paired_webhook(factory, facade, bridge_id, request, &node, &fields),
-        Ok(None) => WebhookResponse::not_signed(),
-        Err(error) => {
-            tracing::error!("chat bridge {bridge_id}: the edge node could not read its replicated bridge: {error}");
-            WebhookResponse::text(503, "try again later")
-        }
+    node: &str,
+    fields: &serde_json::Value,
+) -> Option<WebhookResponse> {
+    let mut info = paired_info(bridge_id, fields);
+    let Some(adapter) = adapter_of(factory, facade, &info) else {
+        return Some(WebhookResponse::not_signed());
+    };
+    if !matches!(adapter.webhook_verification(), WebhookVerification::Edge) {
+        return None;
+    }
+    info.config = edge_config(bridge_id, node, fields);
+    std::panic::catch_unwind(AssertUnwindSafe(|| adapter.verify_webhook(&info, request)))
+        .unwrap_or_else(|_| Some(WebhookResponse::not_signed()))
+}
+
+/// The bridge of a replicated copy, with no configuration.
+fn paired_info(bridge_id: &str, fields: &serde_json::Value) -> BridgeInfo {
+    BridgeInfo {
+        chat_bridge_id: bridge_id.to_string(),
+        type_enum_id: field(fields, "typeEnumId"),
+        adapter_name: field(fields, "adapterName"),
+        name: String::new(),
+        config: serde_json::json!({}),
     }
 }
 
@@ -423,19 +460,15 @@ pub(super) fn paired_webhook_within(
     fields: &serde_json::Value,
     limits: &UnverifiedLimits,
 ) -> WebhookResponse {
-    let mut info = BridgeInfo {
-        chat_bridge_id: bridge_id.to_string(),
-        type_enum_id: field(fields, "typeEnumId"),
-        adapter_name: field(fields, "adapterName"),
-        name: String::new(),
-        config: serde_json::json!({}),
-    };
+    let mut info = paired_info(bridge_id, fields);
     let Some(adapter) = adapter_of(factory, facade, &info) else {
         return WebhookResponse::not_signed();
     };
     if !request.method.eq_ignore_ascii_case("POST") {
         return WebhookResponse::text(405, "a webhook is a POST");
     }
+    // disabled, or held while the account of the person whose bridge it is is closed on the local node
+    let stopped = field(fields, "statusId") == "CbsDisabled" || field(fields, "held") == "Y";
     let signed_by = match adapter.webhook_verification() {
         WebhookVerification::Edge => {
             info.config = edge_config(bridge_id, node, fields);
@@ -446,9 +479,9 @@ pub(super) fn paired_webhook_within(
             }
         }
         verification @ (WebhookVerification::Core { .. } | WebhookVerification::CoreQuery { .. }) => {
-            // nothing here proves the sender, so a disabled bridge is answered as one that does not exist, before it
+            // nothing here proves the sender, so a stopped bridge is answered as one that does not exist, before it
             // spends a rate or tells that it exists (SEC-COM-89)
-            if field(fields, "statusId") == "CbsDisabled" {
+            if stopped {
                 return WebhookResponse::not_signed();
             }
             // what the local node checks: the signature header, or the secret in the URL's query
@@ -483,7 +516,7 @@ pub(super) fn paired_webhook_within(
             credential
         }
     };
-    if field(fields, "statusId") == "CbsDisabled" {
+    if stopped {
         return WebhookResponse::text(503, "the bridge is disabled");
     }
     // in Core mode read from a body nobody verified yet: bounded by the size cap above, and only a key

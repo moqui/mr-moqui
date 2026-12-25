@@ -58,6 +58,28 @@ const REASON_CODES: [(&str, &str); 7] = [
     ("system", "NrSystem"),
 ];
 
+/// The link of a notification that every client may follow, by the browser's rule (MoquiLib.js `followableLink`): a path,
+/// or an http, https, mailto or tel URL, the spaces around it cut; none for another scheme, an empty link or one with a
+/// control character anywhere, which each reader treats in its own way.
+pub(super) fn followable_link(link: &str) -> Option<String> {
+    if link.contains(char::is_control) {
+        return None;
+    }
+    let link = link.trim();
+    let scheme = link.split_once(':').map(|(scheme, _)| scheme).filter(|scheme| {
+        scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
+    });
+    let followed = scheme.is_none_or(|scheme| {
+        ["http", "https", "mailto", "tel"]
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known))
+    });
+    (followed && !link.is_empty()).then(|| link.to_string())
+}
+
 fn non_empty(text: String) -> Option<String> {
     if text.is_empty() {
         None
@@ -174,8 +196,9 @@ impl NotificationMessage {
         self
     }
 
-    /// The link, a URL taken as written: unlike the title and the topic's `linkTemplate`, a caller's link is not
-    /// expanded, since callers build it from request and record values, where `${...}` would run as script
+    /// The link, a path or an http, https, mailto or tel URL; the message goes without any other ([`followable_link`]).
+    /// It is taken as written: unlike the title and the topic's `linkTemplate`, a caller's link is not expanded, since
+    /// callers build it from request and record values, where `${...}` would run as script
     /// (plans/archive/Security-Review.md SEC-SCR-05). No caller passed a template here.
     pub fn link(&mut self, link: impl Into<String>) -> &mut Self {
         self.link_template = Some(link.into());
@@ -355,10 +378,18 @@ impl NotificationMessage {
                 expand_template(template.as_deref().unwrap_or(""), &message)?
             }
         });
-        self.link_text = Some(match given_link {
+        let link = match given_link {
             Some(link) => link,
             None => expand_template(link_template.as_deref().unwrap_or(""), &message)?,
-        });
+        };
+        let followable = followable_link(&link);
+        if followable.is_none() && !link.trim().is_empty() {
+            tracing::warn!(
+                "a notification of topic {} goes without its link: it is no path, http, https, mailto or tel address",
+                self.topic
+            );
+        }
+        self.link_text = Some(followable.unwrap_or_default());
         let resolved = resolve_users(
             &facade,
             &self.topic,

@@ -41,7 +41,8 @@
 //! - **Settings.** External services (XEP-0215) hand out TURN credentials only with `xmpp-server@turn-enabled`; the SCRAM salts
 //!   of unknown users derive from `xmpp-server@scram-decoy-key` (generated when unset), so they stay the same across restarts.
 //! - **The backend.** Each service the session names runs on a request worker ([`crate::worker`]): as the signed-in
-//!   user, logged in by username (`internal_login_user`, which refuses a disabled account), or as internal work.
+//!   user, logged in by username (`internal_login_scoped`, which refuses a disabled account, with the scope of the app
+//!   password every session signs in by), or as internal work.
 //! - **Pushes.** A subscription to the notification bus's `notification-message` topic, as `/notws` has, hands every
 //!   chat push to the session registry, which keeps the ones for its users.
 //! - **Behind an edge node** (plans/archive/Edge-Node.md §5.4, E9). An edge node starts no XMPP server of its own; its tunnel
@@ -198,6 +199,21 @@ pub(crate) type Admitted = moqui_lib::source_guard::SourceSlot;
 /// [`MAX_CONNECTIONS`].
 fn admit(sources: &Sources, ip: IpAddr) -> Option<Admitted> {
     sources.take(ip).ok()
+}
+
+/// Whether `ip` is a trusted proxy, a TCP load balancer that stands for all who come through it.
+fn is_proxy(factory: &Weak<ExecutionContextFactory>, ip: IpAddr) -> bool {
+    let guard = factory.upgrade().and_then(|factory| crate::guard::of(&factory));
+    guard.is_some_and(|guard| guard.trusts(ip))
+}
+
+/// [`admit`], but for a trusted proxy (`proxied`), which has no limit of one source.
+fn admit_from(sources: &Sources, ip: IpAddr, proxied: bool) -> Option<Admitted> {
+    if proxied {
+        sources.take_proxied(ip).ok()
+    } else {
+        admit(sources, ip)
+    }
 }
 
 /// A place for a WebSocket connection from `ip`, counted with the TCP ones.
@@ -597,6 +613,7 @@ impl XmppNode {
         self.runtime.spawn(s2s::accept_loop(
             listener,
             Arc::clone(streams),
+            Weak::clone(&self.factory),
             sources,
             Arc::clone(&self.held),
             self.accept.subscribe(),
@@ -961,17 +978,8 @@ async fn accept_loop(
         if moqui_xmpp::conn::blocked(&server, peer.ip()) {
             continue;
         }
-        // a trusted proxy (a TCP load balancer) in front stands for all of its clients
-        let proxied = listening
-            .factory
-            .upgrade()
-            .and_then(|factory| crate::guard::of(&factory));
-        let admitted = if proxied.is_some_and(|guard| guard.trusts(peer.ip())) {
-            sources.take_proxied(peer.ip()).ok()
-        } else {
-            admit(&sources, peer.ip())
-        };
-        let Some(admitted) = admitted else {
+        let proxied = is_proxy(&listening.factory, peer.ip());
+        let Some(admitted) = admit_from(&sources, peer.ip(), proxied) else {
             tracing::debug!("XMPP connection from {peer} refused: too many are open from there or in all");
             continue;
         };
@@ -1098,12 +1106,13 @@ impl Backend for HostBackend {
     }
 }
 
-/// Run a service as `caller` in this worker's context: its out-parameters as JSON, or its errors.
+/// Run a service as `caller` in this worker's context: its out-parameters as JSON, or its errors. A user's session
+/// signed in by an app password, so each of its calls has that credential's scope, and so has the work it starts.
 fn run_service(caller: &Caller, service: &str, parameters: &Json) -> Result<Result<Json, String>, CoreError> {
     let _authz = match caller {
         Caller::Internal => ExecutionContext::with_current(ExecutionContext::disable_authz),
         Caller::User(username) => {
-            if let Err(err) = moqui_core::user::internal_login_user(username) {
+            if let Err(err) = moqui_core::user::internal_login_scoped(username, Some(moqui_core::user::XMPP_SCOPE)) {
                 return Ok(Err(format!("{username} may not sign in: {}", err.message())));
             }
             None

@@ -1329,6 +1329,7 @@ fn speech_code(code: &str) -> &'static str {
         "quota" => "quota",
         "timeout" => "timeout",
         "notAllowed" => "notAllowed",
+        "refused" => "refused",
         _ => "failed",
     }
 }

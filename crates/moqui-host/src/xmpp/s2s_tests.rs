@@ -13,9 +13,10 @@
  */
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use moqui_xmpp::backend::{Backend, BoxFuture, CallError, Caller};
 use moqui_xmpp::{Place, Router};
 
 use super::{DialbackSecret, HostRouter, S2sBind};
@@ -121,6 +122,57 @@ fn an_answer_goes_to_the_request_that_asked() {
     assert!(router.pending.lock().unwrap().is_empty());
 }
 
+/// A backend that keeps what it is asked and takes everything.
+struct Asked(std::sync::Mutex<mpsc::Sender<serde_json::Value>>);
+
+impl Backend for Asked {
+    fn call(
+        &self,
+        _caller: Caller,
+        _client: std::net::IpAddr,
+        _service: &str,
+        parameters: serde_json::Value,
+    ) -> BoxFuture<'_, Result<serde_json::Value, CallError>> {
+        self.0.lock().unwrap().send(parameters).unwrap();
+        Box::pin(async { Ok(serde_json::json!({"outcome": "accepted"})) })
+    }
+
+    fn sign_in(
+        &self,
+        _username: &str,
+        _client: std::net::IpAddr,
+        _credential: Option<&str>,
+    ) -> BoxFuture<'_, Result<(), CallError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Which message a correction or a retraction is about goes with it to the service that decides.
+#[test]
+fn a_change_names_its_message() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let domains = ["chat.example".to_string(), "rooms.chat.example".to_string()];
+    let router = HostRouter::new(&domains, runtime.handle().clone(), 2);
+    let (asked, calls) = mpsc::channel();
+    assert!(router.backend.set(Arc::new(Asked(asked.into()))).is_ok());
+    let about = |to: &str, kind: &str, change: &str| {
+        let stanza = format!(
+            "<message xmlns='jabber:client' type='{kind}' id='c2' from='bob@b.example/phone' to='{to}'><body>Now</body>{change}</message>"
+        );
+        router.route("b.example", stanza.parse().unwrap(), Place::default());
+        let call = calls.recv_timeout(Duration::from_secs(5)).expect("a call");
+        ["replaceId", "retractId"].map(|name| call[name].as_str().unwrap_or_default().to_string())
+    };
+    let corrects = "<replace xmlns='urn:xmpp:message-correct:0' id='m1'/>";
+    let retracts = "<retract xmlns='urn:xmpp:message-retract:1' id='m1'/>";
+    assert_eq!(about("ann@chat.example", "chat", corrects), ["m1", ""]);
+    assert_eq!(about("ann@chat.example", "chat", retracts), ["", "m1"]);
+    assert_eq!(about("ann@chat.example", "chat", ""), ["", ""]);
+}
+
 /// What a room tells someone on another server (XEP-0045): they were taken out (an outcast, status 301), the room no
 /// longer takes other servers (322), or a moderator invites them.
 #[test]
@@ -178,6 +230,29 @@ fn a_room_passes_on_a_message_and_answers_a_join() {
         assert!(copy.has_child("retract", moqui_xmpp::ns::RETRACT) && copy.has_child("x", moqui_xmpp::ns::OOB));
         assert_eq!(copy.children().count(), 5);
     }
+    // the changes that waited for a message go after it, from who made them
+    let sent = answer(
+        "<message xmlns='jabber:client' type='groupchat' id='m2' from='bob@b.example/phone' to='family@rooms.a.example'><body>hi</body></message>",
+        serde_json::json!({"outcome": "reflect", "nick": "Bob", "occupantList": occupants, "body": "hi", "changeList": [
+            {"nick": "Bobby", "id": "m3", "body": "hello", "replaceId": "m2"}, {"nick": "Bob", "id": "m4", "body": "gone", "retractId": "m2"}]}),
+    );
+    let ids: Vec<Option<&str>> = sent.iter().map(|copy| copy.attr("id")).collect();
+    assert_eq!(ids, ["m2", "m2", "m3", "m3", "m4", "m4"].map(Some));
+    let named = |copy: &moqui_xmpp::minidom::Element, name: &str, namespace: &str| {
+        copy.get_child(name, namespace)
+            .and_then(|child| child.attr("id"))
+            .map(str::to_string)
+    };
+    assert_eq!(sent[2].attr("from"), Some("family@rooms.a.example/Bobby"));
+    assert_eq!(sent[3].attr("to"), Some("cat@c.example/desk"));
+    assert_eq!(
+        named(&sent[2], "replace", moqui_xmpp::ns::CORRECT).as_deref(),
+        Some("m2")
+    );
+    assert_eq!(
+        named(&sent[4], "retract", moqui_xmpp::ns::RETRACT).as_deref(),
+        Some("m2")
+    );
     let joined = answer(
         "<presence xmlns='jabber:client' from='cat@c.example/desk' to='family@rooms.a.example/Cat'/>",
         serde_json::json!({"outcome": "joined", "occupantList": occupants, "subject": "Us"}),

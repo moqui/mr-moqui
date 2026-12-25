@@ -335,6 +335,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="id"/>
             <parameter name="body" allow-html="any"/>
             <parameter name="receivedId"/>
+            <parameter name="replaceId"><description>The id of the sender's message that this one corrects (XEP-0308)</description></parameter>
+            <parameter name="retractId"><description>The id of the sender's message that this one takes back (XEP-0424)</description></parameter>
             <parameter name="oobList" type="List"><description>A message's file links (XEP-0066)</description></parameter>
             <parameter name="chatRoomId"><description>To a room: its id, roomJid and the occupant's nick (XEP-0045)</description></parameter>
             <parameter name="roomJid"/>
@@ -346,6 +348,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="occupantList" type="List"/><parameter name="subject"/><parameter name="nick"/>
             <parameter name="body" allow-html="any"><description>With outcome reflect: the text and file links the room passes on</description></parameter>
             <parameter name="oobList" type="List"/>
+            <parameter name="changeList" type="List"><description>With outcome reflect: the corrections and retractions that
+                waited for this message, passed on after it: {nick, id, body, replaceId or retractId}</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('receiveRemote', context))</script></actions>
     </service>
@@ -387,14 +391,16 @@ along with this software (see the LICENSE.md file). If not, see
             authenticate="anonymous-all" allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (XmppFederation.js, once a change of a federated room commits): the room's stanzas (XEP-0045)
             to people on other servers: kind removed (unavailable with status 301, taken out by a moderator), closed
-            (unavailable with status 322, the room takes nobody of other servers now) or invite (a mediated invitation from
-            fromJid). Never fails: a stanza that does not go, or a node that does not federate, is logged.</description>
+            (unavailable with status 322, the room takes nobody of other servers now), invite (a mediated invitation from
+            fromJid) or change (an occupant's correction or retraction that was applied after it waited for its message). Never fails: a stanza that does not go, or a node that does not federate, is logged.</description>
         <in-parameters>
             <parameter name="kind" required="true"/>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="roomsDomain" required="true"/>
             <parameter name="toList" type="List"><description>{jid, nick}; nick for removed and closed</description></parameter>
             <parameter name="fromJid"/>
+            <parameter name="change" type="Map" allow-html="any"><description>For change: {nick, id, body, replaceId or
+                retractId}, nick and id its sender's</description></parameter>
         </in-parameters>
     </service>
 

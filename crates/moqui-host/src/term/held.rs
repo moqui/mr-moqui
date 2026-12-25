@@ -274,7 +274,11 @@ impl Holder {
         };
         let (user_id, name) = (text("userId"), text("username"));
         if !user_id.is_empty() {
-            return Account { id: user_id, name };
+            return Account {
+                id: user_id,
+                name,
+                scope: None,
+            };
         }
         let row_id = id.to_string();
         let read = crate::worker::on_pool_without_authz(factory, move |factory| {
@@ -295,6 +299,7 @@ impl Holder {
         Account {
             id: user_id.unwrap_or_default(),
             name,
+            scope: None,
         }
     }
 

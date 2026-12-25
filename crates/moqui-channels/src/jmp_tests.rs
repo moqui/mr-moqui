@@ -636,6 +636,7 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         addresses: Vec::new(),
         error: String::new(),
         owner_echo: true,
+        origin_millis: None,
     };
     let deliveries = bed.count("moqui.chat.ChatBridgeDelivery", &[("chatRoomId", text(&room))]);
     let context = bed.ctx.factory().new_context();
@@ -643,8 +644,39 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         let _request = context.enter();
         let _authz = context.disable_authz();
         super::take(&bed.facade, &bridge, &account, &own("phone-1", "On my way")).unwrap();
+        // two texts the account's archive gave, one from days ago: each with its own time
+        for (id, body, ago) in [
+            ("arch-1", "Days ago", 3 * 86_400_000),
+            ("arch-2", "Minutes ago", 11 * 60_000),
+        ] {
+            let archived = super::Stanza {
+                owner_echo: false,
+                origin_millis: Some(now() - ago),
+                ..own(id, body)
+            };
+            super::take(&bed.facade, &bridge, &account, &archived).unwrap();
+        }
     }
-    assert_eq!(bed.messages(&room), ["Hello", "Hi back", "On my way"]);
+    let event = |body: &str, name: &str| -> i64 {
+        let of = [("chatRoomId", text(&room)), ("bodyText", text(body))];
+        bed.field("moqui.chat.ChatEvent", &of, name).parse().unwrap()
+    };
+    let read = bed.field(
+        "moqui.chat.ChatRoomMember",
+        &[("chatRoomId", text(&room)), ("userId", text("alice"))],
+        "lastReadEventSeq",
+    );
+    for (body, minutes, pushes) in [("Days ago", 3 * 24 * 60, 0), ("Minutes ago", 11, 1)] {
+        assert_eq!((now() - event(body, "sentDate")) / 60_000, minutes, "{body}");
+        let seq = event(body, "eventSeq");
+        assert!(read.parse::<i64>().unwrap() < seq, "{body} is unread: {read}");
+        let of = [("chatRoomId", text(&room)), ("eventSeq", Value::I64(seq))];
+        assert_eq!(bed.count("moqui.chat.ChatPushJob", &of), pushes, "{body}");
+    }
+    assert_eq!(
+        bed.messages(&room),
+        ["Hello", "Hi back", "On my way", "Days ago", "Minutes ago"]
+    );
     let alice = bed.field(
         "moqui.chat.ChatActor",
         &[("userId", text("alice")), ("kindEnumId", text("CakLocal"))],
@@ -683,5 +715,24 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         super::take(&bed.facade, &bridge, &account, &own("phone-2", "Not mine")).unwrap();
     }
     errors();
-    assert_eq!(bed.messages(&room).len(), 3, "the unowned bridge's echo is not stored");
+    assert_eq!(bed.messages(&room).len(), 5, "the unowned bridge's echo is not stored");
+}
+
+/// While what came since the stream dropped is still to come, the bridge's status keeps that time, over a reconnect and a
+/// failure too, so a restart in between catches up from there; an error has the time it came.
+#[test]
+fn a_status_keeps_the_time_the_stream_dropped_until_it_is_caught_up() {
+    use moqui_core::service::chat_bridge::{note_status, note_status_as_of};
+    let bed = bed("+15550001009");
+    let _entered = bed.ctx.enter();
+    let bridge = [("chatBridgeId", text("JMP1009"))];
+    let of = |name: &str| bed.field("moqui.chat.ChatBridge", &bridge, name);
+    let dropped = now() - 600_000;
+    for (connected, error) in [(false, Some("The stream ended")), (true, None)] {
+        note_status_as_of(&bed.facade, "JMP1009", connected, error, Some(dropped));
+        assert_eq!(of("lastStatusDate"), dropped.to_string());
+    }
+    assert!(of("lastErrorDate").parse::<i64>().unwrap() > dropped);
+    note_status(&bed.facade, "JMP1009", false, Some("The stream ended"));
+    assert!(of("lastStatusDate").parse::<i64>().unwrap() > dropped);
 }

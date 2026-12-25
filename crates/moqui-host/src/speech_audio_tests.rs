@@ -55,6 +55,29 @@ impl Fake {
     }
 }
 
+/// Only a caller with authorization disabled, which checked who may read the file, has its audio prepared.
+#[test]
+fn a_file_is_prepared_for_no_other_caller() {
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_in(
+        "",
+        moqui_core::service::ServicePools::inline(),
+        moqui_core::context::framework_dir(),
+    );
+    let facade = moqui_core::testing::open();
+    let _entered = ctx.enter();
+    let parameters = std::collections::BTreeMap::from([(
+        "location".to_string(),
+        moqui_lib::object::Value::string("dbresource://chat/files/voice.wav"),
+    )]);
+    let reason = || {
+        let out = super::prepare_speech_audio(&parameters, &facade).unwrap();
+        out.get("reasonCode").map(moqui_lib::object::to_plain_string)
+    };
+    assert_eq!(reason().as_deref(), Some("notAllowed"));
+    let _authz = ctx.disable_authz();
+    assert_ne!(reason().as_deref(), Some("notAllowed"));
+}
+
 /// The default limits: 256 MB, four hours.
 fn limits() -> Limits {
     Limits::of_setting("", 0)

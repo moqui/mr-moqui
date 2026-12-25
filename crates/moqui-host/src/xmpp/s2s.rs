@@ -51,7 +51,7 @@ use moqui_xmpp::backend::{services, Backend, Caller};
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::registry::Routed;
 use moqui_xmpp::s2s::cert::Tls;
-use moqui_xmpp::s2s::limits::Blocks;
+use moqui_xmpp::s2s::limits::{Blocks, Source};
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connecting, Connector, S2s, S2sConfig};
 use moqui_xmpp::session::xml::{attr, set_attr, stanza_error, text_el, E};
@@ -580,6 +580,8 @@ pub(crate) struct HostRouter {
     pending: Mutex<Pending>,
     /// The places of the stanzas whose service call is waiting or running.
     places: Arc<Semaphore>,
+    /// The corrections and retractions of other servers that were not taken, as many of theirs wait already.
+    changes_refused: Arc<Mutex<moqui_xmpp::s2s::NowAndThen>>,
     /// An all-in-one node's routes for its paired nodes' domains (J4).
     #[cfg(feature = "edge")]
     edge: OnceLock<Arc<super::edge_s2s::EdgeRoutes>>,
@@ -600,6 +602,7 @@ impl HostRouter {
             backend: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             places: Arc::new(Semaphore::new(at_once)),
+            changes_refused: Arc::default(),
             #[cfg(feature = "edge")]
             edge: OnceLock::new(),
         }
@@ -815,11 +818,13 @@ impl HostRouter {
         let parameters = json!({
             "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "username": jids::unescape_node(&node),
             "stanza": stanza.name(), "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body,
-            "receivedId": receipt, "oobList": links,
+            "receivedId": receipt, "oobList": links, "replaceId": named(&stanza, "replace", ns::CORRECT),
+            "retractId": named(&stanza, "retract", ns::RETRACT),
         });
         let server = self.server.get().cloned();
         let wire = self.wire.get().cloned();
         let domain = domain.to_string();
+        let changes_refused = Arc::clone(&self.changes_refused);
         self.run(place, async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
@@ -833,6 +838,7 @@ impl HostRouter {
                 }
             };
             let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
+            log_refused_change(&changes_refused, &domain, &text("reasonCode"));
             match text("outcome").as_str() {
                 "route" => {
                     let Some(server) = server.and_then(|server| server.upgrade()) else {
@@ -856,6 +862,20 @@ impl HostRouter {
                 ),
             }
         });
+    }
+}
+
+/// Log, now and then for each server, that a change of `domain`'s to a message that is not here was not taken.
+fn log_refused_change(refused: &Mutex<moqui_xmpp::s2s::NowAndThen>, domain: &str, reason: &str) {
+    if reason != "targetMissing" {
+        return;
+    }
+    if let Some(count) = lock(refused).count(domain, std::time::Instant::now()) {
+        tracing::warn!(
+            "XMPP s2s: {domain} corrects or takes back messages that are not here, and as many wait for theirs already: \
+             {count} not taken (logged at most every {} minutes for a server)",
+            moqui_xmpp::s2s::LOG_EVERY.as_secs() / 60
+        );
     }
 }
 
@@ -959,8 +979,11 @@ impl HostRouter {
             "domain": domain, "from": attr(&stanza, "from"), "to": attr(&stanza, "to"), "stanza": stanza.name(),
             "type": attr(&stanza, "type"), "id": attr(&stanza, "id"), "body": body, "oobList": links,
             "chatRoomId": chat_room_id, "roomJid": room_jid, "nick": room.resource.clone().unwrap_or_default(),
+            "replaceId": named(&stanza, "replace", ns::CORRECT), "retractId": named(&stanza, "retract", ns::RETRACT),
         });
         let wire = self.wire.get().cloned();
+        let domain = domain.to_string();
+        let changes_refused = Arc::clone(&self.changes_refused);
         self.run(place, async move {
             let Some(wire) = wire else {
                 return;
@@ -976,6 +999,8 @@ impl HostRouter {
                     return try_later(Some(&wire), &stanza);
                 }
             };
+            let reason = moqui_xmpp::backend::text(&answer, "reasonCode");
+            log_refused_change(&changes_refused, &domain, &reason);
             // each sent as it is made, so a room's many occupants cost the memory of what waits, not of all their copies
             room_answer(&stanza, &room_jid, &answer, &mut |out| {
                 if let Err(err) = wire.send(out) {
@@ -984,6 +1009,14 @@ impl HostRouter {
             });
         });
     }
+}
+
+/// The message a child of `stanza` is about: its `id`, empty when it has no such child.
+fn named(stanza: &Element, name: &str, namespace: &str) -> String {
+    stanza
+        .get_child(name, namespace)
+        .map(|child| attr(child, "id"))
+        .unwrap_or_default()
 }
 
 /// Return `stanza`, a message whose service failed (its database, or a server with too much to do), to its sender to try
@@ -1167,10 +1200,13 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json, send: &mut dyn F
                 .cs(links)
                 .cs(passed_children(stanza, passed_to_room))
                 .build();
-            for occupant in occupants() {
-                let mut copy = message.clone();
-                set_attr(&mut copy, "to", moqui_xmpp::backend::text(occupant, "jid"));
-                send(copy);
+            // then the changes that waited for it
+            let changes = moqui_xmpp::backend::list(answer, "changeList");
+            let changes = changes.iter().map(|change| change_message(room_jid, change));
+            for message in std::iter::once(message).chain(changes) {
+                for occupant in occupants() {
+                    send(sent_to(&message, &moqui_xmpp::backend::text(occupant, "jid")));
+                }
             }
         }
         "refused" if stanza.name() == "presence" && attr(stanza, "type").is_empty() => {
@@ -1186,6 +1222,34 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json, send: &mut dyn F
             send(stanza_error(stanza, kind, condition, None));
         }
         _ => {}
+    }
+}
+
+/// A copy of `stanza` to `to`.
+fn sent_to(stanza: &Element, to: &str) -> Element {
+    let mut copy = stanza.clone();
+    set_attr(&mut copy, "to", to);
+    copy
+}
+
+/// The correction (XEP-0308, `replaceId`) or retraction (XEP-0424, `retractId`) `change` of an occupant's message, as the
+/// room passes it on after it waited for that message: from its sender's `nick`, with its `id` and `body`.
+fn change_message(room_jid: &str, change: &Json) -> Element {
+    let given = |name: &str| Some(moqui_xmpp::backend::text(change, name)).filter(|text| !text.is_empty());
+    let message = E::new("message", ns::CLIENT)
+        .a("type", "groupchat")
+        .ao("id", given("id"))
+        .a("from", format!("{room_jid}/{}", given("nick").unwrap_or_default()))
+        .cs(given("body").map(|body| text_el("body", ns::CLIENT, body)));
+    match given("retractId") {
+        // its text is for the apps that do not know retractions
+        Some(id) => message
+            .c(E::new("retract", ns::RETRACT).a("id", id))
+            .c(E::new("fallback", ns::FALLBACK).a("for", ns::RETRACT))
+            .build(),
+        None => message
+            .c(E::new("replace", ns::CORRECT).a("id", given("replaceId").unwrap_or_default()))
+            .build(),
     }
 }
 
@@ -1241,12 +1305,17 @@ pub fn send_room_notice(
         tracing::info!("XMPP s2s: room {room}'s {kind} notices did not go: this node does not federate");
         return Ok(BTreeMap::new());
     };
+    let change = parameters.get("change").filter(|_| kind == "change");
+    let change = change.map(|change| change_message(&room_jid, &moqui_lib::json::to_json(change)));
     for person in list.iter() {
         let Value::Map(person) = person else {
             continue;
         };
         let (to, nick) = (text(person.get("jid")), text(person.get("nick")));
-        let stanza = room_notice(&kind, &room_jid, &to, &nick, &given("fromJid"));
+        let stanza = match &change {
+            Some(change) => Some(sent_to(change, &to)),
+            None => room_notice(&kind, &room_jid, &to, &nick, &given("fromJid")),
+        };
         let Some(stanza) = stanza else {
             continue;
         };
@@ -1586,17 +1655,24 @@ impl XmppLink for HostLink {
     }
 }
 
+/// The streams from trusted load balancers with no domain authenticated yet, half of the places of all: whoever opens many
+/// through one leaves the others theirs, as the limit of one source does for those that come themselves.
+const PROXIED_UNPROVEN: usize = super::MAX_CONNECTIONS / 2;
+
 /// Accept other servers' streams on the s2s port until the node's stop (`accept`), each counted against its source
-/// in `sources` and on the node (`held`); then let the port go before `looping` says the loop has ended.
+/// in `sources` and on the node (`held`), and one from a load balancer against [`PROXIED_UNPROVEN`] until a domain is
+/// authenticated on it; then let the port go before `looping` says the loop has ended.
 pub(crate) async fn accept_loop(
     listener: TcpListener,
     s2s: Arc<S2s>,
+    factory: Weak<moqui_core::context::ExecutionContextFactory>,
     sources: super::Sources,
     held: Arc<Held>,
     mut accept: watch::Receiver<bool>,
     looping: HeldGuard,
 ) {
     let address = listener.local_addr().ok();
+    let proxied_unproven = Arc::new(Semaphore::new(PROXIED_UNPROVEN));
     loop {
         let (stream, peer) = tokio::select! {
             () = super::stopped(&mut accept) => break,
@@ -1609,16 +1685,29 @@ pub(crate) async fn accept_loop(
                 }
             },
         };
-        let Some(admitted) = super::admit(&sources, peer.ip()) else {
+        let proxied = super::is_proxy(&factory, peer.ip());
+        let Some(admitted) = super::admit_from(&sources, peer.ip(), proxied) else {
             tracing::debug!("XMPP s2s: a stream from {peer} refused: too many are open from there or in all");
             continue;
+        };
+        let unproven = if proxied {
+            let Ok(place) = Arc::clone(&proxied_unproven).try_acquire_owned() else {
+                tracing::debug!(
+                    "XMPP s2s: a stream from {peer} refused: too many through a balancer named no server yet"
+                );
+                continue;
+            };
+            Some(Box::new(place) as moqui_xmpp::s2s::stream::Unproven)
+        } else {
+            None
         };
         let _ = stream.set_nodelay(true);
         let s2s = Arc::clone(&s2s);
         let hold = held.hold_connection();
         tokio::spawn(async move {
             let _hold = hold;
-            moqui_xmpp::s2s::stream::accept(s2s, stream, peer, false).await;
+            let source = if proxied { Source::Many } else { peer.ip().into() };
+            moqui_xmpp::s2s::stream::accept_from(s2s, stream, peer, source, false, unproven).await;
             drop(admitted);
         });
     }

@@ -88,16 +88,29 @@ pub struct RadioReport {
     pub air_util_tx_pct: Option<f64>,
 }
 
+/// What [`RadioDriver::sync_channels`] did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Synced {
+    /// The channel of each room set on the radio.
+    pub slots: HashMap<String, ChannelRef>,
+    /// Every channel asked for is set and every one left over cleared: nothing is left to try again.
+    pub whole: bool,
+    /// The names of the channels asked for that the radio has no slot left for.
+    pub no_slot: Vec<String>,
+}
+
 /// An open radio of a [`Driver`]: the network trait and what the adapter needs beyond it.
 pub trait RadioDriver: MeshNetwork {
     /// Sets the channels of the bridge's mappings (`wanted`, external room ids `ch:<name>`, sorted) on the radio, with
-    /// what was set before (`before`); the channel of each one set. One that cannot be set is logged and left out.
+    /// what was set before (`before`) and the rooms whose mapping ended while this session did not run (`ended`), whose
+    /// channel the radio may have kept. One that cannot be set is logged and left out.
     fn sync_channels(
         &self,
         bridge: &BridgeInfo,
         wanted: &[String],
         before: &HashMap<String, ChannelRef>,
-    ) -> HashMap<String, ChannelRef>;
+        ended: &[String],
+    ) -> Synced;
     /// The channel everyone on the network hears (MeshCore's public channel), for an administrator's test send.
     fn public_channel(&self) -> Option<ChannelRef>;
     /// The radio's region preset and name as it last said them, without asking it.

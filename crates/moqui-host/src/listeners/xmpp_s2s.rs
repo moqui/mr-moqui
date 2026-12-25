@@ -241,6 +241,7 @@ impl Listener for EdgeS2s {
         handle.spawn(s2s::accept_loop(
             listener,
             Arc::clone(&s2s),
+            Arc::downgrade(ctx.factory),
             moqui_lib::source_guard::SourceSlots::new(MAX_STREAMS, PER_SOURCE),
             Arc::clone(&held),
             accepting,

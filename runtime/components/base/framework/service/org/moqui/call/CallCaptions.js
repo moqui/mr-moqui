@@ -116,6 +116,13 @@ function voiceSet() {
   return String(ec.factory.getConfValue('calls/agent@url') || '').trim() !== ''
 }
 
+/** Whether the user is a person from outside (EXTERNAL_USER, as Calls.js tells one): they read captions, and start none. */
+function isExternal(userId) {
+  const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
+    .parameter('userIdList', [userId]).disableAuthz().call()
+  return out?.anyExternal !== false
+}
+
 /** The checks shared by start and stop; a refusal, or the locked session. */
 function check(callSessionId, forStart) {
   if (!enabled()) return { refusal: refuse('captionsOff', 'Captions are turned off on this server') }
@@ -124,6 +131,10 @@ function check(callSessionId, forStart) {
   const session = callSessionId ? find(SESSION).condition('callSessionId', callSessionId).forUpdate(true).one() : null
   if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
   if (session.statusId === 'CssEnded') return { refusal: refuse('callEnded', 'The call has ended') }
+  // the models are the organization's: whoever starts captions is whom the transcription counts for
+  if (forStart && isExternal(userId)) {
+    return { refusal: refuse('notAllowed', 'Captions are not available to your account: ask someone of the organization in the call to turn them on') }
+  }
   if (forStart && !serverReadable(session)) {
     return { refusal: refuse('encrypted', 'This call is end-to-end encrypted, so it cannot have captions') }
   }
@@ -415,13 +426,14 @@ function setAssistDirector({ callSessionId, callParticipantId, director }) {
 
 /** set#CallAssistLook: a host lets Assist look at a shared screen when asked, or not, while it listens in the call. */
 function setAssistLook({ callSessionId, look }) {
-  const checked = check(callSessionId, true)
+  const on = look === true || look === 'true' || look === 'Y'
+  // turned off by whoever may stop captions, on by whoever may start them
+  const checked = check(callSessionId, on)
   if (checked.refusal) return checked.refusal
   const { session, userId } = checked
   if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host lets Assist look at shared screens')
   const row = one(CAPTIONS, { callSessionId })
   if (!row || row.captionsOn !== 'Y' || row.assistOn !== 'Y') return refuse('notListening', 'Turn Assist on in the call first')
-  const on = look === true || look === 'true' || look === 'Y'
   if ((row.assistLookOn === 'Y') !== on) {
     row.set('assistLookOn', on ? 'Y' : 'N')
     row.update()
@@ -431,7 +443,7 @@ function setAssistLook({ callSessionId, look }) {
   return { captions: state(session) }
 }
 
-/** What the user's call view shows: whether the CC button is there (allowed), and whether captions are on. */
+/** What the user's call view shows: whether the user may turn captions on (allowed), and whether they are on. */
 function getState({ callSessionId }) {
   const userId = ec.user.userId
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
@@ -439,18 +451,19 @@ function getState({ callSessionId }) {
   const current = state(session)
   const reasonCode = !enabled() ? 'captionsOff' : !serverReadable(session) ? 'encrypted'
     : session.statusId === 'CssEnded' ? 'callEnded' : null
+  const mayStart = !reasonCode && !isExternal(userId)
   // the Assist button: a host, where captions may be on, with a chat room and a voice
   const host = isHost(session, userId)
-  const assistAllowed = !reasonCode && !!session.chatRoomId && voiceSet() && host
+  const assistAllowed = mayStart && !!session.chatRoomId && voiceSet() && host
   // the Keep a transcript switch: a host, where captions may be on (§2.9)
-  const transcriptAllowed = !reasonCode && host
+  const transcriptAllowed = mayStart && host
   const row = one(CAPTIONS, { callSessionId })
   const leg = current.transcript ? myLeg(session, userId) : null
   return {
-    captions: Object.assign({ allowed: !reasonCode, assistAllowed, transcriptAllowed }, current),
+    captions: Object.assign({ allowed: mayStart, assistAllowed, transcriptAllowed }, current),
     assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
     myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
-    reasonCode,
+    reasonCode: reasonCode || (mayStart ? null : 'notAllowed'),
   }
 }
 
@@ -801,6 +814,7 @@ function transcriptChange({ callSessionId, change, callLegId }) {
     if (room?.keepCallTranscript !== 'Y' || !enabled() || !serverReadable(session) || !session.mediaNodeId) return {}
     const participant = leg.callParticipantId ? one(PARTICIPANT, { callParticipantId: leg.callParticipantId }) : null
     if (!participant?.userId || participant.roleEnumId !== 'CprHost' || participant.admissionStatusId !== 'CasAdmitted') return {}
+    if (isExternal(participant.userId)) return {}
     const on = startTranscriptAs(session, participant.userId)
     if (on.refusal) ec.logger.warn(`Call ${callSessionId}: its room keeps transcripts, but none was started: ${ec.message.errorsString}`)
   } catch (err) {

@@ -2052,7 +2052,7 @@
         <queue-kind name="chatWebhook" service="org.moqui.chat.ChatBridgeServices.apply#EdgeWebhook"/>
         <queue-kind name="chatMedia" service="org.moqui.chat.ChatBridgeServices.store#EdgeMedia"/>
         <replicate set="chatBridges">
-            <entity name="moqui.chat.ChatBridge" fields="typeEnumId,adapterName,statusId,webhookPublicKey,webhookToleranceSeconds"/>
+            <entity name="moqui.chat.ChatBridge" fields="typeEnumId,adapterName,statusId,held,webhookPublicKey,webhookToleranceSeconds"/>
         </replicate>
         <!-- attaching a local node (E10): the round trips of the Edge Node wizard's Test step, which the edge node
             answers back on the queue -->

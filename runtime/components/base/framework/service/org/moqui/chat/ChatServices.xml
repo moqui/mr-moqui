@@ -532,12 +532,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once message (phase 16)</description></parameter>
             <parameter name="privateText" type="Boolean" default="false"><description>A message whose text is shown in
                 the room only (send#Message privateText): the room's last message snippet is a fixed text</description></parameter>
+            <parameter name="answersEventSeq" type="Integer"><description>A message of the node's user in a person's room with
+                it (docs/tools/Chat-Commands.md): the line it answers. In that room a message goes to a bridge only as the
+                answer to a line that came from there, through the mapping the line came through; with content.assist, the
+                line that started its run (MeshAdminLine)</description></parameter>
             <parameter name="sentDate" type="Long"><description>When the event was sent, epoch milliseconds, where not now (a
                 bridge's message kept at its network's time, send#Message sentDate); never later than now. A message older
                 than the room's last message does not become it, and it dates the room (lastEventDate) only up to itself,
                 never back past a newer event; the room's lastChangeDate is now, so the clients' heads see it</description></parameter>
             <parameter name="noDevicePush" type="Boolean" default="false"><description>No push to the members' devices (a
-                bridge's backfilled message, send#Message backfill): the socket's push and the feeds as usual</description></parameter>
+                bridge's old message, send#Message backfill or noNotices): the socket's push and the feeds as usual</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -621,7 +625,7 @@ along with this software (see the LICENSE.md file). If not, see
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
                 editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null,
                 expireDate: expiry.expireDate ?? null, viewOnce: null}
-            // a bridge's old message (send#Message backfill): the clients neither chime for it nor take it as the room's newest
+            // a bridge's old message (send#Message backfill, noNotices): the clients neither chime for it nor take it as the room's newest
             if (noDevicePush && sentAt !== now) event.backfill = true
             // a view-once message's file is had only through open#ViewOnce
             if (expiry.viewOnce) { const type = String(((event.attachments || [])[0] || {}).contentType || ''); event.attachments = []
@@ -688,12 +692,27 @@ along with this software (see the LICENSE.md file). If not, see
 
             // the bridges it goes out to: a delivery row per mapping, in this transaction (C1)
             const BRIDGED = ['CetMessage', 'CetEdit', 'CetReaction', 'CetRedaction']
+            // the inbound row of the line this message of the node answers, none for a line of a local session
+            const askedLine = () => {
+                let line = answersEventSeq != null ? {eventSeq: answersEventSeq} : null
+                if (!line && about.assist && about.assist.runId) {
+                    const accepted = ec.entity.find('moqui.chat.MeshAdminLine').condition('agentRunId', about.assist.runId).orderBy('-acceptedDate')
+                            .limit(1).disableAuthz().list()[0]
+                    if (accepted && accepted.externalEventId) line = {chatBridgeId: accepted.chatBridgeId, externalEventId: accepted.externalEventId}
+                }
+                return line ? ec.entity.find('moqui.chat.ChatEventExternal').condition({chatRoomId: chatRoomId, originEnumId: 'CeoInbound'})
+                        .condition(line).limit(1).disableAuthz().list()[0] || null : null
+            }
             if (BRIDGED.includes(eventTypeEnumId) && !encrypted && room.encrypted !== 'Y') {
+                // a person's room with the node: what a command read goes only where its line came from
+                const nodeRoom = eventTypeEnumId === 'CetMessage' && isDirect && memberRows.some((member) => member.userId === '_NODE_')
+                const askedOn = nodeRoom && senderUserId === '_NODE_' ? askedLine() : null
                 const mappings = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
                         .condition('directionEnumId', 'in', ['CrbBoth', 'CrbOut']).disableAuthz().list())
                         // a text member's mapping (SmsRoom.js): messages only, and never its own member's; another's echo is by bridge
                         .filter((mapping) => mapping.memberChatActorId ? eventTypeEnumId === 'CetMessage' && mapping.memberChatActorId !== senderActorId
                             : !sourceChatBridgeId || mapping.chatBridgeId !== sourceChatBridgeId)
+                        .filter((mapping) => !nodeRoom || (askedOn && mapping.chatBridgeId === askedOn.chatBridgeId && mapping.externalRoomId === askedOn.externalRoomId))
                 const target = eventTypeEnumId === 'CetEdit' ? editsEventSeq : eventTypeEnumId === 'CetMessage' ? null : relatesToEventSeq
                 let queued = 0
                 for (const mapping of mappings) {
@@ -2869,6 +2888,8 @@ along with this software (see the LICENSE.md file). If not, see
                 whose text is shown in the room only (the node's chat command answers, docs/tools/Chat-Commands.md): no
                 snippet in the room list or a device push (a fixed text instead, content.privateText), no search document, no
                 link preview and no links list</description></parameter>
+            <parameter name="answersEventSeq" type="Integer"><description>Authorization disabled only: the line a message of the
+                node's user answers (append#Event answersEventSeq)</description></parameter>
             <parameter name="meshOrigin" type="Map"><description>Authorization disabled only: a message two apps carried by
                 mesh with no server, filed later (MeshServices.file#DirectMessages, plans/archive/Chat-Mesh.md §4.7), kept as
                 content.mesh {senderKey, sentDate (its original time, ms), verified, reportedFrom, reportedFromName} and given by
@@ -2880,6 +2901,9 @@ along with this software (see the LICENSE.md file). If not, see
                 sourceChatBridgeId only: an old message a bridge brings in (a SIM import, a text the phone held): it
                 notifies nobody (no device push, no mention notification), and a member who had read every message before
                 it has read it too</description></parameter>
+            <parameter name="noNotices" type="Boolean" default="false"><description>Authorization disabled, with
+                sourceChatBridgeId only: a message of days ago, which a network's archive gave: no device push and no
+                mention notification, and it is unread as any other</description></parameter>
             <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge, over the room's
                 (ChatRoom.rcsOnly) and the bridge's (smsFallback): true RCS only (a phone without RCS gets nothing), false
                 RCS and then SMS; empty leaves it to them. Kept as content.rcsOnly; ignored in an encrypted room.</description></parameter>
@@ -2933,7 +2957,8 @@ along with this software (see the LICENSE.md file). If not, see
             // a bridge's own time and backfill (ChatBridgeServices.process#InboundItem): only for what came in on a bridge
             const fromBridge = !!sourceChatBridgeId && ec.artifactExecution.authzDisabled()
             const bridgeSentDate = fromBridge && sentDate != null && !Number.isNaN(Number(sentDate)) ? Number(sentDate) : null
-            const quiet = fromBridge && backfill === true
+            const isImport = fromBridge && backfill === true
+            const quiet = isImport || (fromBridge && noNotices === true)
             let access
             if (externalActor) {
                 sender = null
@@ -3196,7 +3221,8 @@ along with this software (see the LICENSE.md file). If not, see
                 eventTypeEnumId: 'CetMessage', senderUserId: sender, senderActorId: senderActor, content: content, bodyText: ciphertext ? null : storedText,
                 replyToEventSeq: replyTo, threadRootEventSeq: threadRoot, clientRef: clientRef, sourceChatBridgeId: sourceChatBridgeId || null,
                 replyUserIdList: replyActivity.map((item) => item.userId), encrypted: !!ciphertext, viewOnce: !!viewOnce,
-                privateText: !!privateText, sentDate: bridgeSentDate, noDevicePush: quiet}).call()
+                privateText: !!privateText, sentDate: bridgeSentDate, noDevicePush: quiet,
+                answersEventSeq: ec.artifactExecution.authzDisabled() ? answersEventSeq ?? null : null}).call()
             if (ec.message.hasError()) return
             eventSeq = appended.eventSeq
             event = appended.event
@@ -3216,7 +3242,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (senderRow) { senderRow.set('lastReadEventSeq', eventSeq); senderRow.set('lastReadDate', now); senderRow.update() }
             // an old message a bridge brings in (backfill) is read by each member who had read every message before it: an
             // import adds no unread texts
-            if (quiet) for (const row of memberRows) {
+            if (isImport) for (const row of memberRows) {
                 if (!row.userId || row.leftDate || row === senderRow) continue
                 const lastRead = Number(row.lastReadEventSeq || 0)
                 if (lastRead >= eventSeq || ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetMessage')
@@ -3302,8 +3328,8 @@ along with this software (see the LICENSE.md file). If not, see
             no longer count (@room as send#Message has it). The search index has the new text, and its link previews are
             fetched again unless the sender removed them. A poll is not edited. A message that went to a bridge whose adapter
             cannot carry edits is not edited (reasonCode bridgeUnsupported). senderActorId (authorization disabled only) is an
-            external actor editing its own message from its network (no edit window, no mentions), sourceChatBridgeId the
-            bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the bridge owner's local actor
+            external actor editing its own message from its network (no mentions; no edit window but for a person of
+            another XMPP server, whose network has none of its own), sourceChatBridgeId the bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the bridge owner's local actor
             editing their own message from another app of theirs (an iMessage edit on their iPhone, no edit window), which
             came in on sourceChatBridgeId and does not go back to it. In an encrypted room (C7) the edit is encrypted, the
             Megolm ciphertext of the new content, with mentionUserIdList in the clear, as send#Message has them (a plaintext
@@ -3384,7 +3410,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (original.viewOnce === 'Y') { ec.message.addError(ec.l10n.localize('A view-once photo is not edited')); return }
             if (parse(original.contentJson).rich) { ec.message.addError(ec.l10n.localize('A card is not edited: delete it and send another')); return }
             const windowMinutes = Number(ec.factory.getConfValue('chat@edit-window-minutes') || 1440)
-            if (!externalActor && !ownEcho && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
+            const heldToWindow = externalActor ? sourceChatBridgeId === 'XMPP_FEDERATION' : !ownEcho
+            if (heldToWindow && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
                 ec.message.addError(ec.l10n.localize('This message is too old to edit')); return }
             // a bridge that cannot carry the change refuses it before it is made (not one made on that bridge's network)
             if (!externalActor && !ownEcho) {

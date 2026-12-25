@@ -71,6 +71,10 @@ impl Jobs {
         let slow_running = self.running.keys().filter(|id| self.slow.contains(*id)).count();
         let persons = self.running.values().filter(|owner| !owner.is_empty()).count();
         let at = self.waiting.iter().position(|job| {
+            // one that a round on its caller's thread took meanwhile ([`Jobs::begin`]) waits for its end
+            if self.running.contains_key(&job.bridge_id) {
+                return false;
+            }
             let owners = self.running.values().filter(|owner| **owner == job.owner).count();
             (job.owner.is_empty() || (owners < OWNER_THREADS && persons < PERSONS_THREADS))
                 && (slow_running < SLOW_THREADS || !self.slow.contains(&job.bridge_id))
@@ -108,12 +112,12 @@ impl Jobs {
         self.waiting.push_front(job);
     }
 
-    /// Work bridge `bridge_id` on the caller's own thread, unless it is being worked; [`Jobs::done`] after.
-    pub(super) fn begin(&mut self, bridge_id: &str) -> bool {
+    /// Work bridge `bridge_id` of `owner` on the caller's own thread, unless it is being worked; [`Jobs::done`] after.
+    pub(super) fn begin(&mut self, bridge_id: &str, owner: &str) -> bool {
         if self.running.contains_key(bridge_id) {
             return false;
         }
-        self.running.insert(bridge_id.to_string(), String::new());
+        self.running.insert(bridge_id.to_string(), owner.to_string());
         true
     }
 
@@ -160,7 +164,7 @@ mod tests {
         assert_eq!(started(&mut jobs), ["one"]);
         jobs.ask("one", "");
         jobs.ask("two", "");
-        assert!(!jobs.begin("one"));
+        assert!(!jobs.begin("one", ""));
         jobs.done("one", SLOW / 2, false);
         assert_eq!(jobs.next_for_thread().map(|job| job.bridge_id).as_deref(), Some("two"));
         assert_eq!(started(&mut jobs), ["one"]);
@@ -168,6 +172,21 @@ mod tests {
         assert!(!jobs.is_idle());
         jobs.done("two", SLOW / 2, false);
         assert!(jobs.is_idle());
+    }
+
+    /// A waiting bridge that a round on its caller's thread took is worked once more after it, and counts as its owner's.
+    #[test]
+    fn a_bridge_worked_by_a_round_waits_for_its_end() {
+        let mut jobs = Jobs::default();
+        jobs.ask("one", "ann");
+        jobs.ask("two", "ann");
+        jobs.ask("three", "ann");
+        assert!(jobs.begin("one", "ann"));
+        assert_eq!(started(&mut jobs), ["two"]);
+        jobs.done("one", SLOW / 2, false);
+        assert_eq!(started(&mut jobs), ["one"]);
+        jobs.done("two", SLOW / 2, false);
+        assert_eq!(started(&mut jobs), ["three"]);
     }
 
     /// A bridge whose thread did not start waits again, first in line, and every bridge is worked once there is a thread.

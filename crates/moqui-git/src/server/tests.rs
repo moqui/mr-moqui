@@ -2328,6 +2328,81 @@ fn an_updates_events_run_as_its_pusher_or_no_one_never_as_the_caller() {
     );
 }
 
+/// The events of a push by a narrow credential (an app password, an access token) run with what that credential may; those
+/// of a whole sign-in's with all its user may.
+#[test]
+fn a_pushs_events_have_the_scope_of_its_credential() {
+    let fixture = fixture("eca-scope");
+    moqui_core::service::git_eca::install(
+        fixture.context.factory(),
+        r#"<gitecas>
+            <giteca rule-name="May" event="post-receive"><actions>
+                <entity-make-value entity-name="moqui.test.TestEntity" value-field="row"
+                    map="{testId: updateId + '-' + ec.user.hasPermission('CONF_EDIT')}"/>
+                <entity-create value-field="row"/></actions></giteca>
+        </gitecas>"#,
+    );
+    define(&fixture, "scoped", "db");
+    let _entered = fixture.context.enter();
+    {
+        let _authz = fixture.context.disable_authz();
+        for (entity, fields) in [
+            ("moqui.security.UserGroup", vec![("userGroupId", "GIT_CONF")]),
+            (
+                "moqui.security.UserGroupMember",
+                vec![("userGroupId", "GIT_CONF"), ("userId", WRITER)],
+            ),
+            (
+                "moqui.security.UserGroupPermission",
+                vec![("userGroupId", "GIT_CONF"), ("userPermissionId", "CONF_EDIT")],
+            ),
+            (
+                crate::events::GIT_UPDATE,
+                vec![
+                    ("updateId", "WHOLE"),
+                    ("repositoryId", "scoped"),
+                    ("source", "push"),
+                    ("ecaStatus", "pending"),
+                    ("userId", WRITER),
+                ],
+            ),
+            (
+                crate::events::GIT_UPDATE,
+                vec![
+                    ("updateId", "NARROW"),
+                    ("repositoryId", "scoped"),
+                    ("source", "push"),
+                    ("ecaStatus", "pending"),
+                    ("userId", WRITER),
+                    ("narrowScope", "git"),
+                ],
+            ),
+        ] {
+            let mut row = EntityValue::make(&fixture.entity, entity).unwrap();
+            for (name, value) in fields {
+                row.set(name, Value::string(value));
+            }
+            if entity.ends_with("Member") || entity.ends_with("Permission") {
+                row.set("fromDate", Value::I64(0));
+            }
+            row.create(&fixture.entity).unwrap();
+        }
+    }
+    moqui_core::user::internal_login_user(WRITER).unwrap();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    for id in ["WHOLE", "NARROW"] {
+        provider.process_update(id).unwrap();
+    }
+    assert_eq!(moqui_core::user::withhold::floor_scope(), None, "the caller is whole");
+    drop(_entered);
+    let rows = test_rows(&fixture);
+    assert!(
+        rows.contains_key("WHOLE-true") && rows.contains_key("NARROW-false"),
+        "{:?}",
+        rows.keys()
+    );
+}
+
 #[test]
 fn a_tag_that_cannot_be_read_fails_alone_and_the_other_events_run() {
     let fixture = fixture("eca-tolerant");
