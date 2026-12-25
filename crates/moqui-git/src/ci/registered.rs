@@ -378,13 +378,7 @@ pub fn claim_for(
         return Ok(None);
     }
     let pool_name = field(&pool, "poolName").unwrap_or_else(|| "default".to_string());
-    let queued = entity
-        .find(JOB_RUN)?
-        .eq("statusId", status_value(JOB_RUN, "queued"))
-        .order_by("queuedDate", false)
-        .order_by("gitJobRunId", false)
-        .limit(200)
-        .list()?;
+    let queued = super::engine::queued_jobs(entity, 200)?;
     // nothing queued: no lease taken (a runner asks every few seconds)
     if queued.is_empty() {
         return Ok(None);
@@ -433,6 +427,9 @@ pub fn claim_for(
                     continue;
                 }
             }
+        }
+        if super::engine::unowned_full(entity, &run, &pool)? {
+            continue;
         }
         let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // the runner first, by one conditional update: of two claims of one runner at once (two members, two

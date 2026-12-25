@@ -249,6 +249,65 @@ fn registrations_at_once_do_not_pass_the_pools_runner_cap() {
     }
 }
 
+/// Jobs of runs without an owner leave a pool's other places to the owners' runs, also when more of them are queued
+/// than a claim reads.
+#[test]
+fn runs_without_an_owner_take_a_pools_places_up_to_their_limit() {
+    let fixture = fixture_with(
+        "ci-claim-unowned",
+        moqui_core::context::framework_dir(),
+        r#"<git-ci max-unowned-jobs-per-pool="1"/>"#,
+    );
+    fill(&fixture);
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut pool = super::one(&fixture.entity, RUNNER_POOL, "runnerPoolId", "P1")
+        .unwrap()
+        .unwrap();
+    pool.set("maxConcurrent", Value::I64(3));
+    pool.update(&fixture.entity).unwrap();
+    let claim = |runner: &str| {
+        registered::claim(&fixture.entity, &runner_token(runner), false)
+            .unwrap()
+            .map(|claimed| claimed.job_run_id)
+    };
+    assert_eq!(claim("RA").as_deref(), Some("J1"));
+    assert_eq!(claim("RB"), None, "its second job waits");
+
+    row(
+        &fixture,
+        PIPELINE_RUN,
+        &[
+            ("pipelineRunId", s("R2")),
+            ("repositoryId", s("app")),
+            ("statusId", s("GciQueued")),
+            ("trusted", s("Y")),
+            ("ownerId", s("team")),
+        ],
+    );
+    row(
+        &fixture,
+        JOB_RUN,
+        &[
+            ("gitJobRunId", s("J3")),
+            ("pipelineRunId", s("R2")),
+            ("repositoryId", s("app")),
+            ("jobName", s("J3")),
+            ("poolName", s("mac")),
+            ("image", s("macos")),
+            ("statusId", s("GciQueued")),
+            ("queuedDate", moqui_core::user::now_value()),
+        ],
+    );
+    let listed: Vec<String> = engine::queued_jobs(&fixture.entity, 1)
+        .unwrap()
+        .iter()
+        .filter_map(|job| super::field(job, "gitJobRunId"))
+        .collect();
+    assert_eq!(listed, ["J2", "J3"]);
+    assert_eq!(claim("RB").as_deref(), Some("J3"), "an owner's run has a place");
+}
+
 #[test]
 fn two_runners_of_a_pool_with_room_for_one_job_get_one_between_them() {
     let fixture = claims_fixture("ci-claim-pool");
