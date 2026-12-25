@@ -58,6 +58,8 @@ const AT_ONCE: usize = 4;
 const CHECKED_AT_ONCE: usize = 2;
 /// The signatures of all the webhooks to one bridge checked at once, apart from those worked.
 const CHECKS_AT_ONCE: usize = 4;
+/// Those that wait for one of these, from every sender together.
+const CHECKS_WAITING: usize = 256;
 /// The webhooks of one bridge, or of one sender to it, that wait for one of those to end.
 const WAITING: usize = 64;
 
@@ -87,15 +89,15 @@ impl Lines {
         self.turn_of(bridge.to_string(), AT_ONCE, WAITING).await
     }
 
-    /// The turn of a webhook from `sender` to `bridge` to have its signature checked; none when too many of theirs wait.
-    /// The sender's own turn first, so [`CHECKED_AT_ONCE`] of theirs at most wait for the bridge's.
+    /// The turn of a webhook from `sender` to `bridge` to have its signature checked; none when too many of theirs, or of
+    /// all senders', wait. The sender's own turn first, so [`CHECKED_AT_ONCE`] of theirs at most wait for the bridge's.
     async fn check(self: &Arc<Self>, bridge: &str, sender: IpAddr) -> Option<Turn> {
         // a space is in no bridge's id
         let own = self
             .turn_of(format!("{bridge} {sender}"), CHECKED_AT_ONCE, WAITING)
             .await?;
         let mut turn = self
-            .turn_of(format!("{bridge} checks"), CHECKS_AT_ONCE, usize::MAX)
+            .turn_of(format!("{bridge} checks"), CHECKS_AT_ONCE, CHECKS_WAITING)
             .await?;
         turn._before = Some(Box::new(own));
         Some(turn)
@@ -355,7 +357,7 @@ async fn media(
 mod tests {
     use std::sync::Arc;
 
-    use super::{Lines, AT_ONCE, CHECKED_AT_ONCE, CHECKS_AT_ONCE};
+    use super::{Lines, AT_ONCE, CHECKED_AT_ONCE, CHECKS_AT_ONCE, CHECKS_WAITING};
 
     /// A bridge's webhooks take turns, a few at once, and another bridge's go on beside them.
     #[tokio::test]
@@ -422,6 +424,32 @@ mod tests {
         checks.pop();
         assert!(next.await.unwrap());
         drop(checks);
+        assert!(super::lock(&lines.0).is_empty());
+    }
+
+    /// As many checks of a bridge as may wait do; one more is refused, and leaves nothing behind.
+    #[tokio::test]
+    async fn the_checks_of_a_bridge_that_wait_have_an_end() {
+        let lines = Arc::new(Lines::default());
+        let sender = |n: usize| format!("198.51.{}.{}", n / 250, n % 250).parse().unwrap();
+        let mut checks = Vec::new();
+        for n in 0..CHECKS_AT_ONCE {
+            checks.push(lines.check("A", sender(n)).await.unwrap());
+        }
+        let waiting: Vec<_> = (CHECKS_AT_ONCE..CHECKS_AT_ONCE + CHECKS_WAITING)
+            .map(|n| {
+                let lines = Arc::clone(&lines);
+                tokio::spawn(async move { lines.check("A", sender(n)).await.is_some() })
+            })
+            .collect();
+        while super::lock(&lines.0)["A checks"].requests < CHECKS_AT_ONCE + CHECKS_WAITING {
+            tokio::task::yield_now().await;
+        }
+        assert!(lines.check("A", sender(1000)).await.is_none());
+        drop(checks);
+        for check in waiting {
+            assert!(check.await.unwrap(), "those before it have their turn");
+        }
         assert!(super::lock(&lines.0).is_empty());
     }
 }
