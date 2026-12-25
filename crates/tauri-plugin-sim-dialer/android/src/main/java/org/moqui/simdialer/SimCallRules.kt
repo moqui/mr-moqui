@@ -202,12 +202,19 @@ object SimCallRules {
 
     /**
      * Who the call is with where one line says it: the contact, else the number with the network's name after it, marked
-     * as such ([marked]: `ACME (name from the network)`), else [withheld].
+     * as such ([marked]: `ACME (name from the network)`), else [withheld]. A network that gives the number as the name
+     * ([sameDigits]) gives none.
      */
     fun who(contact: String?, network: String?, number: String, withheld: String, marked: (String) -> String): String {
         if (!contact.isNullOrBlank()) return contact.trim()
         val shown = shown(null, number, withheld)
-        return if (network == null) shown else "$shown · ${marked(network)}"
+        return if (network == null || sameDigits(network, number)) shown else "$shown · ${marked(network)}"
+    }
+
+    /** Whether [name] is [number] written some other way: digits and their punctuation alone, the same ones in order. */
+    fun sameDigits(name: String, number: String): Boolean {
+        val digits = name.filter { it.isDigit() }
+        return digits.isNotEmpty() && name.none { it.isLetter() } && digits == number.filter { it.isDigit() }
     }
 
     /**
