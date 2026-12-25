@@ -583,6 +583,13 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
 }
 
 #[test]
+fn a_thumbnail_is_made_in_a_few_sizes() {
+    let made: std::collections::BTreeSet<u32> = (0..=5000).map(super::thumbnail_side).collect();
+    assert_eq!(made.into_iter().collect::<Vec<_>>(), super::THUMBNAIL_SIDES);
+    assert_eq!((super::thumbnail_side(320), super::thumbnail_side(321)), (320, 480));
+}
+
+#[test]
 fn an_output_outside_the_work_directory_is_refused() {
     let scratch = Scratch::new("output");
     let dir = JobDir::new(&base(&scratch), 1024).unwrap();

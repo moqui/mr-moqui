@@ -77,6 +77,14 @@ pub(crate) const SETTLE: Duration = Duration::from_secs(5);
 /// The thumbnail box when a caller names none, and the largest.
 pub(crate) const THUMBNAIL_SIDE: u32 = 320;
 pub(crate) const THUMBNAIL_MAX_SIDE: u32 = 2048;
+/// The boxes a thumbnail is made in: a size asked for is the next of them up, so a file has a few pictures at most.
+const THUMBNAIL_SIDES: [u32; 7] = [160, 320, 480, 640, 960, 1280, THUMBNAIL_MAX_SIDE];
+
+/// The box a thumbnail of `side` is made in.
+fn thumbnail_side(side: u32) -> u32 {
+    let up = THUMBNAIL_SIDES.into_iter().find(|step| *step >= side);
+    up.unwrap_or(THUMBNAIL_MAX_SIDE)
+}
 /// The part of a video a thumbnail's best frame is picked from when no time is named.
 const BEST_OF_MS: u64 = 10_000;
 
@@ -492,7 +500,8 @@ fn no_webp() -> JobError {
     }
 }
 
-/// A frame of `source` (at `at_ms`, else the best of its first seconds) as a picture within `side` by `side`: asked
+/// A frame of `source` (at `at_ms`, else the best of its first seconds) as a picture within `side` by `side`, or the
+/// next larger box of [`THUMBNAIL_SIDES`]: asked
 /// for as `jpeg` (the default), `png` or `webp` (refused by a helper with no WebP encoder, as the shipped ones are),
 /// kept as what the helper made. Made once for the source's version and kept under `media@variant-location`.
 ///
@@ -512,7 +521,7 @@ pub fn thumbnail(
         "webp" => (ImageFormat::Webp, "webp"),
         _ => (ImageFormat::Jpeg, "jpg"),
     };
-    let side = side.clamp(16, THUMBNAIL_MAX_SIDE);
+    let side = thumbnail_side(side);
     let what = thumbnail_what(side, at_ms, asked);
     let version = resources::source_version(factory, source)?;
     let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
@@ -599,7 +608,7 @@ pub(crate) fn kept_locations(root: &str, key: &[u8], version: &variant::SourceVe
                 _ => "jpg",
             };
             at(
-                &thumbnail_what((*side).clamp(16, THUMBNAIL_MAX_SIDE), None, asked),
+                &thumbnail_what(thumbnail_side(*side), None, asked),
                 &picture_extensions(asked),
             )
         }

@@ -91,8 +91,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="make" noun="Thumbnail" type="rust" location="moqui_host::media::services::make_thumbnail" transaction="ignore">
-        <description>A frame of a video as a picture within size by size (16 to 2048; 320 by default): at atMs, else the
-            best of its first ten seconds; JPEG, or PNG with format png (webp answers unsupported from the shipped helper,
+        <description>A frame of a video as a picture within size by size (320 by default), which is taken up to 160, 320,
+            480, 640, 960, 1280 or 2048: at atMs, else the best of its first ten seconds; JPEG, or PNG with format png (webp answers unsupported from the shipped helper,
             whose build has no WebP encoder). Made once for the source's version and kept
             under media@variant-location for media@variant-days (a new version gets a new one): thumbnailLocation, its
             contentType, and made (this call made it), with width, height and atMs when it did. No transaction.</description>
