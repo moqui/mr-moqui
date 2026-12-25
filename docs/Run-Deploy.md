@@ -2406,7 +2406,8 @@ later starts answer from the wallet, and the person is asked only when it cannot
 
 **Backup and restore.** A database backup is useless without the matching `seal.json`. Write the recovery bundle at
 init and after each `rekey`, `rotate-root` and bootstrap-secret change, and keep it with the offline backups, apart
-from the shares. After a `rotate-root` (or the rekey off the `dev` seal) the earlier bundle no longer opens the
+from the shares. `export-seal` writes a file, new or in place of an earlier one, and takes no link, pipe or `/dev/stdout`;
+what an export that was stopped left beside it (`.moqui-export-...`) goes with the next. After a `rotate-root` (or the rekey off the `dev` seal) the earlier bundle no longer opens the
 database, only a backup made before it, which in turn opens with no later bundle (the recovery shares are the same):
 keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
 bundle.json`, `moqui operator unseal --recovery` with the threshold of shares, then `moqui operator rekey --method tpm`

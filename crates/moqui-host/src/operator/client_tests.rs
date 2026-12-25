@@ -46,6 +46,21 @@ fn an_exported_file_is_its_owners_alone_over_an_earlier_one_too() {
         .contains("name the file itself"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "second\n");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+    // what a stopped export left goes with the next one; one that may be running, and other names, stay
+    let left = |name: &str, hours: u64| {
+        let made = dir.join(name);
+        std::fs::create_dir(&made).unwrap();
+        std::fs::write(made.join("new"), "half a bundle").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        std::fs::File::open(&made).unwrap().set_modified(at).unwrap();
+        made
+    };
+    let stopped = left(".moqui-export-0123456789abcdef", 1);
+    let kept = [left(".moqui-export-0123456789abcde0", 0), left(".moqui-export-mine", 1)];
+    write_private(&file, "fourth").unwrap();
+    assert!(!stopped.exists());
+    assert!(kept.iter().all(|kept| kept.join("new").exists()));
     let _ = std::fs::remove_dir_all(dir);
 }
 

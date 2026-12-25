@@ -1182,8 +1182,9 @@ fn write_private(path: &Path, text: &str) -> Result<(), Error> {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
+    remove_left_exports(dir);
     // a directory of this user's alone, so nobody else changes what is renamed
-    let beside = moqui_lib::private_fs::new_dir_in(dir, ".moqui-export").map_err(failed)?;
+    let beside = moqui_lib::private_fs::new_dir_in(dir, EXPORT_DIR).map_err(failed)?;
     let new = beside.join("new");
     let written = moqui_lib::private_fs::file_options()
         .write(true)
@@ -1197,6 +1198,44 @@ fn write_private(path: &Path, text: &str) -> Result<(), Error> {
         .and_then(|()| std::fs::rename(&new, path));
     let _ = std::fs::remove_dir_all(&beside);
     written.map_err(failed)
+}
+
+/// The name of the directories [`write_private`] writes in, before the `-` and their 16 hex characters.
+const EXPORT_DIR: &str = ".moqui-export";
+
+/// Remove from `dir` what an earlier export of this user's left when it was stopped: it may hold a whole bundle. One
+/// that was made within the last minute may be an export that runs now, and stays; one that is not removed is named.
+fn remove_left_exports(dir: &Path) {
+    use std::os::unix::fs::MetadataExt as _;
+    let me = rustix::process::geteuid().as_raw();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(EXPORT_DIR)?.strip_prefix('-'))
+            .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let left = ours
+            && std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| {
+                let old = meta
+                    .modified()
+                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() >= 60));
+                meta.is_dir() && meta.uid() == me && old
+            });
+        if !left {
+            continue;
+        }
+        let path = entry.path();
+        // the one file it can hold, and then the directory: never a tree
+        let _ = std::fs::remove_file(path.join("new"));
+        match std::fs::remove_dir(&path) {
+            Ok(()) => eprintln!("Removed {}, which an export that was stopped had left", path.display()),
+            Err(err) => eprintln!(
+                "An export that was stopped left {}, which could not be removed ({err}): remove it, as it may hold a \
+                 recovery bundle",
+                path.display()
+            ),
+        }
+    }
 }
 
 /// A new passphrase, entered twice.
