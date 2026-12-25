@@ -22,6 +22,7 @@ node_modules/
 /runtime/save
 # built-in ML models (plans/archive/Machine-Learning.md §2.3): fetched, never committed
 /runtime/models
+/runtime/ml-kernels
 # exports a user names: a drive's zip (FileServices.export#Drive), a repository (GitServices.export#GitRepository)
 /runtime/drive-export
 /runtime/git-export

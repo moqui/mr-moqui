@@ -27,8 +27,8 @@ Status 2026-12-25: approved, under way. The one list of what is in and out of 0.
 | Free memory read on Android and Windows | done; compiled for both, and to be read once on Windows ([Testing-Needed](Testing-Needed.md)) |
 | Qwen4 on one Vulkan card with four contexts or 32k: a context that does not fit refused, not out of memory | open |
 | The tests recorded as failing on Vulkan fixed or explained | open |
-| The kernel cache kept where the models' folder cannot be written | open |
-| A video canceled from Assist | open |
+| The kernel cache kept where the models' folder cannot be written | done |
+| A video canceled from Assist | done |
 | Candle: `half_matmul.rs` without slices of unwritten memory; conv2d's kernel widened once | done |
 | Candle: Metal's conv2d in blocks (needs the Mac) | open |
 | NemoChonk without IQ1_M, labelled as a preview | open |

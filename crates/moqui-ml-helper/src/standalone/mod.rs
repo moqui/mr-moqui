@@ -193,7 +193,7 @@ impl Standalone {
         }
         let engine = self.settings.engine.clone();
         let configure = Configure {
-            kernel_cache: Some(engine.models_location.join(".kernels")),
+            kernel_cache: moqui_ml_meta::kernels::dir(&engine.models_location, self.settings.own_kernels.as_deref()),
             lib_roots: vec![scripts.dir.clone()],
             script_roots: vec![scripts.dir.clone()],
             spill: None,

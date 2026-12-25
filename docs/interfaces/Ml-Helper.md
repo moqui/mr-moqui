@@ -28,7 +28,7 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
     drivers' `nvidia`, `vulkan`, `glvnd`, `OpenCL`, `drirc`), its own `/proc/self`, `/proc`'s `cpuinfo`, `meminfo`,
     `stat`, `devices`, `driver/` and two `sys/vm` values, and `/sys`'s `devices`, `bus`, `class`, `dev`, `module` and
     `fs/cgroup`;
-  - **writing** its kernel cache (the models location's `.kernels`: candle's Vulkan pipeline cache,
+  - **writing** its kernel cache (the models location's `.kernels`, or [another](../ai/Built-In-Models.md#the-store) where that cannot be written: candle's Vulkan pipeline cache,
     `candle-vulkan-pipelines.bin`, loaded when the engine starts and written at shutdown, and the integrated GPU's
     probe, `device-probe.json`; a CUDA helper only its `cuda` directory, where NVIDIA's driver keeps the kernels it compiles,
     named to it by `CUDA_CACHE_PATH`) and the spill directory (the runtime's `tmp/ml-helper`), never executing from them;

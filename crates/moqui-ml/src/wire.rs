@@ -97,6 +97,8 @@ impl From<w::EngineConfig> for EngineConfig {
         EngineConfig {
             enabled: c.enabled,
             models_location: c.models_location,
+            // the configure's own
+            kernel_cache: None,
             model_roots: c.model_roots,
             download: c.download.into(),
             threads: c.threads,
@@ -115,6 +117,14 @@ impl From<w::EngineConfig> for EngineConfig {
             heap_floor_mb: c.heap_floor_mb,
             map_weights: c.map_weights,
         }
+    }
+}
+
+/// The engine's settings of a configure, with its kernel cache.
+pub fn engine_config(configure: &moqui_ml_proto::message::Configure) -> EngineConfig {
+    EngineConfig {
+        kernel_cache: configure.kernel_cache.clone(),
+        ..configure.engine.clone().into()
     }
 }
 

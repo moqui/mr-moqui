@@ -247,7 +247,7 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         );
     }
     moqui_ml::device::set_build_revision(crate::REVISION);
-    let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
+    let engine = Engine::new(moqui_ml::wire::engine_config(&config.configure), EngineHooks::default());
     let mut reasoning = config.reasoning;
     let models: Vec<Arc<Offered>> = config
         .models

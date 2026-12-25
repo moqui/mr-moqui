@@ -172,6 +172,8 @@ pub struct Settings {
     /// Where the binary's scripts may be written out, in order ([`super::scripts::places`]: the user's cache, then the
     /// models location's `.scripts`).
     pub script_places: Vec<PathBuf>,
+    /// Where compiled kernels are kept when the models location cannot be written: in the user's cache.
+    pub own_kernels: Option<PathBuf>,
     /// Catalogs beside the framework's.
     pub catalogs: Vec<PathBuf>,
     /// The `parked_mb` of a catalog model that offers it and whose entry sets none (the server's `ml@parked-mb`).
@@ -314,6 +316,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
     Ok(Settings {
         engine,
         script_places,
+        own_kernels: super::scripts::user_cache().map(|cache| cache.join("kernels")),
         scripts: flags
             .scripts
             .clone()

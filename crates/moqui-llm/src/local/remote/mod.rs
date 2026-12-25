@@ -786,7 +786,7 @@ impl RemoteEngine {
                     return Ok(Arc::new(CommandSpawn {
                         program: chosen.program.clone(),
                         // read by CUDA's driver as it starts, before the configure
-                        env: kernel_cache(&inner.config)
+                        env: kernel_cache(&inner.config.models_location, &inner.conf.runtime)
                             .map(|cache| (CUDA_CACHE_ENV.to_string(), cache.join(CUDA_KERNELS)))
                             .into_iter()
                             .collect(),
@@ -828,7 +828,7 @@ impl RemoteEngine {
             engine: inner.config.clone(),
             lib_roots: inner.conf.lib_roots.clone(),
             script_roots: inner.conf.script_roots.clone(),
-            kernel_cache: kernel_cache(&inner.config),
+            kernel_cache: kernel_cache(&inner.config.models_location, &inner.conf.runtime),
             spill: Some(inner.conf.spill.clone()),
             files_locations: checked_again(
                 &lock(&inner.files_locations),
@@ -850,10 +850,10 @@ impl RemoteEngine {
     }
 }
 
-/// Where the helper's GPU backends keep what they compile; none for a models location that is not resolved.
-fn kernel_cache(config: &EngineConfig) -> Option<PathBuf> {
-    let models = &config.models_location;
-    models.is_absolute().then(|| models.join(".kernels"))
+/// Where the helper's GPU backends keep what they compile: beside the `models`, or in the `runtime`'s `ml-kernels` where
+/// that cannot be written; none for a models location that is not resolved.
+pub fn kernel_cache(models: &std::path::Path, runtime: &std::path::Path) -> Option<PathBuf> {
+    moqui_ml_meta::kernels::dir(models, Some(&runtime.join("ml-kernels")))
 }
 
 /// What [`RemoteEngine::set_files_locations`] did: whether the locations changed, and the helper it took off, stopped

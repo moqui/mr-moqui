@@ -469,7 +469,7 @@ built-in engine makes them: no endpoint and no gateway route. It also needs the 
 | From | How |
 | --- | --- |
 | A service or a screen's transition | `org.moqui.agent.VideoServices.request#Video`, then `get#Videos` for how far it is and `cancel#Video` |
-| Assist | the `make_video` tool ([Assist](Assist.md#making-a-video)) |
+| Assist | the `make_video` and `cancel_video` tools ([Assist](Assist.md#making-a-video)) |
 | An administrator (`AgentAdmin`, as all of LLM and Agents) | System, LLM and Agents, Models, Videos: a prompt, a size, a length, a seed, and their videos with progress, Cancel and Download |
 
 **Which model.** FastWan2.2-TI2V-5B (Apache-2.0) in two sizes. Bind `fastwan2.2-5b-q6_k` on a GPU of 8 GB (832 by 480) and
@@ -547,6 +547,9 @@ Vulkan pipeline cache, so a model's pipelines are built once per machine, an int
 ([Devices and `auto`](#devices-and-auto)), and in `cuda` the kernels NVIDIA's driver compiles, which every later helper on this machine
 runs, of every model and user and of another server that uses the same location, as it runs the Vulkan pipelines (27 MB for Qwen4, whose first call
 after a start takes some 20 s longer without them); deleting it costs only the next start's builds and probe.
+Where `.kernels` cannot be written (model files used in place from a directory of another account, a read-only disk), the
+server keeps the same in the runtime's `ml-kernels`, and a helper run by `serve` in the user's cache
+(`~/.cache/moqui-ml-helper/kernels`), and says so in the log.
 
 The models location is the server's to write and no one else's: its weights decide what the models answer, and
 `.kernels` holds what the GPU runs in the helper's process (candle's Vulkan pipelines, CUDA's kernels) and the record that decides

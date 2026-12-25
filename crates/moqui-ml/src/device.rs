@@ -270,7 +270,7 @@ fn said_once(e: &Error) {
 }
 
 /// Where the GPU backends keep what they compile, so a model's kernels are built once per machine and not again at each
-/// start: `dir`, the models location's `.kernels`, never a workspace's `target/` nor the user's cache. candle's Vulkan
+/// start: `dir` (`moqui_ml_meta::kernels::dir`), never a workspace's `target/` nor the user's cache. candle's Vulkan
 /// keeps its driver's pipeline cache there ([`CANDLE_VULKAN_PIPELINE_CACHE`]), loaded into a device already open (the
 /// helper's hello opens its GPUs before it is told where the models are) and written at its sync points and by
 /// [`save_kernel_caches`]. The caller that opens the device sets it (moqui-llm's engine), and `session::Engine::new`

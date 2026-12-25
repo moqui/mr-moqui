@@ -99,6 +99,9 @@ pub struct EngineConfig {
     pub enabled: bool,
     /// `ml@models-location`, resolved by the caller (the runtime's `models/` by default).
     pub models_location: PathBuf,
+    /// Where the GPU backends keep what they compile, resolved by the caller (`moqui_ml_meta::kernels::dir`): the models
+    /// location's `.kernels` when none is given.
+    pub kernel_cache: Option<PathBuf>,
     pub model_roots: Vec<PathBuf>,
     pub download: DownloadPolicy,
     /// Compute threads: rayon's global pool, which candle's matmul and the tokenizers run on; 0 is
@@ -140,6 +143,7 @@ impl Default for EngineConfig {
         EngineConfig {
             enabled: true,
             models_location: PathBuf::from("models"),
+            kernel_cache: None,
             model_roots: Vec::new(),
             download: DownloadPolicy::Ask,
             threads: 0,
@@ -929,10 +933,11 @@ impl Engine {
     pub fn new(config: EngineConfig, hooks: EngineHooks) -> Engine {
         let mut config = config;
         let compute_threads = super::pool::init_compute_pool(config.threads);
-        // GPU kernels compiled once per machine, under the models (a resolved location: a relative one, the default a
-        // test leaves, keeps no cache)
-        if config.models_location.is_absolute() {
-            let kernels = config.models_location.join(".kernels");
+        // GPU kernels compiled once per machine (a resolved location: a relative one, the default a test leaves, keeps
+        // no cache)
+        let models = &config.models_location;
+        let beside = || models.is_absolute().then(|| models.join(".kernels"));
+        if let Some(kernels) = config.kernel_cache.clone().or_else(beside) {
             crate::device::set_kernel_cache(&kernels);
             // auto meets a GPU that is not discrete alone: its probe against the CPU, on the pool just sized, says
             // whether auto takes it (plans/Candle-Vulkan.md VK4), before the session threads are sized for the device
