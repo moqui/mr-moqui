@@ -3166,7 +3166,8 @@ pub fn login_key_kind() -> Option<super::login::LoginKeyKind> {
     with_session(|session| session.login_key_kind)
 }
 
-/// Note that this context's user just signed in by an app password.
+/// Note that this context's user just signed in by an app password, or works for a session that began with a narrow
+/// credential ([`super::login::internal_login_scoped`]).
 pub(crate) fn set_app_password_login(app_password: bool) {
     with_session(|session| session.app_password = app_password);
 }

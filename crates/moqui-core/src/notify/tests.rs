@@ -475,13 +475,17 @@ fn a_link_is_a_path_or_a_web_mail_or_phone_address() {
     ] {
         assert_eq!(followable_link(link).as_deref(), Some(link));
     }
-    assert_eq!(followable_link(" \n/apps\t/x ").as_deref(), Some("/apps/x"));
+    assert_eq!(followable_link(" /apps/x ").as_deref(), Some("/apps/x"));
     for link in [
         "",
         " ",
         "javascript:x",
         " java\nscript:x",
         "\u{1}data:text/html,x",
+        "/apps\t/x",
+        "/apps/x\n",
+        "https://example.com/\u{7f}",
+        "https://example.com/\u{85}",
         "file:///x",
         "app+x.y-z:1",
     ] {

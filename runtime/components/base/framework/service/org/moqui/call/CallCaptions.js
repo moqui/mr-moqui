@@ -426,13 +426,14 @@ function setAssistDirector({ callSessionId, callParticipantId, director }) {
 
 /** set#CallAssistLook: a host lets Assist look at a shared screen when asked, or not, while it listens in the call. */
 function setAssistLook({ callSessionId, look }) {
-  const checked = check(callSessionId, true)
+  const on = look === true || look === 'true' || look === 'Y'
+  // turned off by whoever may stop captions, on by whoever may start them
+  const checked = check(callSessionId, on)
   if (checked.refusal) return checked.refusal
   const { session, userId } = checked
   if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host lets Assist look at shared screens')
   const row = one(CAPTIONS, { callSessionId })
   if (!row || row.captionsOn !== 'Y' || row.assistOn !== 'Y') return refuse('notListening', 'Turn Assist on in the call first')
-  const on = look === true || look === 'true' || look === 'Y'
   if ((row.assistLookOn === 'Y') !== on) {
     row.set('assistLookOn', on ? 'Y' : 'N')
     row.update()
@@ -442,7 +443,7 @@ function setAssistLook({ callSessionId, look }) {
   return { captions: state(session) }
 }
 
-/** What the user's call view shows: whether the CC button is there (allowed), and whether captions are on. */
+/** What the user's call view shows: whether the user may turn captions on (allowed), and whether they are on. */
 function getState({ callSessionId }) {
   const userId = ec.user.userId
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
@@ -459,7 +460,7 @@ function getState({ callSessionId }) {
   const row = one(CAPTIONS, { callSessionId })
   const leg = current.transcript ? myLeg(session, userId) : null
   return {
-    captions: Object.assign({ allowed: mayStart || (!reasonCode && current.on), assistAllowed, transcriptAllowed }, current),
+    captions: Object.assign({ allowed: mayStart, assistAllowed, transcriptAllowed }, current),
     assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
     myTranscriptConsent: leg && row ? consentView(currentConsent(row, leg.callLegId)) : null,
     reasonCode: reasonCode || (mayStart ? null : 'notAllowed'),

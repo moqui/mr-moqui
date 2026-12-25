@@ -636,6 +636,7 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         addresses: Vec::new(),
         error: String::new(),
         owner_echo: true,
+        origin_millis: None,
     };
     let deliveries = bed.count("moqui.chat.ChatBridgeDelivery", &[("chatRoomId", text(&room))]);
     let context = bed.ctx.factory().new_context();
@@ -643,8 +644,33 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         let _request = context.enter();
         let _authz = context.disable_authz();
         super::take(&bed.facade, &bridge, &account, &own("phone-1", "On my way")).unwrap();
+        // two texts the account's archive gave, one from days ago: each with its own time
+        for (id, body, ago) in [
+            ("arch-1", "Days ago", 3 * 86_400_000),
+            ("arch-2", "A minute ago", 60_000),
+        ] {
+            let archived = super::Stanza {
+                owner_echo: false,
+                origin_millis: Some(now() - ago),
+                ..own(id, body)
+            };
+            super::take(&bed.facade, &bridge, &account, &archived).unwrap();
+        }
     }
-    assert_eq!(bed.messages(&room), ["Hello", "Hi back", "On my way"]);
+    let sent_at = |body: &str| {
+        let millis = bed.field(
+            "moqui.chat.ChatEvent",
+            &[("chatRoomId", text(&room)), ("bodyText", text(body))],
+            "sentDate",
+        );
+        (now() - millis.parse::<i64>().unwrap()) / 60_000
+    };
+    assert_eq!(sent_at("Days ago"), 3 * 24 * 60);
+    assert_eq!(sent_at("A minute ago"), 0, "a new one has the time it came");
+    assert_eq!(
+        bed.messages(&room),
+        ["Hello", "Hi back", "On my way", "Days ago", "A minute ago"]
+    );
     let alice = bed.field(
         "moqui.chat.ChatActor",
         &[("userId", text("alice")), ("kindEnumId", text("CakLocal"))],
@@ -683,5 +709,5 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
         super::take(&bed.facade, &bridge, &account, &own("phone-2", "Not mine")).unwrap();
     }
     errors();
-    assert_eq!(bed.messages(&room).len(), 3, "the unowned bridge's echo is not stored");
+    assert_eq!(bed.messages(&room).len(), 5, "the unowned bridge's echo is not stored");
 }

@@ -150,6 +150,9 @@ pub(crate) struct Account {
     pub id: String,
     /// Its username as it was then, to show and to log: it may be changed, and given to another account.
     pub name: String,
+    /// The scope of the narrow credential the session was opened with (a key made for the terminal alone), which its
+    /// work keeps; none for a whole sign-in.
+    pub scope: Option<String>,
 }
 
 impl Account {
@@ -159,7 +162,7 @@ impl Account {
     ///
     /// Returns an error when the account may not sign in, or its username is another account's now.
     pub fn log_in(&self) -> Result<(), moqui_core::context::Error> {
-        moqui_core::user::internal_login_user(&self.name)?;
+        moqui_core::user::internal_login_scoped(&self.name, self.scope.as_deref())?;
         if moqui_core::user::current_user_id()?.as_deref() != Some(self.id.as_str()) {
             moqui_core::user::logout_local()?;
             return Err(moqui_core::context::Error::new(
@@ -474,6 +477,7 @@ impl Session {
             user: Account {
                 id: self.user_id.clone(),
                 name: self.username.clone(),
+                scope: None,
             },
             max_history: None,
         };
@@ -592,7 +596,8 @@ impl Session {
             .iter()
             .map(|(id, (name, write))| {
                 let (id, name) = (id.clone(), name.clone());
-                (Account { id, name }, *write)
+                let scope = None;
+                (Account { id, name, scope }, *write)
             })
             .collect()
     }

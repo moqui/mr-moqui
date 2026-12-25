@@ -134,7 +134,7 @@ fn a_waiting_stanzas_memory_counts_until_it_is_gone() {
 fn the_servers_behind_a_balancer_are_not_one_source() {
     let now = Instant::now();
     let mut streams: HashMap<String, Handle> = HashMap::new();
-    for n in 0..16 {
+    for n in 0..12 {
         let domain = format!("host{n}.net");
         make_room(&mut streams, &domain, &verify(Source::Many), 64).expect("a place");
         let mut started = handle(now, None);

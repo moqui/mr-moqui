@@ -65,7 +65,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
 - **In:** a channel's text is `name: text`, written by the sender's radio; the room gets the text from the name before
   the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified. At most
   50 names new to a bridge become people of their own in a day; past that a new name's lines are those of one person,
-  "Others on the mesh", with the name before the text (`Zoe: on my way`).
+  "Others on the mesh", with the name before the text (`Zoe: on my way`). Whoever takes that person out of a room
+  silences there every name past the day's 50, until they are let in again.
 - **Out:** `Sender: text`. The radio puts its own name first (`HQ: Ann: running late`), so the limit counts it: 160
   bytes in all. A person of another network is named with it (`Ana (XMPP): ...`); every sender's name, a local
   user's too, is cut to 20 characters on the mesh, here and in a follower's `tag sender: text`.
@@ -139,7 +140,7 @@ Each command line from a registered address passes the replay checks before it i
 packet's id where the network's messages carry no time, its hash, an app's ` ~<counter>.<mac>`, the wait after failures: `MeshAdminServices.accept#Line`) and is posted under the
 event id it was accepted with, by which the node finds it. `follow`, `unfollow` and `quiet` are taken once and in order by
 the same time or id (`accept#Line` `followOnly`), from a radio linked to no one too: one heard again changes nothing, and a
-radio whose clock is more than 10 minutes ahead is told so. They need no trusted link, MAC or wait.
+radio whose clock is more than 10 minutes ahead is told so, or more than an hour behind (once a day). They need no trusted link, MAC or wait.
 
 **One message, once.** A message is known by its sender's key and what its own packet carries, never by when it was
 heard: the sender's timestamp (MeshCore), or the packet's id (Meshtastic, whose messages carry no time; it shows as sent
@@ -431,7 +432,9 @@ in forms a person does not type.
   same). The command key ends with the device whose app made it: when the app signs out or the device is revoked, the
   key goes and admin commands are off for the radio until its user turns them on again.
 - **Whose line it is.** The app asks its radio which contact sent a direct message, as the server does: one that two
-  contacts could have sent is left out, never taken for the server's or a peer's.
+  contacts could have sent is left out, never taken for the server's or a peer's. The radio's status in the app has when
+  one was last left out (`sharedPrefixMs`), and why its contacts are not read (`contactsError`), as the server's radio has
+  in its last error.
 - **Two apps and no server.** With no IP and no answer from the server's radio, an app writes a direct room's message
   to the other person's key, radio to radio (`~<ref> text`, the ref of its `clientRef`), and both keep it. Only to a
   radio whose owner allowed it: the client config gives a peer's keys only for the addresses whose user turned on

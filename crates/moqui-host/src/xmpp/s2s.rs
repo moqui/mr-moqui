@@ -580,6 +580,8 @@ pub(crate) struct HostRouter {
     pending: Mutex<Pending>,
     /// The places of the stanzas whose service call is waiting or running.
     places: Arc<Semaphore>,
+    /// The corrections and retractions of other servers that were not taken, as many of theirs wait already.
+    changes_refused: Arc<Mutex<moqui_xmpp::s2s::NowAndThen>>,
     /// An all-in-one node's routes for its paired nodes' domains (J4).
     #[cfg(feature = "edge")]
     edge: OnceLock<Arc<super::edge_s2s::EdgeRoutes>>,
@@ -600,6 +602,7 @@ impl HostRouter {
             backend: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             places: Arc::new(Semaphore::new(at_once)),
+            changes_refused: Arc::default(),
             #[cfg(feature = "edge")]
             edge: OnceLock::new(),
         }
@@ -821,6 +824,7 @@ impl HostRouter {
         let server = self.server.get().cloned();
         let wire = self.wire.get().cloned();
         let domain = domain.to_string();
+        let changes_refused = Arc::clone(&self.changes_refused);
         self.run(place, async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
@@ -834,6 +838,7 @@ impl HostRouter {
                 }
             };
             let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
+            log_refused_change(&changes_refused, &domain, &text("reasonCode"));
             match text("outcome").as_str() {
                 "route" => {
                     let Some(server) = server.and_then(|server| server.upgrade()) else {
@@ -857,6 +862,20 @@ impl HostRouter {
                 ),
             }
         });
+    }
+}
+
+/// Log, now and then for each server, that a change of `domain`'s to a message that is not here was not taken.
+fn log_refused_change(refused: &Mutex<moqui_xmpp::s2s::NowAndThen>, domain: &str, reason: &str) {
+    if reason != "targetMissing" {
+        return;
+    }
+    if let Some(count) = lock(refused).count(domain, std::time::Instant::now()) {
+        tracing::warn!(
+            "XMPP s2s: {domain} corrects or takes back messages that are not here, and as many wait for theirs already: \
+             {count} not taken (logged at most every {} minutes for a server)",
+            moqui_xmpp::s2s::LOG_EVERY.as_secs() / 60
+        );
     }
 }
 
@@ -963,6 +982,8 @@ impl HostRouter {
             "replaceId": named(&stanza, "replace", ns::CORRECT), "retractId": named(&stanza, "retract", ns::RETRACT),
         });
         let wire = self.wire.get().cloned();
+        let domain = domain.to_string();
+        let changes_refused = Arc::clone(&self.changes_refused);
         self.run(place, async move {
             let Some(wire) = wire else {
                 return;
@@ -978,6 +999,8 @@ impl HostRouter {
                     return try_later(Some(&wire), &stanza);
                 }
             };
+            let reason = moqui_xmpp::backend::text(&answer, "reasonCode");
+            log_refused_change(&changes_refused, &domain, &reason);
             // each sent as it is made, so a room's many occupants cost the memory of what waits, not of all their copies
             room_answer(&stanza, &room_jid, &answer, &mut |out| {
                 if let Err(err) = wire.send(out) {
@@ -1596,8 +1619,13 @@ impl XmppLink for HostLink {
     }
 }
 
+/// The streams from trusted load balancers with no domain authenticated yet, half of the places of all: whoever opens many
+/// through one leaves the others theirs, as the limit of one source does for those that come themselves.
+const PROXIED_UNPROVEN: usize = super::MAX_CONNECTIONS / 2;
+
 /// Accept other servers' streams on the s2s port until the node's stop (`accept`), each counted against its source
-/// in `sources` and on the node (`held`); then let the port go before `looping` says the loop has ended.
+/// in `sources` and on the node (`held`), and one from a load balancer against [`PROXIED_UNPROVEN`] until a domain is
+/// authenticated on it; then let the port go before `looping` says the loop has ended.
 pub(crate) async fn accept_loop(
     listener: TcpListener,
     s2s: Arc<S2s>,
@@ -1608,6 +1636,7 @@ pub(crate) async fn accept_loop(
     looping: HeldGuard,
 ) {
     let address = listener.local_addr().ok();
+    let proxied_unproven = Arc::new(Semaphore::new(PROXIED_UNPROVEN));
     loop {
         let (stream, peer) = tokio::select! {
             () = super::stopped(&mut accept) => break,
@@ -1625,13 +1654,24 @@ pub(crate) async fn accept_loop(
             tracing::debug!("XMPP s2s: a stream from {peer} refused: too many are open from there or in all");
             continue;
         };
+        let unproven = if proxied {
+            let Ok(place) = Arc::clone(&proxied_unproven).try_acquire_owned() else {
+                tracing::debug!(
+                    "XMPP s2s: a stream from {peer} refused: too many through a balancer named no server yet"
+                );
+                continue;
+            };
+            Some(Box::new(place) as moqui_xmpp::s2s::stream::Unproven)
+        } else {
+            None
+        };
         let _ = stream.set_nodelay(true);
         let s2s = Arc::clone(&s2s);
         let hold = held.hold_connection();
         tokio::spawn(async move {
             let _hold = hold;
             let source = if proxied { Source::Many } else { peer.ip().into() };
-            moqui_xmpp::s2s::stream::accept_from(s2s, stream, peer, source, false).await;
+            moqui_xmpp::s2s::stream::accept_from(s2s, stream, peer, source, false, unproven).await;
             drop(admitted);
         });
     }

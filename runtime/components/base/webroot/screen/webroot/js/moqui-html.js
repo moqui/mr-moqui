@@ -227,11 +227,11 @@
     };
 
     // A link a notification may follow, the same rule as MoquiLib.js's followableLink: a path, or an http, https, mailto or
-    // tel URL, cleaned as a browser reads it; else null.
+    // tel URL, the spaces around it cut; else null, also for one with a control character anywhere.
     const followableLink = (link) => {
-        const text = String(link == null ? "" : link).replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, "").trim();
+        const given = String(link == null ? "" : link), text = given.trim();
         const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text);
-        return text && (!scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase())) ? text : null;
+        return text && !/[\u0000-\u001f\u007f-\u009f]/.test(given) && (!scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase())) ? text : null;
     };
 
     const pure = { normalizeDateTime, sentNumber, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,

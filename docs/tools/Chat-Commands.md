@@ -273,7 +273,9 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 **Around them.**
 
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
-  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
+  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead. One that changes what the radio follows and is
+  older than its last, with a timestamp more than an hour before the server's clock, is not taken either, and the radio is
+  told once a day that its clock is behind.
 - **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
   taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works. A session that is open stays open.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
@@ -304,8 +306,8 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
   where there is one.
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
   whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept. From a bridge it
-  gives only what was asked from the same radio, and of the command line's commands only inside an unlocked admin
-  session; a local session gets the rest of any, of the command line's commands with `SSH_SHELL`.
+  gives only what was asked from the same radio. Of the command line's commands it gives the rest only where one would
+  run now: over a bridge inside an unlocked admin session, in a local session where the command line is open to the user.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
 - **An answer goes where its line came from.** A command sent from the web or an app is answered in the room alone, and
   neither the line nor the answer goes to a radio that follows the room; one that came over a radio is answered on

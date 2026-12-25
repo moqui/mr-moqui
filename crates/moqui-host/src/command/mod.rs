@@ -38,6 +38,9 @@ pub(crate) mod shell;
 pub(crate) struct PromptUser {
     pub username: String,
     user_id: String,
+    /// The scope of the narrow credential the prompt was opened with, as [`crate::term::session::Account`] has it.
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+    scope: Option<String>,
 }
 
 impl PromptUser {
@@ -47,12 +50,16 @@ impl PromptUser {
         Self {
             username: username.to_string(),
             user_id: user_id.to_string(),
+            scope: None,
         }
     }
 
     #[cfg(feature = "devtools")]
     pub fn of(account: &crate::term::session::Account) -> Self {
-        Self::signed_in(&account.name, &account.id)
+        Self {
+            scope: account.scope.clone(),
+            ..Self::signed_in(&account.name, &account.id)
+        }
     }
 
     /// Sign the user in on this request worker.
@@ -61,7 +68,7 @@ impl PromptUser {
     ///
     /// Returns an error when the account may not sign in, or the username is another account's now.
     pub fn log_in(&self) -> Result<(), moqui_core::context::Error> {
-        moqui_core::user::internal_login_user(&self.username)?;
+        moqui_core::user::internal_login_scoped(&self.username, self.scope.as_deref())?;
         if moqui_core::user::current_user_id()?.as_deref() != Some(self.user_id.as_str()) {
             moqui_core::user::logout_local()?;
             return Err(moqui_core::context::Error::new(
@@ -69,6 +76,12 @@ impl PromptUser {
             ));
         }
         Ok(())
+    }
+
+    /// The scope of the credential the prompt was opened with, when it is a narrow one.
+    #[cfg_attr(not(all(feature = "devtools", unix)), allow(dead_code))]
+    pub fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
     }
 
     /// The account's id.

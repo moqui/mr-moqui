@@ -169,6 +169,12 @@ fn a_leg_takes_the_candidates_a_phone_can_be_at_up_to_its_most() {
     assert!(kept.contains("192.168.1.20") && !kept.contains("127.0.0.1"), "{kept}");
     assert!(kept.starts_with("m=audio") && kept.ends_with("a=mid:0\r\n"), "{kept}");
     assert!(remotes.take(&line("169.254.169.254", 80)).is_none());
+    // RTCP's component and the other address family are none a leg uses, and count for nothing
+    for n in 0..CANDIDATES_MAX {
+        let rtcp = format!("candidate:1 2 udp 2130706430 203.0.113.5 {} typ host", 41_000 + n);
+        assert!(remotes.take(&rtcp).is_none());
+        assert!(remotes.take(&line("2001:db8::5", 41_000 + n)).is_none());
+    }
     for n in 1..CANDIDATES_MAX {
         assert!(remotes.take(&line("203.0.113.5", 40_000 + n)).is_some());
     }

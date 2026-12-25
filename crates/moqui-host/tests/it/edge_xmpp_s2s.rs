@@ -138,6 +138,8 @@ fn a_local_node_federates_through_its_edge_node_which_keeps_what_waits_and_refus
     if !crate::common::own_process() {
         return;
     }
+    // the servers' template is made once for all the tests, so its time is not this one's
+    crate::common::build_missing_template();
     let started = Instant::now();
     let authority = authority();
     let (edge_cert, edge_key) = issue(&authority, &["localhost", "moqui.local"]);

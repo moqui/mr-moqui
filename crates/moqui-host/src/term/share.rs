@@ -146,6 +146,7 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
         &Account {
             id: user_id,
             name: with.clone(),
+            scope: None,
         },
         write,
     );
@@ -232,7 +233,8 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: std::sync:
                 .into_iter()
                 .map(|(id, write)| {
                     let name = names.get(&id).cloned().unwrap_or_default();
-                    (Account { id, name }, write)
+                    let scope = None;
+                    (Account { id, name, scope }, write)
                 })
                 .collect::<Vec<_>>())
         })

@@ -400,6 +400,7 @@ fn a_login_in_the_dialog_is_rechecked_by_its_user_and_password() {
     let ann = crate::term::session::Account {
         id: "ann".to_string(),
         name: "ann".to_string(),
+        scope: None,
     };
     login.done(&ann, standing.clone());
     let signed_in = super::SignedIn {

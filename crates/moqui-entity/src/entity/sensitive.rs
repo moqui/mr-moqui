@@ -574,26 +574,29 @@ fn fields_by_origin(
             .find(|member| member.entity_alias == entity_alias)
             .map(|member| member.entity_name.clone())
     };
+    let fields_of = |member: &str| {
+        definition_of(facade, member)
+            .map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
+            .unwrap_or_default()
+    };
+    // each member read once, however many aliases read it
     let mut member_fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if kind == Kind::Encrypted {
+        for member in &entity.member_entities {
+            member_fields
+                .entry(member.entity_name.clone())
+                .or_insert_with(|| fields_of(&member.entity_name));
+        }
+    }
+    let of_members: Vec<String> = member_fields.values().flatten().cloned().collect();
     let mut from_origin = |member: Option<String>, field: &str| {
         let Some(member) = member.filter(|member| !member.is_empty()) else {
             return kind.is_alias_name(field);
         };
-        let found = member_fields.entry(member.clone()).or_insert_with(|| {
-            definition_of(facade, &member)
-                .map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
-                .unwrap_or_default()
-        });
+        let found = member_fields
+            .entry(member.clone())
+            .or_insert_with(|| fields_of(&member));
         kind.is_alias_name(field) || found.iter().any(|name| name == field)
-    };
-    let of_members: Vec<String> = if kind == Kind::Encrypted {
-        let members = entity.member_entities.iter();
-        members
-            .filter_map(|member| definition_of(facade, &member.entity_name))
-            .flat_map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
-            .collect()
-    } else {
-        Vec::new()
     };
     let mut out = Vec::new();
     for alias in &entity.aliases {

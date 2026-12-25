@@ -1504,6 +1504,8 @@ fn work_bridge(
     };
     let clock = Clock(None);
     if let Some(bridge) = &bridge {
+        // said whether or not its next start is due
+        say_held(facade, bridge);
         let start_due = lock(&worker.state)
             .refused_starts
             .get(bridge_id)
@@ -1564,6 +1566,7 @@ fn round_at(factory: &ExecutionContextFactory, facade: &EntityFacade, clock: Clo
     let bridges = read_bridges(factory, &worker, facade)?;
     for (id, bridge) in &bridges {
         if lock(&worker.jobs).begin(id, &bridge.owner) {
+            say_held(facade, bridge);
             lifecycle(factory, facade, &worker, bridge, clock.now());
             lock(&worker.jobs).done(id, Duration::ZERO, false);
         }
@@ -1664,9 +1667,6 @@ fn lifecycle(factory: &ExecutionContextFactory, facade: &EntityFacade, worker: &
     let (info, status, last_error) = (&bridge.info, bridge.status.as_str(), bridge.last_error.as_deref());
     let started = lock(&worker.state).started_bridges.contains(&info.chat_bridge_id);
     let adapter = adapter_of(factory, facade, info);
-    if bridge.held != bridge.held_said {
-        say_held(facade, &info.chat_bridge_id, bridge.held);
-    }
     if bridge.stopped() {
         if started {
             if let Some(adapter) = adapter {
@@ -1772,8 +1772,13 @@ fn set_status(facade: &EntityFacade, bridge_id: &str, status: &str, error: Optio
     }
 }
 
-/// Keep whether a bridge is held in its row, which an edge node's copy has too (`chat_bridge_edge`).
-fn say_held(facade: &EntityFacade, bridge_id: &str, held: bool) {
+/// Keep whether `bridge` is held in its row, when that does not say so yet; an edge node's copy has it too
+/// (`chat_bridge_edge`).
+fn say_held(facade: &EntityFacade, bridge: &Bridge) {
+    let (bridge_id, held) = (&bridge.info.chat_bridge_id, bridge.held);
+    if held == bridge.held_said {
+        return;
+    }
     let result = force_new(facade, BRIDGE, || {
         facade
             .find(BRIDGE)?

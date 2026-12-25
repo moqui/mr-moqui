@@ -189,6 +189,38 @@ impl Incoming<'_> {
         }
     }
 
+    /// The message this one was posted as before, if it was: the room and its number there. Asked before a line follows a
+    /// room to post in it, so the same one heard again follows nothing anew.
+    fn posted_before(&self) -> Option<(String, Option<i64>)> {
+        let facade = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten()?;
+        let row = facade
+            .find("moqui.chat.ChatEventExternal")
+            .and_then(|find| {
+                find.eq("chatBridgeId", Value::string(self.bridge()))
+                    .eq("externalEventId", Value::string(self.event_id()))
+                    .condition(Condition::like(
+                        "externalRoomId",
+                        Value::string(format!("follow:{}#%", self.hex)),
+                    ))
+                    .disable_authz()
+                    .list()
+            })
+            .map(|rows| rows.values().first().cloned());
+        match row {
+            Ok(row) => row.map(|row| {
+                let seq = row.get("eventSeq").and_then(|seq| to_plain_string(seq).parse().ok());
+                (row.get("chatRoomId").map(to_plain_string).unwrap_or_default(), seq)
+            }),
+            Err(error) => {
+                tracing::warn!(
+                    "Mesh radio of bridge {}: whether a line was posted before was not read: {error}",
+                    self.bridge()
+                );
+                None
+            }
+        }
+    }
+
     /// The replay checks of this message's line (§4.6 item 6), kept under `event_id` when it is to be posted: true
     /// when accepted. A refusal is answered vaguely; a line seen before is dropped with no answer.
     fn accepted(&self, event_id: Option<&str>) -> bool {
@@ -212,8 +244,9 @@ impl Incoming<'_> {
             Some("accepted") => true,
             // seen before, a counter used before, an earlier timestamp: dropped with no answer
             Some("dropped") => false,
-            // a radio whose clock is ahead, or whose message came without its packet's id, is told so, its line not taken
-            Some("clockAhead" | "noMark") => {
+            // a radio whose clock is ahead or far behind, or whose message came without its packet's id, is told so, its
+            // line not taken
+            Some("clockAhead" | "clockBehind" | "noMark") => {
                 self.reply(out.as_ref().ok().and_then(|out| word(out, "text")).unwrap_or(REFUSED));
                 false
             }
@@ -339,6 +372,7 @@ impl Incoming<'_> {
                 }),
                 Err(error) => self.failed("quiet", &error),
             },
+            Line::To { .. } if linked && self.posted_before().is_some() => {}
             Line::To { name, text } if linked => match self.call_as_user(
                 "open#FollowedRoom",
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "person", "personName": name}),
@@ -361,15 +395,14 @@ impl Incoming<'_> {
                 },
                 Err(error) => self.failed("to", &error),
             },
+            // the replay checks first, under the id it is posted as, so the node finds it accepted
+            Line::Command(_) if linked && !self.accepted(Some(&self.event_id())) => {}
             Line::Command(command) if linked => match self.call_as_user(
                 "open#FollowedRoom",
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
             ) {
                 Ok(out) if word(&out, "reasonCode").is_none() => {
-                    // the replay checks first, under the id it is posted as, so the node finds it accepted
-                    if self.accepted(Some(&self.event_id())) {
-                        self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
-                    }
+                    self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
                 }
                 Ok(_) => self.reply(REFUSED),
                 Err(error) => self.failed("command", &error),
@@ -452,11 +485,26 @@ impl Incoming<'_> {
     /// An app's line (plans/archive/Chat-Mesh.md §4.7): to the follow tagged so, or to the room of that id (followed
     /// first); posted with the `clientRef` `mesh.<ref>`, so the app's later send over IP is a duplicate; answered
     /// `~<ref> <eventSeq> <tag>`, or `~<ref> no <reasonCode>`. To the node's room (tag 0) it is a command, and passes the
-    /// replay checks first, as `!<command>` does.
+    /// replay checks first, as `!<command>` does. One posted before follows no room again: it is answered as the first was,
+    /// while its room is followed.
     fn app_post(&self, room: AppRoom, reference: &str, text: &str) {
         let refused = |reason: &str| self.reply(&format!("~{reference} no {reason}"));
         if text.is_empty() {
             return refused("empty");
+        }
+        if matches!(room, AppRoom::Id(_)) {
+            if let Some((room, seq)) = self.posted_before() {
+                let follows = self.follows();
+                let follow = follows.iter().find(|follow| word(follow, "chatRoomId") == Some(&room));
+                if let (Some(seq), Some(tag)) = (seq, follow.and_then(|follow| follow.get("tagNum")?.as_i64())) {
+                    self.reply(&format!("~{reference} {seq} {tag}"));
+                }
+                return;
+            }
+        }
+        // a command to the node: the replay checks first, under the id it is posted as
+        if matches!(room, AppRoom::Tag(0)) && !self.accepted(Some(&self.event_id())) {
+            return;
         }
         let opened = match room {
             AppRoom::Tag(0) => self.call_as_user(
@@ -486,10 +534,6 @@ impl Incoming<'_> {
         let Some(tag) = opened.get("tagNum").and_then(Json::as_i64) else {
             return refused("notFound");
         };
-        // a command to the node: the replay checks first, under the id it is posted as
-        if tag == 0 && !self.accepted(Some(&self.event_id())) {
-            return;
-        }
         let client_ref = format!("mesh.{reference}");
         match self.post_line(Some(tag), text, Some(&client_ref)) {
             Ok(out) => match (word(&out, "outcome"), out.get("eventSeq").and_then(Json::as_i64)) {

@@ -270,13 +270,22 @@ pub async fn accept<S>(s2s: Arc<S2s>, stream: S, peer: SocketAddr, direct: bool)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    accept_from(s2s, stream, peer, peer.ip().into(), direct).await;
+    accept_from(s2s, stream, peer, peer.ip().into(), direct, None).await;
 }
 
+/// What a stream holds until a domain is authenticated on it, given back by its drop.
+pub type Unproven = Box<dyn std::any::Any + Send>;
+
 /// [`accept`] of a stream whose limits are `source`'s: those of a trusted load balancer at `peer` are of the many servers
-/// behind it.
-pub async fn accept_from<S>(s2s: Arc<S2s>, stream: S, peer: SocketAddr, source: Source, direct: bool)
-where
+/// behind it. `unproven` is dropped once a domain is authenticated, or with the stream.
+pub async fn accept_from<S>(
+    s2s: Arc<S2s>,
+    stream: S,
+    peer: SocketAddr,
+    source: Source,
+    direct: bool,
+    unproven: Option<Unproven>,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let stream: Box<dyn ByteStream> = Box::new(stream);
@@ -308,6 +317,7 @@ where
         authed: HashSet::new(),
         pending: HashSet::new(),
         closed: false,
+        unproven,
     };
     inbound.run().await;
     s2s.counters.inbound_open.fetch_sub(1, Ordering::Relaxed);
@@ -342,6 +352,7 @@ struct Inbound {
     /// The remote domains whose dialback request waits for its authoritative server.
     pending: HashSet<String>,
     closed: bool,
+    unproven: Option<Unproven>,
 }
 
 impl Inbound {
@@ -437,6 +448,7 @@ impl Inbound {
     /// was before.
     fn authenticated(&mut self, domain: String) -> bool {
         self.xml.set_max(self.s2s.config.max_stanza_bytes);
+        self.unproven = None;
         self.authed.insert(domain)
     }
 

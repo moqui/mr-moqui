@@ -549,7 +549,7 @@ test("a message info with a link notifies with a button that follows it: an app 
         assert.deepEqual(opened.length, 1, JSON.stringify(opened));
         assert.deepEqual(went.length, 3, JSON.stringify(went));
         assert.equal(moqui.followableLink("tel:+15551234"), "tel:+15551234");
-        assert.equal(moqui.followableLink("java\nscript:alert(1)"), null);
+        for (const link of ["java\nscript:alert(1)", "/apps\t/x", "/apps/x\n", "https://example.com/\u0085"]) assert.equal(moqui.followableLink(link), null);
     } finally {
         delete moqui.webrootVue;
         globalThis.open = savedOpen;

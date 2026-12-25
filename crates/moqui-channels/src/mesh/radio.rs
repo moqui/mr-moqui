@@ -137,7 +137,12 @@ pub struct RadioRow {
     pub budget: Budget,
     /// The airtime the row says was spent in the window, and when it was written: a new process starts from it.
     pub airtime_used: Option<(i64, i64)>,
+    /// When a session last heard the radio (`lastFrameDate`), in milliseconds.
+    pub last_frame: Option<i64>,
 }
+
+/// How long before the last frame of a radio's last session a channel may have ended that the session had not cleared.
+const ENDED_BEFORE: i64 = 3_600_000;
 
 fn text(row: &EntityValue, field: &str) -> Option<String> {
     row.get(field)
@@ -177,6 +182,7 @@ impl RadioRow {
             airtime_used: whole(row, "airtimeUsedMs")
                 .zip(row.get("airtimeDate").and_then(moqui_core::user::value_millis))
                 .map(|(used, at)| (at, used)),
+            last_frame: row.get("lastFrameDate").and_then(moqui_core::user::value_millis),
         }
     }
 
@@ -809,6 +815,8 @@ struct Heard {
     messages: VecDeque<Json>,
     contacts: Vec<Json>,
     read: Option<Instant>,
+    /// The contacts were not read at the last look, which the row says.
+    unread: bool,
 }
 
 /// The work one radio brings on this node. See the module notes.
@@ -1099,20 +1107,19 @@ impl Session {
     /// secret from its name, another's from the bridge's configuration, a slot left over cleared). What the radio did not
     /// take is tried again after a wait ([`CHANNELS_AGAIN`]), longer each time.
     pub fn sync_channels(&mut self, facade: &EntityFacade) {
-        let mapped = |ended: bool| {
+        let mapped = |ended_since: Option<i64>| {
             facade.find(MAPPING).and_then(|find| {
                 let find = find
                     .eq("chatBridgeId", Value::string(&self.row.chat_bridge_id))
                     .condition(Condition::like("externalRoomId", Value::string("ch:%")));
-                let find = if ended {
-                    find.condition(Condition::IsNotNull("thruDate".into()))
-                } else {
-                    find.condition(Condition::is_null("thruDate"))
-                };
+                let find = find.condition(match ended_since {
+                    Some(since) => Condition::greater("thruDate", stamp(since)),
+                    None => Condition::is_null("thruDate"),
+                });
                 find.disable_authz().list()
             })
         };
-        let rows = match mapped(false) {
+        let rows = match mapped(None) {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(
@@ -1137,11 +1144,11 @@ impl Session {
             Some((of, _, wait)) if *of == wanted => (*wait * 2).min(CHANNELS_AGAIN_MAX),
             _ => CHANNELS_AGAIN,
         };
-        // the channels ended while this session did not run: what the radio kept for one is cleared
-        let ended: Vec<String> = if self.ended_cleared {
-            Vec::new()
-        } else {
-            match mapped(true) {
+        // the channels ended since the radio's last session, while none ran: what the radio kept for one is cleared
+        let last_session = self.row.last_frame.filter(|_| !self.ended_cleared);
+        let ended: Vec<String> = match last_session.map(|at| at - ENDED_BEFORE) {
+            None => Vec::new(),
+            since => match mapped(since) {
                 Ok(rows) => {
                     let mut ended: Vec<String> = rows
                         .values()
@@ -1160,7 +1167,7 @@ impl Session {
                     );
                     Vec::new()
                 }
-            }
+            },
         };
         // nothing goes on a channel meanwhile
         let _setting = write(&self.radio.setting);
@@ -1220,6 +1227,9 @@ impl Session {
             self.heard.read = Some(Instant::now());
             match self.radio.core.contacts() {
                 Ok(mut contacts) => {
+                    if std::mem::take(&mut self.heard.unread) {
+                        fields.push(("lastError".to_string(), Value::Null));
+                    }
                     super::health::note_heard(
                         &self.radio,
                         contacts.iter().map(|contact| contact.last_heard),
@@ -1242,10 +1252,19 @@ impl Session {
                         })
                         .collect();
                 }
-                Err(error) => tracing::warn!(
-                    "Mesh radio of bridge {}: its contacts were not read: {error}",
-                    self.row.chat_bridge_id
-                ),
+                Err(error) => {
+                    tracing::warn!(
+                        "Mesh radio of bridge {}: its contacts were not read: {error}",
+                        self.row.chat_bridge_id
+                    );
+                    // who sends to it is not known until they are: its row says why
+                    fields.push((
+                        "lastError".to_string(),
+                        Value::string(format!("Its contacts were not read: {error}")),
+                    ));
+                    fields.push(("lastErrorDate".to_string(), stamp(now_millis())));
+                    self.heard.unread = true;
+                }
             }
         }
         let heard = json!({"contacts": self.heard.contacts, "messages": self.heard.messages});

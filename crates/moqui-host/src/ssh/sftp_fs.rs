@@ -136,7 +136,12 @@ pub(super) enum Backend {
     /// A resource location, for a user with `SSH_SFTP`.
     Root(String),
     /// The drives of this account.
-    Drives { username: String, user_id: String },
+    Drives {
+        username: String,
+        user_id: String,
+        /// The scope of the credential the channel's connection signed in by, when it is a narrow one (an app password).
+        scope: Option<&'static str>,
+    },
 }
 
 /// The storage calls of a channel, on a request worker.
@@ -341,11 +346,15 @@ impl SftpFs {
             Backend::Root(_) => {
                 on_pool_without_authz(&self.factory, move |factory| job(&Store { factory, drives: false })).await
             }
-            Backend::Drives { username, user_id } => {
+            Backend::Drives {
+                username,
+                user_id,
+                scope,
+            } => {
                 on_pool(&self.factory, move |factory| {
                     // the channel's login borrowed for one operation: its end writes nothing to the account, where
                     // a logout would sign the person out everywhere (hasLoggedOut)
-                    moqui_core::user::internal_login_user(&username)?;
+                    moqui_core::user::internal_login_scoped(&username, scope)?;
                     // the account the channel logged in as, whoever has its username now
                     let same = moqui_core::user::current_user_id()?.as_deref() == Some(user_id.as_str());
                     let result = if same {

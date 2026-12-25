@@ -1309,6 +1309,44 @@ fn a_stale_worker_does_not_overwrite_the_next_ones_outcome() {
     assert_eq!(state, "CdsAccepted");
 }
 
+/// The lease of a delivery goes on while it is being sent, and no more once the node stopped.
+#[test]
+fn a_stop_ends_the_renewing_of_leases() {
+    let bed = bed("stopping", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let seq = bed.send("<p>hello</p>");
+    let _authz = bed.ctx.disable_authz();
+    let find = || {
+        bed.facade
+            .find("moqui.chat.ChatBridgeDelivery")
+            .unwrap()
+            .eq("chatRoomId", text(&bed.room))
+            .eq("eventSeq", Value::I64(seq))
+            .eq("chatRoomBridgeId", text("MB"))
+    };
+    let of_row = |name: &str| find().one().unwrap().unwrap().get(name).map(to_plain_string);
+    let id = of_row("chatBridgeDeliveryId").unwrap();
+    let factory = bed.ctx.factory();
+    let soon = super::now_millis() + 1_000;
+    find()
+        .update_all([
+            ("attemptCount".to_string(), Value::I64(1)),
+            ("leaseOwner".to_string(), text(&super::node_id(factory))),
+            ("leaseExpireDate".to_string(), Value::I64(soon)),
+        ])
+        .unwrap();
+    let worker = super::worker(factory);
+    let _sending = super::Sending::new(&worker, &id, 1);
+    super::renew_leases(factory, &bed.facade);
+    assert!(of_row("leaseExpireDate").unwrap().parse::<i64>().unwrap() > soon + 1_000);
+    let (weak, renewing) = (Arc::downgrade(factory), Arc::clone(&worker));
+    let renewer = std::thread::spawn(move || super::renew_while_running(&weak, &renewing));
+    super::stop_all(factory);
+    renewer.join().unwrap();
+    assert!(worker.state.lock().unwrap().stopped);
+}
+
 /// A transaction sent again while it is still being worked answers its outcomes so far and works nothing twice; a second
 /// worker's stale outcomes never undo the first's; a batch done keeps its items' names, not their text.
 #[test]

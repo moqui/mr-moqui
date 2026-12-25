@@ -149,6 +149,12 @@ fn verify_share(max_domains: usize) -> usize {
     (share(max_domains) / 8).max(1)
 }
 
+/// The streams that all the servers behind a trusted load balancer may have started only to verify: most of the share of
+/// those that verify, so a server that comes to this one itself has a place too.
+fn balancer_share(max_domains: usize) -> usize {
+    (share(max_domains) * 3 / 4).max(1)
+}
+
 /// The bare JID of ours a stanza is from.
 fn starter(cmd: &Cmd) -> Option<String> {
     match cmd {
@@ -200,8 +206,11 @@ fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max
             of_family += usize::from(parent(other) == family);
         }
         let most = verify_share(max_domains);
-        let source_full = source != Source::Many && from_source >= most;
-        if all >= share(max_domains) || source_full || of_family >= most {
+        let of_source = match source {
+            Source::Of(_) => most,
+            Source::Many => balancer_share(max_domains),
+        };
+        if all >= share(max_domains) || from_source >= of_source || of_family >= most {
             return Err(format!(
                 "{domain} not asked: {all} streams verify other domains ({from_source} for the same source, \
                  {of_family} of the same parent domain)"

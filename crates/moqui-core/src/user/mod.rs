@@ -80,15 +80,15 @@ pub use login::{
     account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed,
     username_account_closed,
 };
-pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
+pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES, XMPP_SCOPE};
 pub use login::{
     app_password_user, apply_header_keys, change_password, check_old_password, get_device_key, get_login_key,
-    header_login_session, internal_login_queued_user, internal_login_user, internal_login_user_verified,
-    issue_device_key, login_anonymous, login_app_password, login_external_user, login_key_user_by_hash,
-    login_request_user, login_ssh_key_user, login_user, login_user_key, login_user_with_code_to_come,
-    login_verified_app_password, logout, logout_anonymous_only, logout_local, looks_like_app_password,
-    new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key, with_client_ip,
-    with_edge_client_ip,
+    header_login_session, internal_login_queued_user, internal_login_scoped, internal_login_user,
+    internal_login_user_verified, issue_device_key, login_anonymous, login_app_password, login_external_user,
+    login_key_user_by_hash, login_request_user, login_ssh_key_user, login_user, login_user_key,
+    login_user_with_code_to_come, login_verified_app_password, logout, logout_anonymous_only, logout_local,
+    looks_like_app_password, new_app_password, note_header_login, now_value, renew_device_key, revoke_login_key,
+    with_client_ip, with_edge_client_ip,
 };
 pub use login::{
     apply_header_keys_scoped, get_scoped_key, get_scoped_key_for, login_user_key_for, make_mcp_key, request_key_scopes,

@@ -1303,18 +1303,13 @@ impl Node<'_> {
     }
 
     /// Whether the rest `kept` may go where this line came from: over a bridge only what was asked from the same place,
-    /// and of the command line's commands only where one would run now (an unlocked admin session of the address, the
-    /// user's `SSH_SHELL`).
+    /// and of the command line's commands only where one would run now ([`Self::command_line_open`]).
     fn more_open(&self, user: &User, kept: &Kept) -> bool {
         let (bridge, external_room) = self.origin.place();
         if !bridge.is_empty() && (bridge != kept.bridge || external_room != kept.external_room) {
             return false;
         }
-        if kept.kind == AnswerKind::Registered {
-            return true;
-        }
-        let gate = self.mesh_gate(user, super::mesh_admin::Kind::CommandLine { changing: false });
-        matches!(gate, None | Some(super::mesh_admin::Gate::Run)) && user.holds("SSH_SHELL")
+        kept.kind == AnswerKind::Registered || self.command_line_open(user)
     }
 
     /// Post an answer, cut to the origin's limit with the rest kept for `more` (for `user_id`, when there is one).

@@ -644,7 +644,9 @@ pub fn path_down(ip_reached: bool, radio_up: bool, server_heard_ms: Option<i64>,
 
 /// The radio of an account as the shell shows it: `{available, configured, setting, connected, link, radioName,
 /// radioKey, linked, chatAddressId, commandKey, keyKept, batteryMv, serverHeardMs, lastError, directMax, follows
-/// {chatRoomId: tag}, peerRooms, down}`; `down` ([`path_down`]) `network` or `server` while IP fails, else null.
+/// {chatRoomId: tag}, peerRooms, sharedPrefixMs, contactsError, down}`; `sharedPrefixMs` when a line was last left out
+/// because its sender's prefix begins the keys of two of the radio's contacts, `contactsError` why the contacts are not
+/// read, `down` ([`path_down`]) `network` or `server` while IP fails, else null.
 pub fn status(client: &Client, account: &str) -> Value {
     let setting = moqui_lib::sync::lock(client.accounts())
         .get(account)
