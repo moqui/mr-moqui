@@ -19,8 +19,8 @@
 //!
 //! One account that fails (its server down, or older than `clientApi` 2) is logged and the others go on. The keys are then
 //! looked at again each minute for ten minutes, as long as the old key signs in where the server had renewed it and its
-//! answer was lost, and after that on the next pass. A key that runs out sends the user to the sign-in as a revoked one
-//! does.
+//! answer was lost, and after that on the next pass, which has its ten minutes again: a server that is always away takes
+//! them from no other account. A key that runs out sends the user to the sign-in as a revoked one does.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,12 +59,13 @@ pub fn start(client: &Arc<Client>, host: &Arc<dyn ClientHost>) {
     }
 }
 
-/// When the keys are looked at again after `failed` passes in a row in which a renewal failed.
+/// When the keys are looked at again after `failed` looks in a row in which a renewal failed: [`TRIES`] more after the
+/// first, then the next pass, whose first look counts as the first again.
 fn next_look(failed: u32) -> Duration {
-    if (1..=TRIES).contains(&failed) {
-        AGAIN
-    } else {
+    if failed.is_multiple_of(TRIES + 1) {
         EVERY
+    } else {
+        AGAIN
     }
 }
 
@@ -126,9 +127,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_renewal_that_failed_is_tried_each_minute_for_ten_minutes() {
+    fn a_renewal_that_failed_is_tried_each_minute_for_ten_minutes_of_each_pass() {
         assert_eq!(next_look(0), EVERY);
         assert_eq!([1, 2, 10].map(next_look), [AGAIN; 3]);
         assert_eq!(next_look(11), EVERY);
+        // the next pass has its ten minutes too, whatever failed before it
+        assert_eq!([12, 21].map(next_look), [AGAIN; 2]);
+        assert_eq!(next_look(22), EVERY);
     }
 }
