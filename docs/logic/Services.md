@@ -190,6 +190,16 @@ transaction's insert of a child row that is in flight, as `FOR UPDATE` would. Th
 Taking `FOR UPDATE` on a row the same transaction already holds no-key upgrades the lock, and that waits for the other
 transactions holding `FOR KEY SHARE` on the row (their uncommitted child inserts).
 
+**A lock and a transaction of its own.** A transaction never waits for itself, but a `force-new` call waits for its own
+caller, which waits for it, until the lock times out. On every database that is a call that writes or locks a row the
+caller holds. MySQL and MariaDB have no `FOR NO KEY UPDATE`, so there it is also a call that writes a row with a foreign
+key to one the caller locked, even with `for-no-key-update` (an organization's `Party`, a `ContactList`); Postgres lets
+it pass, so the specs do not show it. So before a `force-new` call, take no lock on a row that its own rows refer to: make such a row in the caller's transaction and give a transaction of
+its own only to what must stand or fail alone (the mail, the gateway's call), call it before the lock or after the commit
+(`runOnCommit`), or give the row's entity a `one-nofk` relationship when it is a log or a queue
+([Practices-App-Dev](../dev/Practices-App-Dev.md)). An update the caller made is not in the database before its commit, as
+its writes are held (above), but is with `service-facade@tx-cache` false or in a transaction that a `force-new` call began.
+
 **Errors.** An update of a row the transaction deleted or read as missing fails at once; one of a row it knows nothing
 of fails at the commit if it changes no row, as a direct update does. A create of a row the database has fails at the
 first find that loads that row, else at the commit; the commit's failure names the write, its key and the service that

@@ -732,7 +732,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="callSessionId" type="id" is-pk="true"/>
         <field name="ivrMenuId" type="id"/>
         <field name="menuCount" type="number-integer"/>
-        <field name="pathText" type="text-medium"/>
+        <field name="pathText" type="text-intermediate"><description>Its last 1000 characters (Ivr.js)</description></field>
         <field name="enteredDate" type="date-time"/>
         <field name="lastDate" type="date-time"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>

@@ -16,6 +16,7 @@
 //! facade, with clients that are the vault crate's own sessions. Two registries stand for two cluster members.
 
 use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use moqui_core::entity::EntityFacade;
@@ -24,6 +25,10 @@ use serde_json::{json, Value as Json};
 
 use super::{call, new_id, open_vault, setup, strong_login, sys, text, Client};
 use crate::lease::{self, Ask, LeaseRegistry};
+
+/// The field pass is the whole process's, and machine access is sealed under it: the test that rotates it holds this alone,
+/// and each other test that gives machine access and opens it holds it shared.
+static FIELD_PASS: RwLock<()> = RwLock::new(());
 
 /// The lease key's seed and the field pass, as a test's factory reads them (process properties of their environment names).
 fn keys() {
@@ -429,6 +434,7 @@ fn a_lease_approved_through_one_member_runs_on_another() {
 /// not open.
 #[test]
 fn machine_access_opens_only_its_items_for_its_environment() {
+    let _pass = FIELD_PASS.write().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "machine");
@@ -551,6 +557,7 @@ fn sealed_key(facade: &EntityFacade, environment_id: &str) -> String {
 /// a grant whose lease is never approved ends, and its keys are not kept.
 #[test]
 fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() {
+    let _pass = FIELD_PASS.read().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "stale");
@@ -1248,6 +1255,7 @@ fn a_reveal_goes_only_to_the_reveal_role_and_is_an_event() {
 /// to is refused, naming what to give.
 #[test]
 fn the_machine_run_hook_opens_only_what_the_environment_holds_and_ends_its_lease() {
+    let _pass = FIELD_PASS.read().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "machinerun");
