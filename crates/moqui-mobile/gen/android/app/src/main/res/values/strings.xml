@@ -8,6 +8,7 @@
     <string name="autofill_not_secure">not secure (http)</string>
     <string name="autofill_connection_http">This page\'s connection is not encrypted (http).</string>
     <string name="autofill_connection_unknown">The browser does not say whether this page\'s connection is encrypted: check that its address starts with https before you pick.</string>
+    <string name="autofill_pick_no_site">%1$s Check the page\'s address before you pick.</string>
     <string name="autofill_save">Save this sign-in in your vault</string>
     <string name="autofill_save_unknown">The browser does not say whether this page\'s connection is encrypted, so a new sign-in is saved without its website. Add the website to it in your vault, once you have checked that its address starts with https.</string>
     <string name="autofill_save_no_site">%1$s A new sign-in is not saved from here: add it in your vault instead.</string>

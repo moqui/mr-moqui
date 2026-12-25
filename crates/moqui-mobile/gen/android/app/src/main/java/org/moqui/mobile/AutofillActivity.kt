@@ -215,7 +215,7 @@ class AutofillActivity : Activity() {
             "http" -> "\n" + getString(R.string.autofill_connection_http)
             "unknown" -> "\n" + getString(R.string.autofill_connection_unknown)
             else -> ""
-        } + (if (site == null && notAdded != null) "\n$notAdded" else "") + leftOut
+        } + (if (site == null && notAdded != null) "\n" + getString(R.string.autofill_pick_no_site, answer.optString("notTheApps", "")) else "") + leftOut
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
             // an item for the site's http address, on a page over http: said beside it, as the desktop's picker does
