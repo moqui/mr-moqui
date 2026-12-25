@@ -553,8 +553,9 @@
             speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
         }),
         // the shell's call joined or over (WebrootCall.js): the phone's native call (MT2) is kept while it lasts
-        callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
-            name: name ? String(name) : null })
+        // (leg, with joined: the page's own, which the app leaves for a page whose renderer went)
+        callState: (callSessionId, state, name, leg) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
+            name: name ? String(name) : null, leg: leg ? String(leg) : null })
             .catch((err) => console.info("The call state was not told to the app", err)),
         // the call's microphone (WebrootCall.js hostStatus, plans/archive/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
         // the call's notification shows Mute or Unmute by it

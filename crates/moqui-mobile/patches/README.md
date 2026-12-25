@@ -18,7 +18,8 @@ Only the main frame can invoke the app's commands.
   listeners gets no IPC. The patch omits wry's `addJavascriptInterface` fallback, which every frame would get.
 - `src/android/kotlin/RustWebViewClient.kt`: a frame's own navigation is not handed to the app's navigation handler,
   which decides the main frame's. The renderer gone (`onRenderProcessGone`) makes the activity again with a new WebView
-  rather than ending the app's process (a second within a minute ends the activity).
+  rather than ending the app's process (a second within a minute ends the activity), after `WryActivity.onRendererGone`,
+  where the app leaves the page's calls (`CallManager.rendererGone`).
 - `src/android/kotlin/proguard-wry.pro`: keeps `Ipc.attach`, which Rust calls.
 - `src/android/kotlin/RustWebView.kt`: `javaScriptCanOpenWindowsAutomatically` is off (wry turns it on), so a page
   opens no window, and so sends the phone nowhere, without the user's gesture.

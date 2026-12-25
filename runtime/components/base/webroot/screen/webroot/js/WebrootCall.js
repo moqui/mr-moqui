@@ -263,7 +263,8 @@
         // the mobile app's native call joined: joined with its name first, then its kind once that is told (the kind's
         // default route needs the call there)
         tellJoined(callSessionId, kind) {
-            return call.hostCallState(callSessionId, "joined", call.joinedName(state.calls[callSessionId]))
+            // with this page's leg, which the mobile app leaves for it when the page is lost (its renderer gone)
+            return call.hostCallState(callSessionId, "joined", call.joinedName(state.calls[callSessionId]), state.current === callSessionId ? state.legId : null)
                 .then(() => call.hostCallState(callSessionId, kind));
         },
         // the call screen shown and gone, with a token of its mount: an older screen's offScreen that comes after a newer
@@ -273,11 +274,11 @@
             call.screenSeq += 1;
             return String(Math.floor(root.performance && performance.timeOrigin ? performance.timeOrigin : Date.now()) * 1000 + call.screenSeq);
         },
-        hostCallState(callSessionId, what, name) {
+        hostCallState(callSessionId, what, name, legId) {
             const host = root.moquiDesktop;
             if (!host || typeof host.callState !== "function") return Promise.resolve();
             try {
-                const asked = host.callState(callSessionId, what, name || "");
+                const asked = host.callState(callSessionId, what, name || "", legId || "");
                 return Promise.resolve(asked).catch(() => null);
             } catch (e) {
                 /* an app that does not know this state */

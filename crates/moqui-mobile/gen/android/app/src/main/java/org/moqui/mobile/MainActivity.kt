@@ -342,6 +342,9 @@ class MainActivity : TauriActivity() {
     onBackPressedDispatcher.addCallback(this, callback)
   }
 
+  /** The page's renderer went, and the activity is about to be made again or to end: the page's calls are left for it. */
+  override fun onRendererGone() = CallManager.rendererGone(this)
+
   /** A server page's media plays in the background ([MediaPlayback]): the webview is not paused with the activity. */
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active
 

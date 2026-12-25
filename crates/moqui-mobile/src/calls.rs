@@ -26,6 +26,8 @@
 //!   through WebrootCall.js once the host hands it the answer.
 //! - **Decline** is the server's `declineCall` transition, posted with the ring's account's device key without the
 //!   WebView ([`decline`]); only that account's server is told of the call.
+//! - **A page that is gone** with its calls (the WebView's renderer crashed, or Android ended it): the legs it had
+//!   ([`Legs`], from its `call_state`) are left for it ([`leave`]), so the others do not wait for the server's timeout.
 //! - **Push registration:** the FCM token (or an account's UnifiedPush endpoint), kept in `push.json` of the client's
 //!   directory with each account's registration and push keys, goes to each account's server once per token, at a
 //!   sign-in, and is taken back before a sign-out or a removal revokes the key.
@@ -297,12 +299,12 @@ pub(crate) struct Asked {
     pub(crate) comms_root: String,
 }
 
-/// How a decline went.
+/// How a decline, or a leave, went.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Declined {
-    /// The server declined the call for the user (or it was over there already).
+    /// The server declined (or left) the call for the user, or it was over there already.
     Told,
-    /// The server answered, and did not decline it: why (`notFound`, `notRinging`...).
+    /// The server answered, and did not: why (`notFound`, `notRinging`...).
     Refused(String),
     /// The server was not told: why.
     Failed(String),
@@ -310,14 +312,75 @@ pub(crate) enum Declined {
 
 /// Decline the call `id` on the server of `asked`, the ring's account.
 pub(crate) fn decline(asked: &Asked, id: &str, poster: &dyn Poster) -> Declined {
-    let path = transition_path(&asked.comms_root, "declineCall");
-    match poster.post(&asked.account, &asked.key, &path, &[("callSessionId", id)]) {
+    tell(asked, "declineCall", &[("callSessionId", id)], poster)
+}
+
+/// Leave the call of `lost` on the server of `asked`, its account: that leg only, never another device's.
+pub(crate) fn leave(asked: &Asked, lost: &Leg, poster: &dyn Poster) -> Declined {
+    let form = [("callSessionId", lost.call.as_str()), ("callLegId", lost.leg.as_str())];
+    tell(asked, "leaveCall", &form, poster)
+}
+
+/// Post the call transition `name` for `asked`.
+fn tell(asked: &Asked, name: &str, form: &[(&str, &str)], poster: &dyn Poster) -> Declined {
+    let path = transition_path(&asked.comms_root, name);
+    match poster.post(&asked.account, &asked.key, &path, form) {
         Ok((status, json)) if status < 400 => match json["reasonCode"].as_str() {
             None => Declined::Told,
             Some(reason) => Declined::Refused(reason.to_string()),
         },
         Ok((status, _)) => Declined::Failed(format!("HTTP {status}")),
         Err(err) => Declined::Failed(err),
+    }
+}
+
+/// A leg of the shell's page in a call: the call's id, the leg's, and the account it is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Leg {
+    pub(crate) call: String,
+    pub(crate) leg: String,
+    pub(crate) account: String,
+}
+
+/// The legs the shell's page has in its calls, one in the call and one on hold at most, as its `call_state` says them.
+#[derive(Debug, Default)]
+pub(crate) struct Legs {
+    here: Vec<Leg>,
+    /// Those of a page whose renderer went, until they are left ([`Self::take_lost`]).
+    lost: Vec<Leg>,
+}
+
+impl Legs {
+    /// The page's call `call` is in `state`: `joined` with its `leg` is in it from now on (a new leg of the same call, a
+    /// rejoin, takes the earlier one's place), `left` is not. Any other state changes nothing.
+    pub(crate) fn said(&mut self, call: &str, state: &str, leg: Option<&str>, account: Option<String>) {
+        if !matches!(state, "joined" | "left") {
+            return;
+        }
+        self.here.retain(|here| here.call != call);
+        if let ("joined", Some(leg), Some(account)) = (state, leg.and_then(call_id), account) {
+            self.here.push(Leg {
+                call: call.to_string(),
+                leg: leg.to_string(),
+                account,
+            });
+        }
+    }
+
+    /// The page goes to another document: its legs are its own to leave.
+    pub(crate) fn page_gone(&mut self) {
+        self.here.clear();
+    }
+
+    /// The page's renderer is gone, so it can leave nothing: whether it had a leg, for [`Self::take_lost`].
+    pub(crate) fn renderer_gone(&mut self) -> bool {
+        self.lost.append(&mut self.here);
+        !self.lost.is_empty()
+    }
+
+    /// The legs a renderer that went had, each once.
+    pub(crate) fn take_lost(&mut self) -> Vec<Leg> {
+        std::mem::take(&mut self.lost)
     }
 }
 

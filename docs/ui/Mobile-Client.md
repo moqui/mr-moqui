@@ -328,8 +328,10 @@ and at the start screen Back leaves the app.
   layout direction, colour mode, keyboard, navigation, touchscreen, mcc and mnc), and one made again keeps the client.
 - **The renderer gone** (a crash, or Android ending it for memory): the patched WebView client makes the activity again
   with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
-  here as at any new document (the other party's server hears of it when the page's socket goes). A second within a
-  minute ends the activity. Unhandled, the WebView ended the app's whole process.
+  here as at any new document, and the host leaves them for the page that could not (`calls::Legs`: the leg of each
+  call, held ones too, as the page's `joined` said it; one `leaveCall` each, by the leg's id), so the others hear it at
+  once. A second within a minute ends the activity, after the same. When Android ends the app's whole process nothing is
+  left to say so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the app's whole process.
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
@@ -382,7 +384,7 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   On WebView 124, starting the app without a default network can leave calls without ICE candidates after the network returns.
   If a call stays at Reconnecting, restore Wi-Fi or mobile data. Force stop MR Moqui in Android Settings, reopen it, and rejoin.
 - **The call in the app.** WebrootCall.js tells the host what the call does (`moquiDesktop.callState`, the shell's
-  `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up, `left` when it is
+  `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up (with the page's leg), `left` when it is
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),
   `screen` and `offScreen` as its call screen shows and goes, and `held` when call waiting puts it on hold (the native
   code keeps its call; mapping it to Telecom's hold is the Android part of plans/archive/Comms-Messaging.md phase 4). The Telecom call and the foreground service last while

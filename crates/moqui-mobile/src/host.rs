@@ -332,6 +332,8 @@ pub(crate) struct MobileHost {
     /// went ([`Self::navigate`]): a `joined` checked against a page that is going is told before the page's end, which
     /// then ends it, never after.
     pub(crate) calls: Mutex<()>,
+    /// The legs the shell's page has in its calls, left for it when its renderer goes ([`crate::native::leave_lost`]).
+    pub(crate) legs: Mutex<crate::calls::Legs>,
 }
 
 impl MobileHost {
@@ -348,6 +350,7 @@ impl MobileHost {
             answer: Mutex::new(None),
             dial: Mutex::new(None),
             calls: Mutex::new(()),
+            legs: Mutex::default(),
         }
     }
 
@@ -722,6 +725,7 @@ impl MobileHost {
         if let Some(to) = navigating {
             self.page.navigating(Some(to));
         }
+        moqui_lib::sync::lock(&self.legs).page_gone();
         #[cfg(target_os = "android")]
         if let Err(err) = crate::android::calls_page_gone() {
             log::warn!("The native calls were not told the page went: {err}");

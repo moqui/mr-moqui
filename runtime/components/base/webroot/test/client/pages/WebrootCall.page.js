@@ -494,16 +494,16 @@ test("the app's native calls: a held call gone tells the app, one hold at a time
         state.calls.C2 = { callSessionId: "C2", participants: [{ userId: "bob", displayName: "Bob" }], roomName: "Ops" };
         let joinedDone = null;
         const order = [];
-        window.moquiDesktop = { callState: (id, what, name) => {
-            order.push(what + (name ? ":" + name : ""));
+        window.moquiDesktop = { callState: (id, what, name, leg) => {
+            order.push(what + (name ? ":" + name : "") + (leg ? ":" + leg : ""));
             return what === "joined" ? new Promise((resolve) => { joinedDone = resolve; }) : Promise.resolve();
         } };
         const told2 = call.tellJoined("C2", "video");
         await Promise.resolve();
-        assert.deepEqual(order, ["joined:Bob"], "the kind waits for joined");
+        assert.deepEqual(order, ["joined:Bob:L2"], "the page's leg with it; the kind waits for joined");
         joinedDone();
         await told2;
-        assert.deepEqual(order, ["joined:Bob", "video"]);
+        assert.deepEqual(order, ["joined:Bob:L2", "video"]);
         delete state.calls.C2;
         // the call screen's token: each mount a newer one
         assert.ok(Number(call.screenToken()) < Number(call.screenToken()));

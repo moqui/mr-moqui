@@ -423,6 +423,41 @@ pub(crate) fn decline_call(dir: &Path, id: &str, account: &str) -> String {
     }
 }
 
+/// The shell's page went with its renderer (`MainActivity.onRendererGone`): whether it had a call to leave
+/// ([`leave_lost`]). Before the activity is made again, whose new page would have the legs forgotten.
+pub(crate) fn renderer_gone() -> bool {
+    host().is_some_and(|host| moqui_lib::sync::lock(&host.legs).renderer_gone())
+}
+
+/// Leave the calls of a page whose renderer went, on their account's server: what happened, for the log.
+pub(crate) fn leave_lost(dir: &Path) -> String {
+    let lost = host()
+        .map(|host| moqui_lib::sync::lock(&host.legs).take_lost())
+        .unwrap_or_default();
+    if lost.is_empty() {
+        return "no call to leave".to_string();
+    }
+    let core = match core_in(dir) {
+        Ok(core) => core,
+        Err(err) => return format!("no client: {err}"),
+    };
+    let accounts = asked(&core);
+    let left: Vec<String> = lost
+        .iter()
+        .map(|leg| {
+            let Some(asked) = accounts.iter().find(|asked| asked.account.id == leg.account) else {
+                return format!("{}: its account is not signed in here", leg.call);
+            };
+            match calls::leave(asked, leg, &ProxyPoster(&core)) {
+                Declined::Told => format!("{}: left", leg.call),
+                Declined::Refused(reason) => format!("{}: not left: {reason}", leg.call),
+                Declined::Failed(why) => format!("{}: the server was not told: {why}", leg.call),
+            }
+        })
+        .collect();
+    left.join("; ")
+}
+
 /// Each account's push keys on `record` (made at its first registration, sealed as the device keys are; `again`, an
 /// account that just signed in, may have new ones made if its kept ones cannot be read): new ones register again.
 fn with_push_keys(core: &Client, record: &mut PushRecord, again: Option<&str>) -> bool {
@@ -1346,6 +1381,30 @@ mod entries {
             let done = super::decline_call(&dir, &id, &account);
             log::info!("Calls: the ring of {id}: {done}");
             env.new_string(done)
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.rendererGone()`: whether the page that went had a call to leave.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_rendererGone<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+    ) -> jboolean {
+        env.with_env(|_env| -> Result<jboolean, jni::errors::Error> { Ok(super::renderer_gone()) })
+            .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.leaveLost(dataDir)`: what happened.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_leaveLost<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            env.new_string(super::leave_lost(&dir))
         })
         .resolve::<LogErrorAndDefault>()
     }

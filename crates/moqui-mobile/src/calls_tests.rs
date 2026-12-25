@@ -165,6 +165,49 @@ fn a_decline_is_told_only_when_the_server_declined_it() {
     );
 }
 
+/// The page's renderer went: each leg it had, held ones too, is left once, on its own account's server and by its id
+/// (never the user's leg on another device).
+#[test]
+fn the_legs_of_a_page_that_went_are_left_once() {
+    let account = || Some("a".to_string());
+    let mut legs = Legs::default();
+    assert!(!legs.renderer_gone(), "in no call");
+    legs.said("7", "joined", Some("L1"), account());
+    legs.said("7", "held", None, account());
+    legs.said("7", "video", None, account());
+    legs.said("8", "joined", Some("L2"), account());
+    // joined again, a rejoin: its newer leg
+    legs.said("8", "joined", Some("L3"), account());
+    legs.said("9", "joined", Some("L4"), account());
+    legs.said("9", "left", None, account());
+    legs.said("10", "joined", Some("not an id"), account());
+    legs.said("11", "joined", None, account());
+    assert!(legs.renderer_gone());
+    // the new page's start forgets nothing of these
+    legs.page_gone();
+    let lost = legs.take_lost();
+    let ids: Vec<(&str, &str)> = lost.iter().map(|leg| (leg.call.as_str(), leg.leg.as_str())).collect();
+    assert_eq!(ids, [("7", "L1"), ("8", "L3")]);
+    assert!(!legs.renderer_gone(), "once");
+    assert!(legs.take_lost().is_empty());
+
+    let left = fake(vec![("a", Ok((200, json!({"reasonCode": null}))))]);
+    assert_eq!(leave(&asked("a"), &lost[0], &left), Declined::Told);
+    assert_eq!(
+        left.posted.borrow()[0],
+        (
+            "a".to_string(),
+            "key-a /apps/BasicComms/Calls/leaveCall".to_string(),
+            "callSessionId=7&callLegId=L1".to_string()
+        )
+    );
+
+    // a page that goes to another document leaves its own
+    legs.said("7", "joined", Some("L1"), account());
+    legs.page_gone();
+    assert!(!legs.renderer_gone());
+}
+
 /// Real account ids (`moqui_client::account::account_id`): a host with dots, a `-` and a hex digest.
 const A: &str = "chat.example.com-0123456789ab";
 const B: &str = "chat.example.org-ba9876543210";

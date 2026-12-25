@@ -77,7 +77,7 @@ object CallManager {
     private val calls = LinkedHashMap<String, Call>()
     /** Calls whose end came (a `ringEnded` before its ring), with when. */
     private val ended = LinkedHashMap<String, Long>()
-    /** Declines still being sent: the foreground service stays until they are. */
+    /** Declines, and leaves of a page that went, still being sent: the foreground service stays until they are. */
     private var sending = 0
     private var ringScreen: WeakReference<IncomingCallActivity>? = null
     private var appScreen: WeakReference<MainActivity>? = null
@@ -599,6 +599,27 @@ object CallManager {
             screenShown = false
             screenToken = 0L
             changed(context)
+        }
+    }
+
+    /**
+     * The WebView's renderer went with the page (MainActivity.onRendererGone, before the activity is made again): the
+     * page cannot leave its calls, so Rust does, once each, and the others hear at once that this phone is gone rather
+     * than at the server's timeout. The calls here end as the new page starts ([pageGone]).
+     */
+    fun rendererGone(context: Context) {
+        val app = context.applicationContext
+        if (!Native.ensure(app) || !Native.rendererGone()) return
+        // the service, and with it the process, stays until the server was told
+        sending++
+        CallService.refresh(app)
+        Native.work {
+            val told = Native.leaveLost(Native.dataDir(app))
+            Log.i(TAG, "The page went with its renderer: $told")
+            onMain {
+                sending--
+                CallService.refresh(app)
+            }
         }
     }
 

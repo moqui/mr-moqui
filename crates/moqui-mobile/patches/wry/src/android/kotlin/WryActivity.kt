@@ -155,6 +155,10 @@ abstract class WryActivity : AppCompatActivity() {
     // webview running as the activity pauses; the app's MainActivity says when
     open fun keepWebViewRunning(): Boolean = false
 
+    // MR Moqui patch: the page went with its renderer (RustWebViewClient.onRenderProcessGone), before the activity is
+    // made again or ends; the app does what the page no longer can
+    open fun onRendererGone() { }
+
     override fun onPause() {
         super.onPause()
         Rust.onPause(this)
