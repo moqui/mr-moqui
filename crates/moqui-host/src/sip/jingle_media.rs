@@ -144,11 +144,14 @@ impl Remotes {
             }
         };
         let to = candidate.addr();
-        let is_rtp = line.split_whitespace().nth(1) == Some("1");
+        let component = line.split_whitespace().nth(1).unwrap_or_default();
+        let is_rtp = component == "1";
         let same_family = to.ip().to_canonical().is_ipv4() == self.local.to_canonical().is_ipv4();
         if !is_rtp || !same_family || candidate.proto() != Protocol::Udp {
             tracing::debug!(
-                "Jingle: a remote candidate was not taken: the leg has a UDP socket of the other kind only"
+                "Jingle: a remote candidate was not taken: it is of component {component:?} over {:?}, and the leg takes \
+                 component 1 over UDP, at an address of its socket's kind",
+                candidate.proto()
             );
             return None;
         }
