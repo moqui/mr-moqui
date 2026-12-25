@@ -758,7 +758,8 @@ function getEnrolment(p) {
     }
 }
 // confirm#Enrolment: the new authenticator's first code. In one transaction the new factor stands, every other factor and
-// code of the account ends, and its sessions, keys and app passwords with them; then the person is signed in.
+// code of the account ends, and its sessions, keys and app passwords with them, and the SSH connections signed in by its
+// password (accessEndedDate, user/standing.rs); then the person is signed in.
 function confirmEnrolment(p) {
     const found = enrolling()
     if (!found) return {confirmed: false, signInAgain: true}
@@ -792,14 +793,19 @@ function confirmEnrolment(p) {
     UserSecurityChecks.endUserSessions(userId, null)
     ec.service.sync().name("org.moqui.ui.NotificationServices.forget#UserWebPush").parameter("userId", userId).disableAuthz().call()
     later("send#Notice", {factorRecoveryId: row.factorRecoveryId, kind: "used"})
+    let signedIn = true
     try {
         ec.user.internalLoginUser(account.username, true)
     } catch (error) {
         // the password must change first, or the address is not allowed: the new factor stands, and a sign-in says which
         ec.logger.warn("The recovery of user " + userId + " ended without a sign-in: " + error.message)
-        return {confirmed: true, signedIn: false}
+        signedIn = false
     }
-    return {confirmed: true, signedIn: true}
+    // after the sign-in, which finishes the one the password began and so stands on the date as it was
+    const ending = ec.entity.makeValue(ACCOUNT)
+    ending.setFields({userId, accessEndedDate: ec.user.nowTimestamp}, true, null, null)
+    ending.update()
+    return {confirmed: true, signedIn}
 }
 
 const operations = {

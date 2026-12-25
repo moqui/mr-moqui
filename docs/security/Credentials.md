@@ -259,6 +259,9 @@ Who runs each, and what to do besides:
   bridges (GroupMe, iMessage, a JMP account elsewhere) are held, not ended: they are signed out within about a minute,
   with what they sign in with kept, and go on by themselves when the account is opened again.
 - **A password changed** ends the reset passwords too. SSH keys and phones stay, and so does the device key the change was made with.
+- **A second factor recovered** ([Factor-Recovery](Factor-Recovery.md)) ends the account's sessions, login keys, app
+  passwords, linked radios and PASS sign-ins, and the open SSH connections that were signed in by its password. SSH keys
+  and phones stay.
 - **A device removed** from the device list ends its key and what was made with it. For a shared device it is
   `revoke#Device`, in Admin.
 - **Employment ended** in People ends the person's relationships to the employer, and, when they work for no other
