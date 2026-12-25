@@ -31,6 +31,12 @@ fn the_terminals_queries_are_left_out_and_a_split_one_waits_for_its_end() {
     // what a program copied to the clipboard is not copied again
     let (kept, _) = strip_queries(b"f\x1b]52;c;aGk=\x07 g\x1b]52;c;?\x1b\\ h\x1b]8;;/x\x07", true);
     assert_eq!(kept, b"f g h\x1b]8;;/x\x07");
+    // a number is read as a terminal reads it
+    let (kept, _) = strip_queries(
+        b"i\x1b[06n j\x1b[?0\x006n k\x1b\x00[5n l\x1b]0\x0011;?\x07 m\x1b]4;1;?;2;?\x07 n\x1b[14;2t \x1b[?25h\x1b]104;1\x07",
+        true,
+    );
+    assert_eq!(kept, b"i j k l m n \x1b[?25h\x1b]104;1\x07");
     let (kept, rest) = strip_queries(b"ok\x1b[3", false);
     assert_eq!((kept.as_slice(), rest), (&b"ok"[..], &b"\x1b[3"[..]));
     let (kept, rest) = strip_queries(b"ok\x1b[3", true);
@@ -38,7 +44,7 @@ fn the_terminals_queries_are_left_out_and_a_split_one_waits_for_its_end() {
 }
 
 /// The clipboard's sequence in each form a terminal takes it, and beside sequences it breaks off.
-const COPIED: [&[u8]; 8] = [
+const COPIED: [&[u8]; 14] = [
     b"\x1b]52;c;aGk=\x07",
     b"\x1b]52;c;aGk=\x1b\\",
     b"\xc2\x9d52;c;aGk=\xc2\x9c",
@@ -47,6 +53,13 @@ const COPIED: [&[u8]; 8] = [
     b"\x1b]52;c;a\xe2\x9c\x9dk=\x07",
     b"\x1b]52;p;?\xc2\x9c",
     b"\x1b]52;c;\x18",
+    // with zeros before its number, and controls the terminal passes over in it and before its bracket
+    b"\x1b]0052;c;aGk=\x07",
+    b"\x1b]5\x002;c;aGk=\x07",
+    b"\x1b]\x0052\x01;c;aGk=\x1b\\",
+    b"\x1b\x00]52;c;aGk=\x07",
+    b"\x1b\x0a\x7f]\x0d0\x7f52;c;aGk=\xc2\x9c",
+    b"\xc2\x9d0\x0052;c;aGk=\x07",
 ];
 
 #[test]
@@ -78,7 +91,19 @@ fn a_window_that_watches_shows_all_but_the_copies_however_they_are_cut() {
             assert_eq!(kept, wanted, "{copy:?} by {size}");
         }
     }
-    // an ordinary sequence and a query go on: this is the window's own output
+    // an ordinary sequence and a query go on: this is the window's own output, also where its number begins as a copy's
+    let mut copies = Copies::default();
+    let titles = b"\x1b]5;0;?\x07\x1b]520;x\x07\x1b]0;t\x07\x1b\x00[1m";
+    let kept: Vec<u8> = titles.chunks(1).flat_map(|chunk| copies.without(chunk)).collect();
+    assert_eq!(kept, titles);
+    // one whose number never comes is held no longer than a while, and is left out
+    let mut copies = Copies::default();
+    assert!(copies.without(b"\x1b]").is_empty());
+    for _ in 0..3 {
+        assert!(copies.without(&[b'0'; 4000]).is_empty());
+    }
+    assert!(copies.held.len() < 8);
+    assert_eq!(copies.without(b"52;c;aGk=\x07end"), b"end");
     let mut copies = Copies::default();
     assert_eq!(copies.without(b"\x1b[6n\x1b]11;?\x07"), b"\x1b[6n\x1b]11;?\x07");
 }
@@ -117,6 +142,31 @@ fn a_recording_is_asciicast_with_its_resizes_and_stops_at_its_limit() {
         std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777,
         0o700
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A copy longer than what a recorder carries is left out too, however it comes.
+#[test]
+fn a_long_copy_is_not_recorded() {
+    let dir = scratch("copy");
+    let path = dir.join("s1.cast");
+    let keep = Keep::File {
+        path: path.clone(),
+        limit: 1 << 20,
+    };
+    let mut recorder = Recorder::start(keep, 80, 24).unwrap();
+    let copy = [
+        &b"before \x1b]0"[..],
+        b"52;c;",
+        &[b'Q'; 20_000],
+        b"\x07after \x1b]52;c;QQ",
+    ]
+    .concat();
+    for chunk in copy.chunks(1000) {
+        recorder.output(chunk).unwrap();
+    }
+    recorder.finish().unwrap();
+    assert_eq!(cast_output(&path), b"before after ");
     let _ = std::fs::remove_dir_all(dir);
 }
 
