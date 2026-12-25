@@ -78,7 +78,7 @@ impl Places {
     }
 
     /// `text` with none of the directories in it; `None` when it has none. A directory counts where a path begins (at the
-    /// start, after white space, a quote, a bracket, `=`, a `:` that is not of `://`, or `file://`) and where its name
+    /// start, after white space, a quote, a bracket, `=`, a comma, a semicolon, a `:` that is not of `://`, or `file://`) and where its name
     /// ends, so a URL or a longer name that holds the same letters stays as it is.
     #[must_use]
     pub fn shown_in(&self, text: &str) -> Option<String> {
@@ -115,7 +115,7 @@ impl Places {
             None => true,
             Some(':') => !rest.starts_with("//"),
             Some('/') => before.ends_with("file://"),
-            Some(ch) => ch.is_whitespace() || "\"'`([{<=".contains(ch),
+            Some(ch) => ch.is_whitespace() || "\"'`([{<>=,;".contains(ch),
         }
     }
 

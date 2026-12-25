@@ -207,6 +207,7 @@ fn a_projects_directories_are_shown_only_where_a_path_begins() {
             "in \"/app\", at:/app/a and (/app/b) file=/app/c",
             "in \".\", at:a and (b) file=c",
         ),
+        ("<path>/app/a</path>,/app/b;/app/c", "<path>a</path>,b;c"),
         ("file:///app/d.xml is under /app.", "file://d.xml is under .."),
     ] {
         assert_eq!(places.shown_in(text).as_deref(), Some(shown), "{text}");
