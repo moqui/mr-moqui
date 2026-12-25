@@ -888,6 +888,26 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
     );
     let (_, _, text) = rest("not-the-token");
     assert!(!text.contains("drive-9"), "a wrong token reads nothing: {text}");
+    // the token is its user's: good while their account is open
+    let disabled = |flag: &str| {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", moqui_lib::object::Value::string("EX_JOHN_DOE"));
+        row.set("disabled", moqui_lib::object::Value::string(flag));
+        row.update(&facade).unwrap();
+    };
+    disabled("Y");
+    let (_, _, text) = rest(&token);
+    assert!(
+        !text.contains("drive-9"),
+        "a closed account's token reads nothing: {text}"
+    );
+    disabled("N");
+    assert!(rest(&token).2.contains("drive-9"));
     page.call(
         "send",
         Some(serde_json::json!({"sessionId": id, "text": "exit", "keys": "Enter"})),

@@ -100,9 +100,18 @@ fn caller(registry: &Registry) -> Result<Caller, Out> {
     let from = registry
         .find_any(&session_id)
         .filter(|from| from.info().ended.is_none());
-    match from {
-        Some(from) if local && super::token::holds(&session_id, &token) => Ok(Caller::Token { from }),
-        _ => Err(refuse("notSignedIn", "That terminal token is not good here")),
+    let not_good = || refuse("notSignedIn", "That terminal token is not good here");
+    let Some(from) = from.filter(|_| local && super::token::holds(&session_id, &token)) else {
+        return Err(not_good());
+    };
+    // what it may do is its session's user's, asked at each call: their account, and the permission of the session's kind
+    match access::still_open_to(&*factory().map_err(Err)?, from.kind, &from.user_id) {
+        Ok(true) => Ok(Caller::Token { from }),
+        Ok(false) => {
+            tracing::info!("terminal session {session_id}: its token refused, its user may no longer open it");
+            Err(not_good())
+        }
+        Err(err) => Err(Err(err.into())),
     }
 }
 
