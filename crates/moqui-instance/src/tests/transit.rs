@@ -234,7 +234,7 @@ fn a_first_pin_after_the_first_start_and_a_method_not_the_managers_are_not_unsea
         json!({ "userId": operator, "username": operator }),
     );
     login(&operator);
-    sys(|| transit::approve(&facade, &action_of(&why))).unwrap();
+    sys(|| transit::approve(&facade, &action_of(&why), "7", "10.0.0.1")).unwrap();
     assert!(matches!(
         sys(|| transit::unseal(&facade, &ask(&late, "fp-late", "10.0.0.1", &wrap, &public))).unwrap(),
         Answer::Sealed { .. }
@@ -289,9 +289,19 @@ fn the_approval_policy_waits_for_a_member_and_an_approval_is_bound_to_its_ask() 
     let action_id = action_of(&first);
     // a caller who is no instance administrator does not approve it
     login(&member);
-    assert!(transit::approve(&facade, &action_id).is_err());
-    // a member does (authorization off stands for INSTANCE_ADMIN here)
-    sys(|| transit::approve(&facade, &action_id)).unwrap();
+    assert!(transit::approve(&facade, &action_id, "7", "10.0.0.1").is_err());
+    // a member approves the ask they were shown (authorization off stands for INSTANCE_ADMIN here); one that asked since,
+    // after a restart, is looked at and approved as itself
+    let mut again = ask(&id, "fp-a", "10.0.0.2", &wrap, &public);
+    again.generation = 8;
+    assert_eq!(waiting(sys(|| transit::unseal(&facade, &again))), first);
+    let refused = sys(|| transit::approve(&facade, &action_id, "7", "10.0.0.1")).unwrap_err();
+    assert!(refused.message().contains("askChanged"), "{refused}");
+    let asked = ask(&id, "fp-a", "10.0.0.1", &wrap, &public);
+    assert_eq!(waiting(sys(|| transit::unseal(&facade, &asked))), first);
+    sys(|| transit::approve(&facade, &action_id, "7", "10.0.0.1")).unwrap();
+    let refused = sys(|| transit::approve(&facade, &action_id, "7", "10.0.0.1")).unwrap_err();
+    assert!(refused.message().contains("not waiting"), "{refused}");
     assert!(!field_of(&facade, ACTION, "instanceActionId", &action_id, "approvedUntil").is_empty());
     // the approval is for the ask that waited: another address does not take it
     let mut elsewhere = ask(&id, "fp-a", "10.7.7.7", &wrap, &public);

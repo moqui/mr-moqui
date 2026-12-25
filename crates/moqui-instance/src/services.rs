@@ -1290,8 +1290,8 @@ fn backup_database_instance(params: &Params, facade: &EntityFacade) -> Out {
 
 /// `approve#InstanceDeploy`: a deploy by hand that waits for another member of its environment's approver group (it
 /// opens no vault item, or the environment has machine access, and is not single-person): by INSTANCE_ADMIN and a
-/// member of the group, checked as the caller, never the one who asked; the deploy as it was asked then runs, and the
-/// waiting action names how it ended.
+/// member of the group, checked as the caller, never the one who asked; the deploy as it was asked, and as the action says
+/// what it does, then runs once, and the waiting action names how it ended.
 fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     let action_id = required(params, "instanceActionId")?;
     let action = one(facade, crate::common::ACTION, "instanceActionId", &action_id)?
@@ -1320,7 +1320,16 @@ fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     };
     let asked: Params = asked.into_iter().collect();
     let request = deploy_request(&asked, facade)?;
-    let ran = crate::deploy::run(facade, &*registry()?, &crate::deploy::ServiceLink, &request, None);
+    // one approval runs it: another at once finds it taken
+    if !crate::actions::start_waiting(facade, &action_id, &format!("approved by {approver}: running"))? {
+        return Err(fail(format!(
+            "InstanceAction {action_id} is not waiting for an approval any more"
+        )));
+    }
+    let ran = registry().and_then(|registry| {
+        let link = crate::deploy::ServiceLink;
+        crate::deploy::run_approved(facade, &registry, &link, &request, &field(&action, "deployPlan"))
+    });
     let (status, report) = match &ran {
         Ok(outcome) => (
             crate::actions::DONE,

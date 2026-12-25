@@ -788,6 +788,8 @@ along with this software (see the LICENSE.md file). If not, see
             registry login a rollback's pull of the recorded digest takes</description></field>
         <field name="deployRequest" type="text-long"><description>A deploy by hand waiting for another member's approval:
             what was asked (the request#InstanceDeploy parameters; no value), which approve#InstanceDeploy runs</description></field>
+        <field name="deployPlan" type="text-very-long"><description>What each instance becomes by it (its image, its
+            components' commits), as its report shows it: what is approved, and all that runs</description></field>
         <field name="report" type="text-very-long"/>
         <!-- an unseal's (M6): the link generation and address that asked, which an approval is bound to, and until
             when the approval stands -->

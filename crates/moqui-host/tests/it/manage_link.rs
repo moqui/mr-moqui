@@ -756,7 +756,29 @@ fn transit_unseals_only_a_pinned_instance_under_its_policy_and_unsealed_is_taken
         .unwrap()
         .to_string();
     assert!(unsealed(&again, &wrapped).unwrap_err().contains(&action_id));
-    call(&gate, "approve#InstanceUnseal", &[("instanceActionId", &action_id)]).unwrap();
+    let (generation, address) = {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let action = factory
+            .entity()
+            .unwrap()
+            .find("moqui.server.instance.InstanceAction")
+            .unwrap()
+            .eq("instanceActionId", Value::string(&action_id))
+            .one()
+            .unwrap()
+            .unwrap();
+        let shown = |name: &str| action.get(name).map(to_plain_string).unwrap_or_default();
+        (shown("linkGeneration"), shown("remoteAddress"))
+    };
+    let approval = [
+        ("instanceActionId", action_id.as_str()),
+        ("linkGeneration", generation.as_str()),
+        ("remoteAddress", address.as_str()),
+    ];
+    call(&gate, "approve#InstanceUnseal", &approval).unwrap();
     assert_eq!(unsealed(&again, &wrapped).unwrap(), root);
 
     // a revoke: transit refuses the instance (its link key is not pinned), so its link is refused too

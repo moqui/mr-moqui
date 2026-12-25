@@ -820,6 +820,36 @@ fn a_deploy_needs_the_environments_approver_group_and_a_second_member() {
         field_of(&facade, ACTION, "instanceActionId", &waiting, "statusId"),
         "IasWaiting"
     );
+    // once
+    let (refused, _) = call("approve#InstanceDeploy", &[("instanceActionId", waiting.as_str())]);
+    assert!(refused.contains("not a deploy waiting"), "{refused}");
+
+    // what is approved is what the action says each instance becomes: one that would become something else is not run
+    login(&fleet.vault.maker.user);
+    let (errors, asked) = call("request#InstanceDeploy", &deploy_params);
+    assert!(errors.is_empty(), "{errors}");
+    let waiting = moqui_lib::object::to_plain_string(&asked["instanceActionId"]);
+    let says = field_of(&facade, ACTION, "instanceActionId", &waiting, "report");
+    assert!(
+        says.contains(&format!(
+            "AppInstance {app}: component site at {COMMIT_PASSED} from {SITE_URL}"
+        )),
+        "{says}"
+    );
+    set_row(
+        &facade,
+        ACTION,
+        "instanceActionId",
+        &waiting,
+        &[("deployPlan", "AppInstance other: component site at another")],
+    );
+    login(&fleet.vault.approver.user);
+    let (refused, _) = call("approve#InstanceDeploy", &[("instanceActionId", waiting.as_str())]);
+    assert!(refused.contains("deployChanged"), "{refused}");
+    assert_eq!(
+        field_of(&facade, ACTION, "instanceActionId", &waiting, "statusId"),
+        "IasFailed"
+    );
 
     // a deployment's prepare and deploy are its deploy step's: a caller with authorization on is refused
     login(&fleet.vault.maker.user);

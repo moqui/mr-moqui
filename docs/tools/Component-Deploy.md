@@ -391,7 +391,8 @@ over the manager link, not by an attestation posted to its REST:
     files, a database's admin login for its backup) is leased, and approving the deploy is opening that lease, unless
     the environment has machine access; a deploy's lease is never approved by its requester. With an approver group,
     a deploy by hand that opens nothing waits for another member's `approve#InstanceDeploy` (Approve on the action),
-    unless the environment is `singlePersonDeploy`. The caller is checked (INSTANCE_ADMIN and the group) before any
+    unless the environment is `singlePersonDeploy`. The action says what each instance becomes, and only that runs: when
+    an image's row or the environment's instances were changed since, the deploy fails and is asked for again. The caller is checked (INSTANCE_ADMIN and the group) before any
     authorization is turned off.
   - **The roll.** A change that touches a database backs it up first (the database kind's `backup#DatabaseInstance`,
     into the server's `-backups` volume, as `file.partial` renamed once whole, at most `manage@backup-wait-seconds`).

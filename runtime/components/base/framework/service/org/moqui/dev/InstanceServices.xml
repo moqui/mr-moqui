@@ -492,7 +492,9 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Approve a deploy by hand that waits for another member of its environment's approver group (it opens
             no vault item, or runs under machine access, and the environment is not singlePersonDeploy): INSTANCE_ADMIN
-            and a member of the group, never its requester; the deploy then runs as it was asked.</description>
+            and a member of the group, never its requester; the deploy then runs as it was asked, once. One that would do
+            anything else than its action says (an image's row or the environment's instances were changed since) fails:
+            it is asked for again.</description>
         <in-parameters><parameter name="instanceActionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>

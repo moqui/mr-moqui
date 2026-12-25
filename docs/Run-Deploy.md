@@ -4133,8 +4133,10 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   a member's approval. Re-pairing clears the pinned key, the link's signing key and the share set.
 - **The unseal policy** (`InstanceEnvironment.unsealPolicyEnumId`): `IupAutomatic` answers while the link key is pinned;
   `IupApproval` holds each unseal for a member's approval: an unseal `InstanceAction` waits, the approver group hears of
-  it (topic `InstanceUnsealApproval`), `approve#InstanceUnseal` (INSTANCE_ADMIN and the approver group) lets the
-  instance's next unseal through, once, on the link generation and from the address that asked, within 15 minutes. Every unseal is an `InstanceAction` and a Monitor unseal
+  it (topic `InstanceUnsealApproval`), and Approve on the action of the instance's page (`approve#InstanceUnseal`,
+  INSTANCE_ADMIN and the approver group) lets the instance's next unseal through, once, on the link generation and from
+  the address that asked, within 15 minutes. It approves the ask the page shows: when the instance asked again since,
+  on another link, the page shows that one to approve. Every unseal is an `InstanceAction` and a Monitor unseal
   (`moqui.instance.unseals`), told apart when it comes from an address the instance never unsealed from
   (`moqui.instance.new_address`, the shipped alert rule). The policy is a rule the manager keeps: a compromised manager
   holds the transit keys whatever it says (§4.9).

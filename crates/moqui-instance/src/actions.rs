@@ -32,12 +32,13 @@ use std::time::Duration;
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_vault_server::lease::{Ask, LeaseRegistry};
 use moqui_vault_server::machine;
 
-use crate::common::{fail, field, now, one, ACTION};
+use crate::common::{fail, field, find, now, one, ACTION};
 use crate::plan::{environment_of, instance, lease_limit};
 
 pub const WAITING: &str = "IasWaiting";
@@ -129,6 +130,39 @@ pub fn record(
     Ok(id)
 }
 
+/// Takes the action `action_id` out of waiting for `body`, which sets what it becomes: the row is read and written under
+/// its lock in a transaction of its own, so of two that approve, run or cancel it at once one has it. False when it does
+/// not wait any more; `body`'s refusal leaves it waiting.
+pub(crate) fn take_waiting(
+    facade: &EntityFacade,
+    action_id: &str,
+    body: impl FnOnce(&mut EntityValue) -> Result<(), LibError>,
+) -> Result<bool, LibError> {
+    facade
+        .transactions_for(ACTION)?
+        .run(TransactionAttribute::ForceNew, None, || -> Result<bool, LibError> {
+            let row = find(facade, ACTION)?
+                .eq("instanceActionId", Value::string(action_id))
+                .for_update(true)
+                .one()?;
+            let Some(mut row) = row.filter(|row| field(row, "statusId") == WAITING) else {
+                return Ok(false);
+            };
+            body(&mut row)?;
+            row.update(facade)?;
+            Ok(true)
+        })
+}
+
+/// [`take_waiting`] for one that runs it now.
+pub(crate) fn start_waiting(facade: &EntityFacade, action_id: &str, report: &str) -> Result<bool, LibError> {
+    take_waiting(facade, action_id, |row| {
+        row.set("statusId", Value::string(RUNNING));
+        row.set("report", Value::string(report));
+        Ok(())
+    })
+}
+
 /// Ends an action that waits for its lease (Monitor cancelled or timed out its recovery action): marked failed with
 /// `why`, and its lease ended, so its waiting thread runs nothing. True when it was waiting; an action that runs or
 /// ended is left as it is.
@@ -141,7 +175,7 @@ pub fn cancel_waiting(
     let Some(row) = one(facade, ACTION, "instanceActionId", action_id)? else {
         return Err(fail(format!("No InstanceAction {action_id}")));
     };
-    if field(&row, "statusId") != WAITING {
+    if !start_waiting(facade, action_id, why)? {
         return Ok(false);
     }
     finish(facade, action_id, FAILED, why)?;
@@ -577,46 +611,36 @@ pub fn wait_then_run(
             if let Some(user) = &user {
                 sign_in_as(&facade, user, &format!("the waiting action {waiting_action}"));
             }
-            // the waiting row's state now: an action cancelled while it waited ([`cancel_waiting`]) runs nothing
-            let status_now = || {
-                one(&facade, ACTION, "instanceActionId", &waiting_action)
-                    .ok()
-                    .flatten()
-                    .map(|row| field(&row, "statusId"))
-                    .unwrap_or_default()
-            };
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Err(err) = registry.wait_open(&facade, &thread_lease, limit) {
+                let opened = registry.wait_open(&facade, &thread_lease, limit);
+                if opened.is_err() {
                     registry.forget(&thread_lease);
-                    return Err(err);
                 }
-                if status_now() != WAITING {
-                    end_lease(
-                        &facade,
-                        &registry,
-                        &Opened {
-                            lease_id: Some(thread_lease.clone()),
-                            ..Opened::default()
-                        },
-                    );
-                    return Err(fail(format!(
-                        "the action {waiting_action} was cancelled while it waited for its lease"
-                    )));
+                // running: a cancel from here on leaves it to end as it does; one before it ended the action, which runs
+                // nothing
+                if !start_waiting(&facade, &waiting_action, "its lease is open: running")? {
+                    if opened.is_ok() {
+                        end_lease(
+                            &facade,
+                            &registry,
+                            &Opened {
+                                lease_id: Some(thread_lease.clone()),
+                                ..Opened::default()
+                            },
+                        );
+                    }
+                    return Ok(None);
                 }
-                // running: a cancel from here on leaves it to end as it does
-                finish(&facade, &waiting_action, RUNNING, "its lease is open: running")?;
-                body(&facade, &registry, &thread_lease)
+                opened?;
+                body(&facade, &registry, &thread_lease).map(Some)
             }));
             let (status, report) = match ran {
-                Ok(Ok(line)) => (DONE, line),
+                Ok(Ok(Some(line))) => (DONE, line),
+                // cancelled while it waited: its row says so already
+                Ok(Ok(None)) => return,
                 Ok(Err(err)) => (FAILED, err.message().to_string()),
                 Err(_) => (FAILED, "the action failed".to_string()),
             };
-            let now = status_now();
-            if now != WAITING && now != RUNNING {
-                // cancelled while it waited: its row says so already
-                return;
-            }
             if let Err(err) = finish(&facade, &waiting_action, status, &report) {
                 tracing::error!("Instances: the waiting action {waiting_action} was not updated: {err}");
             }

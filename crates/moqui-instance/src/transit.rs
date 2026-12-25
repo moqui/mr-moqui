@@ -337,6 +337,10 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     })
 }
 
+fn generation_value(ask: &Ask<'_>) -> Value {
+    Value::I64(i64::try_from(ask.generation).unwrap_or(i64::MAX))
+}
+
 /// An unseal action row for `ask`, with the link generation and address that asked; its id.
 fn record(facade: &EntityFacade, ask: &Ask<'_>, status: &str, report: &str) -> Result<String, LibError> {
     let mut row = facade.make_value(ACTION)?;
@@ -346,10 +350,7 @@ fn record(facade: &EntityFacade, ask: &Ask<'_>, status: &str, report: &str) -> R
     row.set("statusId", Value::string(status));
     row.set("machineAccess", Value::string("N"));
     row.set("report", Value::string(report));
-    row.set(
-        "linkGeneration",
-        Value::I64(i64::try_from(ask.generation).unwrap_or(i64::MAX)),
-    );
+    row.set("linkGeneration", generation_value(ask));
     row.set("remoteAddress", Value::string(ask.remote));
     row.set("startDate", now());
     if status != WAITING && status != RUNNING {
@@ -415,36 +416,26 @@ fn ask_approval(
     } else {
         "the environment's approval policy"
     };
+    let asked = format!(
+        "waiting for a member's approval ({why}): an unseal asked on link generation {} from {}",
+        ask.generation, ask.remote
+    );
     let action_id = match unseal_actions(facade, ask.instance_id, WAITING)?.into_iter().next() {
-        Some(mut action) => {
+        Some(action) => {
+            let action_id = field(&action, "instanceActionId");
             if !same_ask(&action, ask) {
-                // what a member approves is the ask that waits now
-                action.set(
-                    "linkGeneration",
-                    Value::I64(i64::try_from(ask.generation).unwrap_or(i64::MAX)),
-                );
-                action.set("remoteAddress", Value::string(ask.remote));
-                action.set(
-                    "report",
-                    Value::string(format!(
-                        "waiting for a member's approval ({why}): an unseal asked on link generation {} from {}",
-                        ask.generation, ask.remote
-                    )),
-                );
-                action.update(facade)?;
+                // what a member approves is the ask that waits now; one approved meanwhile stays as it was approved
+                crate::actions::take_waiting(facade, &action_id, |action| {
+                    action.set("linkGeneration", generation_value(ask));
+                    action.set("remoteAddress", Value::string(ask.remote));
+                    action.set("report", Value::string(&asked));
+                    Ok(())
+                })?;
             }
-            field(&action, "instanceActionId")
+            action_id
         }
         None => {
-            let id = record(
-                facade,
-                ask,
-                WAITING,
-                &format!(
-                    "waiting for a member's approval ({why}): an unseal asked on link generation {} from {}",
-                    ask.generation, ask.remote
-                ),
-            )?;
+            let id = record(facade, ask, WAITING, &asked)?;
             tell(
                 ask.instance_id,
                 if group.is_empty() { "ADMIN" } else { &group },
@@ -488,35 +479,44 @@ fn tell(instance_id: &str, group: &str, topic: &str, what: &str, remote: &str) {
 
 /// A member approves a waiting unseal (`approve#InstanceUnseal`): the caller is checked under its own authorization
 /// first (INSTANCE_ADMIN and the environment's approver group), then the action runs, and the instance's next unseal on
-/// the link generation and from the address that asked takes it, within 15 minutes.
-pub fn approve(facade: &EntityFacade, action_id: &str) -> Result<String, LibError> {
+/// the link generation and from the address that asked takes it, within 15 minutes. The `generation` and `remote` address
+/// are those the member was shown: refused when another ask took their place since.
+pub fn approve(facade: &EntityFacade, action_id: &str, generation: &str, remote: &str) -> Result<String, LibError> {
     let action = one(facade, ACTION, "instanceActionId", action_id)?
         .filter(|action| field(action, "actionEnumId") == UNSEAL_ACTION)
         .ok_or_else(|| fail(format!("No unseal InstanceAction {action_id}")))?;
     let instance_id = field(&action, "appInstanceId");
     crate::link::check_caller(facade, &instance(facade, &instance_id)?)?;
-    if field(&action, "statusId") != WAITING {
-        return Err(fail(format!(
-            "InstanceAction {action_id} is not waiting for an approval"
-        )));
-    }
     let user = moqui_core::user::current_user_id()
         .ok()
         .flatten()
         .ok_or_else(|| fail("an approval is a signed-in member's"))?;
     let _authz = authz_off();
-    let mut action = action;
-    action.set("statusId", Value::string(RUNNING));
-    action.set("userId", Value::string(&user));
-    action.set(
-        "approvedUntil",
-        moqui_core::user::stamp_value(moqui_core::user::now_millis() + APPROVAL_MILLIS),
-    );
-    action.set(
-        "report",
-        Value::string(format!("{}; approved by {user}", field(&action, "report"))),
-    );
-    action.update(facade)?;
+    let taken = crate::actions::take_waiting(facade, action_id, |action| {
+        let (asked_on, asked_from) = (field(action, "linkGeneration"), field(action, "remoteAddress"));
+        if asked_on != generation || asked_from != remote {
+            return Err(fail(format!(
+                "InstanceAction {action_id} now waits for an unseal asked on link generation {asked_on} from \
+                 {asked_from}, not the one approved: look at it again (reasonCode askChanged)"
+            )));
+        }
+        action.set("statusId", Value::string(RUNNING));
+        action.set("userId", Value::string(&user));
+        action.set(
+            "approvedUntil",
+            moqui_core::user::stamp_value(moqui_core::user::now_millis() + APPROVAL_MILLIS),
+        );
+        action.set(
+            "report",
+            Value::string(format!("{}; approved by {user}", field(action, "report"))),
+        );
+        Ok(())
+    })?;
+    if !taken {
+        return Err(fail(format!(
+            "InstanceAction {action_id} is not waiting for an approval"
+        )));
+    }
     tracing::warn!("Instances: {user} approved an unseal of AppInstance {instance_id} (InstanceAction {action_id})");
     Ok(instance_id)
 }
