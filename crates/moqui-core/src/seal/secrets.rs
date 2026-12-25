@@ -125,6 +125,8 @@ pub(crate) struct Cache {
     loaded_at: Option<Instant>,
     /// No read before then, after one that failed.
     retry_at: Option<Instant>,
+    /// The error of a read that found rows of another seal, and until a read works.
+    foreign: Option<String>,
     /// That the values are old was logged.
     late: bool,
     /// A thread reads the rows again: the others use the values.
@@ -155,17 +157,27 @@ impl Cache {
 
     /// Whether this caller reads the rows now: always before the first read, and then one thread at a time.
     fn due(&self) -> bool {
+        if !self.read_before() {
+            return true;
+        }
         let now = Instant::now();
-        self.loaded_at.is_none_or(|at| {
-            !self.reading && now.duration_since(at) >= REFRESH && self.retry_at.is_none_or(|retry| now >= retry)
-        })
+        let old = self.foreign.is_some() || self.loaded_at.is_none_or(|at| now.duration_since(at) >= REFRESH);
+        old && !self.reading && self.retry_at.is_none_or(|retry| now >= retry)
     }
 
-    fn find(&self, name: &str) -> Found {
-        match self.refused.get(name) {
+    /// Whether there is an answer from a read before.
+    fn read_before(&self) -> bool {
+        self.loaded_at.is_some() || self.foreign.is_some()
+    }
+
+    fn find(&self, name: &str) -> Result<Found, Error> {
+        if let Some(foreign) = &self.foreign {
+            return Err(Error::new(foreign.as_str()));
+        }
+        Ok(match self.refused.get(name) {
             Some(refused) => Found::Refused(refused.clone()),
             None => Found::Value(self.values.get(name).cloned()),
-        }
+        })
     }
 }
 
@@ -802,9 +814,9 @@ fn find(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Found, Err
     let (changes, _turn) = {
         let mut cache = lock(&keeper.secret_values);
         if !cache.due() {
-            return Ok(cache.find(name));
+            return cache.find(name);
         }
-        let again = cache.loaded_at.is_some();
+        let again = cache.read_before();
         cache.reading |= again;
         (cache.changes, again.then(|| Turn(keeper)))
     };
@@ -817,7 +829,18 @@ fn find(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Found, Err
         Ok(rows) => rows,
         Err(err) => return not_read(keeper, facade, name, err),
     };
-    let mut loaded = open_rows(&key, &recorded, &rows)?;
+    let mut loaded = match open_rows(&key, &recorded, &rows) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            // the other callers get the same until the rows are read again
+            let mut cache = lock(&keeper.secret_values);
+            if cache.changes == changes {
+                cache.foreign = Some(err.to_string());
+                cache.retry_at = Some(Instant::now() + RETRY);
+            }
+            return Err(err);
+        }
+    };
     record(keeper, facade, &loaded.generations);
     let mut cache = lock(&keeper.secret_values);
     if cache.changes == changes {
@@ -825,22 +848,27 @@ fn find(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Found, Err
         cache.refused = loaded.refused;
         cache.loaded_at = Some(Instant::now());
         cache.retry_at = None;
+        cache.foreign = None;
         cache.late = false;
         cache.changes += 1;
-    } else if cache.loaded_at.is_none() {
+    } else if !cache.read_before() {
         // sealed, or a secret written, since the read began: the next one reads it
         return Ok(match loaded.refused.remove(name) {
             Some(refused) => Found::Refused(refused),
             None => Found::Value(loaded.values.remove(name)),
         });
     }
-    Ok(cache.find(name))
+    cache.find(name)
 }
 
 /// The secret `name` when the rows could not be read (`err`): the value in memory, used on until a read works; before
 /// the first read, with no connection free, the row as the caller sees it.
 fn not_read(keeper: &Keeper, facade: &EntityFacade, name: &str, err: Error) -> Result<Found, Error> {
     let mut cache = lock(&keeper.secret_values);
+    if cache.foreign.is_some() {
+        cache.retry_at = Some(Instant::now() + RETRY);
+        return cache.find(name);
+    }
     let Some(loaded_at) = cache.loaded_at else {
         drop(cache);
         return match ErrorKind::of(&err) {
@@ -862,7 +890,7 @@ fn not_read(keeper: &Keeper, facade: &EntityFacade, name: &str, err: Error) -> R
             loaded_at.elapsed().as_secs()
         );
     }
-    Ok(found)
+    found
 }
 
 /// The secret `name` read from its row now (not the opened rows kept in memory); none when there is no row.

@@ -298,6 +298,13 @@ fn a_seal_under_which_no_stored_secret_opens_is_refused_with_an_alert() {
     let second = opened(&second_dir, "dev");
     let err = read_from(&second, &facade, "ops-token").unwrap_err();
     assert!(err.to_string().contains("not the one"), "{err}");
+    // the callers of the next second get the same, and the rows are read again after it
+    row(&facade, "ops-token").unwrap().delete(&facade).unwrap();
+    let again = read_from(&second, &facade, "ops-token").unwrap_err();
+    assert_eq!(again.to_string(), err.to_string());
+    assert!(!lock(&second.secret_values).due());
+    lock(&second.secret_values).retry_at = None;
+    assert!(read_from(&second, &facade, "ops-token").unwrap().is_none());
 }
 
 /// The keeper of another member of the cluster: the same seal in a runtime of its own.
