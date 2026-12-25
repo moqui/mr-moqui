@@ -631,7 +631,9 @@ fn how_much_a_person_keeps_is_limited_by_the_conf() {
             .one()
             .unwrap()
             .unwrap();
-        row.set("bodyBytes", Value::I64(1024 * 1024 - 4 * 1024));
+        // loaded with no size of its own: it counts by its length
+        row.set("bodyCipher", Value::string("bb".repeat(1024 * 1024 - 4 * 1024)));
+        row.set("bodyBytes", Value::Null);
         row.update(&facade).unwrap();
     });
     update(5, 1).unwrap();

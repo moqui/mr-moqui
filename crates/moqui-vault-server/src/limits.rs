@@ -107,13 +107,9 @@ pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str, 
     let Some(most) = limit("max-megabytes", 100) else {
         return Ok(());
     };
-    size_bodies(facade, &owner)?;
-    let bytes = total(facade, OWNER_ITEMS, &owner, "totalBytes")?.saturating_add(total(
-        facade,
-        OWNER_HISTORY,
-        &owner,
-        "totalBytes",
-    )?);
+    let bytes = total(facade, OWNER_ITEMS, &owner, "totalBytes")?
+        .saturating_add(total(facade, OWNER_HISTORY, &owner, "totalBytes")?)
+        .saturating_add(unsized_bytes(facade, &owner)?);
     let mut over = bytes.saturating_sub(most.saturating_mul(MEGABYTE));
     if let Write::Revision(item_id) = write {
         if over > 0 {
@@ -135,9 +131,9 @@ pub(crate) fn check_items(facade: &EntityFacade, vault: &EntityValue, me: &str, 
     Ok(())
 }
 
-/// Gives the rows of an owner's personal vaults that have no `bodyBytes` their body's own length, once each, so that the
-/// totals hold them.
-fn size_bodies(facade: &EntityFacade, owner: &str) -> Result<(), LibError> {
+/// The bytes of the bodies in an owner's personal vaults whose row has no `bodyBytes`, by their own length. Every write
+/// stores it, so there is none but in data loaded by hand.
+fn unsized_bytes(facade: &EntityFacade, owner: &str) -> Result<i64, LibError> {
     let vaults = find(facade, VAULT)?
         .eq("ownerUserId", Value::string(owner))
         .eq("vaultKindEnumId", Value::string(PERSONAL))
@@ -147,8 +143,9 @@ fn size_bodies(facade: &EntityFacade, owner: &str) -> Result<(), LibError> {
         .iter()
         .map(|vault| Value::string(field(vault, "vaultId")))
         .collect();
+    let mut bytes = 0_i64;
     if ids.is_empty() {
-        return Ok(());
+        return Ok(bytes);
     }
     for (entity, key) in [(ITEM, "vaultItemId"), (ITEM_HISTORY, "vaultItemId,revision")] {
         let rows = find(facade, entity)?
@@ -157,13 +154,12 @@ fn size_bodies(facade: &EntityFacade, owner: &str) -> Result<(), LibError> {
             .select_field(&format!("{key},bodyCipher"))
             .list()?;
         for row in rows.iter() {
-            let mut row = row.clone();
-            let body = field(&row, "bodyCipher");
-            crate::items::set_body(&mut row, body);
-            row.update(facade)?;
+            // two characters a byte
+            let length = i64::try_from(field(row, "bodyCipher").len() / 2).unwrap_or(i64::MAX);
+            bytes = bytes.saturating_add(length);
         }
     }
-    Ok(())
+    Ok(bytes)
 }
 
 /// An item's earlier revisions, newest first, without their bodies.
