@@ -90,6 +90,8 @@ feature("a data view is made of and shows no entity the tools may not read and n
                     make(entities[0], {dbViewEntityName, fieldAlias, entityAlias: "MASTER", fieldName})
             }
         })
+        const aliases = name => sys(() => Array.from(ec.entity.find(entities[0]).condition("dbViewEntityName", name).useCache(false).list()))
+            .map(row => row.fieldAlias).sort()
         const post = (transition, parameters) => render(TOOLS, "Data/Views/EditDbView/" + transition, parameters, "post").errors
         try {
             return {
@@ -97,6 +99,10 @@ feature("a data view is made of and shows no entity the tools may not read and n
                 master: post("setMasterEntity", {dbViewEntityName: PLAIN, entityAlias: "MASTER", entityName: "moqui.maps.LocationLatest"}),
                 kept: members()[PLAIN],
                 field: post("setMasterFields", {dbViewEntityName_0: PASSWORD, field_0: "moqui.security.UserAccount.currentPassword"}),
+                fieldsKept: aliases(PASSWORD),
+                chosen: post("setMasterFields", {dbViewEntityName_0: PLAIN, field_0: "moqui.basic.Uom.uomId", dbViewEntityName_1: PLAIN,
+                    field_1: "moqui.basic.Uom.description"}),
+                plain: aliases(PLAIN),
                 fieldOfRestricted: post("setMasterFields", {dbViewEntityName_0: RESTRICTED, field_0: "moqui.maps.LocationLatest.locationShareId"}),
                 changed: post("setMasterEntity", {dbViewEntityName: PLAIN, entityAlias: "MASTER", entityName: "moqui.basic.Enumeration"}),
                 after: members()[PLAIN]
@@ -105,12 +111,15 @@ feature("a data view is made of and shows no entity the tools may not read and n
             sys(removeAll)
         }
     },
-    then({shown, master, kept, field, fieldOfRestricted, changed, after}) {
+    then({shown, master, kept, field, fieldsKept, chosen, plain, fieldOfRestricted, changed, after}) {
         const refused = text => text.includes("is not available through this tool")
         refused(shown[0]) && refused(shown[1]) && shown[1].includes("pw")
         shown[2] == ""
         refused(master) && kept == "moqui.basic.Uom"
         refused(field) && refused(fieldOfRestricted)
+        // a view a field is refused for stays as it was
+        fieldsKept == ["pw", "username"]
+        chosen == "" && plain == ["description", "uomId"]
         changed == "" && after == "moqui.basic.Enumeration"
     }
 })
