@@ -285,7 +285,7 @@ fn a_page_made_anew_elsewhere_keeps_what_others_wrote_meanwhile() {
     let _serial = serial();
     let (context, facade) = setup();
     let _entered = context.enter();
-    for id in ["alice", "bob"] {
+    for id in ["alice", "ann", "bob"] {
         user(&facade, id);
     }
     login("alice");
@@ -342,7 +342,7 @@ fn a_page_made_anew_elsewhere_keeps_what_others_wrote_meanwhile() {
         false,
     ));
     assert_eq!(more.replace("More notes.\n\n", ""), now);
-    let (gone, _) = write(Some("Nowhere"), &notes, "x", false).unwrap();
+    let (gone, _) = write(Some("Notes"), &notes.replace("Notes", "Nowhere"), "x", false).unwrap();
     assert!(matches!(gone, PageEdit::Moved { .. }), "{gone:?}");
     // the same line by both: refused with who and what, and nothing is written
     let theirs = more.replace("- two", "- two by bob");
@@ -361,7 +361,9 @@ fn a_page_made_anew_elsewhere_keeps_what_others_wrote_meanwhile() {
         panic!("{refused:?}")
     };
     assert_eq!(lines, ["- two by bob"]);
-    assert!(moved[0].why.contains("changed the same lines"), "{}", moved[0].why);
+    // alice has changes in no version herself, so whose these lines are is not certain
+    let someone = "Someone changed the same lines of this page.";
+    assert_eq!(moved[0].why, someone);
     assert!(kept.contains("- two by bob") && !kept.contains("Much more"), "{kept}");
     assert_eq!(page::read_page_text(&key, "alice").unwrap().text, kept);
     let over = written(write(None, &more, &mine, true));
@@ -370,6 +372,33 @@ fn a_page_made_anew_elsewhere_keeps_what_others_wrote_meanwhile() {
         "{over}"
     );
 
+    // who it was is said where it is certain: bob alone has changes in no version, and these are of the same lines
+    crate::save(&key, None).unwrap();
+    let why = |from: &str, to: &str| match write(None, from, to, false).unwrap().0 {
+        PageEdit::Moved { moved, .. } => moved[0].why.clone(),
+        written => panic!("{written:?}"),
+    };
+    let edited = |who: &str, from: &str, to: &str| {
+        let made = page::Rewrite {
+            section: None,
+            from,
+            to,
+            mine: false,
+        };
+        written(page::put_together(&key, who, made))
+    };
+    let bobs = edited("bob", &over, &over.replace("- one by alice", "- one by bob"));
+    let mine = over.replace("- one by alice", "- one by me");
+    let named = why(&over, &mine);
+    assert!(
+        named.starts_with("bob") && named.ends_with(" changed the same lines of this page."),
+        "{named}"
+    );
+    // his are in a version, and ann's are of other lines
+    crate::save(&key, None).unwrap();
+    edited("ann", &bobs, &bobs.replace("Later.", "Later, by ann."));
+    assert_eq!(why(&over, &mine), someone);
+
     // one who may only read
     let before = page::read_page_text(&key, "alice").unwrap().text;
     *crate::lock(&crate::ACCESS_FOR_TEST) = Some(Ok((true, false)));
@@ -377,6 +406,61 @@ fn a_page_made_anew_elsewhere_keeps_what_others_wrote_meanwhile() {
     assert_eq!(refused.code, 403);
     *crate::lock(&crate::ACCESS_FOR_TEST) = None;
     assert_eq!(page::read_page_text(&key, "alice").unwrap().text, before);
+}
+
+/// A section edited elsewhere is found again by its heading and what is under it, not by its number among those alike; when that
+/// tells no one section, nothing is written. Marks of direction, which a terminal does not show, are no change.
+#[test]
+fn a_section_is_found_again_by_what_it_says() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let text = "# Minutes\n\n### Items\n\n- call \u{202A}+1 555\u{202C}\n- b\n\n### Empty\n";
+    let (key, _) = team_page("AGAIN", text);
+    let write = |section: &str, from: &str, to: &str| {
+        let made = page::Rewrite {
+            section: Some(section),
+            from,
+            to,
+            mine: false,
+        };
+        page::put_together(&key, "alice", made).unwrap().0
+    };
+    let written = |edit: PageEdit| match edit {
+        PageEdit::Written { text, .. } => text,
+        moved => panic!("{moved:?}"),
+    };
+    let gone = |edit: PageEdit| match edit {
+        PageEdit::Moved { moved, .. } => {
+            assert!(moved[0].why.starts_with("Someone took this section out"), "{moved:?}")
+        }
+        written => panic!("{written:?}"),
+    };
+    // one of the same heading is put in before it, and is the first now
+    let put_in = json!([{"insert": "### Items\n\n- x", "section": "Minutes"}]);
+    page::edit_page(&key, "alice", &as_changes(&put_in), None).unwrap();
+    let from = "### Items\n\n- call +1 555\n- b\n";
+    let now = written(write(
+        "Items",
+        from,
+        &from.replace("- b", "- b\n- c").replace("555", "556"),
+    ));
+    assert!(
+        now.contains("### Items\n\n- x\n\n### Items\n\n- call +1 556\n- b\n- c\n"),
+        "{now}"
+    );
+    // none has a line of it, two have as many, and an empty one is found while there is one
+    gone(write("Items", "### Items\n\n- other\n", "### Items\n\n- mine\n"));
+    let now = written(write("Items", "### Items\n\n- x\n", "### Items\n\n- x\n- b\n"));
+    gone(write("Items", "### Items\n\n- b\n", "### Items\n\n- mine\n"));
+    assert_eq!(page::read_page_text(&key, "alice").unwrap().text, now);
+    let now = written(write("Empty", "### Empty\n", "### Empty\n\nMine.\n"));
+    assert!(now.ends_with("### Empty\n\nMine.\n"), "{now}");
+    let another = json!([{"insert": "### Empty", "section": "Minutes"}, {"find": "Mine.", "replace": ""}]);
+    page::edit_page(&key, "alice", &as_changes(&another), None).unwrap();
+    gone(write("Empty", "### Empty\n", "### Empty\n\nMine.\n"));
 }
 
 #[test]

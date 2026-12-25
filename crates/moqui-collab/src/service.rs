@@ -264,6 +264,12 @@ fn edit_page(
                 edit
             }
             (None, Some((from, to))) => {
+                // with no text it was made of, all of the page would be there twice
+                if of_rewrite("from").is_none() {
+                    let text = "Read the page again, then edit it.";
+                    let text = moqui_core::l10n::localize(text).unwrap_or_else(|_| text.to_string());
+                    return Err(crate::Refusal::new(400, text));
+                }
                 let section = of_rewrite("section");
                 let made = crate::page::Rewrite {
                     section: section.as_deref(),

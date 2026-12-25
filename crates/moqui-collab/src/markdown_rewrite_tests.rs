@@ -229,6 +229,25 @@ fn two_changes_of_a_text_are_made_one_and_what_both_changed_is_told() {
     assert_eq!(merged.text, "# A\n\none changed\n\ntwo\n\n- x\n- z\n- mine\n");
     assert_eq!(merged.refused, ["one changed"]);
     assert_eq!(clean(merge("", "ours\n", "")), "ours\n");
+    // what either took out of one stretch is out, and the same change of both is made once
+    let without = |lines: &[&str]| lines.iter().fold(base.to_string(), |text, line| text.replace(line, ""));
+    for (ours, theirs) in [
+        (&["- y\n"][..], &["- y\n"][..]),
+        (&["- x\n", "- y\n"], &["- y\n", "- z\n"]),
+        (&["one\n\n"], &["one\n\n", "two\n\n"]),
+        (&["- y\n", "- z\n"], &["- y\n"]),
+    ] {
+        let all = without(&[ours, theirs].concat());
+        assert_eq!(clean(merge(base, &without(ours), &without(theirs))), all);
+        assert_eq!(clean(merge(base, &without(theirs), &without(ours))), all);
+    }
+    let same = base.replace("- y", "- why");
+    assert_eq!(
+        clean(merge(base, &same.replace("two", "2"), &same)),
+        same.replace("two", "2")
+    );
+    // but a line that one changed and the other took out is asked about
+    assert_eq!(merge(base, &same, &without(&["- y\n"])).refused, ["- why"]);
     // a part of theirs taken out that ours changed within
     let merged = merge(base, ours, "# A\n\n- x\n- y\n- z\n");
     assert!(
