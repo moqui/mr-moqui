@@ -411,8 +411,8 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
 }
 
 /// `delete#Vault`: a manager (or a single-secret vault's owner) deletes the vault, its items and their history, its
-/// members, key versions and recovery sessions, its machine access and its leases, which end first wherever they are
-/// held. Its events stay. The items the server held a key of are answered to rotate at their source (`rotateItems`).
+/// members and key versions, its machine access and its leases, which end first wherever they are
+/// held; its open recoveries end. Its events stay. The items the server held a key of are answered to rotate at their source (`rotateItems`).
 fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;

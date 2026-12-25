@@ -335,9 +335,11 @@ list), so a person asked to join sees it.
   holder, the member, or any other person in the vault's member list can cancel it. The server gives the starter the
   recovery key's wrap (`get#VaultRecoverySession`) only while the session is open, once those shares are delivered, and
   with a recent sign-in: whoever kept a whole recovery key opens no vault without the other holders.
-- **Replacing a used recovery key.** Shamir rebuilds the recovery key in the recovering holder's client, so once a
-  session has the shares it needs that client can hold the whole key and keep it, also when the session is then
-  cancelled or runs out. With the last of those shares the key is marked used (`usedDate`;
+- **Replacing a used recovery key.** Shamir rebuilds the recovery key in the recovering holder's client, so once that
+  holder was given the shares it needs their client can hold the whole key and keep it, also when a session is then
+  cancelled or runs out. Shares of one key combine whichever session they came through, so the server counts the holders
+  who ever gave that starter a share of it, in any session, of a vault deleted since too. With the last of those shares
+  the key is marked used (`usedDate`;
   `list#VaultRecoveryKeys` answers `used`, and a screen shows it as "used, replace") and the managers of every vault that
   lists it are told to replace it once the recovery ended. Until they do it still recovers those vaults: a second try, or
   another vault. After a recovery `moqui vault recovery start` offers to make a new one for the same holders.

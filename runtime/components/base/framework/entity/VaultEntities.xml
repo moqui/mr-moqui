@@ -401,7 +401,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="VaultRecoveryDelivery" package="moqui.security.vault" use="transactional" cache="never">
         <description>One holder's share sealed to a recovery session's ephemeral key and signed by the holder (V4), as the
             vault crate's SessionShare. Only the session's ephemeral key, in the recovering holder's client, opens
-            it.</description>
+            it. The row stays when the vault is deleted, its share emptied: the shares a holder was given count for the
+            recovery key's use.</description>
         <field name="recoverySessionId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="personalKeyId" type="id"/>

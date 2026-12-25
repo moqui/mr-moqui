@@ -35,8 +35,8 @@ use super::{
 };
 use crate::common::{
     authz_off, bump_revision, check_id, fail, field, find, int_field, json, membership, now, out, refused, required,
-    user, value, vault_row, Out, Params, MAX_WRAP_HEX, MEMBER, PERSONAL_KEY, RECOVERY_DELIVERY, RECOVERY_SESSION,
-    SHARED_KEY,
+    user, value, vault_row, Out, Params, MAX_WRAP_HEX, MEMBER, PERSONAL_KEY, RECOVERY_DELIVERY, RECOVERY_KEY,
+    RECOVERY_SESSION, SHARED_KEY,
 };
 use crate::events::{self, Event};
 use crate::members::{
@@ -55,9 +55,9 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     Ok(())
 }
 
-const OPEN: &str = "VrsOpen";
+pub(super) const OPEN: &str = "VrsOpen";
 const COMPLETED: &str = "VrsCompleted";
-const CANCELLED: &str = "VrsCancelled";
+pub(super) const CANCELLED: &str = "VrsCancelled";
 
 /// How long a session takes shares and may complete: a day. Its ephemeral key is in the recovering client's memory
 /// only, so a session outlives no restart of that client in any case.
@@ -132,6 +132,24 @@ fn counted_holders(
         }
     }
     Ok(counted)
+}
+
+/// How many holders ever sealed a share of this recovery key to a session `starter` started, in whatever state, of any
+/// vault, also one deleted since: the starter's client may have kept each, and shares of one split combine whichever
+/// session they came through.
+fn ever_given(facade: &EntityFacade, recovery_key_id: &str, starter: &str) -> Result<usize, LibError> {
+    let sessions = find(facade, RECOVERY_SESSION)?
+        .eq("recoveryKeyId", Value::string(recovery_key_id))
+        .eq("holderUserId", Value::string(starter))
+        .select_field("recoverySessionId")
+        .list()?;
+    let mut holders = BTreeSet::new();
+    for session in sessions.iter() {
+        for delivered in delivered_by(facade, &field(session, "recoverySessionId"))? {
+            holders.insert(field(&delivered, "userId"));
+        }
+    }
+    Ok(holders.len())
 }
 
 /// How many other holders' shares a recovery with this key needs beside the starter's own.
@@ -315,9 +333,10 @@ fn list_vault_recovery_sessions(_params: &Params, facade: &EntityFacade) -> Out 
 }
 
 /// `deliver#VaultRecoveryShare`: another holder's share, sealed in their client to the session's ephemeral key and
-/// signed with their active key. One share per holder per session; never the recovering holder's own. With the last one
-/// needed the recovering holder's client can rebuild the whole recovery key, whatever becomes of the session (completed,
-/// cancelled, run out), so the key is marked used in this transaction.
+/// signed with their active key. One share per holder per session; never the recovering holder's own. Once the holders
+/// who gave that starter a share, in this session or an earlier one, are as many as a recovery needs, the starter's
+/// client can rebuild the whole recovery key, whatever becomes of the sessions (completed, cancelled, run out), so the
+/// key is marked used in this transaction.
 fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -374,9 +393,14 @@ fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
-    let key = key_row(facade, &session.recovery_key_id)?.ok_or_else(|| fail("The session's recovery key is gone"))?;
+    // locked, so that of two shares given at once to two sessions the later sees the other
+    let key = find(facade, RECOVERY_KEY)?
+        .eq("recoveryKeyId", Value::string(&session.recovery_key_id))
+        .for_update(true)
+        .one()?
+        .ok_or_else(|| fail("The session's recovery key is gone"))?;
     // every share given counts here, one of a holder who lost the permission since too: the client has it
-    if delivered_by(facade, &session_id)?.len() >= others_needed(&key) {
+    if ever_given(facade, &session.recovery_key_id, &session.holder_user_id)? >= others_needed(&key) {
         super::mark_used(facade, &session.recovery_key_id)?;
     }
     Ok(out([("recoverySessionId", Value::string(session_id))]))

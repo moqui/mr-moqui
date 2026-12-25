@@ -256,19 +256,28 @@ pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<
         .map_err(|err| fail(format!("The notice to replace a used recovery key: {}", err.message())))
 }
 
-/// Deletes a deleted vault's recovery sessions and their shares.
+/// Ends a deleted vault's recovery sessions and empties their shares. The rows stay: who gave a share of a recovery key to
+/// whom counts for its use in other vaults (`deliver#VaultRecoveryShare`).
 pub(crate) fn forget_vault(facade: &EntityFacade, vault_id: &str) -> Result<(), LibError> {
-    let sessions = find(facade, RECOVERY_SESSION)?
+    let of_vault = find(facade, RECOVERY_SESSION)?
         .eq("vaultId", Value::string(vault_id))
         .list()?;
-    for session in sessions.iter() {
+    for session in of_vault.iter() {
         let shares = find(facade, RECOVERY_DELIVERY)?
             .eq("recoverySessionId", Value::string(field(session, "recoverySessionId")))
             .list()?;
         for share in shares.iter() {
-            share.delete(facade)?;
+            let mut share = share.clone();
+            share.set("sealedShare", Value::Null);
+            share.set("signature", Value::Null);
+            share.update(facade)?;
         }
-        session.delete(facade)?;
+        if field(session, "statusId") == sessions::OPEN {
+            let mut session = session.clone();
+            session.set("statusId", Value::string(sessions::CANCELLED));
+            session.set("endedDate", crate::common::now());
+            session.update(facade)?;
+        }
     }
     Ok(())
 }

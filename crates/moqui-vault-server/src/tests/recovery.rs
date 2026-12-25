@@ -138,17 +138,21 @@ fn turn_recovery_on(manager: &mut Client, vault_id: &str, org: &Org, maker: &str
     )
 }
 
-/// The held share of `user` from the recovery key list.
-fn held(user: &str, recovery_key_id: &str) -> Json {
+/// A recovery key as the list shows it to `user`.
+fn held_key(user: &str, recovery_key_id: &str) -> Json {
     let keys = recent(user, "list#VaultRecoveryKeys", json!({})).unwrap();
-    let key = keys["recoveryKeyList"]
+    keys["recoveryKeyList"]
         .as_array()
         .unwrap()
         .iter()
         .find(|key| text(key, "recoveryKeyId") == recovery_key_id)
         .cloned()
-        .unwrap();
-    key["holders"]
+        .unwrap()
+}
+
+/// The held share of `user` from the recovery key list.
+fn held(user: &str, recovery_key_id: &str) -> Json {
+    held_key(user, recovery_key_id)["holders"]
         .as_array()
         .unwrap()
         .iter()
@@ -703,4 +707,97 @@ fn a_member_cancels_a_recovery_and_the_recovery_prefix_is_reserved() {
     super::make_user(&facade, "recovery:rk-imposter");
     let reserved = super::call_as("recovery:rk-imposter", "list#Vaults", json!({})).unwrap_err();
     assert!(reserved.contains("reserved for recovery keys"), "{reserved}");
+}
+
+/// The shares given to one starter count together, whichever session and vault each was given in: with those of k - 1
+/// holders their client can rebuild the recovery key, so it is used then.
+#[test]
+fn the_shares_given_to_one_holder_count_across_their_sessions() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut h0 = Client::new(&facade, "h0");
+    let mut h1 = Client::new(&facade, "h1");
+    let mut h2 = Client::new(&facade, "h2");
+    let mut h3 = Client::new(&facade, "h3");
+    grant(
+        &facade,
+        "VAULT_TEST_HOLDERS",
+        "VAULT_RECOVERY",
+        &["h0", "h1", "h2", "h3"],
+    );
+    let org = make_org(&mut [&mut h0, &mut h1, &mut h2, &mut h3], 3);
+    let mut alice = Client::new(&facade, "alice");
+    let vaults: Vec<String> = (0..2)
+        .map(|_| {
+            let vault_id = shared_vault(&mut alice, &mut []);
+            turn_recovery_on(&mut alice, &vault_id, &org, "h0").unwrap();
+            vault_id
+        })
+        .collect();
+    // Alice's new key, which every holder checks
+    let key_id = new_id("pk");
+    let made = super::op(
+        &mut moqui_vault::ops::Session::default(),
+        json!({ "op": "personal_make", "personal_key_id": key_id, "user_id": "alice", "passphrase": "another long phrase" }),
+    )
+    .unwrap();
+    recent(
+        "alice",
+        "replace#PersonalKey",
+        json!({ "personalKeyId": key_id, "public": made["public"], "passphraseWrap": made["passphrase_wrap"],
+                "recoveryWrap": made["recovery_wrap"] }),
+    )
+    .unwrap();
+    for (holder, others) in [
+        (&mut h1, ["alice", "h0"].as_slice()),
+        (&mut h2, &["alice", "h0", "h1"]),
+        (&mut h3, &["alice", "h0", "h1"]),
+    ] {
+        for other in others {
+            holder.check(other);
+        }
+    }
+    let used = || held_key("h1", &org.recovery_key_id)["used"].clone();
+    for (vault_id, giver, whole) in [(&vaults[0], &mut h2, false), (&vaults[1], &mut h3, true)] {
+        let session_id = new_id("rs");
+        let checks = h1.checks();
+        let session = h1
+            .op(
+                json!({ "op": "recovery_session_start", "session_id": session_id, "record": org.record,
+                        "maker_public": org.maker_public, "held": held("h1", &org.recovery_key_id),
+                        "vault_id": vault_id, "subject_user_id": "alice", "subject_key_id": key_id,
+                        "subject_public": made["public"], "key_checks": checks }),
+            )
+            .unwrap();
+        recent("h1", "start#VaultRecovery", json!({ "session": session })).unwrap();
+        let listed = recent(&giver.user, "list#VaultRecoverySessions", json!({})).unwrap();
+        let row = listed["sessionList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| text(row, "recoverySessionId") == session_id)
+            .cloned()
+            .unwrap();
+        let checks = giver.checks();
+        let mine = held(&giver.user, &org.recovery_key_id);
+        let share = giver
+            .op(
+                json!({ "op": "recovery_share_deliver", "record": org.record, "maker_public": org.maker_public,
+                        "held": mine, "session": row["session"], "session_holder_public": row["holderPublic"],
+                        "session_holder": row["holderShare"], "key_checks": checks }),
+            )
+            .unwrap();
+        recent(
+            &giver.user,
+            "deliver#VaultRecoveryShare",
+            json!({ "recoverySessionId": session_id, "share": share }),
+        )
+        .unwrap();
+        assert_eq!(used(), json!(whole));
+        // a vault deleted leaves the share's sealed value nowhere, and its giver counted
+        recent("alice", "delete#Vault", json!({ "vaultId": vault_id })).unwrap();
+        let left = super::all_text(&facade, "moqui.security.vault.VaultRecoveryDelivery");
+        assert!(left.contains(&giver.user));
+        assert!(!left.iter().any(|value| *value == text(&share, "sealed")));
+    }
 }
