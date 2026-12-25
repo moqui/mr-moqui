@@ -1,6 +1,8 @@
 # Self audit: the system reviewed by the owner's model, with reports for upstream
 
-Status: built 2026-12-23 and archived. The guide is [docs/ai/Self-Audit.md](../../docs/ai/Self-Audit.md);
+Status: built 2026-12-23 and archived; the errors matched to conversations were built 2026-12-25, and the label `self-audit` that the
+issue template names is on GitHub. Open: a schedule after 0.1.0 ([Remaining-Work](../Remaining-Work.md#agents-assist-a2a-mcp-and-the-gateway)) and
+the live checks ([Testing-Needed](../Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway)). The guide is [docs/ai/Self-Audit.md](../../docs/ai/Self-Audit.md);
 [what the code asked for](#what-the-code-asked-for) says where the build differs from the design of 2026-12-16. For 0.1.0 (the user, 2026-12-16), so that it is there when the first users are: it
 saves them and us trouble, and makes how an issue is reported to the project the same for everyone.
 
@@ -36,7 +38,7 @@ Found when the code was read for the build, 2026-12-23. Where a section below sa
 | A Deny keeps out who has the System app | An Always inherited from `System.xml` is taken before any Deny is read (`user/authz.rs`), and `ADMIN` has no Always on all: grants are by group | `SELF_AUDIT` has an Always of its own for `ADMIN`, and the screens and services ask `isPermittedOwn` too, as Maps' configuration does |
 | Each step is an AI task | `run#AiTask` gives no cost, and a model named in the call drops the feature's local-only | The steps call `ec.llm.complete` |
 | A conversation held to local models is read by a local one | What was found in it would go to the remote model in the next step | With a remote model it is left out and counted; an audit on a local model reads it |
-| Monitoring's errors for the conversations | Requests and browser errors are kept for 7 days, error groups for 90 with no user | Matched by user, time and page for 7 days; before that the groups alone, and the report says so |
+| Monitoring's errors for the conversations | Requests and browser errors are kept for 7 days, error groups for 90 with no user | Failed requests are matched by user, time (10 minutes before a message to 2 after) and page (the last screen or below it) for 7 days; before that, and for a page's own JavaScript errors, the groups alone, and the report says so |
 | The examples open | `AgentAudit` is given to nobody by the seed data | Running an audit needs `SELF_AUDIT`, opening an example `AgentAudit` as well |
 | A site skill of the same name overrides | Only with `overrides:`; no diff, no way back, no word of a new shipped text | Built with the Instructions screen |
 

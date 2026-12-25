@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stateName" type="text-short"><description>pending, done, failed or out</description></field>
         <field name="leftOut" type="text-short"><description>Why it is out: private, local, encrypted, harness or changed</description></field>
         <field name="signs" type="text-medium"><description>A comma list of refused, takenBack, thumbsDown, toolFailed, stopped,
-            failed, repeated and lesson</description></field>
+            failed, repeated, lesson and pageError (a request of the person's page failed near what they asked)</description></field>
         <field name="signScore" type="number-integer"/>
         <field name="groupSeqId" type="id"/>
         <field name="errorText" type="text-long"/>
