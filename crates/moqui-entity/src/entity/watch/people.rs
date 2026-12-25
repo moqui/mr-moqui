@@ -13,7 +13,8 @@
  */
 
 //! Who has a record open. Two tabs of different users that are in view and are about one record see each other. A tab is
-//! told that this changed for it, never who is there: it asks, and is answered as its own user.
+//! told that this changed for it, never who is there: it asks, and is answered as its own user. It is told also when
+//! something changed and changed back between two turns, as it may have asked in between.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -60,6 +61,10 @@ pub struct People {
 pub(super) struct Presence {
     /// The records whose people may have changed.
     pub(super) moved: HashSet<u64>,
+    /// The users whose presence or typing at a record changed since the last turn, and whether it did more than once. It may
+    /// then be as it was last told, but a tab that asked in between was answered with what is no longer so, and is told in
+    /// any case.
+    turned: HashMap<(u64, Arc<str>), bool>,
     /// The users at records on each other member of the cluster.
     elsewhere: HashMap<Arc<str>, HashMap<u64, Here>>,
     /// What the other members were last told of each record, as a hash. None: there is none to tell.
@@ -92,6 +97,14 @@ impl Presence {
                 .map(|agents| 48 + agents.capacity() * std::mem::size_of::<Agent>())
                 .sum::<usize>()
             + self.moved.capacity() * 9
+            + self.turned.capacity() * (std::mem::size_of::<((u64, Arc<str>), bool)>() + 1)
+    }
+
+    /// What others see of `user` at the record of `key` changed.
+    fn turn(&mut self, key: u64, user: &Arc<str>) {
+        self.moved.insert(key);
+        let turned = self.turned.entry((key, Arc::clone(user)));
+        turned.and_modify(|again| *again = true).or_insert(false);
     }
 }
 
@@ -159,13 +172,20 @@ impl Tab {
 impl Tabs {
     /// What others see of the tab at `place` changed: whether it is in view or typed in.
     pub(super) fn moved(&mut self, place: u32) {
-        let Some(tab) = self.tabs.get(place) else {
-            return;
-        };
-        let sets = tab.sets.iter().filter_map(|set| self.sets.get(*set));
-        for focus in sets.flat_map(|set| set.focus.iter()).filter(|focus| focus.viewers) {
-            self.presence.moved.insert(focus.key);
+        let keys = self.shown_keys(place);
+        if let Some(tab) = self.tabs.get(place) {
+            for key in keys {
+                self.presence.turn(key, &tab.key.user);
+            }
         }
+    }
+
+    /// The records whose people the tab at `place` shows, each once, however many parts of its screen are about it.
+    fn shown_keys(&self, place: u32) -> HashSet<u64> {
+        let sets = self.tabs.get(place).into_iter().flat_map(|tab| &tab.sets);
+        let sets = sets.filter_map(|set| self.sets.get(*set));
+        let shown = sets.flat_map(|set| set.focus.iter()).filter(|focus| focus.viewers);
+        shown.map(|focus| focus.key).collect()
     }
 
     /// A tab about the record of `key` was told of a change by `user`.
@@ -221,6 +241,12 @@ impl Tabs {
 
     fn take_people(&mut self) -> People {
         let moved = std::mem::take(&mut self.presence.moved);
+        let mut again: HashMap<u64, Vec<Arc<str>>> = HashMap::new();
+        for ((key, user), more) in std::mem::take(&mut self.presence.turned) {
+            if more {
+                again.entry(key).or_default().push(user);
+            }
+        }
         let mut out = People::default();
         if self.presence.announced.is_some() {
             let here: Vec<Present> = moved
@@ -252,6 +278,7 @@ impl Tabs {
             };
             let mut records = Vec::new();
             let mut state = Vec::new();
+            let mut went_back = false;
             for focus in tab
                 .sets
                 .iter()
@@ -267,11 +294,15 @@ impl Tabs {
                 if !others.is_empty() && !records.contains(&record) {
                     state.push(hash_of((focus.key, others)));
                     records.push(record);
+                    let mut turned = again.get(&focus.key).into_iter().flatten();
+                    // past the most that are told apart, a user is among the many
+                    let last = all.last().filter(|_| all.len() >= PEOPLE);
+                    went_back |= turned.any(|user| *user != tab.key.user && last.is_none_or(|(last, _)| user <= last));
                 }
             }
             state.sort_unstable();
             let state = if state.is_empty() { 0 } else { hash_of(state) };
-            let Some(socket) = tab.socket.filter(|_| state != tab.people) else {
+            let Some(socket) = tab.socket.filter(|_| state != tab.people || went_back) else {
                 continue;
             };
             out.tabs.push(PeopleNews {
@@ -325,7 +356,9 @@ impl Watches {
                 // what no state is, so the next turn tells it whatever there is
                 tab.people = u64::MAX;
             }
-            tabs.moved(place);
+            // nothing about its user changed: the others are not told
+            let keys = tabs.shown_keys(place);
+            tabs.presence.moved.extend(keys);
         });
     }
 
@@ -362,13 +395,24 @@ impl Watches {
     pub fn people_elsewhere(&self, member: &str, present: Vec<Present>) {
         self.with_tabs(|tabs| {
             let held = tabs.presence.elsewhere.entry(Arc::from(member)).or_default();
+            let mut turned: Vec<(u64, Arc<str>)> = Vec::new();
+            let mut keys = Vec::new();
             for one in present {
-                if one.people.is_empty() {
-                    held.remove(&one.key);
-                } else {
+                keys.push(one.key);
+                let before = held.remove(&one.key).unwrap_or_default();
+                // both are in order, as `Here` is
+                let not_in = |list: &Here, user: &(Arc<str>, bool)| list.binary_search(user).is_err();
+                let users = before.iter().filter(|user| not_in(&one.people, user));
+                let users = users.chain(one.people.iter().filter(|user| not_in(&before, user)));
+                let users: HashSet<&Arc<str>> = users.map(|(user, _)| user).collect();
+                turned.extend(users.into_iter().map(|user| (one.key, Arc::clone(user))));
+                if !one.people.is_empty() {
                     held.insert(one.key, one.people);
                 }
-                tabs.presence.moved.insert(one.key);
+            }
+            tabs.presence.moved.extend(keys);
+            for (key, user) in turned {
+                tabs.presence.turn(key, &user);
             }
         });
     }
