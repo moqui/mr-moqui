@@ -2331,6 +2331,45 @@ fn a_refused_internal_login_is_one_line_of_the_log() {
     session::reset_session();
 }
 
+/// A login asks where its visit's address is, once for a visit, and not at all with
+/// `server-stats@visit-ip-info-on-login` false.
+#[test]
+fn a_login_asks_for_the_place_of_its_address_unless_turned_off() {
+    let ctx = ExecutionContextFactory::test_context_with("", crate::service::ServicePools::inline());
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let factory = std::sync::Arc::clone(ctx.factory());
+    let services = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/components/base/framework/service/org/moqui/impl/ServerServices.xml"
+    );
+    crate::service::lint(&[services.into()]).unwrap();
+    create_user(&facade, "ada", "Secret1!", |_| {});
+    // what a login leaves to the workers: other work too, the same each time
+    let left_by_a_login = |place: Option<&str>| {
+        session::reset_session();
+        super::super::visit::record_visit().unwrap();
+        let mut visit = facade.make_value(session::VISIT).unwrap();
+        visit.set("visitId", Value::string(session::visit_id().unwrap().unwrap()));
+        visit.set("clientIpAddress", Value::string("203.0.113.9"));
+        if let Some(place) = place {
+            visit.set("clientIpTimeZone", Value::string(place));
+        }
+        visit.update(&facade).unwrap();
+        let before = factory.service_pools().pending();
+        login_user("ada", "Secret1!").unwrap();
+        factory.service_pools().pending() - before
+    };
+    let asked = left_by_a_login(None);
+    let placed = left_by_a_login(Some("Europe/Paris"));
+    assert_eq!(asked, placed + 1, "one known to be somewhere is not asked for");
+    let setting = "server-stats@visit-ip-info-on-login".to_string();
+    factory.set_conf_overlay([(setting, "false".to_string())].into());
+    assert_eq!(left_by_a_login(None), placed, "turned off");
+    session::reset_session();
+}
+
 fn open_ctx() -> (crate::context::ExecutionContext, EntityFacade) {
     session::reset_session();
     let ctx = ExecutionContextFactory::test_context();

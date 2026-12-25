@@ -237,6 +237,8 @@ struct RequestTelemetry {
     /// Whether the conf now keeps every query value in a span (`<telemetry query-values="all">`), not only
     /// [`KEPT_QUERY_VALUES`] (SEC-TLS-18).
     all_query_values: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether a span keeps no IP address (`logging@client-address` false).
+    hide_addresses: fn() -> bool,
 }
 
 type TokenRoutes = Arc<dyn Fn() -> Arc<moqui_core::screen::token_route::Redaction> + Send + Sync>;
@@ -430,6 +432,7 @@ pub(crate) async fn listen(
             let factory = Arc::clone(&factory);
             Arc::new(move || moqui_core::screen::token_route::redaction(&factory))
         },
+        hide_addresses: crate::logging::addresses_hidden,
         all_query_values: {
             let factory = Arc::clone(&factory);
             Arc::new(move || factory.conf_setting("telemetry", "query-values") == "all")
@@ -1737,7 +1740,11 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     span.set_attribute("url.path", Value::string(&path));
     span.set_attribute("url.scheme", Value::string(if https { "https" } else { "http" }));
     span.set_attribute("server.address", Value::string(&host));
-    span.set_attribute("client.address", Value::string(&client_ip));
+    let kept = |text: &str| match (state.hide_addresses)() {
+        true => crate::logging::without_addresses(text).into_owned(),
+        false => text.to_string(),
+    };
+    span.set_attribute("client.address", Value::string(kept(&client_ip)));
     span.set_attribute("user_agent.original", Value::string(&agent));
     let all_values = (state.all_query_values)();
     span.set_attribute(
@@ -1797,10 +1804,15 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     let mut has_error = false;
     if let Some(identity) = &identity {
         for (key, value) in &identity.attributes {
-            span.set_attribute(key, value.clone());
+            if key != "exception.message" {
+                span.set_attribute(key, value.clone());
+            }
         }
         if let Some(error) = identity.attributes.get("exception.message").and_then(Value::as_str) {
-            span.set_error(error);
+            // a refusal's message may name the client's address
+            let error = kept(error);
+            span.set_attribute("exception.message", Value::string(&error));
+            span.set_error(&error);
             has_error = true;
         }
         if let Some(session) = &identity.session {

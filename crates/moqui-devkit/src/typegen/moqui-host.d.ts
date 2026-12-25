@@ -1236,6 +1236,8 @@ interface MoquiUserFacade {
     /** The `moqui.server.Visit` of this session as a map, null outside one. */
     readonly visit: MoquiMap | null;
     getVisit(): MoquiMap | null;
+    /** What names this session in find#Sessions and what is kept for it alone: its visitId, or a key of its own where the server keeps no visits; null outside one. */
+    readonly sessionKey: string | null;
     /** End another session of the signed-in user by its visit (`org.moqui.impl.UserServices.end#UserVisit`); the web sessions ended. */
     endVisit(visitId: string): number;
     /** A null or empty username or password fails as a wrong one does: false, with the message in ec.message. */

@@ -1291,7 +1291,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="p256dhKey" type="text-medium"><description>The browser's P-256 public key (base64url)</description></field>
         <field name="authSecret" type="text-medium" encrypt="true" audit="count"><description>The browser's 16-byte auth secret (base64url)</description></field>
         <field name="userAgent" type="text-medium"/>
-        <field name="visitId" type="id"><description>The visit that stored it, whose end deletes a browser's</description></field>
+        <field name="visitId" type="id"><description>The visit that stored it (or its session's key, HttpSession.visitId), whose end deletes a browser's</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastSuccessDate" type="date-time"/>
         <field name="lastFailureDate" type="date-time"/>

@@ -28,7 +28,8 @@
   <entity entity-name="DelegatedSession" package="moqui.security.public" runtime="true" generic-access="none">
     <field name="delegatedSessionId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
-    <field name="visitId" type="id"/>
+    <field name="visitId" type="id"><description>The visit it was issued in, whose end ends it, or the session's key where
+      no visits are kept (HttpSession.visitId)</description></field>
     <field name="credentialHash" type="text-medium"><description>ec.user.singleUseCodeHash of the account's
       currentPassword and passwordSalt joined by "|" when the delegation was issued (the framework's salted simple hash,
       hex, by the password hash type, SHA-256 by default; not a plain SHA-256): a credential change ends it (a hash meant

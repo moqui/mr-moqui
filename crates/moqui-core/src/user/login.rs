@@ -475,6 +475,8 @@ pub fn count_failed_login(user_id: &str) -> Result<(), Error> {
     increment_failed(&entity_facade()?, user_id)
 }
 
+/// Asked by a login for the place of its visit's address ([`look_up_visit_address`]).
+const VISIT_ADDRESS_SERVICE: &str = "org.moqui.impl.ServerServices.get#VisitClientIpData";
 /// The service that compares a code with the user's factors, with no count (`UserServices.xml`).
 const COMPARE_CODE: &str = "org.moqui.impl.UserServices.compare#UserAuthcFactorCode";
 /// The service that compares a code with the account's recovery of a lost factor, with no count.
@@ -2878,7 +2880,7 @@ pub fn logout() -> Result<(), Error> {
         match entity_facade() {
             Ok(facade) => {
                 // The browser this visit subscribed gets no more pushes for this user.
-                if let Some(visit) = session::visit_id().ok().flatten() {
+                if let Some(visit) = session::session_key() {
                     crate::service::web_push::forget_visit(&facade, &user_id, &visit);
                 }
                 mark_logged_out(&facade, &user_id)
@@ -3164,7 +3166,7 @@ fn reauth_password(user_id: &str, password: &str) -> Result<(), Error> {
 
 /// A login or logout changes what the session's user may open: the shell providers kept for it go.
 fn forget_shell_providers() {
-    let visit = session::visit_id().ok().flatten();
+    let visit = session::session_key();
     ExecutionContext::with_current(|ec| crate::screen::shell::forget_shell_providers(ec.factory(), visit.as_deref()));
 }
 
@@ -3443,6 +3445,9 @@ fn finish_login(
         }
         link_visit(facade, &user_id)
     })?;
+    if let Err(err) = look_up_visit_address(facade) {
+        tracing::warn!(%user_id, "where the address of a sign-in is was not asked: {err}");
+    }
     // As Java's `UserFacadeImpl`, a web login runs the webapp's after-login actions.
     if crate::web::current_request().is_some() {
         if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
@@ -3636,6 +3641,37 @@ fn link_visit(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     visit.set("userId", Value::string(user_id));
     visit.update(facade)?;
     Ok(())
+}
+
+/// Ask where the address of the visit that signed in is, on a service worker, as Java's `MoquiShiroRealm` after a login:
+/// with `server-stats@visit-ip-info-on-login`, and only for a visit not known to be anywhere yet. The service the
+/// framework has asks nobody; a component's of the same name may.
+fn look_up_visit_address(facade: &EntityFacade) -> Result<(), Error> {
+    let asked = ExecutionContext::with_current(|ec| {
+        ec.factory().conf_setting("server-stats", "visit-ip-info-on-login") != "false"
+    });
+    let Some(visit_id) = session::visit_id()?.filter(|_| asked == Some(true) && !session::identity_held()) else {
+        return Ok(());
+    };
+    if !crate::service::call::is_service_defined(VISIT_ADDRESS_SERVICE, Some(facade)) {
+        return Ok(());
+    }
+    let _authz = without_authz();
+    let visit = facade
+        .find(session::VISIT)?
+        .eq("visitId", Value::string(&visit_id))
+        .use_cache(false)
+        .one()?;
+    let unplaced = visit.is_some_and(|visit| {
+        !text_field(&visit, "clientIpAddress").is_empty()
+            && text_field(&visit, "clientIpCountryGeoId").is_empty()
+            && text_field(&visit, "clientIpTimeZone").is_empty()
+    });
+    if !unplaced {
+        return Ok(());
+    }
+    let parameters = BTreeMap::from([("visitId".to_string(), Value::string(visit_id))]);
+    crate::service::call::async_call(VISIT_ADDRESS_SERVICE, &parameters)
 }
 
 fn legacy_hash(account: &EntityValue) -> bool {

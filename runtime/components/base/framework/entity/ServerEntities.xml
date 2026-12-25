@@ -87,7 +87,9 @@ along with this software (see the LICENSE.md file). If not, see
             generic-access="none">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
-        <field name="visitId" type="id"/>
+        <field name="visitId" type="id"><description>The session's Visit, or, where the server keeps none
+            (server-stats@visit-enabled false), a key made for this session alone, "session:" and a random id, by which it
+            is listed and ended</description></field>
         <field name="visitorId" type="id"/>
         <field name="locale" type="text-short"/>
         <field name="timeZone" type="text-short"/>
