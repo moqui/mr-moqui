@@ -36,10 +36,15 @@ use tauri::{AppHandle, Manager};
 use super::fill::{origin_of, own_origin, tab_devtools, Devtools};
 use crate::tools::host::host;
 
-/// The longest request a page's wrapper sends that is read: a challenge, a user and [`IDS_MAX`] credential ids fit.
+/// The longest request that is read: a challenge, a user and [`IDS_MAX`] credential ids fit. The wrapper sends no longer
+/// one ([`WRAPPER`]'s `LONGEST`), which goes to Chromium's own instead.
 const REQUEST_MAX: usize = 128 * 1024;
-/// The requests of a tab that wait while one of it is read; more at once are left alone.
+/// The requests of a tab that wait while one of it is read; more at once are refused ([`TOO_MANY`]).
 const REQUESTS_WAITING: usize = 8;
+/// The refusals of a tab that wait for their answer; past them a page that floods its host is not answered.
+const REFUSALS_WAITING: usize = 64;
+/// In a waiting request's place: it is one too many, and answered so.
+const TOO_MANY: &str = "tooMany";
 /// The longest challenge, as base64url text: a server's own is tens of bytes, a signed one a few thousand.
 const CHALLENGE_MAX: usize = 8 * 1024;
 /// The most credentials a request names that are looked at.
@@ -55,6 +60,7 @@ pub(crate) const WRAPPER: &str = r#"(() => {
   const original = { create: navigator.credentials.create.bind(navigator.credentials),
     get: navigator.credentials.get.bind(navigator.credentials) };
   const pending = new Map();
+  const LONGEST = 131072;
   let next = 0;
   const b64 = (data) => { if (data == null) return null;
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -88,7 +94,11 @@ pub(crate) const WRAPPER: &str = r#"(() => {
   const send = (kind, request, fallback) => new Promise((resolve, reject) => {
     const id = ++next;
     pending.set(id, { resolve, reject, fallback: () => fallback().then(resolve, reject) });
-    try { ask(JSON.stringify(Object.assign({ id, kind }, request))); } catch (err) { pending.delete(id); fallback().then(resolve, reject); }
+    try {
+      const text = JSON.stringify(Object.assign({ id, kind }, request));
+      if (new TextEncoder().encode(text).length > LONGEST) throw new RangeError("too long");
+      ask(text);
+    } catch (err) { pending.delete(id); fallback().then(resolve, reject); }
   });
   navigator.credentials.create = (options) => {
     const pk = options && options.publicKey;
@@ -222,6 +232,11 @@ fn queue(reading: &Mutex<HashMap<u32, Requests>>, tab: u32, context: i64, payloa
     let waiting = reading.entry(tab).or_default();
     if waiting.len() < REQUESTS_WAITING {
         waiting.push_back((context, payload.to_string()));
+    } else if waiting.len() < REQUESTS_WAITING + REFUSALS_WAITING {
+        let request = serde_json::from_str::<Value>(payload).unwrap_or_default();
+        if let Some(id) = request["id"].as_u64() {
+            waiting.push_back((context, json!({ "id": id, (TOO_MANY): true }).to_string()));
+        }
     }
     start
 }
@@ -258,6 +273,10 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
             reply(&devtools, context, page_id, &answer);
         }
     };
+    if request[TOO_MANY] == json!(true) {
+        answer(json!({ "error": "NotAllowedError", "message": "Too many requests at once" }));
+        return;
+    }
     let Ok(devtools) = tab_devtools(app, tab) else {
         return;
     };
@@ -265,10 +284,8 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
     let frame = moqui_lib::sync::lock(&passkeys(app).contexts)
         .get(&(tab, context))
         .cloned();
-    let Ok(frames) = devtools.frames() else {
-        return;
-    };
-    let Some(top) = frames.first().cloned() else {
+    let Some(top) = devtools.frames().ok().and_then(|frames| frames.first().cloned()) else {
+        answer(json!({ "fallback": true }));
         return;
     };
     if frame
@@ -361,10 +378,14 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
         user,
         allow: list("allow"),
     };
-    let before = put_ask(&mut moqui_lib::sync::lock(&state.asks), ask);
+    let before = put_ask(&mut moqui_lib::sync::lock(&state.asks), ask.clone());
     for ask in before {
         let gone = json!({ "error": "AbortError", "message": "Another request of the page took its place" });
         reply(&devtools, ask.context, ask.page_id, &gone);
+    }
+    // the tab may have gone to another document while this one was read, before there was an ask to take away
+    if !still_there(&devtools, &ask) {
+        moqui_lib::sync::lock(&state.asks).retain(|kept| kept.id != ask.id);
     }
     super::chrome::tell(app);
 }

@@ -49,7 +49,20 @@ fn a_tab_s_requests_are_read_in_turn_by_one_thread_and_a_later_one_starts_it_aga
     while next_request(&reading, 1).is_some() {
         rest += 1;
     }
-    assert_eq!(rest, REQUESTS_WAITING - 2);
+    assert_eq!(rest, REQUESTS_WAITING - 2, "what is no request is not answered");
+    // one too many keeps its number, to be refused in turn
+    assert!(queue(&reading, 1, 14, r#"{"id":1}"#));
+    for id in 2..200 {
+        assert!(!queue(&reading, 1, 14, &format!(r#"{{"id":{id},"kind":"get"}}"#)));
+    }
+    let all: Vec<Value> = std::iter::from_fn(|| next_request(&reading, 1))
+        .map(|(_, text)| serde_json::from_str(&text).unwrap())
+        .collect();
+    assert_eq!(all.len(), REQUESTS_WAITING + REFUSALS_WAITING);
+    let refused = |request: &Value| request[TOO_MANY] == json!(true);
+    assert!(!all[..REQUESTS_WAITING].iter().any(refused));
+    assert!(all[REQUESTS_WAITING..].iter().all(refused));
+    assert_eq!(all[REQUESTS_WAITING]["id"], json!(REQUESTS_WAITING + 1));
     // read to the end: the page's next request starts a thread, as after an answer or a refusal
     assert!(queue(&reading, 1, 13, "again"));
     assert_eq!(next_request(&reading, 2), Some((20, "another tab's".to_string())));
