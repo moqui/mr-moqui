@@ -1,5 +1,13 @@
 # MR Moqui layouts and desktop printing
 
+> Archived 2026-12-25: built, L1 to L7 and P1 to P5. No document has been printed on a real printer: those checks are in
+> [Testing-Needed](../Testing-Needed.md#desktop-and-mobile-apps-for-v010), and the ideas not built in
+> [Future-Plans](../Future-Plans.md#desktop-and-mobile-apps). Changed at the archiving: a PNG label goes to CUPS with
+> `print-scaling=fit`, as with `none` the filters resampled it and altered a barcode's bars, and
+> `scripts/check-windows-print.ps1` runs the Windows adapter in CI. Guides
+> [Named layouts](../../docs/ui/Qvt-Client.md#named-layouts), [Saved layouts](../../docs/ui/Desktop-Client.md#saved-layouts)
+> and [Direct shipment printing](../../crates/moqui-desktop/README.md#direct-shipment-printing).
+
 2026-12-20 — Implementation and verification. The [release review](#what-the-release-showed) records the
 starting point. See [implementation results](#implementation-results) for what landed and what still
 needs a printer. The phase descriptions below retain the original sequence and design decisions.
@@ -41,7 +49,7 @@ The initial desktop and BOSS observations came from source review. See the
 | Files, Search, Tasks and Reloads occupied about 271 px of a 280 px pane. Actions wrapped below. | Measure the controls to set the minimum width. At 990 px the tree was already stacked. |
 | Undock this tab opened a 400 × 560 Chat window. Dock returned Chat to the strip beside Call. | Keep the existing single-tab action and add a way to move the whole group. |
 
-The [original window manager](../docs/ui/Qvt-Client.md#floats) already moves, resizes, minimizes and
+The [original window manager](../../docs/ui/Qvt-Client.md#floats) already moves, resizes, minimizes and
 maximizes windows. It previews half and quarter snaps, docks tools at their home and supports keyboard
 movement. Its saved rectangles alone cannot express “stay in the left half below the editor.”
 
@@ -52,12 +60,12 @@ user menu, put the existing localized, versioned [Built on MR Moqui](https://www
 Logout. Center the small text below a thin rule.
 
 - In `/qapps`, append the link to the existing user menu.
-- In the [plain HTML header](../runtime/components/base/webroot/screen/includes/navbar.html.fancy), move
+- In the [plain HTML header](../../runtime/components/base/webroot/screen/includes/navbar.html.fancy), move
   Logout into a small user menu with the link below it. Keep History and the theme toggle where they are.
   The existing History menu's native HTML controls offer a pattern that also works without JavaScript.
 
 Remove the associated footer theme entries and unused shell configuration. Keep the plain HTML
-[end-of-page template](../runtime/components/base/webroot/screen/includes/Footer.html.fancy) that loads
+[end-of-page template](../../runtime/components/base/webroot/screen/includes/Footer.html.fancy) that loads
 scripts, forms and dialogs.
 
 **Site Map.** Remove the application links, the Tools shortcut, the `ScreenTree` route, nested screen,
@@ -73,7 +81,7 @@ the bounds of screens inside a float. Check Inbox, Chat, Workspace, Maps, Termin
 Use the same bounds when a drawer, header or reserved area changes size.
 
 **Workspace divider.** Reuse the left drawer's drag behavior in
-[Dev AIDE](../runtime/components/dev/dev-aide/screen/devstatic/DevAide.js). Measure the header and tabs with
+[Dev AIDE](../../runtime/components/dev/dev-aide/screen/devstatic/DevAide.js). Measure the header and tabs with
 their padding and borders under the active font, language and zoom. Let secondary actions wrap. Keep room
 for the editor. When the panes stack, hide the divider and preserve the user's preferred width for later.
 Proposed controls include arrow keys on a focused divider and a reset to the default width.
@@ -122,7 +130,7 @@ The existing title-bar drop targets and keyboard adjustments for individual wind
 
 **Proposed controls and limits**
 
-- Extend [WebrootFloats.js](../runtime/components/base/webroot/screen/webroot/js/WebrootFloats.js).
+- Extend [WebrootFloats.js](../../runtime/components/base/webroot/screen/webroot/js/WebrootFloats.js).
   Preview full width around the center of an open area and a half around the middle of each side; elsewhere, out to the
   edge and the corners, the window stays free. Drag out to release a snap.
   Keep the existing half and quarter snaps at closed edges and the right-edge target for docking.
@@ -176,12 +184,12 @@ recalled in another browser or desktop application window. Applying one changes 
   order and minimized state, with an optional main screen.
 - Store one versioned definition per named layout on the server. Enforce ownership for each operation.
   List names and revisions. Fetch definitions on demand in the browser and cache them on the desktop for
-  offline use. The [preference mechanism](../docs/ui/Qvt-Client.md#preferences)
+  offline use. The [preference mechanism](../../docs/ui/Qvt-Client.md#preferences)
   sends updates in response headers, which makes it a poor fit for full workspace definitions.
 - Reuse open tools and preserve drafts. Save only approved screen paths and navigation parameters. Recheck
   access on restore, skip actions, downloads and unavailable items, and explain omissions while opening the
   rest. Honor unsaved work before navigating. Keep credentials, drafts and live session IDs out of presets.
-- A [terminal session](../docs/ui/Terminal.md#sessions-that-outlive-the-page) can already be active in
+- A [terminal session](../../docs/ui/Terminal.md#sessions-that-outlive-the-page) can already be active in
   another window. Offer a picker when needed. Applying a layout must never take over another window's
   terminal, start a shell command or join a call.
 
@@ -192,8 +200,8 @@ restore, floating tools and named layouts as the application windows. Keep the h
 of any other window. A user who loses the connection can keep arranging tools and apply a cached layout.
 
 The browser, desktop local node and remote application windows use the shared `/qapps` shell. The remote
-client's [home window](../crates/moqui-desktop/shell/screens/Root.qvue) has its own Chat panel, history
-and navigation. It [bundles Inbox, Chat and calls](../docs/ui/Desktop-Client.md#bundled-screens-and-app-windows)
+client's [home window](../../crates/moqui-desktop/shell/screens/Root.qvue) has its own Chat panel, history
+and navigation. It [bundles Inbox, Chat and calls](../../docs/ui/Desktop-Client.md#bundled-screens-and-app-windows)
 and opens other screens in application windows.
 
 **Proposed behavior.** Reuse the shared window manager in the home window. Let the home shell supply its
@@ -206,8 +214,8 @@ bundled content and screens loaded from a server.
 | Offline | Restore available mail and Chat from the account's store. Mark the dashboard as needing a connection. Keep its saved position. |
 | Reconnected | Sync saved layouts in the background. Let the user open the dashboard without disturbing changes made offline. |
 
-Cache named layouts in the [account's store](../docs/ui/Desktop-Client.md#the-store-and-offline-answers)
-while connected. Follow the existing [device rules](../docs/ui/Desktop-Client.md#device-modes-and-client-conf)
+Cache named layouts in the [account's store](../../docs/ui/Desktop-Client.md#the-store-and-offline-answers)
+while connected. Follow the existing [device rules](../../docs/ui/Desktop-Client.md#device-modes-and-client-conf)
 for account switching, shared sign-out and account removal. Keep unavailable tools in the saved definition
 even when applying only part of a layout. Recheck access when opening server screens.
 
@@ -224,7 +232,7 @@ rearranges an open window.
 | Change “Development” offline while the server copy stays unchanged. | The saved changes become the new version of “Development”. |
 | Change “Development” on both devices before they reconnect. | The server version remains available alongside a clearly named copy of the offline edit. |
 
-**Proposed sync design.** Add layout saves to the desktop [outbox](../docs/ui/Desktop-Client.md#the-outbox-and-drafts).
+**Proposed sync design.** Add layout saves to the desktop [outbox](../../docs/ui/Desktop-Client.md#the-outbox-and-drafts).
 Store the local change and queued save together. Include the layout ID, the server revision the user
 started from and a unique request ID. Keep changes to the same layout in order. Reuse the request ID on
 retry so a lost reply cannot create another layout or conflict copy.
@@ -245,14 +253,14 @@ allow an override for that purchase only. The next purchase uses the saved defau
 | Operator selects Warehouse Packing 2 for this purchase | Send only to that network queue. The Zebra remains the default. |
 | Operator selects no automatic printing | Keep the purchased labels available to download or print later. |
 
-Keep ordinary printing, downloads and the [server's network printing services](../docs/dev/JS-Framework-Services.md#printservices-imageservices).
+Keep ordinary printing, downloads and the [server's network printing services](../../docs/dev/JS-Framework-Services.md#printservices-imageservices).
 The desktop's web-tab Print command does not provide direct routing. The previous Marble QZ calls used PDF.
-[Mantle's Shippo integration](../runtime/components/addon/mr-mantle/service/mantle/ext/shipment/Shippo.js)
+[Mantle's Shippo integration](../../runtime/components/addon/mr-mantle/service/mantle/ext/shipment/Shippo.js)
 defaults to 4 × 6 inch PDF and offers other sizes, PNG and ZPL II.
 
 ### Proposed desktop contract
 
-Extend the [desktop bridge](../docs/ui/Qvt-Client.md#in-the-desktop-app) for local node and signed-in remote
+Extend the [desktop bridge](../../docs/ui/Qvt-Client.md#in-the-desktop-app) for local node and signed-in remote
 application windows. Keep arbitrary web tabs isolated. The desktop host owns printer discovery, explicit
 printer selection, format compatibility and permission for automatic jobs. A screen requests a role and
 authorized documents for the active account. Keep local printer names and permissions off the layout server.
@@ -270,7 +278,7 @@ with actual printers before retiring the old path.
 
 ### Shipment purchase and reprinting
 
-[Marble's Buy flow](../runtime/components/addon/mr-marble/screen/SimpleScreens/Shipping/PackShipment/PackSummary/ShipmentRates.xml)
+[Marble's Buy flow](../../runtime/components/addon/mr-marble/screen/SimpleScreens/Shipping/PackShipment/PackSummary/ShipmentRates.xml)
 can request network printing and separately flag local printing. Its success count includes skipped work.
 The proposed replacement uses one destination and an ordered list of newly issued labels.
 
@@ -284,7 +292,7 @@ The proposed replacement uses one destination and an ordered list of newly issue
 
 ### QZ removal
 
-- Migrate the four direct print actions in [ShipmentDetail](../runtime/components/addon/mr-marble/screen/SimpleScreens/Shipment/ShipmentDetail.xml)
+- Migrate the four direct print actions in [ShipmentDetail](../../runtime/components/addon/mr-marble/screen/SimpleScreens/Shipment/ShipmentDetail.xml)
   and the references in ShipmentPackages, PackPackages, PackSummary and ShipmentRates. Check the shared
   shipment templates and Mantle label services. Preserve the independent BOSS facility printing paths.
 - Remove the QZ UI, loader, package and build references, preference defaults, signing route and QZ-specific
@@ -372,7 +380,7 @@ For example, save on a portrait monitor, apply on a laptop and reopen on the ori
 
 ### L6. Bring the window manager into the desktop home
 
-After L4, integrate the shared controls and float layer into [Root.qvue](../crates/moqui-desktop/shell/screens/Root.qvue).
+After L4, integrate the shared controls and float layer into [Root.qvue](../../crates/moqui-desktop/shell/screens/Root.qvue).
 Use the home's existing navigation, Chat panel and call ownership. Register bundled tools locally and
 route server screens through application windows. Keep a single owner for shortcuts, Back, notifications
 and active media. Update the bundled screen list and generated output where needed.
@@ -405,7 +413,7 @@ queue. An unavailable printer leaves a hardware check open. Continue with the si
 ### P2. Add printer setup and controlled submission
 
 After P1, implement the [desktop contract](#proposed-desktop-contract) in the host and
-[page bridge](../crates/moqui-desktop/src/bridge.js). Add Main and Label selectors, automatic printing
+[page bridge](../../crates/moqui-desktop/src/bridge.js). Add Main and Label selectors, automatic printing
 permission, a test print and the remembered workstation destination. Expose supported roles and formats
 to application screens. Keep local choices separate for each account on the workstation.
 
@@ -419,8 +427,8 @@ never reaches the queue and no other printer receives it.
 
 ### P3. Identify the exact labels issued by a purchase
 
-Use P1's item format in [Mantle shipment services](../runtime/components/addon/mr-mantle/service/mantle/shipment/ShipmentServices.xml)
-and [Marble shipment transitions](../runtime/components/addon/mr-marble/template/shipment/ShipmentTransitions.xml). Return
+Use P1's item format in [Mantle shipment services](../../runtime/components/addon/mr-mantle/service/mantle/shipment/ShipmentServices.xml)
+and [Marble shipment transitions](../../runtime/components/addon/mr-marble/template/shipment/ShipmentTransitions.xml). Return
 stable references for the newly issued items in package order, including direction and format. Reuse
 existing shipment access checks and retained label data. Keep the existing network service usable by its
 other callers. Make a deliberate reprint distinguishable from a repeated purchase response.
@@ -457,12 +465,12 @@ signing utilities and independent server printing still work.
 
 | Changes | Local commits and guides |
 | --- | --- |
-| L1–L2. Both user menus, full-height pages, Site Map removal and Workspace divider | Framework `43f4c2b4c`, `1d3bc0936`, `73be0ef8e`, `35dab7d24`, mr-boss `f673b17a` and the [Workspace guide](../docs/tools/Dev-AIDE.md) |
-| L3–L6. Reserved space, detached tabs and drawer, per-window state, saved layouts and bundled home | Framework `49753d848`, `6a2766ab7` and [Named layouts](../docs/ui/Qvt-Client.md#named-layouts) |
-| L7. Account cache and ordered offline saves | Framework `a328c32b6` and [Saved layouts](../docs/ui/Desktop-Client.md#saved-layouts) |
-| P1–P2. Native jobs, queue selection and workstation permissions | Framework `6c1a7dc7b` and [Direct shipment printing](../crates/moqui-desktop/README.md#direct-shipment-printing) |
+| L1–L2. Both user menus, full-height pages, Site Map removal and Workspace divider | Framework `43f4c2b4c`, `1d3bc0936`, `73be0ef8e`, `35dab7d24`, mr-boss `f673b17a` and the [Workspace guide](../../docs/tools/Dev-AIDE.md) |
+| L3–L6. Reserved space, detached tabs and drawer, per-window state, saved layouts and bundled home | Framework `49753d848`, `6a2766ab7` and [Named layouts](../../docs/ui/Qvt-Client.md#named-layouts) |
+| L7. Account cache and ordered offline saves | Framework `a328c32b6` and [Saved layouts](../../docs/ui/Desktop-Client.md#saved-layouts) |
+| P1–P2. Native jobs, queue selection and workstation permissions | Framework `6c1a7dc7b` and [Direct shipment printing](../../crates/moqui-desktop/README.md#direct-shipment-printing) |
 | P3–P4. Issued label references, one destination per purchase, document printing and deliberate reprints | mr-mantle `409b14c9` and mr-marble `c984f465` |
-| P5. Remove QZ Tray, its signing endpoint and client library | Framework `5ec99f9ee` and mr-l10n `527eb40`. [Deployment notes](../docs/Run-Deploy.md) cover existing keys and preferences. |
+| P5. Remove QZ Tray, its signing endpoint and client library | Framework `5ec99f9ee` and mr-l10n `527eb40`. [Deployment notes](../../docs/Run-Deploy.md) cover existing keys and preferences. |
 
 **Focused checks.** The live portrait walks verified both account menus, the Inbox and Workspace bottom
 edges at 1080 × 1920, fitting the divider to enlarged tabs, stacking at 990 pixels, and retaining the
@@ -586,8 +594,8 @@ and in the framework suite.
 
 **Phase completion.** The focused checks above belong in regression because they exercise a rule or a
 specific failure. Run the specs of what the phase touched and check screen lint, with the
-[checks for the files changed](../docs/Build-Test.md#before-a-commit) in each repository. The suites and
-budgets are [the full run](../docs/Build-Test.md#the-full-run)'s, at the end: `./moq test-framework` for
+[checks for the files changed](../../docs/Build-Test.md#before-a-commit) in each repository. The suites and
+budgets are [the full run](../../docs/Build-Test.md#the-full-run)'s, at the end: `./moq test-framework` for
 framework changes, `./moq test-apps` for add-ons and
 `./moq test-clients` for desktop and shared client changes. Review regenerated templates and declarations.
 Run `./moq verify-js` after changing JavaScript build inputs.

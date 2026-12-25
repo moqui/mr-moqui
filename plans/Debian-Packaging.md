@@ -92,7 +92,7 @@ Debian Policy 4.13 says a package should not use a convenience copy of code that
 | pdf.js | 6.4.299 | `libjs-pdf` 2.14.305 | needs a Debian update (large) |
 | Font Awesome | 4.7.0 | `fonts-font-awesome` 7.3.0, `fonts-fork-awesome` | move to Fork Awesome (4.7-compatible) or to FA 7 |
 | Material Icons | 1.13.14 | `fonts-material-design-icons-iconfont` | 1 |
-| Quasar, Tabulator, Tom Select, rrweb, SortableJS, OpenUI lang-core, qz-tray, Material Symbols, world-atlas | various | not packaged (`libjs-sortable` is old) | package each, or 2 from sources in the tarball |
+| Quasar, Tabulator, Tom Select, rrweb, SortableJS, OpenUI lang-core, Material Symbols, world-atlas | various | not packaged (`libjs-sortable` is old) | package each, or 2 from sources in the tarball |
 | matrix-sdk-crypto (WASM) | 18.9.0 | not packaged | build from its Rust source for wasm32 (its own crate tree), or make the feature optional |
 
 This is the second largest piece. The cheapest first step is to make the libraries that only some screens use optional in the Debian build, such as Mermaid, pdf.js, the matrix crypto, and rrweb. Each screen that uses one would then load it only when present. Quasar and Vue are the core and cannot be optional.

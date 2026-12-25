@@ -457,7 +457,7 @@ nothing shares and the use stamps of credentials and checks stay as they are (de
   "ld: ignoring file ... QTKit.tbd: missing required architecture arm64" (harmless: nothing uses QTKit). Fixed upstream
   on 2026-12-10 (zmwangx/rust-ffmpeg-sys PR #141, QTKit on x86_64 only), not yet released: take 9.1.2 when it is
   (`cargo update -p ffmpeg-sys-next` in `helpers/mr-gpl-helper`) and see the warning gone.
-- **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, the QZ signer, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
+- **Process-wide global state:** the notify bus and its origin id, the transaction deadline slots and lock tracking, and `LAST_BOOTED`. One factory runs per process outside tests; `LAST_BOOTED` and the single deadline timer are process-level by design, and the notify bus and lock tracking have no factory handle at their call sites. From the [Code-Quality-Review](archive/Code-Quality-Review.md#not-done-or-left-as-noted).
 
 ## Java functionality review
 

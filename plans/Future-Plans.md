@@ -275,6 +275,11 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   - Bookmarks, a reading list and "send this tab to my phone" in Commons, record recognition, a tab shared into a
     call, "Save to Files" for downloads, an operational vault's lease for an admin page, capture for the installed web
     app ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
+- **Left by Layout-Print** ([archived 2026-12-25](archive/Layout-Print.md), L1 to L7 and P1 to P5 built):
+  - A screen's documentation in a floating window beside the work it explains, and a list's detail preview pinned to one
+    record while another is compared ([Commons/Comms and other windows](archive/Layout-Print.md#commonscomms-and-other-windows)).
+  - Desktop printing for other screens than Marble's shipments: the host accepts the paths of Marble's shipment documents
+    and labels only (`Request::parse` in `crates/moqui-desktop/src/printing/mod.rs`), so BOSS prints on network printers.
 
 ## Services and ports
 
