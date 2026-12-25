@@ -396,32 +396,34 @@ fn the_auto_fields_of_a_view_leave_out_a_renamed_password_field() {
         row.create(&facade).unwrap();
     };
     create(
-        "moqui.entity.document.DataDocument",
+        "moqui.entity.view.DbViewEntity",
+        &[("dbViewEntityName", "AccountView"), ("packageName", "moqui.test")],
+    );
+    create(
+        "moqui.entity.view.DbViewEntityMember",
         &[
-            ("dataDocumentId", "AccountDoc"),
-            ("primaryEntityName", "moqui.security.UserAccount"),
+            ("dbViewEntityName", "AccountView"),
+            ("entityAlias", "UA"),
+            ("entityName", "moqui.security.UserAccount"),
         ],
     );
-    for (seq, path, alias) in [
-        ("01", "userId", "userId"),
-        ("02", "username", "login"),
-        ("03", "currentPassword", "note"),
-    ] {
+    for (alias, field) in [("userId", "userId"), ("login", "username"), ("note", "currentPassword")] {
         create(
-            "moqui.entity.document.DataDocumentField",
+            "moqui.entity.view.DbViewEntityAlias",
             &[
-                ("dataDocumentId", "AccountDoc"),
-                ("fieldSeqId", seq),
-                ("fieldPath", path),
-                ("fieldNameAlias", alias),
+                ("dbViewEntityName", "AccountView"),
+                ("fieldAlias", alias),
+                ("entityAlias", "UA"),
+                ("fieldName", field),
             ],
         );
     }
-    let shape = super::entity_shape("DataDocument.AccountDoc").unwrap();
+    let shape = super::entity_shape("moqui.test.AccountView").unwrap();
     assert_eq!(shape.hidden, ["note"]);
     let form = parse(r#"<form-list name="L"/>"#);
-    let shown = add_entity_fields(&shape, "all", "display", &[], &form, "L");
-    assert_eq!(shown, ["userId", "login"]);
+    let mut shown = add_entity_fields(&shape, "all", "display", &[], &form, "L");
+    shown.sort();
+    assert_eq!(shown, ["login", "userId"]);
 }
 
 /// A `display-entity` of a status or an enumeration shows its `description`: the first non-key field ending in
