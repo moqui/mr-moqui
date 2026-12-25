@@ -1,6 +1,6 @@
 // org.moqui.admin.AuditServices.purge#AccessRecords: the records of who signed in, what was refused, who was given access and what
 // was done in the vaults, each table past the days it is kept; and purge#EventRecords: calls, incidents, runs of syncs and loads, and
-// the other tables of events (docs/security/Logs.md).
+// the other tables of events (docs/security/Logs.md); and purge#OldContent: voicemail, mail and drive files (OldContent.js).
 //
 // What still reads a record keeps it: the new-device notice compares a sign-in with those of its window (IdentityNewDevice.js), so no
 // sign-in goes before that window has passed; and it, and the pages that show when a person was last here, need a person's last
@@ -173,7 +173,8 @@ function purge(p, {job, title, tables} = ACCESS) {
             if (entityName === SIGN_IN) {
                 days = Math.max(days, windowDays + 1)
                 removed[entityName] = purgeSignIns(new Date(now - days * DAY), left)
-            } else if (table.parts) removed[entityName] = purgeWithParts(table, new Date(now - days * DAY), left)
+            } else if (table.remove) removed[entityName] = table.remove(new Date(now - days * DAY), left)
+            else if (table.parts) removed[entityName] = purgeWithParts(table, new Date(now - days * DAY), left)
             else
                 removed[entityName] = find(entityName, {})
                     .condition(dateField, "less", new Date(now - days * DAY))
@@ -186,4 +187,8 @@ function purge(p, {job, title, tables} = ACCESS) {
     return {recordsRemovedMap: removed}
 }
 const maxTime = p => (Number(p.maxSeconds) || 0) * 1000
-;({purge, purgeEvents: p => purge(p, EVENTS)})
+;({
+    purge,
+    purgeEvents: p => purge(p, EVENTS),
+    purgeContent: p => purge(p, ec.resource.script("component://framework/service/org/moqui/admin/OldContent.js")())
+})

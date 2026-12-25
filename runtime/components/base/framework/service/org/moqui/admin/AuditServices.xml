@@ -218,6 +218,26 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purgeEvents(context))</script></actions>
     </service>
     <!-- hemp: framework:process/NightlyClean -->
+    <service verb="purge" noun="OldContent" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Remove what people sent, received and stored once it is past its days, one at a time in transactions of
+            their own: voicemail that came more than voicemailDays ago, with its audio and transcript; mail of every account,
+            and what the server sent itself, more than mailDays old by the last of its dates, also on the outside server it is
+            synced with, but not a draft or a message still to be sent; and files of people's own and shared drives not
+            changed for driveFileDays, into the drive's trash. What a record of any component names by an id or a location is
+            kept, and so is a file that is shared, or anything while that cannot be asked (OldContent.js). 0, the default of
+            each, keeps all. The job purge_OldContent_daily runs it, paused until a deployer who has a period to keep to turns
+            it on; a signed-in caller needs ADMIN_OPERATION_MANAGE and gives the job's own days.</description>
+        <in-parameters>
+            <parameter name="voicemailDays" type="Integer" default="0"/>
+            <parameter name="mailDays" type="Integer" default="0"/>
+            <parameter name="driveFileDays" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="1800"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordsRemovedMap" type="Map"><description>How many went, by entity name; the files
+            of drives by moqui.resource.ResourceDrive</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purgeContent(context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="SecretAccessLog" type="rust" location="moqui_core::service::secret_access::purge_secret_access_log"
             authenticate="false" allow-remote="false" transaction="ignore" transaction-timeout="600">
         <description>Delete the rows of the decrypt log and the use log of secrets (moqui.security.SecretAccessLog) older

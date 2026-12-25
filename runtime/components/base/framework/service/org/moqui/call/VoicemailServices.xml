@@ -486,4 +486,12 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="deleted" type="Boolean"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('expireItem', context))</script></actions>
     </service>
+
+    <service verb="purge" noun="VoicemailItem" authenticate="false" allow-remote="false">
+        <description>Internal: one message past the days voicemail is kept (AuditServices purge#OldContent), from the inbox or
+            the trash, with its audio and transcript.</description>
+        <in-parameters><parameter name="voicemailId" required="true"/></in-parameters>
+        <out-parameters><parameter name="deleted" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voicemail.js').execute('purgeItem', context))</script></actions>
+    </service>
 </services>
