@@ -171,7 +171,7 @@ the user services call.
 | `logoutLocal()` | Ends this context's login only (Java's `logoutLocal`), writing nothing to the account: the end of a job's `internalLoginUser`, so the person's own sessions go on; true unless it failed |
 | `getLoginKey(expireHours)` | A new login key (an API key) of the signed-in user; an error with nobody signed in |
 | `passwordRules` | The password policy of the conf: `{minLength, minDigits, minOthers}` |
-| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, adminResetOnly, sentCodeMinutes, sentCodesPerHour, phoneCodes}` |
+| `loginRules` | The login policy of the conf: `{maxFailures, disableMinutes, historyLimit, emailExpireHours, emailRequireChange, adminResetOnly, sentCodeMinutes, sentCodesPerHour, phoneCodes, emailCodes}` |
 | `hashPassword(password)` | A new argon2 password hash |
 | `passwordsMatch(plain, stored, hashType, salt, base64)` | Whether the plain text matches a stored hash, argon2 or a legacy digest; an empty stored hash never matches |
 | `checkOldPassword(userId, oldPassword, givenName?)` | The old password of a password change (`update#Password`), behind the gate of a password login (lock window, terminate date, `ipAllowed`, one check at a time): `password` when it is the current password, `resetPassword` when it is a reset password in date, else null. A null or unknown user, a locked or terminated account, an address not allowed and a wrong password are all null and take as long; a wrong one counts as a failed login. `givenName` is what the caller named the user by, for one with no account: its guesses wait for each other as an account's do |

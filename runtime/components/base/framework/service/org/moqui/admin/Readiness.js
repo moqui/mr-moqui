@@ -363,6 +363,57 @@ const instanceChecks = {
                 : ready("admin.adminFactors", "Administrator factors", ec.l10n.localize("Every administrator has a second sign-in factor"))
         ]
     },
+    // the accounts that owe a second factor and have none a sign-in takes, since the conf turned a kind off
+    // (login@email-codes, login@phone-codes): they cannot sign in until an administrator recovers them. Looked for among
+    // those with a factor of a kind that is off and, with emailed codes off, the members of a group that requires one.
+    "admin.usableFactors": () => {
+        const key = "admin.usableFactors"
+        const title = "Second factors in use"
+        const {emailCodes, phoneCodes} = ec.user.loginRules
+        const off = [emailCodes ? null : "UafEmail", phoneCodes ? null : "UafSms"].filter(kind => kind)
+        if (!off.length) return [ready(key, title, ec.l10n.localize("Every kind of second factor may be used"))]
+        const now = nowMs()
+        const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
+        const userIds = new Set(
+            Array.from(find("moqui.security.UserAuthcFactor").condition("factorTypeEnumId", "in", off).list())
+                .filter(inDate)
+                .map(row => row.userId)
+        )
+        const requiring = emailCodes ? [] : rows("moqui.security.UserGroup", {requireAuthcFactor: "Y"}).map(row => row.userGroupId)
+        // everybody is in ALL_USERS, whose members have no rows
+        const everyone = requiring.includes("ALL_USERS")
+        if (requiring.length && !everyone)
+            for (const row of find("moqui.security.UserGroupMember").condition("userGroupId", "in", requiring).list())
+                if (inDate(row)) userIds.add(row.userId)
+        const accounts = find("moqui.security.UserAccount")
+        if (!everyone) accounts.condition("userId", "in", userIds.size ? Array.from(userIds) : ["_NA_"])
+        // a count that says enough: a server of many customers is not read through
+        const most = 1000
+        const found = Array.from(accounts.selectFields(["userId", "disabled", "terminateDate"]).limit(most).list()).filter(
+            row => row.disabled !== "Y" && (ms(row.terminateDate) ?? Infinity) > now
+        )
+        const shut = found.filter(row => {
+            const asked = ec.user.signInFactors(row.userId)
+            return asked.required && !asked.factorIds.length && !asked.accountEmail
+        }).length
+        return [
+            shut
+                ? check(
+                      key,
+                      title,
+                      "warning",
+                      "FACTOR_KIND_OFF",
+                      ec.resource.expand(
+                          shut === 1
+                              ? "${count} account owes a second factor and has none that is taken here: it cannot sign in until its factor is recovered"
+                              : "${count} accounts owe a second factor and have none that is taken here: they cannot sign in until their factor is recovered",
+                          "",
+                          {count: shut}
+                      )
+                  )
+                : ready(key, title, ec.l10n.localize("Every account that owes a second factor has one that is taken here"))
+        ]
+    },
     // failing runs of the last day, with the list of them as the fix place
     "admin.jobRuns": () => {
         const since = new Date(nowMs() - 24 * 60 * minute)

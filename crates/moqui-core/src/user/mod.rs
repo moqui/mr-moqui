@@ -152,6 +152,8 @@ pub(crate) struct LoginRules {
     pub(crate) sent_codes_per_hour: i64,
     /// `login/phone-codes`
     pub(crate) phone_codes: bool,
+    /// `login/email-codes`
+    pub(crate) email_codes: bool,
 }
 
 pub(crate) fn policy_login_rules() -> LoginRules {
@@ -165,6 +167,7 @@ pub(crate) fn policy_login_rules() -> LoginRules {
         sent_code_minutes: policy::sent_code_minutes(),
         sent_codes_per_hour: policy::sent_codes_per_hour(),
         phone_codes: policy::phone_codes(),
+        email_codes: policy::email_codes(),
     }
 }
 

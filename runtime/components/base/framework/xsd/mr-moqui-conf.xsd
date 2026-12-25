@@ -1389,6 +1389,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Whether a text message to a phone may be a second factor. False sets up and
                     sends none; an account with a phone still needs its second factor, by its other factors or, with none,
                     a code to its email address</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="email-codes" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether a code sent by email may be a second factor, stand in for one an
+                    account owes and does not have, or confirm an account with no password. False sets up and sends none; an
+                    account that owes a second factor and has no other cannot sign in until it is
+                    recovered.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="reauth-email-codes-per-hour" type="xs:nonNegativeInteger" default="5">
                 <xs:annotation><xs:documentation>The re-authentication codes mailed to an account's verified address
                     (send#ReauthEmailCode, for an account with no password) in an hour, whoever asks; past it one is

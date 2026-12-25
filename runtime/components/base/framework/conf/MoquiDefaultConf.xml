@@ -1035,9 +1035,12 @@
             good for about 90 seconds and a phone's clock may be off by that; 0 takes the present code only (OWASP ASVS
             v5.0.0-6.5.5, 30 seconds at most). phone-codes: false takes text
             messages out of the second factors: none is set up or sent, and an account that has only a phone takes its code
-            by email. -->
+            by email. email-codes: false takes emailed codes out of them too (OWASP ASVS v5.0.0-6.3.6), and out of confirming
+            an account with no password: none is set up or sent. An account that owes a second factor and has no other cannot
+            sign in until it is recovered, so have people set up an authenticator first; Admin Readiness counts those
+            accounts. -->
         <login max-failures="3" disable-minutes="5" sent-code-minutes="10" sent-codes-per-hour="10" authenticator-drift-steps="1"
-               phone-codes="true" history-store="true" initial-admin-enabled="false"
+               phone-codes="true" email-codes="true" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
         <!-- The recovery of a lost second factor (docs/security/Factor-Recovery.md). customer-wait-hours: how long a
             customer who asked for one on a PASS site waits for its code, while notices go out that the owner can cancel it

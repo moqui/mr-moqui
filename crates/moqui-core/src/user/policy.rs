@@ -206,6 +206,12 @@ pub(crate) fn phone_codes() -> bool {
     conf_text("login", "phone-codes", "true") != "false"
 }
 
+/// `login/@email-codes`: unless `false`, a code sent by email may be a second factor, or confirm an account that has no
+/// password (OWASP ASVS v5.0.0-6.3.6).
+pub(crate) fn email_codes() -> bool {
+    conf_text("login", "email-codes", "true") != "false"
+}
+
 /// `login/@reauth-email-codes-per-hour` (5): the re-authentication codes mailed to an account's address in an hour.
 pub(crate) fn reauth_email_codes_per_hour() -> i64 {
     conf_number("login", "reauth-email-codes-per-hour", 5).max(0)
@@ -362,6 +368,7 @@ mod tests {
             super::login_history_store().to_string()
         );
         assert_eq!(shipped(conf, "login", "phone-codes"), super::phone_codes().to_string());
+        assert_eq!(shipped(conf, "login", "email-codes"), super::email_codes().to_string());
         assert_eq!(
             shipped(conf, "password", "screen"),
             super::password_screen().to_string()

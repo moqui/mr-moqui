@@ -136,6 +136,48 @@ feature("a sign-in offers a phone only once it was verified, else a code to the 
     }
 })
 
+// v5.0.0-6.3.6: what the conf turns off is neither offered, nor sent, nor set up, and the account still owes a code
+feature("with emailed codes turned off none is offered, sent or set up, and the account that had only those is counted", {
+    when() {
+        // read as a holder of ADMIN_OVERVIEW_VIEW
+        const readiness = () => {
+            ec.user.internalLoginUser("john.doe")
+            try {
+                const found = sys(() => ec.service.sync().name("org.moqui.admin.ReadinessServices.check#InstanceSetup")
+                    .parameter("providerKey", "admin.usableFactors").call())
+                return JSON.stringify(Array.from(found?.checks || []))
+            } finally {
+                ec.user.logoutUser()
+            }
+        }
+        noFactors()
+        const mail = call("create#UserAuthcFactorEmail", {userId: USER, factorOption: "codes-off@example.invalid"}).factorId
+        const on = {offers: offers(), readiness: readiness()}
+        const off = withConf("user-facade/login@email-codes", "false", () => ({
+            offers: offers(),
+            readiness: readiness(),
+            made: call("create#UserAuthcFactorEmail", {userId: USER, factorOption: "codes-off2@example.invalid"}).factorId,
+            sent: call("send#AuthcCodeEmail", {factorId: mail}).singleUseFactorId,
+            sentAccount: call("send#AuthcCodeUserAccountEmail", {username: "signincodes.spec"}).singleUseFactorId
+        }))
+        noFactors()
+        const plain = withConf("user-facade/login@email-codes", "false", () => offers().required)
+        return {mail, on, off, plain}
+    },
+    then({mail, on, off, plain}) {
+        on.offers.required == true
+        on.offers.ids == [mail]
+        on.readiness.length > 10 && !on.readiness.includes("FACTOR_KIND_OFF")
+        off.offers.required == true
+        off.offers.ids == []
+        off.readiness.includes("FACTOR_KIND_OFF")
+        off.made == null
+        off.sent == null
+        off.sentAccount == null
+        plain == false
+    }
+})
+
 feature("the addresses a sign-in's code can go to are masked until it is finished", {
     when() {
         noFactors()

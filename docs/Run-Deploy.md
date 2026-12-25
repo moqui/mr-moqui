@@ -281,7 +281,8 @@ what is not built ([Edge-Node2 §3](../plans/archive/Edge-Node2.md#3-topologies)
 - **Data**: no demo data, so no `john.doe` with password `moqui` ([first start](#data-and-the-first-start)).
 - **Passwords and sign-in codes**: a new password is refused when it is common or breached, or has a name of the person,
   the server or the organization in it. Put your own words (products, sites, projects) in
-  `user-facade/password@refuse-words`. `user-facade/login@phone-codes` `false` takes no codes by text message
+  `user-facade/password@refuse-words`. `user-facade/login@phone-codes` `false` takes no codes by text message, and
+  `user-facade/login@email-codes` `false` none by email
   ([passwords and sign-in codes](#passwords-and-sign-in-codes)).
 - **HTTPS**: a certificate in `runtime/cert`, or a proxy in front with `webapp-list/webapp[webroot]@trusted-proxies` set
   ([HTTPS](#https-ports-and-proxies)). Until one is there HTTPS serves a self-signed certificate, which the System
@@ -1206,6 +1207,7 @@ These are attributes of `user-facade` in the runtime conf, or of the environment
 | `login@sent-codes-per-hour` | 10 | How many codes one account may have sent in an hour, to all its addresses and phones, besides one each half minute for each |
 | `login@authenticator-drift-steps` | 1 | 1 also takes an authenticator app's code of the 30 seconds before and after, so a phone's clock may be a little off; 0 takes the present code only |
 | `login@phone-codes` | `true` | Whether a text message to a phone may be a second factor |
+| `login@email-codes` | `true` | Whether a code sent by email may be a second factor, stand in for one that is owed, or confirm an account with no password. Before you set `false`, have people set up an authenticator: an account that owes a second factor and has no other cannot sign in until it is [recovered](security/Factor-Recovery.md), and Admin's Readiness counts those |
 | `factor-recovery@customer-wait-hours` | 72 | Hours a PASS site's customer waits for the code that replaces a lost second factor, while notices let the owner cancel; 24 at least |
 | `factor-recovery@staff-code-minutes` | 60 | Minutes the code is good for that an administrator hands to a person they verified; 5 to 1440 |
 | `factor-recovery@customer-enabled` | `true` | Whether customers may start one themselves; `false` leaves it to an administrator, as a second factor required of `ALL_USERS` does |

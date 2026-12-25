@@ -68,10 +68,13 @@ pub(crate) struct SignInFactors {
 ///
 /// - A factor in date is asked for, and then nothing else. One past its end date was ended: by whoever removed it, by its
 ///   use (a printed code), or on the day somebody chose when it was set up.
-/// - Two kinds in date are not: a phone never verified, since nobody showed that its codes reach the owner, and any phone
-///   while `login@phone-codes` is off. With no other factor a code to the account's email address is asked for. With no
-///   address either, a phone turned off cannot sign in, and one never verified leaves the password alone, which is logged.
+/// - Some in date are not: a phone never verified, since nobody showed that its codes reach the owner, any phone while
+///   `login@phone-codes` is off, and an email address while `login@email-codes` is. With no other factor a code to the
+///   account's email address is asked for. With no address either, or while emailed codes are off, an account whose kind
+///   of factor was turned off cannot sign in until it has another. A phone never verified leaves the password alone where
+///   the account has no address, which is logged.
 /// - A group with `requireAuthcFactor` asks for one in any case, by email when the account has none.
+/// - Turning emailed codes off lets nobody in by less than before: who owed a code still owes one.
 ///
 /// # Errors
 ///
@@ -87,17 +90,20 @@ pub(crate) fn sign_in_factors(user_id: &str) -> Result<SignInFactors, Error> {
         .order_by("fromDate", false)
         .use_cache(false)
         .list()?;
-    let phones = super::policy::phone_codes();
+    let (phones, emails) = (super::policy::phone_codes(), super::policy::email_codes());
     let mut factors = SignInFactors::default();
     let (mut unconfirmed, mut turned_off) = (false, false);
     for row in rows.into_values() {
         let text = |name: &str| super::login::text_field(&row, name);
-        let phone = text("factorTypeEnumId") == "UafSms";
+        let (phone, email) = (
+            text("factorTypeEnumId") == "UafSms",
+            text("factorTypeEnumId") == "UafEmail",
+        );
         if !text("fromFactorId").is_empty() {
             // a code that was sent is a step of a sign-in, not a factor
         } else if phone && text("needsValidation") == "Y" {
             unconfirmed = true;
-        } else if phone && !phones {
+        } else if (phone && !phones) || (email && !emails) {
             turned_off = true;
         } else {
             factors.factor_ids.push(text("factorId"));
@@ -107,12 +113,13 @@ pub(crate) fn sign_in_factors(user_id: &str) -> Result<SignInFactors, Error> {
         factors.required = true;
         return Ok(factors);
     }
-    factors.account_email = facade
+    let has_address = facade
         .find("moqui.security.UserAccount")?
         .eq("userId", Value::string(user_id))
         .one()?
         .is_some_and(|account| !super::login::text_field(&account, "emailAddress").is_empty());
-    factors.required = turned_off || (unconfirmed && factors.account_email) || group_requires_factor(&facade, user_id)?;
+    factors.account_email = has_address && emails;
+    factors.required = turned_off || (unconfirmed && has_address) || group_requires_factor(&facade, user_id)?;
     factors.unconfirmed_alone = unconfirmed && !factors.required;
     Ok(factors)
 }
@@ -588,12 +595,15 @@ fn signed_in() -> Result<String, Error> {
 /// The address a code for a re-authentication of `user_id` goes to, when the account has no password (it signs in only
 /// through an identity provider): its `emailAddress`, when a `VerifiedAddress` row says that address was verified (by
 /// the provider under a verified-email rule, or by the registration's mail link). `None` for an account with a
-/// password, which confirms by it, and for one without a verified address.
+/// password, which confirms by it, for one without a verified address, and while `login@email-codes` is off.
 ///
 /// # Errors
 ///
 /// Returns a storage error.
 fn reauth_email_address(user_id: &str) -> Result<Option<String>, Error> {
+    if !super::policy::email_codes() {
+        return Ok(None);
+    }
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
     let facade = entity_facade()?;
     let Some(account) = facade
@@ -645,6 +655,11 @@ pub fn reauth_email_code_offered(user_id: &str) -> Result<bool, Error> {
 /// the service's errors.
 pub fn send_reauth_email_code() -> Result<(), Error> {
     let user_id = signed_in()?;
+    if !super::policy::email_codes() {
+        return Err(Error::new(
+            "Codes by email are turned off here: sign in again through your provider",
+        ));
+    }
     if reauth_email_address(&user_id)?.is_none() {
         return Err(Error::new(
             "This account has no verified email address to send a code to: sign in again through its provider",

@@ -125,6 +125,45 @@ fn a_phone_that_cannot_be_used_asks_for_an_emailed_code() {
     session::reset_session();
 }
 
+/// ASVS v5.0.0-6.3.6: with emailed codes turned off none is asked for or offered, neither to an email factor nor to the
+/// account's address, and nobody who owed a code comes in by the password alone.
+#[test]
+fn emailed_codes_that_are_turned_off_are_not_asked_for_and_let_nobody_by() {
+    let (ctx, facade) = open_ctx();
+    let guard = ctx.enter();
+    for (user, email) in [
+        ("mail", "own@example.com"),
+        ("both", ""),
+        ("phone", "p@example.com"),
+        ("plain", "q@example.com"),
+    ] {
+        account(&facade, user, email);
+    }
+    factor(&facade, "mail", "MAIL", "UafEmail", None);
+    factor(&facade, "both", "BOTH_MAIL", "UafEmail", None);
+    factor(&facade, "both", "BOTH_APP", "UafTotp", None);
+    factor(&facade, "phone", "PHONE", "UafSms", None);
+    set_factor(&facade, "PHONE", "needsValidation", "Y");
+    // the control: the same accounts while they are on
+    assert_eq!(asks("mail"), only("MAIL"));
+    assert_eq!(asks("both").unwrap().0.len(), 2);
+    assert_eq!(asks("phone"), Some((vec![], true)));
+    assert_eq!(asks("plain"), None);
+    drop(guard);
+
+    let off = ExecutionContextFactory::test_context_with_conf(
+        "<moqui-conf><user-facade><login email-codes=\"false\"/></user-facade></moqui-conf>",
+    );
+    off.factory().set_entity(facade.clone());
+    let _off = off.enter();
+    let no_way_in = Some((vec![], false));
+    assert_eq!(asks("mail"), no_way_in);
+    assert_eq!(asks("both"), only("BOTH_APP"));
+    assert_eq!(asks("phone"), no_way_in);
+    assert_eq!(asks("plain"), None);
+    session::reset_session();
+}
+
 /// A sent code keeps the digest of what it belongs to; the comparison is compare#UserAuthcFactorCode's. A sign-in that
 /// starts again is another attempt, and so is the same person's in another session.
 #[test]

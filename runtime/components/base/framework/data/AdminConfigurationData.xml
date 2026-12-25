@@ -165,6 +165,10 @@ along with this software (see the LICENSE.md file). If not, see
             description="Whether a text message to a phone may be a second factor" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@phone-codes" sequenceNum="2124"
             operatorNote="Set phone-codes on user-facade login in the runtime conf and reload the conf"/>
+    <moqui.server.InstanceSetting settingKey="signin.emailCodes" title="Codes by email" settingGroup="Sign-in policy"
+            description="Whether a code sent by email may be a second factor, or stand in for one that is owed" valueTypeEnumId="IsvText"
+            confAttribute="user-facade/login/@email-codes" sequenceNum="2125"
+            operatorNote="Set email-codes on user-facade login in the runtime conf and reload the conf"/>
     <moqui.server.InstanceSetting settingKey="signin.authenticatorDrift" title="Drift of authenticator codes" settingGroup="Sign-in policy"
             description="1 also takes an authenticator app's code of the 30 seconds before and after; 0 only the present one" valueTypeEnumId="IsvText"
             confAttribute="user-facade/login/@authenticator-drift-steps" sequenceNum="2126"
@@ -778,6 +782,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.ReadinessProvider providerKey="admin.adminFactors" version="1" ownerApp="System" title="Administrator factors"
             healthGroupEnumId="AdmHgIdentity" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminUsers" sequenceNum="50"/>
+    <moqui.server.ReadinessProvider providerKey="admin.usableFactors" version="1" ownerApp="System" title="Second factors in use"
+            healthGroupEnumId="AdmHgIdentity" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
+            requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminUsers" sequenceNum="55"/>
     <moqui.server.ReadinessProvider providerKey="admin.jobRuns" version="1" ownerApp="System" title="Job runs"
             healthGroupEnumId="AdmHgObservability" scopeEnumId="AdmScInstance" serviceName="org.moqui.admin.ReadinessServices.check#InstanceSetup"
             requiredPermission="ADMIN_OVERVIEW_VIEW" fixRoute="adminJobRuns" sequenceNum="60"/>
