@@ -149,7 +149,7 @@ contract:
    working that bridge's request, or while the adapter's own authenticated connection to the network is (GroupMe's push
    channel, `sms::with_mark`)), a malformed transaction id, a batch over 200 items or 1 MB, or
    an item that names a local user (`userId`, `senderUserId`, `localUserId`, `chatActorId`, `senderActorId`) refuses the
-   batch with its reason code before anything is stored. Only a `transportVerified` batch may carry `backfill` or a
+   batch with its reason code before anything is stored. Only a `transportVerified` batch may carry `backfill`, `archived` or a
    file the server keeps (`sim:upload/<id>`, [SIM](SIM.md)), else `notVerified`.
 2. **Stored before it is acknowledged.** The batch is a `ChatBridgeInbound` row, unique on the bridge and transaction
    id, written in a transaction of its own. A transaction id sent before answers with the outcomes it has so far (an
@@ -170,7 +170,9 @@ contract:
    files its phone posted, which its adapter reads from the server's store. An `attachments` list is still refused. A
    message with `backfill` true (an old one the bridge brings in: a SIM import, a text the phone held) keeps its
    `originDate` as its `sentDate`, does not become the room's last message when it is older than that, and notifies
-   nobody (`send#Message` `sentDate` and `backfill`).
+   nobody (`send#Message` `sentDate` and `backfill`). One with `archived` true (a network's archive gave it after an
+   outage) keeps its time as well, and is unread as any other; only one of more than a day ago goes without a push
+   (`noNotices`).
 4. **Mapped once.** An item maps to a local event through `ChatEventExternal`, unique on the bridge, the external room
    and the external event id, written before the event: one seen before is a `duplicate`, and one this server sent there
    (origin outbound) is an `echo`. Both change nothing. A message another server relayed is an `echo` or a `duplicate`

@@ -171,6 +171,8 @@ pub fn on_own_context<T: Send>(
 ) -> Result<T, Error> {
     // what may only read goes on only reading on its own thread
     let firm = moqui_core::entity::fence::firm_label();
+    // and what a narrow credential asks for is as narrow
+    let floor_scope = withhold::floor_scope();
     std::thread::scope(|scope| {
         scope
             .spawn(framework_thread(|| {
@@ -181,9 +183,7 @@ pub fn on_own_context<T: Send>(
                     let _authz = context.disable_authz();
                     moqui_core::user::internal_login_user(username).map_err(Error::from)?;
                 }
-                if withheld.is_some() {
-                    withhold::set_withheld(withheld);
-                }
+                withhold::set_narrowing(withheld, floor_scope.as_deref());
                 Ok(body())
             }))
             .join()

@@ -259,6 +259,9 @@ impl GitProvider {
                     if let Some(agent_id) = moqui_core::user::withhold::agent_at_work() {
                         update.set("agentId", Value::string(agent_id));
                     }
+                    if let Some(scope) = moqui_core::user::withhold::floor_scope() {
+                        update.set("narrowScope", Value::string(scope));
+                    }
                     update.set("ecaStatus", Value::string(status));
                     update.create(&entity)?;
                     for (reference, result) in refs {
@@ -714,7 +717,8 @@ impl GitProvider {
         // the caller's transaction, and the caller's own context (a screen's Run again, a test) comes back when it is
         // dropped, a panic in a rule included, so the rest of the caller's request is never the pusher's; a pusher who
         // may not sign in, one whose account is gone, and an update with no user have the events run with no user,
-        // never as the caller (SEC-GIT-94); a change an agent made has them run as that agent's work
+        // never as the caller (SEC-GIT-94); a change an agent made has them run as that agent's work, and one made by a
+        // narrow credential (an app password, an access token) with what that credential may
         let run = || match self.run_post_events(&update, &refs) {
             Ok(errors) => errors,
             Err(err) => vec![err.message().to_string()],
@@ -722,14 +726,15 @@ impl GitProvider {
         let pusher = text(update.get("userId"));
         let caller = moqui_core::user::current_user_id().ok().flatten();
         let agent = text(update.get("agentId"));
+        let scope = text(update.get("narrowScope"));
         let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()));
         let errors = match factory {
-            Some(factory) if pusher.is_none() || pusher != caller || agent.is_some() => {
+            Some(factory) if pusher.is_none() || pusher != caller || agent.is_some() || scope.is_some() => {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 match pusher.as_deref().map(|user_id| (user_id, username_of(entity, user_id))) {
                     Some((_, Some(username))) => {
-                        if let Err(err) = moqui_core::user::internal_login_user(&username) {
+                        if let Err(err) = moqui_core::user::internal_login_scoped(&username, scope.as_deref()) {
                             tracing::warn!(update = update_id, "git update events run with no user: {err}");
                         }
                     }

@@ -61,7 +61,8 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   slots at connect and when the mappings change; each channel keeps its slot while it is mapped, also over a restart, and
   nothing is sent on a channel while they are set. One the radio did not take is tried again after two minutes, then
   after longer waits up to an hour. A mapping that ended leaves its slot empty, also one that ended while the server was
-  down; a channel on the radio that was never this bridge's stays.
+  down; a channel on the radio that was never this bridge's stays. A new channel goes on an empty slot, or on that of a
+  channel of this bridge that ended; with none left the bridge's row says so (`lastError`) until one is free.
 - **In:** a channel's text is `name: text`, written by the sender's radio; the room gets the text from the name before
   the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified. At most
   50 names new to a bridge become people of their own in a day; past that a new name's lines are those of one person,

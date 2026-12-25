@@ -183,7 +183,9 @@ pub(crate) fn stored_password_matches(
 /// shares the caller's transaction but not the caller's user, authorization or messages. None when there is no
 /// context, the user is not found, or their account is closed ([`user_account_closed`]: disabled for good or past its
 /// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
-/// another user may see or do (the chat record rule, the approvals a merge request counts).
+/// another user may see or do (the chat record rule, the approvals a merge request counts). Where the user is the
+/// caller, the work is the caller's still: of the same agent, and as narrow (what is turned off for agents, the scope of the
+/// credential they signed in by).
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
     as_account(user_id, false, work)
 }
@@ -215,11 +217,16 @@ fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> 
             None
         }
     }?;
+    let is_own = session::current_user_id().ok().flatten().as_deref() == Some(user_id);
+    let origin = is_own.then(crate::service::pool::current_origin).flatten();
     // a command over a mesh keeps its mark in the user's context too (plans/archive/Chat-Mesh.md §4.6)
     let mesh = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
     let ctx = factory.new_context();
     let _entered = ctx.enter();
     session::set_user(user_id, &username);
+    if origin.is_some() {
+        ctx.set_agent_origin(origin);
+    }
     if let Some(mesh) = mesh {
         ctx.set_mesh_origin(&mesh);
     }

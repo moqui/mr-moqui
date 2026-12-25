@@ -684,15 +684,15 @@ async fn session_loop(
 ) {
     let SessionState { stop, connected } = state;
     let mut failures = 0usize;
-    // when the stream dropped: for the first session, when the bridge's status last changed (its person's account was
-    // closed, or an earlier session ended)
+    // when the stream dropped, until the archive gave what came since: for the first session, when the bridge's status last
+    // changed (its person's account was closed, or an earlier session ended), and the bridge's row keeps it as that
     let mut dropped_at = with_context(&weak, |facade| status_date(facade, &bridge)).flatten();
     // the failure its status says
     let mut noted = String::new();
     while !stop.load(Ordering::SeqCst) {
-        let run = run_once(&bridge, &login, &mut inbox, (&stop, &connected), &weak, dropped_at).await;
+        let run = run_once(&bridge, &login, &mut inbox, (&stop, &connected), &weak, &mut dropped_at).await;
         if connected.swap(false, Ordering::SeqCst) {
-            dropped_at = Some(jiff::Timestamp::now());
+            dropped_at.get_or_insert_with(jiff::Timestamp::now);
             failures = 0;
             noted.clear();
         }
@@ -703,7 +703,7 @@ async fn session_loop(
             // the same failure again is not written again: its status keeps the time the stream dropped
             if error != noted {
                 tracing::warn!("JMP client bridge {}: {error}", bridge.chat_bridge_id);
-                note_status(&weak, &bridge, false, Some(&error));
+                note_status(&weak, &bridge, false, Some(&error), dropped_at);
                 noted = error;
             }
             failures += 1;
@@ -716,15 +716,17 @@ async fn session_loop(
     }
 }
 
-/// One session: until it drops (an error) or is stopped (`Ok`).
+/// One session: until it drops (an error) or is stopped (`Ok`). `dropped_at`, when the one before dropped, is none once
+/// the archive gave what came since.
 async fn run_once(
     bridge: &BridgeInfo,
     login: &Login,
     inbox: &mut mpsc::UnboundedReceiver<Text>,
     (stop, connected): (&AtomicBool, &AtomicBool),
     weak: &Weak<ExecutionContextFactory>,
-    since: Option<jiff::Timestamp>,
+    dropped_at: &mut Option<jiff::Timestamp>,
 ) -> Result<(), ClientError> {
+    let since = *dropped_at;
     let config = ClientConfig {
         jid: login.jid.clone(),
         password: login.password.clone(),
@@ -758,7 +760,7 @@ async fn run_once(
         bridge.chat_bridge_id,
         session.bound
     );
-    note_status(weak, bridge, true, None);
+    note_status(weak, bridge, true, None, since);
     let (mut reader, mut writer) = (session.reader, session.writer);
     // reachable from other threads while connected: its requests' answers come back on this stream
     let (outbox, mut requests) = mpsc::unbounded_channel();
@@ -791,7 +793,7 @@ async fn run_once(
             since,
             by_cursor: cursor.kept.is_some(),
             pages: 1,
-            again: None,
+            ..CatchUp::default()
         };
         cursor.catching_up = true;
         trace("out", &query);
@@ -831,6 +833,10 @@ async fn run_once(
                         if let Some(id) = cursor.caught_up() {
                             with_context(weak, |_| store_sync_cursor(bridge, &id));
                         }
+                        // one the archive refused is asked again from the same time at the next start
+                        if !catch_up.is_refused && dropped_at.take().is_some() {
+                            note_caught_up(weak, bridge);
+                        }
                     }
                     continue;
                 }
@@ -841,6 +847,13 @@ async fn run_once(
                 }
                 if let Some(id) = taken.cursor.and_then(|id| cursor.took(id, taken.archived)) {
                     with_context(weak, |_| store_sync_cursor(bridge, &id));
+                    // the archive goes on after this one from now on, also after a restart
+                    if taken.archived && cursor.catching_up && !catch_up.has_taken {
+                        catch_up.has_taken = true;
+                        if dropped_at.take().is_some() {
+                            note_caught_up(weak, bridge);
+                        }
+                    }
                 }
             }
             out = inbox.recv() => {
@@ -920,13 +933,16 @@ impl Drop for Registered {
     }
 }
 
-/// A catch-up in progress: its iq's id, its query's id, and how it started.
+/// A catch-up in progress: its iq's id, its query's id, how it started, and whether it gave a message yet.
 #[derive(Default)]
 struct CatchUp {
     iq: String,
     query: String,
     since: Option<jiff::Timestamp>,
     by_cursor: bool,
+    has_taken: bool,
+    /// The archive refused it.
+    is_refused: bool,
     pages: u32,
     /// The query to go on with, and when: the catch-up pauses.
     again: Option<(Instant, Element, String)>,
@@ -935,8 +951,10 @@ struct CatchUp {
 impl CatchUp {
     /// The archive's answer to the catch-up's iq: the next page's query while the archive has more (after the last id
     /// taken), or by the time the stream dropped when the cursor was not known to it; `None` when it pauses
-    /// ([`Self::resume`]) or is done.
+    /// ([`Self::resume`]) or is done. An id kept before is one the archive did not know, while it is asked by the time and
+    /// gave nothing yet.
     fn next(&mut self, answer: &Element, cursor: Option<&str>) -> Option<Element> {
+        let cursor = cursor.filter(|_| self.by_cursor || self.has_taken);
         let query = if attr(answer, "type") == "error" {
             let error = answer.get_child("error", moqui_xmpp::ns::CLIENT);
             if error.is_some_and(|error| attr(error, "type") == "wait") {
@@ -946,6 +964,7 @@ impl CatchUp {
             // a cursor the archive no longer has: since the stream dropped, if known
             if !self.by_cursor {
                 tracing::warn!("JMP client: the account's archive refused the catch-up");
+                self.is_refused = true;
                 return self.done();
             }
             let Some(since) = self.since else {
@@ -1399,13 +1418,39 @@ pub(crate) fn stanza_of(message: &Element) -> Option<Stanza> {
     })
 }
 
-fn note_status(weak: &Weak<ExecutionContextFactory>, bridge: &BridgeInfo, connected: bool, error: Option<&str>) {
+/// Keep the bridge's status; while `dropped_at` is known, as of then: a restart catches up from there.
+fn note_status(
+    weak: &Weak<ExecutionContextFactory>,
+    bridge: &BridgeInfo,
+    connected: bool,
+    error: Option<&str>,
+    dropped_at: Option<jiff::Timestamp>,
+) {
     let Some(factory) = weak.upgrade() else { return };
     let Some(facade) = factory.entity() else { return };
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
-    moqui_core::service::chat_bridge::note_status(&facade, &bridge.chat_bridge_id, connected, error);
+    let as_of = dropped_at.map(jiff::Timestamp::as_millisecond);
+    moqui_core::service::chat_bridge::note_status_as_of(&facade, &bridge.chat_bridge_id, connected, error, as_of);
+}
+
+/// The catch-up has an id to go on after, or is done: the bridge is connected as of now.
+fn note_caught_up(weak: &Weak<ExecutionContextFactory>, bridge: &BridgeInfo) {
+    let written = with_context(weak, |facade| {
+        facade
+            .find("moqui.chat.ChatBridge")?
+            .eq("chatBridgeId", Value::string(&bridge.chat_bridge_id))
+            .eq("statusId", Value::string("CbsConnected"))
+            .disable_authz()
+            .update_all([("lastStatusDate".to_string(), moqui_core::user::now_value())])
+    });
+    if let Some(Err(error)) = written {
+        tracing::warn!(
+            "JMP client bridge {}: since when it is connected was not written: {error}",
+            bridge.chat_bridge_id
+        );
+    }
 }
 
 /// SRV lookups by the system's resolver (hickory with the system's configuration), built for the session's runtime.

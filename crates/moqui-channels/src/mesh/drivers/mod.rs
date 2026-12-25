@@ -95,6 +95,8 @@ pub struct Synced {
     pub slots: HashMap<String, ChannelRef>,
     /// Every channel asked for is set and every one left over cleared: nothing is left to try again.
     pub whole: bool,
+    /// The names of the channels asked for that the radio has no slot left for.
+    pub no_slot: Vec<String>,
 }
 
 /// An open radio of a [`Driver`]: the network trait and what the adapter needs beyond it.

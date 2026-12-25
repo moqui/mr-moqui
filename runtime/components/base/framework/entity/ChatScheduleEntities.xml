@@ -61,6 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="screenPathJson" type="text-very-long"><description>The screens, root first, of the request that made it:
             pushed again as the sender at the send time (run#AsSender), so a sender who lost the app's grant sends
             nothing (noAccess). Empty for a row a service call made outside a screen.</description></field>
+        <field name="narrowScope" type="text-short"><description>The scope of the narrow credential (an app
+            password) it was made or changed by: it is sent with what that credential may; empty for a whole sign-in</description></field>
         <field name="attemptCount" type="number-integer" default="0"/>
         <field name="lastAttemptDate" type="date-time"><description>When a send was last tried (send#DueMessages, or a
             device's claim#HeldMessage)</description></field>

@@ -34,6 +34,9 @@ const KEPT: usize = 10_000;
 const SHARED: f64 = 4.0;
 /// Every domain together may send this many times one domain's rate.
 const TOTAL: f64 = 20.0;
+/// The most streams the domains of one parent are authenticated on at once through load balancers, as many as one source
+/// may have open.
+const BALANCED: usize = 20;
 
 /// Where a stream another server opened is from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,9 +214,37 @@ fn normalized(domains: impl IntoIterator<Item = String>) -> HashSet<String> {
         .collect()
 }
 
+/// A stream's place among those the domains of a parent are authenticated on through load balancers, given back by its
+/// drop.
+pub(super) struct Place {
+    parent: String,
+    held: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Place {
+    /// Whether it is that of `domain`'s parent.
+    pub(super) fn is_of(&self, domain: &str) -> bool {
+        self.parent == parent(domain)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut held = lock(&self.held);
+        if let Some(count) = held.get_mut(&self.parent) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.parent);
+            }
+        }
+    }
+}
+
 /// The rates and block list, shared by every s2s stream of a node.
 pub struct Limits {
     buckets: Mutex<Buckets>,
+    /// The streams through load balancers by the parent of the domains authenticated on them.
+    balanced: Arc<Mutex<HashMap<String, usize>>>,
     /// The blocked domains, which whoever reads the administrator's list sets.
     pub blocks: Arc<Blocks>,
 }
@@ -226,8 +257,25 @@ impl Limits {
                 burst,
                 left: HashMap::new(),
             }),
+            balanced: Arc::default(),
             blocks: Arc::default(),
         }
+    }
+
+    /// A place for one more stream through a load balancer that `domain` is authenticated on; none when the domains of
+    /// its parent have [`BALANCED`].
+    pub(super) fn place(&self, domain: &str) -> Option<Place> {
+        let parent = parent(domain).to_string();
+        let mut held = lock(&self.balanced);
+        let count = held.entry(parent.clone()).or_default();
+        if *count >= BALANCED {
+            return None;
+        }
+        *count += 1;
+        Some(Place {
+            parent,
+            held: Arc::clone(&self.balanced),
+        })
     }
 
     /// Take new limits; each allowance carries on under them.

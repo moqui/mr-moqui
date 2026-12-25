@@ -152,7 +152,8 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
 - **Limits.** `s2s-rate` and `s2s-burst` a remote domain, 4 times them for the domains under one parent domain and for
   those at one source address (a trusted load balancer's own address is not counted as one: the streams through one with
-  no server authenticated yet have half of the places, and their dialback checks three quarters of those of all), 20
+  no server authenticated yet have half of the places, and their dialback checks three quarters of those of all, and a
+  server with its subdomains has 20 authenticated streams through them at once), 20
   times for all: past any the stream is read no faster than that, so its server's stanzas
   wait with it, and one whose turn is more than 10 seconds off is dropped. Stanza size and depth as the client streams',
   and on both a stanza has at most 8192 parts (elements, attributes and texts), and at most 16 KiB until its sender is
@@ -199,8 +200,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
   and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
   to, corrects, takes back or reacts to (its own messages only; so is a one to one message's), its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
-  a correction or a retraction once it was taken here. One whose message is not here yet waits for it ten minutes, at most
-  5 of a person's, 20 of a server's people's and 100 in all, and is refused past those (logged for a server every five
+  a correction or a retraction once it was taken here. One whose message is not here yet waits for it ten minutes, and
+  longer while that message's files are still fetched, and is passed on to the occupants when it is applied. At most
+  5 of a person's, 20 of a server's people's (its subdomains' with them) and 100 in all wait, and one is refused past those (logged for a server every five
   minutes at most); a correction is taken within `chat@edit-window-minutes` of its message, as a local one is, a
   retraction at any time, and neither makes someone a member again who left;
   what the room's people write goes to each occupant from the
@@ -240,7 +242,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 - **DNS.** `_xmpp-server._tcp.<domain>` names this server's host and `s2s-port`. Behind an edge node federation is to
   be the edge node's (J4); a local node behind one keeps `s2s-enabled` off.
 - **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
-  every node verifies the others' keys. Without it each process makes its own and warns.
+  every node verifies the others' keys. Without it each process makes its own and warns. Every node that runs the chat
+  bridges' worker has to federate (`s2s-enabled`): a correction or retraction that waited for its message is passed on
+  to a room's other servers by the node that applies it, and one with no streams of its own tells nobody.
 
 
 ### Federation behind an edge node

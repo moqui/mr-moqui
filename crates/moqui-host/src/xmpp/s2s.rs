@@ -1200,10 +1200,13 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json, send: &mut dyn F
                 .cs(links)
                 .cs(passed_children(stanza, passed_to_room))
                 .build();
-            for occupant in occupants() {
-                let mut copy = message.clone();
-                set_attr(&mut copy, "to", moqui_xmpp::backend::text(occupant, "jid"));
-                send(copy);
+            // then the changes that waited for it
+            let changes = moqui_xmpp::backend::list(answer, "changeList");
+            let changes = changes.iter().map(|change| change_message(room_jid, change));
+            for message in std::iter::once(message).chain(changes) {
+                for occupant in occupants() {
+                    send(sent_to(&message, &moqui_xmpp::backend::text(occupant, "jid")));
+                }
             }
         }
         "refused" if stanza.name() == "presence" && attr(stanza, "type").is_empty() => {
@@ -1219,6 +1222,34 @@ fn room_answer(stanza: &Element, room_jid: &str, answer: &Json, send: &mut dyn F
             send(stanza_error(stanza, kind, condition, None));
         }
         _ => {}
+    }
+}
+
+/// A copy of `stanza` to `to`.
+fn sent_to(stanza: &Element, to: &str) -> Element {
+    let mut copy = stanza.clone();
+    set_attr(&mut copy, "to", to);
+    copy
+}
+
+/// The correction (XEP-0308, `replaceId`) or retraction (XEP-0424, `retractId`) `change` of an occupant's message, as the
+/// room passes it on after it waited for that message: from its sender's `nick`, with its `id` and `body`.
+fn change_message(room_jid: &str, change: &Json) -> Element {
+    let given = |name: &str| Some(moqui_xmpp::backend::text(change, name)).filter(|text| !text.is_empty());
+    let message = E::new("message", ns::CLIENT)
+        .a("type", "groupchat")
+        .ao("id", given("id"))
+        .a("from", format!("{room_jid}/{}", given("nick").unwrap_or_default()))
+        .cs(given("body").map(|body| text_el("body", ns::CLIENT, body)));
+    match given("retractId") {
+        // its text is for the apps that do not know retractions
+        Some(id) => message
+            .c(E::new("retract", ns::RETRACT).a("id", id))
+            .c(E::new("fallback", ns::FALLBACK).a("for", ns::RETRACT))
+            .build(),
+        None => message
+            .c(E::new("replace", ns::CORRECT).a("id", given("replaceId").unwrap_or_default()))
+            .build(),
     }
 }
 
@@ -1274,12 +1305,17 @@ pub fn send_room_notice(
         tracing::info!("XMPP s2s: room {room}'s {kind} notices did not go: this node does not federate");
         return Ok(BTreeMap::new());
     };
+    let change = parameters.get("change").filter(|_| kind == "change");
+    let change = change.map(|change| change_message(&room_jid, &moqui_lib::json::to_json(change)));
     for person in list.iter() {
         let Value::Map(person) = person else {
             continue;
         };
         let (to, nick) = (text(person.get("jid")), text(person.get("nick")));
-        let stanza = room_notice(&kind, &room_jid, &to, &nick, &given("fromJid"));
+        let stanza = match &change {
+            Some(change) => Some(sent_to(change, &to)),
+            None => room_notice(&kind, &room_jid, &to, &nick, &given("fromJid")),
+        };
         let Some(stanza) = stanza else {
             continue;
         };

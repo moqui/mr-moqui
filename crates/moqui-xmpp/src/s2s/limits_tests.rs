@@ -71,6 +71,24 @@ fn domains_of_one_parent_and_of_one_source_share_a_limit() {
     assert_eq!(taken.count(), 6);
 }
 
+/// The domains of one server have as many streams through a load balancer as one source has, and a place is free again
+/// when its stream ends.
+#[test]
+fn the_streams_of_one_server_through_a_balancer_are_counted() {
+    let limits = Limits::new(1.0, 1.0);
+    let mut places: Vec<_> = (0..super::BALANCED)
+        .map(|n| limits.place(&format!("s{n}.example.org")).expect("a place"))
+        .collect();
+    assert!(places[0].is_of("rooms.example.org") && !places[0].is_of("example.net"));
+    assert!(limits.place("example.org").is_none());
+    assert!(limits.place("example.net").is_some(), "another server has its own");
+    places.pop();
+    let again = limits.place("example.org");
+    assert!(again.is_some() && limits.place("example.org").is_none());
+    drop((places, again));
+    assert!(super::lock(&limits.balanced).is_empty());
+}
+
 #[test]
 fn a_parent_is_the_domain_a_party_holds() {
     assert_eq!(parent("example.org"), "example.org");

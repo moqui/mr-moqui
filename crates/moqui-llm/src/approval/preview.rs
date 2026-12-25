@@ -52,6 +52,15 @@ pub fn available(facade: &EntityFacade) -> bool {
     facade.sim_available()
 }
 
+/// What narrows a run: what its user turned off for agents, and the scope of the narrow credential it goes by.
+pub(super) type Narrowing = (Option<Arc<Withheld>>, Option<String>);
+
+/// What narrows the current context.
+pub(super) fn narrowing_here() -> Narrowing {
+    use moqui_core::user::withhold;
+    (withhold::withheld(), withhold::floor_scope())
+}
+
 /// What a preview runs.
 pub(crate) struct PreviewTarget<'a> {
     pub username: &'a str,
@@ -70,21 +79,25 @@ pub(crate) fn run_target(factory: &Arc<ExecutionContextFactory>, target: &Previe
     // a drawer or terminal run's write is previewed as narrowed as it would run, also when the user asks for the
     // preview in their own request
     let narrowing = || match target.run_id {
-        Some(run_id) => run::facade_of(factory).and_then(|facade| run::narrow::of_run(&facade, run_id)),
-        None => Ok(moqui_core::user::withhold::withheld()),
+        Some(run_id) => run::facade_of(factory).and_then(|facade| {
+            let run = run::quietly(|| run::load_run(&facade, run_id))?;
+            let scope = run.and_then(|run| run.narrow_scope);
+            Ok((run::narrow::of_run(&facade, run_id)?, scope))
+        }),
+        None => Ok(narrowing_here()),
     };
     // a caller with no context of its own (an admin service's thread) reads it in one made for the read
-    let withheld = if ExecutionContext::with_current(|_| ()).is_some() {
+    let narrowing = if ExecutionContext::with_current(|_| ()).is_some() {
         narrowing()
     } else {
         let context = factory.new_context();
         let _entered = context.enter();
         narrowing()
     };
-    let outcome = match withheld {
-        Ok(withheld) => std::thread::scope(|scope| {
+    let outcome = match narrowing {
+        Ok(narrowing) => std::thread::scope(|scope| {
             scope
-                .spawn(framework_thread(|| in_sim(factory, target, withheld)))
+                .spawn(framework_thread(|| in_sim(factory, target, narrowing)))
                 .join()
                 .unwrap_or_else(|_| Err(Error::new("the preview failed unexpectedly")))
         }),
@@ -101,10 +114,10 @@ pub(crate) fn run_target(factory: &Arc<ExecutionContextFactory>, target: &Previe
 fn in_sim(
     factory: &Arc<ExecutionContextFactory>,
     target: &PreviewTarget<'_>,
-    withheld: Option<Arc<Withheld>>,
+    narrowing: Narrowing,
 ) -> Result<Json, Error> {
     let label = format!("the preview of approval {}", target.approval_id);
-    let run = sim_body(factory, target.username, &label, None, withheld, || {
+    let run = sim_body(factory, target.username, &label, None, narrowing, || {
         run_write(factory, target)
     })?;
     Ok(json!({"ok": true, "rows": run.rows, "more": run.more}))
@@ -151,11 +164,11 @@ pub fn run_in_sim_within<T: Send>(
     body: impl FnOnce() -> Result<T, Error> + Send,
 ) -> Result<SimRun<T>, Error> {
     // the sim of a narrowed context (a drawer or terminal run's tool) is as narrowed
-    let withheld = moqui_core::user::withhold::withheld();
+    let narrowing = narrowing_here();
     std::thread::scope(|scope| {
         scope
             .spawn(framework_thread(|| {
-                sim_body(factory, username, label, within, withheld, body)
+                sim_body(factory, username, label, within, narrowing, body)
             }))
             .join()
             .unwrap_or_else(|_| Err(Error::new("the sim run failed unexpectedly")))
@@ -192,7 +205,7 @@ fn sim_body<T>(
     username: &str,
     label: &str,
     within: Option<&str>,
-    withheld: Option<Arc<Withheld>>,
+    (withheld, floor_scope): Narrowing,
     body: impl FnOnce() -> Result<T, Error>,
 ) -> Result<SimRun<T>, Error> {
     let context = factory.new_context();
@@ -202,9 +215,7 @@ fn sim_body<T>(
         moqui_core::user::internal_login_user(username).map_err(|error| Error::new(error.to_string()))?;
     }
     // after the login and before any frame, as a step sets it
-    if withheld.is_some() {
-        moqui_core::user::withhold::set_withheld(withheld);
-    }
+    moqui_core::user::withhold::set_narrowing(withheld, floor_scope.as_deref());
     let _within = match within {
         Some(service) => {
             context

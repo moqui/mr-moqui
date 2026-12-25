@@ -951,6 +951,39 @@ fn a_channel_ended_while_the_server_was_down_is_cleared_and_another_s_left_alone
 }
 
 #[test]
+fn a_channel_the_radio_has_no_slot_for_is_said_on_the_bridges_row_until_one_is_free() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    *bed.session.borrow_mut() = None;
+    for slot in 1..8 {
+        bed.hq.set_channel(slot, &format!("own {slot}"), [slot; 16]);
+    }
+    channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
+    bed.open();
+    let said = |bed: &Bed| bed.field("moqui.chat.ChatBridge", "chatBridgeId", BRIDGE, "lastError");
+    let until = Instant::now() + WAIT;
+    while !said(&bed).starts_with("No slot is left on the radio for channel #ops: remove a channel") {
+        assert!(Instant::now() < until, "{:?}", said(&bed));
+        bed.step();
+    }
+    assert_eq!(
+        bed.field("moqui.chat.ChatBridge", "chatBridgeId", BRIDGE, "statusId"),
+        "CbsConnected"
+    );
+    let names = || (1..8).map(|slot| bed.hq.channel_name(slot)).collect::<Vec<String>>();
+    assert_eq!(names(), (1..8).map(|slot| format!("own {slot}")).collect::<Vec<_>>());
+    // its person removed one with the radio's own app
+    *bed.session.borrow_mut() = None;
+    bed.hq.set_channel(3, "", [0; 16]);
+    bed.open();
+    let until = Instant::now() + WAIT;
+    while bed.hq.channel_name(3) != "#ops" || !said(&bed).is_empty() {
+        assert!(Instant::now() < until, "{:?} {:?}", names(), said(&bed));
+        bed.step();
+    }
+}
+
+#[test]
 fn a_stranger_is_answered_once_a_day_when_the_radio_says_so_and_silence_otherwise() {
     let bed = bed();
     let _entered = bed.ctx.enter();

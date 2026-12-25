@@ -234,12 +234,20 @@ impl Incoming<'_> {
     }
 
     fn accepted_as(&self, event_id: Option<&str>, follow_only: bool) -> bool {
-        let out = self.call_admin(
+        self.is_accepted(&self.check_line(event_id, follow_only))
+    }
+
+    fn check_line(&self, event_id: Option<&str>, follow_only: bool) -> Result<Json, String> {
+        self.call_admin(
             "accept#Line",
             json!({"externalKey": self.hex, "senderStamp": self.sender_stamp(), "packetId": self.packet_id(),
                 "text": self.raw, "externalEventId": event_id, "chatBridgeId": self.bridge(),
                 "followOnly": follow_only}),
-        );
+        )
+    }
+
+    /// Whether [`Self::check_line`]'s answer is that the line is accepted; what a refusal says is sent.
+    fn is_accepted(&self, out: &Result<Json, String>) -> bool {
         match out.as_ref().ok().and_then(|out| word(out, "outcome")) {
             Some("accepted") => true,
             // seen before, a counter used before, an earlier timestamp: dropped with no answer
@@ -251,7 +259,7 @@ impl Incoming<'_> {
                 false
             }
             _ => {
-                if let Err(error) = &out {
+                if let Err(error) = out {
                     tracing::warn!(
                         "Mesh radio of bridge {}: a line from {} was not checked: {error}",
                         self.bridge(),
@@ -261,6 +269,40 @@ impl Incoming<'_> {
                 self.reply(REFUSED);
                 false
             }
+        }
+    }
+
+    /// The user's room with the node, for a line to it: the replay checks first, under the id the line is posted as, so
+    /// the node finds it accepted. None when it is not, which is answered here. Both are one transaction, so a line whose
+    /// room could not be opened for an error was not seen yet and may come again; one whose user may not have the room
+    /// (`reasonCode`, which they are told) was seen.
+    fn open_node(&self) -> Option<Result<Json, String>> {
+        let event_id = self.event_id();
+        let mut checked = None;
+        let opened = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity())
+            .flatten()
+            .ok_or_else(|| LibError::new("no database"))
+            .and_then(|facade| {
+                moqui_core::service::chat_bridge::force_new(&facade, "moqui.chat.MeshAdminLine", || {
+                    let line = self.check_line(Some(&event_id), false);
+                    let is_accepted = line.as_ref().is_ok_and(|out| word(out, "outcome") == Some("accepted"));
+                    checked = Some(line);
+                    if !is_accepted {
+                        return Ok(None);
+                    }
+                    let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"});
+                    self.call_as_user("open#FollowedRoom", values)
+                        .map(Some)
+                        .map_err(LibError::new)
+                })
+            });
+        match opened {
+            Ok(Some(room)) => Some(Ok(room)),
+            Ok(None) => {
+                checked.map(|line| self.is_accepted(&line));
+                None
+            }
+            Err(error) => Some(Err(error.to_string())),
         }
     }
 
@@ -395,17 +437,13 @@ impl Incoming<'_> {
                 },
                 Err(error) => self.failed("to", &error),
             },
-            // the replay checks first, under the id it is posted as, so the node finds it accepted
-            Line::Command(_) if linked && !self.accepted(Some(&self.event_id())) => {}
-            Line::Command(command) if linked => match self.call_as_user(
-                "open#FollowedRoom",
-                json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
-            ) {
-                Ok(out) if word(&out, "reasonCode").is_none() => {
+            Line::Command(command) if linked => match self.open_node() {
+                None => {}
+                Some(Ok(out)) if word(&out, "reasonCode").is_none() => {
                     self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
                 }
-                Ok(_) => self.reply(REFUSED),
-                Err(error) => self.failed("command", &error),
+                Some(Ok(_)) => self.reply(REFUSED),
+                Some(Err(error)) => self.failed("command", &error),
             },
             Line::Unlock(code) if linked => {
                 if self.accepted(None) {
@@ -502,15 +540,11 @@ impl Incoming<'_> {
                 return;
             }
         }
-        // a command to the node: the replay checks first, under the id it is posted as
-        if matches!(room, AppRoom::Tag(0)) && !self.accepted(Some(&self.event_id())) {
-            return;
-        }
         let opened = match room {
-            AppRoom::Tag(0) => self.call_as_user(
-                "open#FollowedRoom",
-                json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
-            ),
+            AppRoom::Tag(0) => match self.open_node() {
+                Some(opened) => opened,
+                None => return,
+            },
             AppRoom::Tag(tag) => Ok(json!({"tagNum": tag})),
             AppRoom::Id(chat_room_id) => self.call(
                 "store#Follow",

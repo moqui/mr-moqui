@@ -638,7 +638,12 @@ pub(super) fn current_factory() -> Option<Arc<ExecutionContextFactory>> {
     ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
 }
 
-pub(super) fn force_new<T>(
+/// Run `body` in a transaction of its own on the database of `entity`, taken back when it fails.
+///
+/// # Errors
+///
+/// The body's error, or the transaction's.
+pub fn force_new<T>(
     facade: &EntityFacade,
     entity: &str,
     body: impl FnOnce() -> Result<T, LibError>,
@@ -680,8 +685,21 @@ pub fn bridge_row(facade: &EntityFacade, bridge_id: &str) -> Result<Option<(Brid
 /// Keep a bridge's status from an adapter's own thread: connected, or not connected with `error` as its last error. A
 /// disabled bridge stays disabled; the same connected status again writes nothing.
 pub fn note_status(facade: &EntityFacade, bridge_id: &str, connected: bool, error: Option<&str>) {
+    note_status_as_of(facade, bridge_id, connected, error, None);
+}
+
+/// [`note_status`] with the status as of `as_of` (Unix milliseconds) where that is not now: an adapter that catches up
+/// from when it was last connected keeps that time so.
+pub fn note_status_as_of(
+    facade: &EntityFacade,
+    bridge_id: &str,
+    connected: bool,
+    error: Option<&str>,
+    as_of: Option<i64>,
+) {
     let status = if connected { "CbsConnected" } else { "CbsNotConnected" };
-    set_status(facade, bridge_id, status, error, now_millis());
+    let now = now_millis();
+    set_status_as_of(facade, bridge_id, status, error, (as_of.unwrap_or(now), now));
 }
 
 /// What the adapter of bridge `bridge_id` supports, for a caller that has the bridge's id only (a chat command's
@@ -1743,10 +1761,20 @@ fn refused_start(worker: &Worker, info: &BridgeInfo, now: i64) {
 
 /// Keep a bridge's status (and its last error), unless it is disabled or already so.
 fn set_status(facade: &EntityFacade, bridge_id: &str, status: &str, error: Option<&str>, now: i64) {
+    set_status_as_of(facade, bridge_id, status, error, (now, now));
+}
+
+fn set_status_as_of(
+    facade: &EntityFacade,
+    bridge_id: &str,
+    status: &str,
+    error: Option<&str>,
+    (as_of, now): (i64, i64),
+) {
     let result = force_new(facade, BRIDGE, || {
         let mut fields = vec![
             ("statusId".to_string(), Value::string(status)),
-            ("lastStatusDate".to_string(), stamp(now)),
+            ("lastStatusDate".to_string(), stamp(as_of)),
         ];
         if let Some(error) = error {
             fields.push(("lastError".to_string(), Value::string(error)));
