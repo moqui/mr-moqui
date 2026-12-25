@@ -76,6 +76,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         max-concurrent = "auto"
         max-memory-mb = 8192
         idle-unload-minutes = 5
+        call-timeout-seconds = 900
         parked-mb = 4096
         listen = "127.0.0.1:8090"
         keys = "keys.txt"
@@ -109,6 +110,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         ),
         (6, 0, 8192, 5)
     );
+    assert_eq!(read.engine.call_timeout, std::time::Duration::from_secs(900));
     assert_eq!(read.parked_mb, 4096);
     assert_eq!(read.listen.as_deref(), Some("127.0.0.1:8090"));
     assert_eq!(read.keys, Some(PathBuf::from("/etc/helper/keys.txt")));

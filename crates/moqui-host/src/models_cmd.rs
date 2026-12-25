@@ -149,7 +149,10 @@ mod built_in {
         }
         // a GPU that is not discrete as its probe against the CPU decided, which a hello does not say
         if let Some(hello) = chosen.hello.as_mut() {
-            remote::take_recorded_probes(hello, &settings.models_location.join(".kernels"));
+            let (runtime, _) = crate::runtime_framework_dirs();
+            if let Some(kernels) = remote::kernel_cache(&settings.models_location, &runtime) {
+                remote::take_recorded_probes(hello, &kernels);
+            }
         }
         chosen
     }

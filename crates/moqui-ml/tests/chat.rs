@@ -389,9 +389,15 @@ fn a_gguf_of_each_architecture_runs_to_transformers_logits() {
     let dir = scratch("logits");
     let script = logits_script(&dir);
     let engine = engine(common::tiny_device());
+    // Vulkan's cooperative matrices (NVIDIA's) multiply f32 matrices at f16 and add up in f32: 0.0022 off here
+    let f32_tol = if matches!(common::tiny_device(), DeviceKind::Vulkan(_)) {
+        5e-3
+    } else {
+        2e-4
+    };
     for arch in ["qwen3", "qwen2", "llama"] {
         let model = &tiny["models"][arch];
-        for (quant, tol) in [(GgmlDType::F32, 2e-4), (GgmlDType::Q8_0, 0.15)] {
+        for (quant, tol) in [(GgmlDType::F32, f32_tol), (GgmlDType::Q8_0, 0.15)] {
             let file = format!("{arch}-{quant:?}.gguf");
             write_gguf(&dir.join(&file), model, Vec::new(), quant, &|_, _| {});
             let spec = spec(

@@ -2575,6 +2575,9 @@ along with this software (see the LICENSE.md file). If not, see
                 models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="idle-unload-minutes" type="xs:string" default="120"><xs:annotation><xs:documentation>How
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="call-timeout-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>How
+                long a call may take that brings no deadline of its own, its prompt included; at least 10. An agent's
+                run and the gateway bring theirs.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="parked-mb" type="xs:string" default="8192"><xs:annotation><xs:documentation>The RAM, in
                 MiB, a model that parks conversations off its GPUs (Qwen4) may park them in, past which the one used
                 longest ago goes: the parked_mb of a catalog model whose entry sets none. A model's Set up page sets

@@ -198,7 +198,7 @@ fn request(args: &Json) -> Result<ToolOutcome, ToolError> {
     let (width, height, seconds) = (of("width"), of("height"), of("seconds"));
     // the page is under System, LLM and Agents, which others cannot open
     let page = if moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
-        ", and that System, LLM and Agents, Models, Videos shows how far it is and can cancel it"
+        ", and that System, LLM and Agents, Models, Videos shows how far it is"
     } else {
         ""
     };
@@ -206,7 +206,7 @@ fn request(args: &Json) -> Result<ToolOutcome, ToolError> {
         text: format!(
             "Asked for: {seconds} s of {width} by {height}. It is not made yet and you will not see it. Tell the user that \
              they get a notification when it is, or when it could not be made, and that it will be in the Videos folder of \
-             their Files{page}."
+             their Files{page}. cancel_video stops it if they ask."
         ),
         data: Some(json!({"llmVideoId": text("llmVideoId"), "width": width, "height": height, "seconds": seconds})),
         brief: Some(format!("{width} x {height}, {seconds} s")),
@@ -215,15 +215,15 @@ fn request(args: &Json) -> Result<ToolOutcome, ToolError> {
 }
 
 /// One of the video services as the run's user, its refusal as what the model reads.
-fn service(name: &str, parameters: BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, ToolError> {
+pub(super) fn service(name: &str, parameters: BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, ToolError> {
     let options = CallOptions {
         disable_authz: true,
         ..CallOptions::default()
     };
     let answer =
         sync_with_owned(&format!("org.moqui.agent.VideoServices.{name}"), parameters, &options).map_err(|error| {
-            tracing::error!("a video asked for by an agent was not taken: {error}");
-            ToolError::new("failed", "The video could not be asked for.")
+            tracing::error!("the video service {name} failed for an agent: {error}");
+            ToolError::new("failed", "The video service failed.")
         })?;
     let text = |name: &str| answer.get(name).map(to_plain_string).unwrap_or_default();
     if text("reasonCode").is_empty() {
@@ -283,6 +283,7 @@ fn refusal(code: &str, why: &str) -> ToolError {
         "quota" => ToolError::new("quota", "The user's quota of model use is spent."),
         "tooMany" => ToolError::new("limit", one_line(why, 300)),
         "invalid" => ToolError::new("arguments", one_line(why, 300)),
+        "notFound" | "ended" => ToolError::new("not_found", one_line(why, 300)),
         _ => ToolError::new("failed", one_line(why, 300)),
     }
 }

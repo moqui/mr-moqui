@@ -154,6 +154,17 @@ pub enum Chunk {
     },
 }
 
+impl Chunk {
+    /// The bytes of its samples or pixels.
+    pub fn payload_bytes(&self) -> u64 {
+        match self {
+            Chunk::Frame { pcm, .. } => size_of_val(pcm.as_slice()) as u64,
+            Chunk::Pictures { pixels, .. } => pixels.len() as u64,
+            Chunk::Token { .. } | Chunk::Step { .. } => 0,
+        }
+    }
+}
+
 /// What a request answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -391,6 +402,9 @@ pub enum Isolation {
     Worker,
 }
 
+/// The default of `ml@call-timeout-seconds` and of a standalone helper's `call-timeout-seconds`.
+pub const DEFAULT_CALL_TIMEOUT_SECONDS: u64 = 120;
+
 /// The engine's settings (`moqui_ml::session::EngineConfig`); its defaults are the engine's (a moqui-ml wire test
 /// holds them the same).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -413,6 +427,7 @@ pub struct EngineConfig {
     pub caller_queue_share: usize,
     pub caller_session_share: usize,
     pub queue_timeout: Duration,
+    /// `ml@call-timeout-seconds`: how long a call that brings no deadline of its own may take.
     pub call_timeout: Duration,
     pub load_timeout: Duration,
     pub stop_grace: Duration,
@@ -444,7 +459,7 @@ impl Default for EngineConfig {
             caller_queue_share: 4,
             caller_session_share: 0,
             queue_timeout: Duration::from_secs(60),
-            call_timeout: Duration::from_secs(120),
+            call_timeout: Duration::from_secs(DEFAULT_CALL_TIMEOUT_SECONDS),
             load_timeout: Duration::from_secs(600),
             stop_grace: Duration::from_secs(2),
             heap_floor_mb: 256,

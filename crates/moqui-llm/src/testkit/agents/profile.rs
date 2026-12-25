@@ -255,7 +255,6 @@ impl SeedBase {
                 model.name.as_str(),
                 "muse-glimmer-1.5-30b-int4"
                     | "nemochonk-nano-95b-a7b-preview-mxfp4_moe"
-                    | "nemochonk-nano-95b-a7b-concise-v2-iq1_m"
                     | "nemochonk-nano-95b-a7b-concise-v2-q3_k"
                     | "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs"
                     | "qwen4-35b-a3b-ud-q4_k_xl"

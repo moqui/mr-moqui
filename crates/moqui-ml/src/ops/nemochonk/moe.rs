@@ -136,8 +136,21 @@ impl Routed {
     pub(super) fn prepare(&self, x: &Tensor) -> Result<Routes> {
         let logits = x.matmul(&self.router)?;
         let input = self.latent_down.forward(x)?;
-        let (ids, weights) = routes(&logits.flatten_all()?.to_vec1::<f32>()?, &self.bias, &self.device)?;
-        let input = input.to_device(&self.device)?;
+        if x.device().is_cpu() || !self.off_device(x.device()) {
+            let (ids, weights) = routes(&logits.flatten_all()?.to_vec1::<f32>()?, &self.bias, &self.device)?;
+            let input = input.to_device(&self.device)?;
+            return Ok(Routes { input, ids, weights });
+        }
+        // Both go through the host: one read, as each read waits for the GPU.
+        let (rows, scores, width) = (x.dim(0)?, logits.dim(1)?, input.dim(1)?);
+        let both = Tensor::cat(&[&logits, &input], 1)?.flatten_all()?.to_vec1::<f32>()?;
+        let (mut logits, mut input) = (Vec::with_capacity(rows * scores), Vec::with_capacity(rows * width));
+        for row in both.chunks_exact(scores + width) {
+            logits.extend_from_slice(&row[..scores]);
+            input.extend_from_slice(&row[scores..]);
+        }
+        let (ids, weights) = routes(&logits, &self.bias, &self.device)?;
+        let input = Tensor::from_vec(input, (rows, width), &self.device)?;
         Ok(Routes { input, ids, weights })
     }
 

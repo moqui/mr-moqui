@@ -199,15 +199,6 @@
             <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
             <reasoning level="max">{"reasoning_effort":"max"}</reasoning>
         </model>
-        <model id="nemochonk-concise" endpoint="local" name="nemochonk-nano-95b-a7b-concise-v2-iq1_m" tier="balanced" context-window="65536"
-                max-output="16000" temperature="1.0">
-            <api-config>{"top_p":1.0,"top_k":0,"min_p":0.005}</api-config>
-            <reasoning level="none">{"reasoning_effort":"low"}</reasoning>
-            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
-            <reasoning level="medium">{"reasoning_effort":"high"}</reasoning>
-            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
-            <reasoning level="max">{"reasoning_effort":"max"}</reasoning>
-        </model>
         <model id="nemochonk-concise-q3" endpoint="local" name="nemochonk-nano-95b-a7b-concise-v2-q3_k" tier="balanced" context-window="65536"
                 max-output="16000" temperature="1.0">
             <api-config>{"top_p":1.0,"top_k":0,"min_p":0.005}</api-config>

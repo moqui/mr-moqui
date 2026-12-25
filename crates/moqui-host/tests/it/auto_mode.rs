@@ -57,6 +57,10 @@ fn table() -> Vec<(&'static str, Does)> {
         ("ask", reads()),
         ("browser", reads()),
         ("call_screen", reads()),
+        (
+            "cancel_video",
+            Does::None("no video is under way here, which it says before it asks"),
+        ),
         ("make_image", reads()),
         (
             "make_video",

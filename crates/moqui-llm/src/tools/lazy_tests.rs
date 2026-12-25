@@ -340,6 +340,7 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
     assert_eq!(
         classes,
         [
+            ("cancel_video", Classification::Write),
             ("document_info", Classification::Read),
             ("document_read", Classification::Read),
             ("document_search", Classification::Read),
@@ -678,6 +679,26 @@ fn a_video_is_asked_about_when_it_can_be_made() {
     // no word of a page its user, who is no administrator, cannot open
     let said = results(&bed).pop().unwrap();
     assert!(said.contains("Videos folder") && !said.contains("System"), "{said}");
+
+    // the one under way is canceled, once the user approves; another's is not theirs to see
+    let state = || crate::text_of(videos().iter().next().unwrap(), "statusId").unwrap_or_default();
+    let cancel = |parameters: Json| json!({"name": "cancel_video", "parameters": parameters});
+    let (run_id, approval_id) = paused(&bed, cancel(json!({})));
+    let pending = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    let id = crate::text_of(videos().iter().next().unwrap(), "llmVideoId").unwrap();
+    assert_eq!(pending.args, json!({ "llmVideoId": id }));
+    assert_ne!(state(), "LvdCanceled");
+    decide(&bed, &approval_id, &Decision::Approve { arguments: None });
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(state(), "LvdCanceled");
+    // and there is none to cancel after it
+    for parameters in [json!({}), json!({ "llmVideoId": id })] {
+        let step = tool_step("r1", "run_tool", cancel(parameters));
+        let run_id = start(&bed, USER, vec![step, fake::Reply::text("No.")]);
+        assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+        let why = results(&bed).pop().unwrap();
+        assert!(why.contains("no such video"), "{why}");
+    }
 }
 
 #[test]

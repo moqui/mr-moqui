@@ -30,8 +30,10 @@ use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 
+use crate::conf::ReasoningLevel;
 use crate::{flag_of, text_of};
 
+mod container;
 mod placement;
 pub(crate) mod pool;
 pub(crate) const HELPER: &str = "moqui.llm.LlmHelper";
@@ -62,7 +64,32 @@ type Out = Result<Params, Error>;
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, get_ml_helpers)?;
     rust_service!(map, refresh_ml_helpers)?;
-    rust_service!(map, manage_ml_helper)
+    rust_service!(map, manage_ml_helper)?;
+    container::register(map)
+}
+
+/// A managed helper's reasoning levels: the OpenAI effort of each. The helper maps it to the model's own options.
+fn efforts() -> BTreeMap<ReasoningLevel, Json> {
+    [
+        (ReasoningLevel::None, "none"),
+        (ReasoningLevel::Low, "low"),
+        (ReasoningLevel::Medium, "medium"),
+        (ReasoningLevel::High, "high"),
+        (ReasoningLevel::Max, "xhigh"),
+    ]
+    .into_iter()
+    .map(|(level, effort)| (level, json!({"reasoning_effort": effort})))
+    .collect()
+}
+
+/// Call a service as a part of this one, whose caller's permissions were checked. A nested call checks its own
+/// authorization unless the call itself says not to.
+fn inside(name: &str, input: &Params) -> Out {
+    let options = moqui_core::service::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    moqui_core::service::call::sync_checked(name, input, &options).map_err(|error| Error::new(error.to_string()))
 }
 
 fn param(p: &Params, k: &str) -> Option<String> {
@@ -276,7 +303,14 @@ fn pair(f: &EntityFacade, p: &Params, id: &str) -> Result<EntityValue, Error> {
             helper.set("tlsCertificate", Value::string(cert));
         }
         helper.set("state", Value::string("pairing"));
-        helper.set("isLocal", Value::string("N"));
+        // An admin chose this machine for the server's local helper, over a loopback port, so it is local by itself.
+        let contained = instance_id
+            .as_deref()
+            .map_or(Ok(false), |app| container::has_the_servers_store(f, app))?;
+        helper.set("isLocal", Value::string(if contained { "Y" } else { "N" }));
+        if contained {
+            helper.set("localRole", Value::string("Y"));
+        }
         helper.create(f)?;
         helper
     };
@@ -303,11 +337,7 @@ fn pair(f: &EntityFacade, p: &Params, id: &str) -> Result<EntityValue, Error> {
         if let Some(env) = environment_id {
             input.insert("environmentId".into(), Value::string(env));
         }
-        moqui_core::service::call::sync_checked(
-            "org.moqui.dev.InstanceServices.deposit#MlHelperRecovery",
-            &input,
-            &Default::default(),
-        )
+        inside("org.moqui.dev.InstanceServices.deposit#MlHelperRecovery", &input)
         .map_err(|e| {
             Error::new(format!(
                 "Could not deposit the recovery keys. Check the operational vault and retry pairing. {e}"
@@ -377,8 +407,11 @@ fn discover(f: &EntityFacade, id: &str, status: &Json) -> Result<(), Error> {
                     if let Some(max) = model["agent"]["max_output"].as_i64().filter(|n| *n > 0) {
                         item.set("maxOutput", Value::I64(max));
                     }
-                    let levels = json!({"none":{"reasoning_effort":"none"},"low":{"reasoning_effort":"low"},"medium":{"reasoning_effort":"medium"},"high":{"reasoning_effort":"high"},"max":{"reasoning_effort":"xhigh"}});
-                    item.set("reasoningJson", Value::string(levels.to_string()));
+                    let levels: BTreeMap<_, _> = efforts()
+                        .into_iter()
+                        .map(|(level, patch)| (level.as_str(), patch))
+                        .collect();
+                    item.set("reasoningJson", Value::string(json!(levels).to_string()));
                 }
                 item.create(f)?;
             }
@@ -461,7 +494,10 @@ fn update(f: &EntityFacade, helper: &mut EntityValue, op: &str, body: &Json) -> 
     } else {
         request(&base, certificate.as_deref(), &key, "models", &Json::Null)?
     };
-    discover(f, &id, &status)?;
+    // The local helper in a container answers the `local` endpoint's own models: it has no pool members.
+    if flag_of(helper, "localRole") != Some(true) {
+        discover(f, &id, &status)?;
+    }
     helper.set("state", Value::string("ready"));
     helper.set("statusJson", Value::string(status.to_string()));
     if !catalog.is_null() {
@@ -472,17 +508,27 @@ fn update(f: &EntityFacade, helper: &mut EntityValue, op: &str, body: &Json) -> 
     Ok(result)
 }
 
+/// The keys of a helper are kept in the sealed store, which must outlast this process.
+fn needs_sealed_storage() -> Result<(), Error> {
+    let kept = ExecutionContext::with_current(|ec| ec.factory().seal_keeper().is_some_and(|s| !s.is_ephemeral()));
+    if kept.unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            "Initialize persistent sealed storage before pairing helpers",
+        ))
+    }
+}
+
 fn perform(f: &EntityFacade, p: &Params, id: &str, op: &str) -> Result<Json, Error> {
     if op == "pair" {
-        if !ExecutionContext::with_current(|ec| ec.factory().seal_keeper().is_some_and(|s| !s.is_ephemeral()))
-            .unwrap_or(false)
-        {
-            return Err(Error::new(
-                "Initialize persistent sealed storage before pairing helpers",
-            ));
-        }
+        needs_sealed_storage()?;
         let mut helper = pair(f, p, id)?;
-        return update(f, &mut helper, "status", &Json::Null);
+        let status = update(f, &mut helper, "status", &Json::Null)?;
+        if flag_of(&helper, "localRole") == Some(true) {
+            container::take_over(f, &mut helper)?;
+        }
+        return Ok(status);
     }
     let mut helper = row(f, id)?.ok_or_else(|| Error::new("Unknown ML helper"))?;
     match op {
@@ -671,7 +717,7 @@ fn get_ml_helpers(p: &Params, f: &EntityFacade) -> Out {
             };
             let status = read("statusJson");
             let mut info = json!({"helperId":id,"description":text_of(helper,"description"),"baseUrl":text_of(helper,"baseUrl"),
-                "state":text_of(helper,"state"),"isLocal":text_of(helper,"isLocal"),"disabled":text_of(helper,"disabled").unwrap_or_else(||"N".into()),
+                "state":text_of(helper,"state"),"isLocal":text_of(helper,"isLocal"),"localRole":text_of(helper,"localRole"),"disabled":text_of(helper,"disabled").unwrap_or_else(||"N".into()),
                 "build":status["build"],"inFlight":status["inFlight"],"maxConcurrent":status["maxConcurrent"],
                 "devices":status["devices"],"loaded":status["loaded"],"queued":status["queued"],"progress":status["progress"]});
             if let Some(last) = text_of(helper, "lastSeen") {

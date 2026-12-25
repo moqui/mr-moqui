@@ -148,8 +148,8 @@ exclude = ["patches"]
 # tauri-runtime-cef with a grant of the one desktop capture the app's own picker chose, for macOS (patches/README.md)
 tauri-runtime-cef = { path = "patches/tauri-runtime-cef" }
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
-candle-core = { git = "https://github.com/moqui/candle", rev = "726e79f786043defca9952fcf8d1fd3a2cf364ce" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "726e79f786043defca9952fcf8d1fd3a2cf364ce" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
 # yrs 0.28.2 at moqui's fork, its decode depth and reservations bounded (docs/Build-Test.md Forks; SEC-TLS-95, -117),

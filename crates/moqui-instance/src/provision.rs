@@ -280,7 +280,12 @@ fn execute(facade: &EntityFacade, plan: &Plan, report: &mut Vec<String>) -> Resu
             } else {
                 format!("https://{name}:8090")
             };
-            if pair_helper(facade, step, &name, &base, &bootstrap).is_ok() {
+            let paired = pair_helper(facade, step, &name, &base, &bootstrap);
+            if let Err(error) = &paired {
+                // in the log alone: the report is shown to whoever may see the instance
+                tracing::error!("Instances: ML helper {name} was not paired: {error}");
+            }
+            if paired.is_ok() {
                 report.push(format!("paired ML helper {name} at {base}"));
             } else {
                 report.push(format!("ML helper {name} provisioned but pairing not confirmed. Check its health, sealed storage and connectivity. Refresh in Helpers or pair {base} with instance {} and the helper-admin vault item.", step.id()));
@@ -325,7 +330,7 @@ fn pair_helper(facade: &EntityFacade, step: &Step, name: &str, base: &str, boots
         ("adminPassword".to_string(), Value::string(bootstrap)),
         ("appInstanceId".to_string(), Value::string(step.id())),
     ]);
-    crate::lifecycle::call("org.moqui.agent.MlHelperServices.manage#MlHelper", &parameters)?;
+    crate::lifecycle::call_inside("org.moqui.agent.MlHelperServices.manage#MlHelper", &parameters)?;
     Ok(())
 }
 
@@ -1004,6 +1009,8 @@ pub(crate) struct Parts {
     pub(crate) volumes: Vec<(String, String)>,
     pub(crate) host_config: BTreeMap<String, String>,
     pub(crate) secrets: Vec<(String, Option<String>, Zeroizing<Vec<u8>>)>,
+    /// This server's model store, for its local helper in a container.
+    pub(crate) models: Option<String>,
 }
 
 pub(crate) fn parts(
@@ -1020,10 +1027,13 @@ pub(crate) fn parts(
         .map(|row| (field(row, "envName"), field(row, "envValue")))
         .filter(|(name, _)| !name.is_empty())
         .collect();
-    let host_config = rows(facade, INSTANCE_HOST_CONFIG, "appInstanceId", id)?
+    let host_config: BTreeMap<String, String> = rows(facade, INSTANCE_HOST_CONFIG, "appInstanceId", id)?
         .iter()
         .map(|row| (field(row, "hostConfigName"), field(row, "hostConfigValue")))
         .collect();
+    let models = (host_config.get("ModelStore").map(String::as_str) == Some("server"))
+        .then(kinds::server_models)
+        .transpose()?;
     let mut secrets = Vec::new();
     for secret in rows(facade, INSTANCE_SECRET, "appInstanceId", id)? {
         let file = field(&secret, "fileName");
@@ -1069,6 +1079,7 @@ pub(crate) fn parts(
         volumes,
         host_config,
         secrets,
+        models,
     })
 }
 
@@ -1106,6 +1117,7 @@ pub(crate) fn replacement_spec(
         volumes,
         host_config,
         secrets,
+        models,
     } = parts(facade, &id, &BTreeMap::new())?;
     if field(kind, "instanceKindId") == "mr-moqui" {
         link_settings(&mut env);
@@ -1136,6 +1148,7 @@ pub(crate) fn replacement_spec(
         host_ip: Some(PUBLISH_ON.to_string()),
         run_as: Some(field(kind, "runAsUser")).filter(|run_as| !run_as.is_empty()),
         secrets,
+        models,
     })
 }
 
@@ -1188,6 +1201,7 @@ fn make_container(
         volumes,
         host_config,
         mut secrets,
+        models,
     } = parts(facade, &id, values)?;
     for (_, name) in &volumes {
         host.create_volume(name, &labels)?;
@@ -1253,6 +1267,7 @@ fn make_container(
         host_ip: Some(PUBLISH_ON.to_string()),
         run_as: Some(field(&step.kind, "runAsUser")).filter(|run_as| !run_as.is_empty()),
         secrets,
+        models,
     })?;
     let container = host.create_spec(&spec)?;
     made.push(Made::Container {

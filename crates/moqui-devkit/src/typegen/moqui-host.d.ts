@@ -2730,6 +2730,8 @@ interface MoquiMlNemoChonk {
 interface MoquiMlNemoChonkContext {
     readonly position: number;
     prefill(ids: ArrayLike<number>, poll: () => boolean | void): MoquiTensor | null;
+    /** The drafts for the next step that pay, by what was kept of this reply's so far. */
+    drafts(most: number): number;
     step(anchor: number, history: ArrayLike<number>, options: MoquiMlSampleOptions & { drafts?: number }): number[];
     snapshot(): MoquiMlNemoChonkContext;
     park(): number;
@@ -2880,6 +2882,8 @@ interface MoquiMlQwen4Context {
     dispose(): void;
     /** Drops the queued tokens (a call stopped in its prompt). */
     drop_queued(): void;
+    /** The drafts for the next step that pay, by what was kept of this reply's so far. */
+    drafts(most: number): number;
     /** Decides the next tokens: one, or the kept drafts and the token after them. */
     step(options?: MoquiMlSampleOptions & { drafts?: number }): number[];
     /** The next token's logits `(vocab,)`, for a caller choosing it. */
@@ -2887,6 +2891,7 @@ interface MoquiMlQwen4Context {
     /** The caller's choice of the next token, after `logits()`. */
     accept(id: number): void;
     drop_pending(): void;
+    /** A new reply: its draws seeded, its drafts counted anew. */
     reseed(seed: number): void;
     /** This context as it stands, sharing its caches: only one of them goes on. */
     snapshot(): MoquiMlQwen4Context;

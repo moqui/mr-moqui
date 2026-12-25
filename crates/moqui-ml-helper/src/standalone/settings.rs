@@ -25,6 +25,7 @@
 //! max-concurrent = 4                # session threads, or "auto" (from the device)
 //! max-memory-mb = 0                 # what loaded models may hold in the host's memory; 0 is no limit but the free
 //! idle-unload-minutes = 120
+//! call-timeout-seconds = 120       # how long a call may take, its prompt included (ml@call-timeout-seconds)
 //! parked-mb = 8192                 # a Qwen4 model's RAM for parked conversations, unless its catalog entry sets one
 //! map-weights = true                # a GGUF's CPU tensors mapped from the file (ml@map-weights); false on a network fs
 //! listen = "127.0.0.1:8090"         # serve's --listen
@@ -47,9 +48,10 @@
 //! that a default would serve better.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use moqui_ml_meta::device::DeviceKind;
-use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, OwnSettings};
+use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, OwnSettings, DEFAULT_CALL_TIMEOUT_SECONDS};
 use serde::Deserialize;
 
 /// The default of `max-concurrent` (the server's `ml@max-concurrent`).
@@ -124,6 +126,7 @@ struct File {
     max_concurrent: Option<Count>,
     max_memory_mb: Option<u64>,
     idle_unload_minutes: Option<u64>,
+    call_timeout_seconds: Option<u64>,
     parked_mb: Option<u64>,
     map_weights: Option<bool>,
     listen: Option<String>,
@@ -169,6 +172,8 @@ pub struct Settings {
     /// Where the binary's scripts may be written out, in order ([`super::scripts::places`]: the user's cache, then the
     /// models location's `.scripts`).
     pub script_places: Vec<PathBuf>,
+    /// Where compiled kernels are kept when the models location cannot be written: in the user's cache.
+    pub own_kernels: Option<PathBuf>,
     /// Catalogs beside the framework's.
     pub catalogs: Vec<PathBuf>,
     /// The `parked_mb` of a catalog model that offers it and whose entry sets none (the server's `ml@parked-mb`).
@@ -254,6 +259,10 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
     let threads = usize::try_from(file.threads.unwrap_or(0)).map_err(|_| "threads is too large".to_string())?;
     let models_location = absolute(models_location);
     let script_places = super::scripts::places(&models_location);
+    let call_timeout_seconds = file.call_timeout_seconds.unwrap_or(DEFAULT_CALL_TIMEOUT_SECONDS);
+    if call_timeout_seconds == 0 {
+        return Err("call-timeout-seconds is 0: a call needs some time".to_string());
+    }
     let engine = EngineConfig {
         enabled: true,
         models_location,
@@ -268,6 +277,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         max_concurrent,
         max_memory_mb,
         idle_unload_minutes: file.idle_unload_minutes.unwrap_or(DEFAULT_IDLE_UNLOAD_MINUTES),
+        call_timeout: Duration::from_secs(call_timeout_seconds),
         device,
         map_weights: file.map_weights.unwrap_or(true),
         ..EngineConfig::default()
@@ -306,6 +316,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
     Ok(Settings {
         engine,
         script_places,
+        own_kernels: super::scripts::user_cache().map(|cache| cache.join("kernels")),
         scripts: flags
             .scripts
             .clone()

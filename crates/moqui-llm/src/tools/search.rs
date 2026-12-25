@@ -99,17 +99,19 @@ impl AgentTool for Search {
         if wants("screens", "Screens") || wants("actions", "Actions") {
             let entries = apps::shell_entries(ctx);
             if wants("screens", "Screens") {
-                let every = rank(&entries.screens, &text, &index);
+                let mut every = rank(&entries.screens, &text, &index);
                 if every.is_empty() {
                     // a word no title has (a name, "metrics") would hide every screen: the closest, said as such
-                    let near = closest(&entries.screens, &text, &index);
+                    let mut near = closest(&entries.screens, &text, &index);
                     if !near.is_empty() {
                         lines.push(format!(
                             "No screen has every word of \"{text}\"; these have the most of them:"
                         ));
+                        describe(&mut near, limit);
                         add_group(&mut lines, "Screens", &near, limit, &text);
                     }
                 } else {
+                    describe(&mut every, limit);
                     add_group(&mut lines, "Screens", &every, limit, &text);
                 }
             }
@@ -157,6 +159,7 @@ impl AgentTool for Search {
                                     .unwrap_or_default()
                                     .to_string(),
                                 path: apps::app_path(url),
+                                about: None,
                             })
                         })
                         .collect();
@@ -183,15 +186,40 @@ impl AgentTool for Search {
     }
 }
 
+/// The most characters of a screen's description in a hit.
+const DESCRIPTION: usize = 120;
+
+/// What the author of the screen at `path` says it is for (the screen's `description`).
+fn description_of(path: &str) -> Option<String> {
+    let factory = apps::factory().ok()?;
+    let root = moqui_core::screen::info::root_screen_for_host(&factory, "", "webroot").ok()?;
+    let bare = path.split('?').next().unwrap_or_default();
+    let info = moqui_core::screen::ScreenUrlInfo::parse(&factory, &root, bare, 0).ok()?;
+    let said = info.target_screen.description.as_deref()?;
+    Some(super::format::cut(said, DESCRIPTION))
+}
+
 /// One hit: its title, a short note (the trail, a subtitle) and its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub title: String,
     pub note: String,
     pub path: String,
+    /// What the screen is for, on a hit shown among others.
+    pub about: Option<String>,
     /// The record a palette row names (`recordEntity`, `recordId`): the hit is written as a record reference, so the
     /// answer may show it as a chip ([`super::format::record_chips`]).
     pub record: Option<(String, String)>,
+}
+
+/// Says what each of the screens shown is for, when there is more than one to choose from.
+fn describe(hits: &mut [Hit], limit: usize) {
+    if hits.len() < 2 {
+        return;
+    }
+    for hit in hits.iter_mut().take(limit) {
+        hit.about = description_of(&hit.path);
+    }
 }
 
 fn add_hits(lines: &mut Vec<String>, label: &str, hits: &[Hit]) {
@@ -206,7 +234,8 @@ fn add_hits(lines: &mut Vec<String>, label: &str, hits: &[Hit]) {
             Some((entity, id)) => super::format::record_reference(entity, id, &title),
             None => title,
         };
-        lines.push(format!("{label}: {title}{note} → {}", hit.path));
+        let about = hit.about.as_ref().map(|about| format!(": {about}")).unwrap_or_default();
+        lines.push(format!("{label}: {title}{note}{about} → {}", hit.path));
     }
 }
 
@@ -317,6 +346,7 @@ fn ranked(entries: &[ShellEntry], text: &str, index: &SkillIndex, keep: impl Fn(
                 title: entry.title.clone(),
                 note: entry.trail.clone(),
                 path: entry.path.clone(),
+                about: None,
                 record: None,
             },
         ));

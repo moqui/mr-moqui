@@ -489,8 +489,16 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
             ));
         }
         kinds::helper_gpu(&given.helper_gpu)?;
-        if !matches!(given.helper_model_store.as_str(), "" | "host" | "volume") {
-            return Err(fail("The helper model store must be host or volume"));
+        match given.helper_model_store.as_str() {
+            "" | "host" | "volume" => {}
+            // this server's own store, read by its local helper in a container: only on this machine
+            "server" if given.instance_host_id == "LocalDocker" && !given.host_port.is_empty() => {}
+            "server" => {
+                return Err(fail(
+                    "The server's model store needs the host LocalDocker and a host port",
+                ))
+            }
+            _ => return Err(fail("The helper model store must be host, volume or server")),
         }
     } else if !given.helper_gpu.is_empty() || !given.helper_model_store.is_empty() {
         return Err(fail("GPU and model storage settings require an ML helper image"));
@@ -630,7 +638,8 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         env.create(facade)?;
     }
     for template in rows(facade, KIND_VOLUME, "instanceKindId", &kind_id)? {
-        if given.helper_model_store == "host" && field(&template, "mountPoint") == "/models" {
+        if matches!(given.helper_model_store.as_str(), "host" | "server") && field(&template, "mountPoint") == "/models"
+        {
             continue;
         }
         let volume_name = kinds::expand(&field(&template, "volumeName"), &values)?;

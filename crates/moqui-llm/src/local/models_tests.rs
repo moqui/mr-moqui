@@ -92,6 +92,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
             "max-concurrent" => "0",
             "max-memory-mb" => "8192",
             "idle-unload-minutes" => "lots",
+            "call-timeout-seconds" => "900",
             "parked-mb" => "4096",
             "device" => "metal",
             "isolation" => "elsewhere",
@@ -119,6 +120,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     let config = set.engine_config();
     assert_eq!((config.max_memory_mb, config.download), (8192, DownloadPolicy::Auto));
     assert!(!config.map_weights, "ml@map-weights false reaches the engine");
+    assert_eq!(config.call_timeout, std::time::Duration::from_secs(900));
     assert_eq!(set.store().location(), Path::new("/data/models"));
 }
 
@@ -128,7 +130,12 @@ fn the_defaults_are_the_shipped_confs() {
     let path = moqui_core::testing::framework_dir().join("conf/MoquiDefaultConf.xml");
     let conf = moqui_lib::node::MNode::parse_file(path).unwrap();
     let ml = conf.first_named("ml").unwrap();
-    for name in ["idle-unload-minutes", "parked-mb", "helper-idle-exit-minutes"] {
+    for name in [
+        "idle-unload-minutes",
+        "call-timeout-seconds",
+        "parked-mb",
+        "helper-idle-exit-minutes",
+    ] {
         assert!(ml.attribute(name).is_some(), "the shipped ml element sets {name}");
     }
     let shipped = MlSettings::read(Path::new("/srv/moqui/runtime"), |name| {
