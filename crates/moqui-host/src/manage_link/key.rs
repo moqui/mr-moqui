@@ -59,8 +59,10 @@ impl KeyStore {
 fn not_opened(file: &Path, err: &moqui_core::context::Error) -> String {
     format!(
         "the manager link key {} does not open: {err}. If Secure Boot, the firmware or the boot loader changed since it \
-         was made, remove it to make a new one, and pair again. If none of them changed: {}",
+         was made, remove it to make a new one, and pair again. {}: remove it, set manage@key-store=\"file\" and pair \
+         again. If none of these changed: {}",
         file.display(),
+        moqui_core::seal::methods::tpm::NEW_SYSTEMD,
         moqui_core::seal::methods::tpm::ACCESS
     )
 }

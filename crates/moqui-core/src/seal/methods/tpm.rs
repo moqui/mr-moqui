@@ -86,6 +86,11 @@ const NOT_ROOT: &str = "From version 256 a systemd-creds that is not run by root
                         credentials service, which does not get the key and the PCRs asked for and may refuse a \
                         system user";
 
+/// Why a credential that opened before may not after an upgrade of the host.
+pub const NEW_SYSTEMD: &str = "If the host's systemd is now of version 256 or later, its systemd-creds leaves the \
+                               decryption by a user that is not root to the system's credentials service, which may \
+                               refuse the server's user";
+
 /// What to seal with where the `tpm` method is refused.
 const INSTEAD: &str = "Use another method: kms or transit unseal with no operator, passphrase and shamir by one";
 
@@ -292,8 +297,9 @@ impl Method for Tpm {
             Error::new(format!(
                 "{err}. If Secure Boot, the firmware or the boot loader changed since the seal was made, the TPM does \
                  not give its key: open the seal with the recovery shares (`moqui operator unseal --recovery`), then \
-                 bind it again (`moqui operator rekey --method tpm`). If none of them changed: \
-                 {ACCESS}, then start the server again"
+                 bind it again (`moqui operator rekey --method tpm`). {NEW_SYSTEMD}: open it with the recovery \
+                 shares too, then `moqui operator rekey` to another method (kms, transit, passphrase or shamir). If none \
+                 of these changed: {ACCESS}, then start the server again"
             ))
         })?;
         RootKey::from_slice(&root)
