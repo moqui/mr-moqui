@@ -26,6 +26,8 @@ use moqui_core::resource::source::{ByteSource, MemorySource};
 /// # Errors
 ///
 /// As [`arrived`] and [`scanned`].
+// SFTP and the PASS authority take one file; a build with neither has only uploads
+#[cfg_attr(not(any(feature = "ssh", feature = "edge")), allow(dead_code))]
 pub(crate) async fn file(
     owner: &str,
     name: &str,
