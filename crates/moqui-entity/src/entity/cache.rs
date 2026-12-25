@@ -1041,7 +1041,7 @@ fn evict(facade: &EntityFacade, meta: &ReadMeta, operation: &str, values: &Field
     }
     let views = views_by_member(facade);
     for view in views.get(&meta.full_name).into_iter().flatten() {
-        clear_named(facade, view)?;
+        clear_own(facade, view)?;
     }
     Ok(cached)
 }
@@ -1178,7 +1178,7 @@ fn sweep(facade: &EntityFacade, meta: &ReadMeta, writes: &[(&str, &FieldMap)]) -
     }
     let views = views_by_member(facade);
     for view in views.get(&meta.full_name).into_iter().flatten() {
-        clear_named(facade, view)?;
+        clear_own(facade, view)?;
     }
     Ok(cached)
 }
@@ -1748,8 +1748,19 @@ pub fn clear_keys_cache(facade: &EntityFacade, entity_name: &str, keys: &[FieldM
     cleared
 }
 
-/// Clear the list and count caches of `full_name`, and those of the views it is a member of.
+/// Clear the list and count caches of `full_name`, and those of the views it is a member of: at the end of a frame that
+/// wrote an entity with no cached find of its own too, since another thread may have cached a view's find meanwhile.
 fn clear_named(facade: &EntityFacade, full_name: &str) -> Result<(), Error> {
+    clear_own(facade, full_name)?;
+    let views = views_by_member(facade);
+    for view in views.get(full_name).into_iter().flatten() {
+        clear_own(facade, view)?;
+    }
+    Ok(())
+}
+
+/// Clear the list and count caches of `full_name` alone.
+fn clear_own(facade: &EntityFacade, full_name: &str) -> Result<(), Error> {
     let (lists, counts) = facade.with_slot(OneCaches::default, |caches| {
         // The fence first, as in `evict`.
         if let Some(generation) = caches.generations.get(full_name) {

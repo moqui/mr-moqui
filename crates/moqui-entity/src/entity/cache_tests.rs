@@ -546,6 +546,53 @@ fn a_remote_invalidation_and_a_whole_clear_refuse_an_earlier_find() {
     assert!(!super::after_find(&facade, &lookup, &fence, &rows).unwrap());
 }
 
+/// A write in a frame of an entity with no cached find of its own, and a whole clear of it, drop the finds of a view it
+/// is a member of: one another thread cached between the write and the commit, and one read before and stored after.
+#[test]
+fn a_views_find_goes_with_a_member_that_has_no_cached_find() {
+    const VIEW: &str = "moqui.security.ArtifactAuthzCheckView";
+    const MEMBER: &str = "moqui.security.ArtifactGroupMember";
+    let facade = testing::open();
+    let lookup = FindLookup {
+        entity_name: VIEW.to_string(),
+        use_cache: Some(true),
+        condition: Some(Condition::equals("userGroupId", Value::string("VIEWED"))),
+        ..type_lookup("")
+    };
+    let read = |facade: &EntityFacade| {
+        let find = facade.find(VIEW).unwrap().eq("userGroupId", Value::string("VIEWED"));
+        find.use_cache(true).list().unwrap()
+    };
+    // asked on a thread of its own: the finds of the writer's frame pass the cache by
+    let cached = || {
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| super::before_find(&facade, &lookup).unwrap().is_some());
+            asked.join().unwrap()
+        })
+    };
+    let tx = facade.transactions_for(MEMBER).unwrap();
+    assert!(tx.begin(None).unwrap());
+    let mut row = facade.make_value(MEMBER).unwrap();
+    for (name, value) in [
+        ("artifactGroupId", "VIEWED"),
+        ("artifactName", "viewed"),
+        ("artifactTypeEnumId", "AT_SERVICE"),
+    ] {
+        row.set(name, Value::string(value));
+    }
+    row.create(&facade).unwrap();
+    let reader = facade.clone();
+    std::thread::spawn(move || read(&reader)).join().unwrap();
+    assert!(cached(), "another thread's find during the frame is kept");
+    tx.commit().unwrap();
+    assert!(!cached(), "the commit drops it");
+    let fence = super::store_fence(&facade, &lookup).unwrap();
+    let rows = read(&facade);
+    super::clear_one_cache(&facade, MEMBER, None).unwrap();
+    assert!(!cached(), "so does a cluster member's notice without a key");
+    assert!(!super::after_find(&facade, &lookup, &fence, &rows).unwrap());
+}
+
 /// HL-023: a find of a replica (`use_clone` with a clone group open) is not stored where a find of the primary would
 /// read it.
 #[test]
