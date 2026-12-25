@@ -112,6 +112,7 @@ class MainActivity : TauriActivity() {
     // screenshots blocked while a reason holds it (a view-once photo open): kept over a new activity
     ScreenSecurity.attach(this)
     networkWatch.register(applicationContext)
+    SiteSignIn.appStarted()
     // the native code's library and context, then push (FCM, when the build has Firebase)
     Native.work {
       Native.ensure(applicationContext)

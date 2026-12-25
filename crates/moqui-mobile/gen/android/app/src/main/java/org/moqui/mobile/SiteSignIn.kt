@@ -89,12 +89,19 @@ object SiteSignIn {
 
     /**
      * Forget all the site and its sign-in providers set here, before a sign-in, so each is a new one, and after it, so
-     * no session of the user's stays; then [done]. With no profiles, the cookies of the site's hosts alone: the store is
-     * the app's pages' too. On the main thread.
+     * no session of the user's stays; then [done]. In the app's one store, which its pages use too, the cookies of the
+     * site's hosts alone: with profiles as well, as a sign-in before this phone's WebView had them left its there. On
+     * the main thread.
      */
     fun forget(site: Site, done: () -> Unit = {}) {
-        val manager = cookies()
+        val shared = CookieManager.getInstance()
+        for (host in site.cookieHosts) {
+            val url = "https://$host/"
+            for (end in SiteSignInRules.expiries(host, shared.getCookie(url))) shared.setCookie(url, end)
+        }
+        shared.flush()
         if (profiles()) {
+            val manager = cookies()
             val storage: WebStorage = ProfileStore.getInstance().getOrCreateProfile(PROFILE).webStorage
             storage.deleteAllData()
             manager.removeAllCookies {
@@ -103,11 +110,20 @@ object SiteSignIn {
             }
             return
         }
-        for (host in site.cookieHosts) {
-            val url = "https://$host/"
-            for (end in SiteSignInRules.expiries(host, manager.getCookie(url))) manager.setCookie(url, end)
-        }
-        manager.flush()
         done()
+    }
+
+    @Volatile private var started = false
+
+    /** Once as the app starts, on the main thread: what a sign-in left whose process ended before it could forget it. */
+    fun appStarted() {
+        if (started) return
+        started = true
+        if (asked != null) return
+        try {
+            for (site in SITES.values) forget(site)
+        } catch (err: Throwable) {
+            Log.w(TAG, "The cookies of an earlier sign-in were not looked for", err)
+        }
     }
 }

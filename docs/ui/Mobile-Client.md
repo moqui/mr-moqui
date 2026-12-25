@@ -877,7 +877,8 @@ before it), Chat downloads the event's `.ics` file instead.
 (`spotify`), for a server page whose server reads the user's data there. The app's own screen first says which server
 gets the session and what it can do with it; after Continue the site's own page opens in a WebView with its own cookies
 (a WebView profile, where Android's WebView has them), and the page gets the site's one session cookie, or none when the
-user closes the screen. The site's cookies on the phone are removed before each sign-in and after it.
+user closes the screen. The site's cookies on the phone are removed before each sign-in and after it, and once as the app
+starts, from the app's own cookies too where the sign-in has a profile.
 
 ## Location and maps
 
