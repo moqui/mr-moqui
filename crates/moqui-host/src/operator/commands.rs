@@ -417,17 +417,33 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .filter(|purpose| !purpose.trim().is_empty())
                 .ok_or_else(|| Error::new("name the purpose: keyring-reset <purpose> --accept"))?;
             if !request.force {
-                return Err(Error::new(
-                    "a keyring reset leaves every value written under the lost keys unreadable: add --accept",
-                ));
+                return Err(Error::new(RESET_UNACCEPTED));
             }
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
-            let key_id = moqui_core::seal::keyring::accept_reset(keeper, &facade, purpose.trim())?;
-            tracing::warn!("Operator: the keyring's {purpose} key was reset to {key_id}");
-            Ok(json!({"ok": true, "keyId": key_id}))
+            reset(keeper, &facade, purpose.trim())
         }
         other => Err(Error::new(format!("unknown operator command {other:?}"))),
     }
+}
+
+/// The answer to a `keyring-reset` without `--accept`.
+pub(super) const RESET_UNACCEPTED: &str =
+    "a keyring reset leaves every value written under the lost keys unreadable: add --accept";
+
+/// `keyring-reset`, accepted: of one purpose, or with `all` of each whose keys the database holds and none opens
+/// (`moqui_core::seal::keyring::accept_reset_all`).
+pub(super) fn reset(keeper: &Keeper, facade: &moqui_core::entity::EntityFacade, purpose: &str) -> Result<Value, Error> {
+    let (key_ids, unopened) = if purpose == "all" {
+        moqui_core::seal::keyring::accept_reset_all(keeper, facade)?
+    } else {
+        let key_id = moqui_core::seal::keyring::accept_reset(keeper, facade, purpose)?;
+        (vec![key_id], Vec::new())
+    };
+    tracing::warn!(
+        "Operator: the keyring's keys were reset ({purpose}): {}",
+        key_ids.join(", ")
+    );
+    Ok(json!({"ok": true, "keyId": key_ids.join(", "), "unopened": unopened}))
 }
 
 /// A service of the recovery of a lost second factor, run for this command (docs/security/Factor-Recovery.md); its refusal,

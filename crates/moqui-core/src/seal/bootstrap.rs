@@ -69,7 +69,7 @@ fn seal_bootstrap(key: &Key32, name: &str, generation: u64, value: &[u8]) -> Sea
     }
 }
 
-fn open_secret_value_key(root: &RootKey, sealed: &SealedValue) -> Result<Key32, Error> {
+pub(super) fn open_secret_value_key(root: &RootKey, sealed: &SealedValue) -> Result<Key32, Error> {
     let ad = secret_value_ad(sealed.generation);
     let parts: Vec<&[u8]> = ad.iter().map(Vec::as_slice).collect();
     let opened = moqui_vault::aead::open(&root_as_key(root), &parts, &decode(&sealed.sealed)?)

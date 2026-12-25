@@ -178,6 +178,34 @@ fn an_operator_gives_the_database_to_this_seal() {
     keyring::accept_reset(&other.keeper, &facade, FIELD).unwrap();
 }
 
+/// The same for every purpose at once, which is what a server that does not start needs: also where only a stored secret is
+/// there, whose name is given. After a new root key it is refused, and nothing is changed.
+#[test]
+fn an_operator_gives_the_whole_database_to_this_seal() {
+    let (own, other) = (Server::new(), Server::new());
+    let facade = crate::testing::open();
+    own.write(&facade, "first").unwrap();
+    let (made, unopened) = keyring::accept_reset_all(&other.keeper, &facade).unwrap();
+    assert_eq!((made.len(), unopened), (0, vec!["first".to_string()]));
+    other.write(&facade, "second").unwrap();
+
+    let facade = crate::testing::open();
+    own.sign(&facade).unwrap();
+    let (made, unopened) = keyring::accept_reset_all(&other.keeper, &facade).unwrap();
+    assert_eq!((made.len(), unopened.len()), (1, 0));
+    assert_eq!(state(&facade).2, mark_of(&other));
+    other.sign(&facade).unwrap();
+    // nothing of its own is given up
+    assert!(keyring::accept_reset_all(&other.keeper, &facade).unwrap().0.is_empty());
+
+    let facade = crate::testing::open();
+    own.sign(&facade).unwrap();
+    keyring::mark_rows(&facade, &own.keeper.status().root_id).unwrap();
+    let before = state(&facade);
+    assert!(keyring::accept_reset_all(&other.keeper, &facade).is_err());
+    assert_eq!(state(&facade), before);
+}
+
 /// A new root key takes the first one's place among the marks, and its own server goes on through it.
 #[test]
 fn a_new_root_key_replaces_the_first_mark() {
@@ -253,4 +281,96 @@ fn the_heartbeat_names_the_database_and_keeps_the_wrap() {
     assert_eq!(state(&facade).2, mark_of(&own));
     own.rekey("another long passphrase");
     assert_eq!(wraps(&own), 2);
+}
+
+/// `server`'s own file that also names `root` among the root keys before it, with keys of its own there: its MAC is
+/// valid, as whoever makes the file holds its root key.
+fn naming(server: &mut Server, root: &str, switched: Option<i64>) {
+    let mut seal = server.keeper.seal_file().unwrap();
+    seal.previous.push(file::PreviousKeys {
+        root_id: root.to_string(),
+        keyring: seal.keyring.as_ref().map(|keyring| keyring.key.clone()),
+        secret_value_key: seal.secret_value_key.clone(),
+        switched,
+    });
+    let mac = seal.mac_for(server.keeper.inner().root.as_ref().unwrap()).unwrap();
+    seal.mac = Some(mac);
+    server.restarted_with(&seal.to_text().unwrap(), PASSPHRASE);
+}
+
+/// A file under another root key that only names the database's among those before its own is no more that database's:
+/// it writes and marks nothing there, whichever mark names the root key, and the database's own seal goes on.
+#[test]
+fn a_file_that_only_names_the_databases_root_key_writes_nothing() {
+    for (rotated, switched) in [(false, None), (false, Some(1)), (true, None), (true, Some(1))] {
+        let (own, mut other) = (Server::new(), Server::new());
+        let facade = crate::testing::open();
+        own.write(&facade, "first").unwrap();
+        own.sign(&facade).unwrap();
+        let root = own.keeper.status().root_id;
+        if rotated {
+            keyring::mark_rows(&facade, &root).unwrap();
+        }
+        let before = state(&facade);
+        naming(&mut other, &root, switched);
+
+        assert!(other.write(&facade, "second").is_err(), "{rotated} {switched:?}");
+        assert!(other.sign(&facade).is_err(), "{rotated} {switched:?}");
+        assert!(keyring::accept_reset(&other.keeper, &facade, SESSION).is_err() == rotated);
+        if rotated {
+            let settled = crate::seal::settle::settle_among(&other.keeper, &facade, &[], false, 1_000);
+            assert!(settled.is_err() || switched.is_some(), "{settled:?}");
+            assert_eq!(state(&facade), before);
+            own.write(&facade, "third").unwrap();
+            own.sign(&facade).unwrap();
+        }
+    }
+    // the pass that moves the rows after a new root key marks nothing either
+    let (own, mut other) = (Server::new(), Server::new());
+    let facade = crate::testing::open();
+    own.write(&facade, "first").unwrap();
+    naming(&mut other, &own.keeper.status().root_id, None);
+    assert!(crate::seal::settle::settle_among(&other.keeper, &facade, &[], false, 1_000).is_err());
+    assert_eq!(state(&facade).2, mark_of(&own));
+    own.write(&facade, "second").unwrap();
+}
+
+/// The file from before a new root key, made to name that one: once the rows are moved to the new keys none opens under
+/// what the file has for it, so it does not prove it.
+#[test]
+fn a_file_from_before_a_new_root_key_does_not_prove_that_one() {
+    let mut own = Server::new();
+    let facade = crate::testing::open();
+    own.write(&facade, "first").unwrap();
+    let earlier = own.text();
+    own.keeper
+        .rotate_root(RotateRoot {
+            shares: own.shares[..3].to_vec(),
+            passphrase: Some(PASSPHRASE.to_string().into()),
+        })
+        .unwrap();
+    crate::seal::settle::settle_among(&own.keeper, &facade, &[], false, 1_000).unwrap();
+    let newer = own.keeper.status().root_id;
+    own.write(&facade, "second").unwrap();
+    let before = state(&facade);
+    own.restarted_with(&earlier, PASSPHRASE);
+    assert!(own.write(&facade, "third").is_err());
+    naming(&mut own, &newer, Some(1));
+    assert!(own.write(&facade, "third").is_err());
+    assert_eq!(state(&facade), before);
+}
+
+/// A mark that came into a database with no key and no stored secret (loaded from another server's export) says nothing:
+/// the first key or secret names this seal's root key in its place.
+#[test]
+fn a_mark_with_no_key_and_no_secret_is_no_ones() {
+    for start in [FIRST_MARK, "rows."] {
+        let own = Server::new();
+        let facade = crate::testing::open();
+        keyring::mark_database(&facade, &format!("{start}another")).unwrap();
+        assert!(keyring::earlier_seal(&own.keeper, &facade).is_none(), "{start}");
+        own.sign(&facade).unwrap();
+        own.write(&facade, "first").unwrap();
+        assert_eq!(state(&facade).2, mark_of(&own), "{start}");
+    }
 }

@@ -15,8 +15,9 @@
 //! `moqui operator` on a runtime's files, with no server (plans/archive/Sealed-Secrets.md §3.3): the commands that need
 //! only `seal.json` (`status`, `init`, `rekey`, `rotate-root`, `export-seal`) run in this process on the keeper of the
 //! runtime in the working directory, under the seal file's lock, by the same handler the operator socket runs
-//! ([`super::commands::run`]), and `end-links` works on the runtime's database ([`super::end_links::stopped`]). The others act on a running server and say so. When a server answers on a socket of the
-//! runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the files are
+//! ([`super::commands::run`]), and `end-links` and `keyring-reset` work on the runtime's database
+//! ([`super::end_links::stopped`]). The others act on a running server and say so. When a server answers on a socket of
+//! the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the files are
 //! not touched: that server holds the seal, and `--socket` reaches it.
 
 use std::path::{Path, PathBuf};
@@ -104,6 +105,14 @@ impl Files {
             let ask = super::end_links::Ask::of(&request)?;
             self.check_owner()?;
             return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
+        }
+        if command == "keyring-reset" {
+            if request["force"] != Value::Bool(true) {
+                return Err(Error::new(super::commands::RESET_UNACCEPTED));
+            }
+            self.check_owner()?;
+            let purpose = request["name"].as_str().unwrap_or_default().trim().to_string();
+            return super::end_links::reset_stopped(&self.runtime, &self.framework, purpose);
         }
         let refused = if !ON_FILES.contains(&command.as_str()) || request["take_shares"] == Value::Bool(true) {
             Some(Error::new(format!(

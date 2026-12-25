@@ -18,7 +18,9 @@
 //!
 //! - **Another root key.** The database names the root key its rows are under from the first key or stored secret on
 //!   ([`FIRST_MARK`]; after a new root key [`keyring::mark_rows`]). A seal without that root key makes no key and
-//!   writes no secret there. In a database that names none, one row that opens says it is this seal's.
+//!   writes no secret there. In a database that names none, one row that opens says it is this seal's. A root key the
+//!   file names before its own counts as this seal's only where a row opens under what it holds for it, and a mark in a
+//!   database with no key and no stored secret says nothing.
 //! - **An earlier file of the same root key.** Each member's wraps of it are kept by a hash ([`WRAP_MARK`]). One that was
 //!   replaced and is there again undid a `rekey`: it is told at each start, and not refused, since it opens with nothing
 //!   newer than what it holds: an owner who has new recovery shares, or no shares, would be shut out by a refusal,
@@ -42,7 +44,7 @@ const WRAP_MARK: &str = "seal.";
 enum Owner {
     /// This seal's.
     Ours,
-    /// No one's yet: no row and no mark.
+    /// No one's yet: no key and no stored secret, whatever a mark says (one can come with another server's export).
     Nobody,
     /// Another root key's, by its id where the database names it.
     Another(Option<String>),
@@ -50,27 +52,27 @@ enum Owner {
 
 fn owner(keeper: &Keeper, facade: &EntityFacade) -> Result<Owner, Error> {
     let keyring = keeper.keyring()?;
-    // after a new root key only the seal that has it goes on, whatever still opens
-    keyring::refuse_another_root(&keyring.roots, facade)?;
-    if keyring::rows_marked(facade)? {
-        return Ok(Owner::Ours);
-    }
-    let named = first_root(facade)?;
-    if named.as_ref().is_some_and(|root| keyring.roots.contains(root)) {
-        return Ok(Owner::Ours);
-    }
-    let (keys, opens) = keyring::opens_any(&keyring.key, facade)?;
-    if opens {
-        return Ok(Owner::Ours);
-    }
-    let (values, opens) = secrets::opens_any(&keeper.secret_value_key()?, facade)?;
-    if opens {
-        return Ok(Owner::Ours);
-    }
-    if named.is_none() && keys + values == 0 {
+    let (keys, key_opens) = keyring::opens_any(&keyring.key, facade)?;
+    let (values, value_opens) = secrets::opens_any(&keeper.secret_value_key()?, facade)?;
+    if keys + values == 0 {
         return Ok(Owner::Nobody);
     }
-    Ok(Owner::Another(named))
+    // after a new root key only the seal that has it goes on, whatever still opens
+    keyring::refuse_another_root(&keyring, facade)?;
+    let marks = keyring::database_marks(facade)?;
+    // the seal's own root key alone: one it names before its own is shown by a row that opens
+    let ours = marks.iter().any(|mark| names(mark, &keyring.root));
+    if ours || key_opens || value_opens {
+        return Ok(Owner::Ours);
+    }
+    Ok(Owner::Another(first_root(&marks)))
+}
+
+/// Whether `mark` names the root key `root`, from the first key on or after a new root key.
+fn names(mark: &str, root: &str) -> bool {
+    [FIRST_MARK, keyring::ROWS_MARK]
+        .iter()
+        .any(|start| mark.strip_prefix(start) == Some(root))
 }
 
 /// Refuse where the database's keys and stored secrets are another root key's.
@@ -85,25 +87,40 @@ pub(super) fn check(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Error>
     }
 }
 
-/// [`check`], and name this seal's root key in a database that names none, before the first key or secret is written
-/// there: another seal's server then writes nothing beside them.
+/// [`check`], and name this seal's root key in a database that names none, or that has no key and no secret, before the
+/// first is written there: another seal's server then writes nothing beside them.
 ///
 /// # Errors
 ///
 /// As [`check`], or the mark cannot be written.
 pub(super) fn claim(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Error> {
-    match owner(keeper, facade)? {
-        Owner::Another(root) => Err(another(root.as_deref())),
-        // rows of a simulation go when it ends, and the mark with them
-        _ if facade.sim_active() || keyring::rows_marked(facade)? || first_root(facade)?.is_some() => Ok(()),
-        Owner::Ours | Owner::Nobody => keyring::mark_database(facade, &first_mark(keeper)?),
+    let owner = owner(keeper, facade)?;
+    if let Owner::Another(root) = owner {
+        return Err(another(root.as_deref()));
     }
+    // rows of a simulation go when it ends, and the mark with them
+    if facade.sim_active() {
+        return Ok(());
+    }
+    let marks = keyring::database_marks(facade)?;
+    let named = match owner {
+        Owner::Nobody => {
+            let root = keeper.keyring()?.root;
+            marks.iter().any(|mark| names(mark, &root))
+        }
+        _ => !marks.is_empty(),
+    };
+    if named {
+        return Ok(());
+    }
+    keyring::mark_database(facade, &first_mark(keeper)?)
 }
 
 /// An operator gave up what is under another seal's keys (`moqui operator keyring-reset PURPOSE --accept`): the database
 /// is this seal's from now on. Nothing after a new root key, whose mark stays.
 pub(super) fn take_over(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Error> {
-    if facade.sim_active() || keyring::rows_marked(facade)? {
+    let marks = keyring::database_marks(facade)?;
+    if facade.sim_active() || marks.iter().any(|mark| mark.starts_with(keyring::ROWS_MARK)) {
         return Ok(());
     }
     keyring::mark_database(facade, &first_mark(keeper)?)
@@ -116,21 +133,22 @@ fn first_mark(keeper: &Keeper) -> Result<String, Error> {
     Ok(format!("{FIRST_MARK}{}", seal.written_root()))
 }
 
-/// The root key [`FIRST_MARK`] names. Two first servers with a seal each may both have named theirs: the earliest is
-/// it, for each of them.
-fn first_root(facade: &EntityFacade) -> Result<Option<String>, Error> {
-    Ok(keyring::database_marks(facade)?
+/// The root key [`FIRST_MARK`] names among the database's `marks`. Two first servers with a seal each may both have named
+/// theirs: the earliest is it, for each of them.
+fn first_root(marks: &[String]) -> Option<String> {
+    marks
         .iter()
-        .find_map(|mark| mark.strip_prefix(FIRST_MARK).map(str::to_string)))
+        .find_map(|mark| mark.strip_prefix(FIRST_MARK).map(str::to_string))
 }
 
 fn another(root: Option<&str>) -> Error {
     keyring::refused(format!(
         "this server's seal is not the one the database's keys and stored secrets were made under{}: none of them opens \
-         with it, so no key is made and no secret is written there. Restore that seal from its recovery bundle (moqui \
-         operator init --from, on a clean runtime). Where the database is a copy, to be used under this seal, or that \
-         seal is lost, give up what is under its keys: moqui operator keyring-reset PURPOSE --accept, for each purpose \
-         the log names",
+         with it, so no key is made and no secret is written there. Put that seal back from its recovery bundle: move \
+         db/seal.json aside, then `moqui operator init --from FILE` (with the server stopped), start the server, and \
+         `moqui operator unseal --recovery`. Where that seal is lost, or the database is a copy to be used under this \
+         one, give up what is under its keys: `moqui operator keyring-reset all --accept`, which works with the server \
+         stopped too",
         root.map(|root| format!(" (root key {root})")).unwrap_or_default()
     ))
 }

@@ -2082,10 +2082,16 @@ The database tells them (`moqui.security.SecretKeyringAck`, `crates/moqui-core/s
 
 - *Another root key.* The first key or stored secret names the database's root key. A server whose seal does not have it
   makes no key and writes no stored secret there, and says so; in a database from before this, one row that opens says it is
-  this seal's. The way back is the database's own seal from its recovery bundle and shares. Where that seal is
-  lost, or the database is a copy to be used under this one, `moqui operator keyring-reset PURPOSE --accept` gives the
-  database to this seal, with the values under the other's keys lost to it (after a `rotate-root` no command does: see
-  [Where secrets live](#where-secrets-live)).
+  this seal's. What the file says of root keys before its own counts only where a row opens under what it holds for them,
+  and a name in a database with no key and no stored secret counts for nothing. A server refused so may not start at all.
+  The way back is the database's own seal: with the server stopped move `db/seal.json` aside,
+  `moqui operator init --from FILE` with its recovery bundle, start, and `moqui operator unseal --recovery`. Where
+  that seal is lost, or the database is a copy to be used under this one, `moqui operator keyring-reset all --accept`
+  gives the database to this seal, with the values under the other's keys lost to it. It works with the server stopped too,
+  and names the stored secrets to put again; the cluster's certificate is made again by itself (after a `rotate-root` no
+  command does: see [Where secrets live](#where-secrets-live)). The embedded database does not open under another seal at
+  all, as its superuser's password is in `seal.json` too: there the seal's own bundle is the only way, or a dump loaded into
+  a new database.
 - *An earlier file of the same root key*, from before a `rekey` or new recovery shares: it opens as it did then, and
   each start logs an alert and the security event `earlier_seal`. It is not refused: new recovery shares do not open the
   earlier file, so a refusal would shut out an owner who has only those, and whoever opens it holds the root key, which a
@@ -2330,7 +2336,8 @@ refused until the `SecretKeyring` rows come back from a backup (with the databas
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
 the values under the lost key read as `_DECRYPT_FAILED_` and a random part. It replaces no key row that does not open, so
 the seal those rows are of, restored from its recovery bundle, still reads the values under them. A database copied from
-another server, to be used under this one's seal, is taken so, one purpose at a time as the log names them. That too is refused where the rows are
+another server, to be used under this one's seal, is taken so, with `all` for each purpose whose keys none opens, and with the
+server stopped where it does not start. That too is refused where the rows are
 under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest
 recovery bundle, so make the bundle again after each `rotate-root`. With no seal and no bundle of that root key left, no
 command makes the rows readable or gives them up: restore the database's backup from before the `rotate-root`, which the
