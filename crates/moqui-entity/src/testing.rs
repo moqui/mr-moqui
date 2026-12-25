@@ -2256,8 +2256,20 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
         }
         return Ok(Pred::In { field, slots, negated });
     }
+    if cur.eat_keyword("BETWEEN") {
+        expect_slot(cur, upper)?;
+        cur.expect_keyword("AND")?;
+        expect_slot(cur, upper)?;
+        let bound = |op| Pred::Cmp {
+            field: field.clone(),
+            op,
+            upper,
+        };
+        let within = Pred::And(vec![bound(Op::Ge), bound(Op::Le)]);
+        return Ok(if negated { Pred::Not(Box::new(within)) } else { within });
+    }
     if negated {
-        return Err(cur.fail("expected IN after NOT"));
+        return Err(cur.fail("expected LIKE, IN or BETWEEN after NOT"));
     }
     let Some(op) = cur.eat_op() else {
         return Err(cur.fail("expected comparison"));
