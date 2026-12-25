@@ -718,8 +718,10 @@ committed at the head of the root's main tree (never a working tree's, which an 
 for all followed roots together, shared out alike) with where to read on; or, when the model's window is under
 `agents-file-min-window` (100,000 tokens), a line naming it to read before changing files; a later step on a model of the
 other kind is told it again its way. While the main tree holds a merge request that was checked out (its branch
-`mr/<number>`, or the ref `refs/moqui/merge-requests/<number>/<commit>` that Check out keeps, with commits the default branch
-has not), the text followed is the default branch's, and the merge request's own is named as information. Another root's is
+`mr/<number>`, or the ref `refs/moqui/merge-requests/<number>/<commit>` that Check out keeps, with commits that neither the
+default branch nor the branch it is for has, `refs/moqui/merge-targets/<number>`), the text followed is the default
+branch's, and the merge request's own is named as information. Reading the merge request once it was merged deletes the refs
+of what went in; once it was closed, those that no branch here holds. Another root's is
 a line that it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
 An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
 conversation, by the same rule, and in what `propose_edit` wrote in such a folder; that it was named is kept in a row

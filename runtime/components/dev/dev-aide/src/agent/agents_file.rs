@@ -232,20 +232,135 @@ pub(crate) enum Committed {
 /// tree holds one, whatever its branch is called.
 pub(crate) const REVIEWED: &str = "refs/moqui/merge-requests/";
 
+/// The branch of the hosted repository that each of them is to go into: a symbolic ref by its number, to the remote's.
+const TARGETS: &str = "refs/moqui/merge-targets/";
+
 /// The revision of the repository at `main` whose files are its owner's: `HEAD`, or the default branch while `HEAD` has
-/// commits of a merge request ([`REVIEWED`], a branch `mr/<number>`) that the default branch has not. The second says that it
-/// is the default branch; none where that is needed and not known.
+/// commits of a merge request ([`REVIEWED`], a branch `mr/<number>`) that neither the default branch nor the branch it was
+/// to go into has: who may push to a branch of the repository is no outside author. The second says that it is the default
+/// branch; none where that is needed and not known.
 fn owners_revision(git: &crate::git::Git, main: &Root) -> Option<(String, bool)> {
-    let default = default_branch(git, main);
-    let mut args = vec!["for-each-ref", "--count=1", "--format=%(refname)", "--merged=HEAD"];
-    let without = default.as_ref().map(|default| format!("--no-merged={default}"));
-    args.extend(without.as_deref());
-    args.extend([REVIEWED, "refs/heads/mr/"]);
-    let held = git.read(&main.path, &args).ok()?;
-    if held.trim().is_empty() {
+    let args = [
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "--merged=HEAD",
+        REVIEWED,
+        "refs/heads/mr/",
+    ];
+    let listed = git.read(&main.path, &args).ok()?;
+    let held: Vec<(&str, &str)> = listed.lines().filter_map(|line| line.split_once(' ')).collect();
+    if held.is_empty() {
         return Some(("HEAD".to_string(), false));
     }
+    let default = default_branch(git, main);
+    let targets = git
+        .read(
+            &main.path,
+            &["for-each-ref", "--format=%(refname) %(objectname)", TARGETS],
+        )
+        .unwrap_or_default();
+    let number = |name: &str| {
+        let rest = name
+            .strip_prefix(REVIEWED)
+            .or_else(|| name.strip_prefix("refs/heads/mr/"));
+        rest.and_then(|rest| rest.split('/').next()).map(str::to_string)
+    };
+    let numbers: std::collections::BTreeSet<String> = held.iter().filter_map(|(name, _)| number(name)).collect();
+    let taken_in = targets.lines().filter_map(|line| {
+        let (name, commit) = line.split_once(' ')?;
+        numbers.contains(name.strip_prefix(TARGETS)?).then_some(commit)
+    });
+    let accepted: Vec<&str> = default.as_deref().into_iter().chain(taken_in).collect();
+    if !accepted.is_empty() {
+        // a commit of one of them that none of the accepted branches has, if there is any
+        let mut args = vec!["rev-list", "--max-count=1"];
+        args.extend(held.iter().map(|(_, commit)| *commit));
+        args.push("--not");
+        args.extend(accepted);
+        args.push("--");
+        match git.read(&main.path, &args) {
+            Ok(found) if found.trim().is_empty() => return Some(("HEAD".to_string(), false)),
+            Ok(_) => {}
+            Err(err) => tracing::warn!(
+                "Dev AIDE: whether {} holds a merge request was not read, so its instructions are the default branch's: \
+                 {err}",
+                main.label
+            ),
+        }
+    }
     default.map(|default| (default, true))
+}
+
+/// Keep that merge request `number` was checked out at `head`, and that it is to go into `target`, a branch of `remote`.
+pub(crate) fn keep_reviewed(
+    git: &crate::git::Git,
+    root: &Root,
+    number: &str,
+    head: &str,
+    remote: &str,
+    target: &str,
+) -> Result<(), Error> {
+    use crate::git::Mode;
+    let kept = format!("{REVIEWED}{number}/{head}");
+    git.run(&root.path, Mode::Write, &["update-ref", &kept, head], &[], None)?
+        .checked("update-ref")?;
+    let target = target.strip_prefix("refs/heads/").unwrap_or(target);
+    if target.is_empty() || crate::vcs::valid_branch(target).is_err() {
+        return Ok(());
+    }
+    let (name, branch) = (format!("{TARGETS}{number}"), format!("refs/remotes/{remote}/{target}"));
+    git.run(&root.path, Mode::Write, &["symbolic-ref", &name, &branch], &[], None)?
+        .checked("symbolic-ref")?;
+    Ok(())
+}
+
+/// Forget what was kept of merge request `number` once its server says it is done. Of one that was merged at `merged` go
+/// the heads that went in with it; of one that was closed, which is its author's to do, those that no branch here and not
+/// the tree has. What fails is logged: it is asked for again the next time.
+pub(crate) fn forget_reviewed(git: &crate::git::Git, root: &Root, number: &str, merged: Option<&str>) {
+    use crate::git::Mode;
+    let under = format!("{REVIEWED}{number}/");
+    let format = "--format=%(refname) %(objectname)";
+    let listed = git
+        .read(&root.path, &["for-each-ref", format, &under])
+        .unwrap_or_default();
+    let mut left = false;
+    for (name, commit) in listed.lines().filter_map(|line| line.split_once(' ')) {
+        let within = |of: &str| {
+            let args = ["merge-base", "--is-ancestor", commit, of];
+            let done = git.run(&root.path, Mode::Read, &args, &[], None);
+            done.is_ok_and(|done| done.success())
+        };
+        let done = match merged {
+            Some(head) => commit == head || within(head),
+            None => {
+                let args = ["for-each-ref", "--count=1", "--contains", commit, "refs/heads/"];
+                let held = git.read(&root.path, &args);
+                held.is_ok_and(|held| held.trim().is_empty()) && !within("HEAD")
+            }
+        };
+        if !done {
+            left = true;
+            continue;
+        }
+        let gone = git
+            .run(&root.path, Mode::Write, &["update-ref", "-d", name], &[], None)
+            .and_then(|done| done.checked("update-ref -d"));
+        if let Err(err) = gone {
+            left = true;
+            tracing::error!("Dev AIDE: {name} of {} was not deleted: {err}", root.label);
+        }
+    }
+    let target = format!("{TARGETS}{number}");
+    let known = git.run(&root.path, Mode::Read, &["symbolic-ref", "-q", &target], &[], None);
+    if !left && known.is_ok_and(|known| known.success()) {
+        let gone = git
+            .run(&root.path, Mode::Write, &["symbolic-ref", "-d", &target], &[], None)
+            .and_then(|done| done.checked("symbolic-ref -d"));
+        if let Err(err) = gone {
+            tracing::error!("Dev AIDE: {target} of {} was not deleted: {err}", root.label);
+        }
+    }
 }
 
 /// The ref of the default branch of the repository at `root`: as its group server says, else the one its remote names, else

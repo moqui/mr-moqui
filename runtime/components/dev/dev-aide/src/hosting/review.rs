@@ -544,6 +544,24 @@ fn get_merge_requests(
     Ok(out)
 }
 
+/// What the server answers of merge request `number`: with its approvals and checks beside it from the framework's REST.
+fn merge_request_of(hosted: &Hosted, number: &str) -> Result<Json, LibError> {
+    let path = super::threads::merge_request_path(
+        &hosted.via(),
+        &hosted.server.rest_path("repositories"),
+        &hosted.id(),
+        number,
+    );
+    Ok(client::result_of(&hosted.server.get(&path, &[])?).clone())
+}
+
+/// The merge request in such an answer: beside the others, or an application's, which is the answer itself.
+fn item_of(made: &Json) -> &Json {
+    Some(&made["mergeRequest"])
+        .filter(|item| item.is_object())
+        .unwrap_or(made)
+}
+
 /// `get#MergeRequest`: one merge request of the hosted repository by its number: as the list shows it, with its
 /// description, head, approvals, checks and what keeps it from merging, from the framework's REST or the application's.
 fn get_merge_request(
@@ -559,20 +577,8 @@ fn get_merge_request(
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(LibError::new("a merge request's number is a whole number"));
     }
-    let path = super::threads::merge_request_path(
-        &hosted.via(),
-        &hosted.server.rest_path("repositories"),
-        &hosted.id(),
-        &number,
-    );
-    let answer = hosted.server.get(&path, &[])?;
-    let made = client::result_of(&answer);
-    // the framework answers the merge request beside its approvals and checks; an application, the merge request
-    let item = if made["mergeRequest"].is_object() {
-        &made["mergeRequest"]
-    } else {
-        made
-    };
+    let made = merge_request_of(&hosted, &number)?;
+    let item = item_of(&made);
     let mut detail = merge_request_item(item, &hosted.server);
     let pick = |value: &Json, keys: &[&str]| -> Json {
         keys.iter()
@@ -583,11 +589,21 @@ fn get_merge_request(
     };
     detail["description"] = pick(item, &["description", "body"]);
     detail["headCommitId"] = pick(item, &["headCommitId"]);
-    detail["approvalCount"] = pick(made, &["approvalCount", "approvals"]);
+    detail["approvalCount"] = pick(&made, &["approvalCount", "approvals"]);
     if detail["checkState"].is_null() {
-        detail["checkState"] = pick(made, &["checkState"]);
+        detail["checkState"] = pick(&made, &["checkState"]);
     }
-    detail["missing"] = pick(made, &["missingList", "missing"]);
+    detail["missing"] = pick(&made, &["missingList", "missing"]);
+    let head = detail["headCommitId"].as_str().filter(|head| !head.is_empty());
+    match (detail["state"].as_str(), head) {
+        (Some("GmrMerged"), Some(head)) => {
+            crate::agent::agents_file::forget_reviewed(&context.git(), main_tree(&context, root), &number, Some(head));
+        }
+        (Some("GmrClosed"), _) => {
+            crate::agent::agents_file::forget_reviewed(&context.git(), main_tree(&context, root), &number, None);
+        }
+        _ => {}
+    }
     let mut out = Parameters::new();
     out.insert("mergeRequest".into(), json_value(&detail));
     Ok(out)
@@ -955,11 +971,14 @@ fn checkout_merge_request(
         )));
     }
     // kept, so the files its author wrote are known as theirs while the tree holds them (crate::agent::agents_file)
-    let kept = format!("{}{number}/{head}", crate::agent::agents_file::REVIEWED);
-    context
-        .git()
-        .run(&root.path, Mode::Write, &["update-ref", &kept, &head], &[], None)?
-        .checked("update-ref")?;
+    let target = match merge_request_of(&hosted, &number) {
+        Ok(made) => item_of(&made)["targetRef"].as_str().unwrap_or("").to_string(),
+        Err(err) => {
+            tracing::warn!("Dev AIDE: where merge request !{number} goes was not read, so not kept: {err}");
+            String::new()
+        }
+    };
+    crate::agent::agents_file::keep_reviewed(&context.git(), root, &number, &head, &hosted.remote, &target)?;
     if exists {
         let ahead = context
             .git()

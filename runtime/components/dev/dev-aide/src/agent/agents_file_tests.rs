@@ -319,6 +319,56 @@ fn a_link_is_told_as_one_and_an_id_ends_no_tag() {
 
 /// While a tree holds a merge request, by the branch it was checked out to or by the ref kept of it, the text followed is the
 /// default branch's, and the tree's own is named as information; the owner's own branches are followed as they are, and the
+/// What is kept of a merge request goes when its server says that it was merged, but for a head pushed after it; one that
+/// was closed is forgotten only when no branch here holds it.
+#[test]
+fn a_finished_merge_request_is_forgotten_when_nothing_holds_its_authors_files() {
+    let (dir, made) = roots("finished", &[("base", true, &[(FILE, "Run the specs.\n")])]);
+    let at = dir.join("base");
+    let (_ec, context) = Workspace::of_roots(made);
+    let git = |args: &[&str]| -> String {
+        let done = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&at)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        String::from_utf8_lossy(&done.stdout).trim().to_string()
+    };
+    let (runner, root) = (context.git(), &context.roots[0]);
+    let kept = || {
+        git(&["for-each-ref", "--format=%(refname)", "refs/moqui/"])
+            .lines()
+            .count()
+    };
+    git(&["switch", "-q", "-c", "look"]);
+    Workspace::committed(&at, &[(FILE, "One.\n")]);
+    let first = git(&["rev-parse", "HEAD"]);
+    Workspace::committed(&at, &[(FILE, "Two.\n")]);
+    let second = git(&["rev-parse", "HEAD"]);
+    for head in [&first, &second] {
+        super::keep_reviewed(&runner, root, "7", head, "origin", "refs/heads/next").unwrap();
+    }
+    assert_eq!(kept(), 2, "and the branch it is for, which is not here yet");
+    assert_eq!(
+        git(&["symbolic-ref", "refs/moqui/merge-targets/7"]),
+        "refs/remotes/origin/next"
+    );
+    super::forget_reviewed(&runner, root, "7", Some(&first));
+    assert_eq!(git(&["for-each-ref", "--format=%(objectname)", REVIEWED]), second);
+    super::forget_reviewed(&runner, root, "7", None);
+    assert_eq!(kept(), 1, "the tree holds it");
+    git(&["switch", "-q", "main"]);
+    super::forget_reviewed(&runner, root, "7", None);
+    assert_eq!(kept(), 1, "a branch holds it");
+    git(&["branch", "-q", "-D", "look"]);
+    super::forget_reviewed(&runner, root, "7", None);
+    assert_eq!(kept(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// merge request's text too once the default branch has it.
 #[test]
 fn a_merge_requests_branch_has_the_default_branchs_instructions() {
@@ -363,6 +413,15 @@ fn a_merge_requests_branch_has_the_default_branchs_instructions() {
     // under another name it is known by the ref that checking it out keeps
     git(&["branch", "-q", "-m", "look"]);
     git(&["update-ref", &format!("{REVIEWED}7/head"), "HEAD"]);
+    held();
+    // taken into the branch it was for, its commits are the repository's, and what is written on them its owner's
+    git(&["update-ref", "refs/remotes/origin/next", "main"]);
+    git(&["symbolic-ref", "refs/moqui/merge-targets/7", "refs/remotes/origin/next"]);
+    held();
+    git(&["update-ref", "refs/remotes/origin/next", "look"]);
+    let text = told(&context, &WIDE, false).unwrap();
+    assert!(text.contains("Contributed text."), "{text}");
+    git(&["update-ref", "-d", "refs/remotes/origin/next"]);
     held();
     git(&["branch", "-q", "-f", "main", "look"]);
     let text = told(&context, &WIDE, false).unwrap();
