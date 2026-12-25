@@ -1619,8 +1619,13 @@ impl XmppLink for HostLink {
     }
 }
 
+/// The streams from trusted load balancers with no domain authenticated yet, half of the places of all: whoever opens many
+/// through one leaves the others theirs, as the limit of one source does for those that come themselves.
+const PROXIED_UNPROVEN: usize = super::MAX_CONNECTIONS / 2;
+
 /// Accept other servers' streams on the s2s port until the node's stop (`accept`), each counted against its source
-/// in `sources` and on the node (`held`); then let the port go before `looping` says the loop has ended.
+/// in `sources` and on the node (`held`), and one from a load balancer against [`PROXIED_UNPROVEN`] until a domain is
+/// authenticated on it; then let the port go before `looping` says the loop has ended.
 pub(crate) async fn accept_loop(
     listener: TcpListener,
     s2s: Arc<S2s>,
@@ -1631,6 +1636,7 @@ pub(crate) async fn accept_loop(
     looping: HeldGuard,
 ) {
     let address = listener.local_addr().ok();
+    let proxied_unproven = Arc::new(Semaphore::new(PROXIED_UNPROVEN));
     loop {
         let (stream, peer) = tokio::select! {
             () = super::stopped(&mut accept) => break,
@@ -1648,13 +1654,24 @@ pub(crate) async fn accept_loop(
             tracing::debug!("XMPP s2s: a stream from {peer} refused: too many are open from there or in all");
             continue;
         };
+        let unproven = if proxied {
+            let Ok(place) = Arc::clone(&proxied_unproven).try_acquire_owned() else {
+                tracing::debug!(
+                    "XMPP s2s: a stream from {peer} refused: too many through a balancer named no server yet"
+                );
+                continue;
+            };
+            Some(Box::new(place) as moqui_xmpp::s2s::stream::Unproven)
+        } else {
+            None
+        };
         let _ = stream.set_nodelay(true);
         let s2s = Arc::clone(&s2s);
         let hold = held.hold_connection();
         tokio::spawn(async move {
             let _hold = hold;
             let source = if proxied { Source::Many } else { peer.ip().into() };
-            moqui_xmpp::s2s::stream::accept_from(s2s, stream, peer, source, false).await;
+            moqui_xmpp::s2s::stream::accept_from(s2s, stream, peer, source, false, unproven).await;
             drop(admitted);
         });
     }

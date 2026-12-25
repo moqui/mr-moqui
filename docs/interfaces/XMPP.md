@@ -151,7 +151,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   from `runtime/cert` is presented, EXTERNAL tried and dialback after. With `s2s-require-valid-certs` neither way takes
   dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
 - **Limits.** `s2s-rate` and `s2s-burst` a remote domain, 4 times them for the domains under one parent domain and for
-  those at one source address (a trusted load balancer's own address is not counted as one), 20 times for all: past any the stream is read no faster than that, so its server's stanzas
+  those at one source address (a trusted load balancer's own address is not counted as one: the streams through one with
+  no server authenticated yet have half of the places, and their dialback checks three quarters of those of all), 20
+  times for all: past any the stream is read no faster than that, so its server's stanzas
   wait with it, and one whose turn is more than 10 seconds off is dropped. Stanza size and depth as the client streams',
   and on both a stanza has at most 8192 parts (elements, attributes and texts), and at most 16 KiB until its sender is
   authenticated. Stanzas of other servers use at most a quarter of the request workers (at least 2) at once: past that the
