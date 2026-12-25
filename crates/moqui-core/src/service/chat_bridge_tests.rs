@@ -720,7 +720,7 @@ fn a_persons_own_bridge_waits_while_their_account_is_closed() {
     assert_eq!(bed.delivery(two, "MA").0, "CdsAccepted");
     let waiting = bed.delivery(two, "MB");
     assert_eq!((waiting.0.as_str(), waiting.2), ("CdsPending", 0));
-    let status = {
+    let status = || {
         let _authz = bed.ctx.disable_authz();
         let row = bed
             .facade
@@ -730,12 +730,13 @@ fn a_persons_own_bridge_waits_while_their_account_is_closed() {
             .one()
             .unwrap()
             .unwrap();
-        ["statusId", "lastError"].map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
+        ["statusId", "lastError", "held"].map(|name| row.get(name).map(to_plain_string).unwrap_or_default())
     };
-    assert_eq!(status, ["CbsNotConnected", super::HELD]);
+    assert_eq!(status(), ["CbsNotConnected", super::HELD, "Y"]);
     set("moqui.security.UserAccount", "userId", "dave", "disabled", text("N"));
     bed.round(2_000);
     assert_eq!(bed.delivery(two, "MB").0, "CdsAccepted");
+    assert_eq!([&status()[0], &status()[2]], ["CbsConnected", "N"]);
 }
 
 /// A job that ran out of time is gone on with after the room it stopped at, so every room has its turn.

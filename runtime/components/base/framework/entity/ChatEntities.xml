@@ -799,6 +799,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="webhookPublicKey" type="text-medium"/>
         <field name="webhookToleranceSeconds" type="number-integer"/>
         <field name="statusId" type="id"/>
+        <field name="held" type="text-indicator"><description>Y while a bridge that signs in as its person waits because
+            their account here is closed: nothing is sent and no webhook taken, by an edge node either</description></field>
         <field name="lastStatusDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
         <field name="lastErrorDate" type="date-time"/>

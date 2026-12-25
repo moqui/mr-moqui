@@ -1411,7 +1411,7 @@ fn give_out(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade) -> Re
         let mut jobs = lock(&worker.jobs);
         for (id, bridge) in &bridges {
             let started = state.started_bridges.contains(id);
-            if started == bridge.stopped() || bridge.held_unsaid() || pending.contains_key(id) {
+            if started == bridge.stopped() || bridge.held != bridge.held_said || pending.contains_key(id) {
                 jobs.ask(id, &bridge.owner);
             }
         }
@@ -1663,6 +1663,9 @@ fn lifecycle(factory: &ExecutionContextFactory, facade: &EntityFacade, worker: &
     let (info, status, last_error) = (&bridge.info, bridge.status.as_str(), bridge.last_error.as_deref());
     let started = lock(&worker.state).started_bridges.contains(&info.chat_bridge_id);
     let adapter = adapter_of(factory, facade, info);
+    if bridge.held != bridge.held_said {
+        say_held(facade, &info.chat_bridge_id, bridge.held);
+    }
     if bridge.stopped() {
         if started {
             if let Some(adapter) = adapter {
@@ -1768,6 +1771,20 @@ fn set_status(facade: &EntityFacade, bridge_id: &str, status: &str, error: Optio
     }
 }
 
+/// Keep whether a bridge is held in its row, which an edge node's copy has too (`chat_bridge_edge`).
+fn say_held(facade: &EntityFacade, bridge_id: &str, held: bool) {
+    let result = force_new(facade, BRIDGE, || {
+        facade
+            .find(BRIDGE)?
+            .eq("chatBridgeId", Value::string(bridge_id))
+            .disable_authz()
+            .update_all([("held".to_string(), Value::string(if held { "Y" } else { "N" }))])
+    });
+    if let Err(error) = result {
+        tracing::error!("Could not keep whether chat bridge {bridge_id} is held: {error}");
+    }
+}
+
 /// Remove the inbound batches done more than 30 days ago, once an hour, and the provider's contents sends left, once a
 /// day. A keyword's once-only mark (`signal:`) stays as long as the opt-out it set, so a signed copy posted again
 /// later is a duplicate still (SEC-COM-90).
@@ -1825,6 +1842,8 @@ struct Bridge {
     owner: String,
     /// It signs in with its person's own account, and theirs here is closed ([`note_held`]).
     held: bool,
+    /// Its row says it is held.
+    held_said: bool,
     sends_per_minute: Option<u32>,
 }
 
@@ -1836,6 +1855,7 @@ impl Bridge {
             last_error: text_of(row, "lastError"),
             owner: text_of(row, "ownerUserId").unwrap_or_default(),
             held: false,
+            held_said: text_of(row, "held").as_deref() == Some("Y"),
             sends_per_minute: int_of(row, "sendsPerMinute").and_then(|n| u32::try_from(n).ok()),
         }
     }

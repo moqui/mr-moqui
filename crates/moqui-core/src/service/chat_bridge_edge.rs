@@ -436,6 +436,8 @@ pub(super) fn paired_webhook_within(
     if !request.method.eq_ignore_ascii_case("POST") {
         return WebhookResponse::text(405, "a webhook is a POST");
     }
+    // disabled, or held while the account of the person whose bridge it is is closed on the local node
+    let stopped = field(fields, "statusId") == "CbsDisabled" || field(fields, "held") == "Y";
     let signed_by = match adapter.webhook_verification() {
         WebhookVerification::Edge => {
             info.config = edge_config(bridge_id, node, fields);
@@ -446,9 +448,9 @@ pub(super) fn paired_webhook_within(
             }
         }
         verification @ (WebhookVerification::Core { .. } | WebhookVerification::CoreQuery { .. }) => {
-            // nothing here proves the sender, so a disabled bridge is answered as one that does not exist, before it
+            // nothing here proves the sender, so a stopped bridge is answered as one that does not exist, before it
             // spends a rate or tells that it exists (SEC-COM-89)
-            if field(fields, "statusId") == "CbsDisabled" {
+            if stopped {
                 return WebhookResponse::not_signed();
             }
             // what the local node checks: the signature header, or the secret in the URL's query
@@ -483,7 +485,7 @@ pub(super) fn paired_webhook_within(
             credential
         }
     };
-    if field(fields, "statusId") == "CbsDisabled" {
+    if stopped {
         return WebhookResponse::text(503, "the bridge is disabled");
     }
     // in Core mode read from a body nobody verified yet: bounded by the size cap above, and only a key
