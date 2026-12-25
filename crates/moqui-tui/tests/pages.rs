@@ -236,7 +236,7 @@ fn a_page_that_others_write_is_followed() {
 
     // looked at again, it is as it was
     tell(&mut view, "/body");
-    wait(&mut view, &server, Duration::from_secs(4));
+    wait(&mut view, &server, Duration::from_secs(8));
     assert_eq!(server.looks().len(), 2);
     assert!(view.screen_text(80, 24).contains("The end."));
 }
@@ -261,9 +261,14 @@ fn a_text_that_is_merged_goes_with_what_it_was_made_of() {
     *server.text.lock().unwrap() = "One. And Ben's.".to_string();
     for url in ["/body", "/edit"] {
         tell(&mut view, url);
-        wait(&mut view, &server, Duration::from_secs(90));
-        wait(&mut view, &server, Duration::from_secs(180));
     }
+    // the page is in both, and is not read twice at once
+    wait(&mut view, &server, Duration::from_secs(90));
+    assert_eq!(server.looks().len(), 1);
+    wait(&mut view, &server, Duration::from_secs(91));
+    assert_eq!(server.looks().len(), 1);
+    wait(&mut view, &server, Duration::from_secs(93));
+    assert_eq!(server.looks().len(), 2);
     assert_eq!(notice(&view), "");
     assert_eq!(view.session().dialogs_open(), ["Body/Edit"]);
     assert_eq!(view.session().buffer(field), mine);

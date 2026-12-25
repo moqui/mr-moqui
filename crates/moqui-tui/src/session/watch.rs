@@ -239,6 +239,8 @@ pub(super) struct Watch {
     shared: BTreeSet<Key>,
     /// How often a text that others write was shown anew.
     followed: u64,
+    /// When a part was looked at last.
+    looked: Option<Instant>,
 }
 
 impl Default for Watch {
@@ -266,6 +268,7 @@ impl Default for Watch {
             save_anyway: false,
             shared: BTreeSet::new(),
             followed: 0,
+            looked: None,
         }
     }
 }
@@ -409,6 +412,9 @@ impl Watch {
     fn next(&self, now: Instant) -> Option<(Key, Instant)> {
         let idle = now.duration_since(self.used) > IDLE;
         let renew = |part: &Part| part.at + self.expire.saturating_sub(RENEW_BEFORE);
+        // a page others write may be in two parts, as the dialog that edits it: both reads of it are not at once
+        let live = self.parts.values().any(|part| part.live);
+        let from = self.looked.filter(|_| live).map(|last| last + FOLLOW);
         self.parts
             .iter()
             .filter(|(_, part)| part.is_watched())
@@ -423,7 +429,7 @@ impl Watch {
                     None if !idle && part.mark == Mark::Watched => renew(part),
                     _ => return None,
                 };
-                Some((key.clone(), at))
+                Some((key.clone(), from.map_or(at, |from| at.max(from))))
             })
             .min_by_key(|(_, at)| *at)
     }
@@ -741,6 +747,7 @@ impl Session {
         part.step = (part.step + 1).min(WAITS.len() - 1);
         match call.filter(|_| part.mark == Mark::Watched) {
             Some(call) => {
+                self.watch.looked = Some(now);
                 self.watch.looking = Some(key);
                 self.lanes.push(Purpose::Watch, call);
             }
