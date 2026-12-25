@@ -39,6 +39,7 @@ use std::sync::Arc;
 use moqui_core::context::conf_reload;
 use moqui_core::context::framework_thread;
 use moqui_core::context::{ComponentInfo, ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
 use moqui_db::sql::Condition;
 use moqui_git::checkout::FetchCredentials;
 use moqui_git::GitProvider;
@@ -445,6 +446,49 @@ fn lock_component(
             format!("another deploy of {name} is under way: {err}"),
         )
     })
+}
+
+/// Delete the staging directories of the component directories that no row names and that are older than an hour: what a
+/// fetch, or a server that ended while one ran, left. Answers how many. Nothing goes when the rows are not read.
+fn sweep_staging(factory: &Arc<ExecutionContextFactory>, runtime: &Path, facade: &EntityFacade) -> usize {
+    const OLD: std::time::Duration = std::time::Duration::from_secs(3600);
+    let rows = in_context(factory, || {
+        let find = facade.find(DEPLOYED)?.select_field("stagedDirectory").disable_authz();
+        find.list().map(|list| list.into_values())
+    });
+    let named: std::collections::BTreeSet<String> = match rows {
+        Ok(rows) => rows.iter().map(|row| text(row, "stagedDirectory")).collect(),
+        Err(err) => {
+            tracing::error!("The staged components' directories were not read, so none is cleaned up: {err}");
+            return 0;
+        }
+    };
+    let mut parents: Vec<PathBuf> = component_dirs(factory).iter().map(|dir| runtime.join(dir)).collect();
+    parents.push(runtime.join(DEPLOYED_DIR));
+    parents.sort();
+    parents.dedup();
+    let mut gone = 0;
+    for parent in parents {
+        let Ok(entries) = std::fs::read_dir(&parent) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // a link is no directory of a fetch's
+            let old = entry.metadata().is_ok_and(|meta| {
+                let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+                meta.is_dir() && age.is_some_and(|age| age > OLD)
+            });
+            if !old || !name.starts_with(".staging-") || named.contains(&name) {
+                continue;
+            }
+            match std::fs::remove_dir_all(entry.path()) {
+                Ok(()) => gone += 1,
+                Err(err) => tracing::error!("{} was not deleted: {err}", entry.path().display()),
+            }
+        }
+    }
+    gone
 }
 
 /// A directory of its own for the files a fetch of `name` stages in `parent`, not made yet: no other fetch writes there.
@@ -1503,9 +1547,12 @@ fn apply_remote(factory: &Arc<ExecutionContextFactory>, body: &serde_json::Value
 /// another member. Answers how many changed; the host then starts the factory again so the components load (or not)
 /// as at every start.
 pub fn restore(factory: &Arc<ExecutionContextFactory>) -> usize {
-    let (Some(facade), Ok(git)) = (factory.entity(), provider(factory)) else {
-        return 0;
-    };
+    let Some(facade) = factory.entity() else { return 0 };
+    let swept = sweep_staging(factory, factory.runtime_dir(), &facade);
+    if swept > 0 {
+        tracing::info!("{swept} directories that fetches of components left were deleted");
+    }
+    let Ok(git) = provider(factory) else { return 0 };
     let rows = in_context(factory, || {
         facade
             .find(DEPLOYED)

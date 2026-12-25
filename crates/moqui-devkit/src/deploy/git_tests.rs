@@ -1325,6 +1325,36 @@ fn a_fetch_ends_when_the_other_side_is_silent() {
     );
 }
 
+/// At start the directories that fetches left go: those older than an hour that no component's row names.
+#[test]
+fn at_start_a_staging_directory_that_no_row_names_goes() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let runtime = context.factory().runtime_dir().join("tmp/sweep-test");
+    let parent = runtime.join(super::DEPLOYED_DIR);
+    let make = |name: &str, hours: u64| {
+        let path = parent.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("component.xml"), "<component/>").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        std::fs::File::open(&path).unwrap().set_modified(at).unwrap();
+        path
+    };
+    let left = [make(".staging-site-a1", 2), make(".staging-clone-17", 2)];
+    let kept = [
+        make(".staging-site-b2", 2),
+        make(".staging-site-c3", 0),
+        make("site", 2),
+    ];
+    deployed(
+        &entity,
+        &[("statusId", "DcpStaged"), ("stagedDirectory", ".staging-site-b2")],
+    );
+    assert_eq!(super::sweep_staging(context.factory(), &runtime, &entity), left.len());
+    assert!(left.iter().all(|path| !path.exists()) && kept.iter().all(|path| path.is_dir()));
+    std::fs::remove_dir_all(&runtime).unwrap();
+}
+
 /// While one deploy of a component runs, a preview, a deploy or a discard of it by hand does not come between: it is
 /// refused once it waited, and what is staged stays.
 #[test]
