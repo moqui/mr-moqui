@@ -17,12 +17,13 @@
 //! in order through [`MadeSource`], and either end that goes away stops the other: the client's leaving drops the source,
 //! which the maker's next chunk finds.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
+use moqui_lib::sync::lock;
 
 use super::ResponseStream;
 
@@ -168,24 +169,68 @@ pub fn send_chunk<E>(sender: &SyncSender<Chunk<E>>, chunk: Chunk<E>, stall: Dura
     }
 }
 
-/// A place among the most bodies of a kind made at once in this process, given back when dropped.
-pub struct Place(&'static AtomicUsize);
+/// The bodies of a kind being made now in this process: at most `most` in all, and `each` for one user, so that one
+/// user's leave room for the others'.
+pub struct Places {
+    most: usize,
+    each: usize,
+    taken: Mutex<BTreeMap<String, usize>>,
+}
 
-impl Place {
-    /// A place, unless `taken` counts `most` already.
-    pub fn take(taken: &'static AtomicUsize, most: usize) -> Option<Place> {
-        taken
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
-                (running < most).then_some(running + 1)
-            })
-            .ok()
-            .map(|_| Place(taken))
+/// Why there is no place for another body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Full {
+    /// The server makes as many as it takes.
+    Server,
+    /// The user has as many as one may.
+    User,
+}
+
+impl Places {
+    pub const fn new(most: usize, each: usize) -> Self {
+        Self {
+            most,
+            each,
+            taken: Mutex::new(BTreeMap::new()),
+        }
     }
+
+    /// A place for `user` (empty for nobody signed in, who all count as one).
+    ///
+    /// # Errors
+    ///
+    /// Which bound it is over.
+    pub fn take(&'static self, user: &str) -> Result<Place, Full> {
+        let mut taken = lock(&self.taken);
+        if taken.get(user).is_some_and(|count| *count >= self.each) {
+            return Err(Full::User);
+        }
+        if taken.values().sum::<usize>() >= self.most {
+            return Err(Full::Server);
+        }
+        *taken.entry(user.to_string()).or_default() += 1;
+        Ok(Place {
+            places: self,
+            user: user.to_string(),
+        })
+    }
+}
+
+/// A place among [`Places`], given back when dropped.
+pub struct Place {
+    places: &'static Places,
+    user: String,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut taken = lock(&self.places.taken);
+        if let Some(count) = taken.get_mut(&self.user) {
+            *count -= 1;
+            if *count == 0 {
+                taken.remove(&self.user);
+            }
+        }
     }
 }
 

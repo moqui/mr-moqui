@@ -1166,7 +1166,7 @@ for a server that answers raw PCM, or `send_language` true to send the `language
   server's call, encoded) or `moqui_llm::speak::speak_with` (24 kHz frames from one model).
 - **Rules.** At most 4000 characters a call, and at most ten minutes of audio (a model or endpoint that goes on fails
   the call; a caller may bound it lower, as the phone's prompts do); a voice is an id; the speed 0.25 to 4; a rate
-  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once and stops the model when the
+  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once, two of one user, and stops the model when the
   client goes away or takes nothing for 30 seconds. The call is refused to an external
   user and with a transaction open (unless the caller opts in with `allowInTransaction`, then made with it suspended),
   counts against the user's `api` quota, and is kept as an `LlmCall` with its use estimated (the text at four
