@@ -1313,11 +1313,11 @@ function searchDialable(p) {
       const like = '%' + text.toLowerCase() + '%'
       const cf = ec.entity.conditionFactory
       const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'like', like, false, true),
-        cf.makeCondition('userFullName', 'like', like, false, true)], 'or')).condition('disabled', '!=', 'Y').limit(50).list())
+        cf.makeCondition('userFullName', 'like', like, false, true)], 'or')).limit(50).list())
       for (const account of accounts) {
         if (resultList.length >= limit) break
         const numbers = rows(NUMBER, { routeTypeEnumId: 'PnrUser', routeId: account.userId }).map((n) => n.phoneNumber)
-        if (!numbers.length || account.userId === me) continue
+        if (!numbers.length || account.userId === me || !ec.user.accountOpen(account.username)) continue
         resultList.push({ sourceId: 'framework.users', itemId: account.userId, userId: account.userId,
           name: account.userFullName || account.username, kind: 'person', phoneList: numbers.map((n) => ({ number: n, label: null })) })
       }
