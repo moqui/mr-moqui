@@ -140,6 +140,20 @@ pub(crate) fn admin_presets(conf_text: &str) -> Vec<AdminPreset> {
     presets
 }
 
+/// The most bytes each admin preset of the merged conf `conf_text` may make, by its name: those that say so
+/// (`max-output-mb`, over 0).
+pub(crate) fn preset_limits(conf_text: &str) -> BTreeMap<String, u64> {
+    let conf = MNode::parse_shared("moqui-conf", conf_text).ok();
+    let media = conf.and_then(|conf| conf.first_named("media"));
+    let presets = media.map(|media| media.children_named("preset")).unwrap_or_default();
+    let limit = |node: &MNode| {
+        let most: u64 = node.attribute("max-output-mb")?.trim().parse().ok()?;
+        let name = node.attribute("name")?.trim().to_string();
+        (most > 0).then(|| (name, most.saturating_mul(1024 * 1024)))
+    };
+    presets.iter().filter_map(limit).collect()
+}
+
 /// An admin preset's `options`: `name=value` pairs apart by spaces (`crf=32 b:v=0 deadline=good`); a word with no `=`
 /// is an option with an empty value.
 fn options(text: &str) -> BTreeMap<String, String> {

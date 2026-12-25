@@ -163,6 +163,7 @@ fn jobs<'a>(pool: &'a Pool, scratch: &'a Path) -> Jobs<'a> {
         max_input: 1024 * 1024,
         queue_wait: Duration::from_secs(5),
         who: None,
+        max_output: None,
         progress: None,
         free: |_| None,
     }
@@ -658,6 +659,19 @@ fn a_users_jobs_take_at_most_half_of_the_queue() {
     for job in asked {
         assert!(job.join().unwrap().is_err());
     }
+}
+
+/// An administrator's preset may say the most it makes.
+#[test]
+fn an_admin_preset_may_name_the_most_it_makes() {
+    let limits = super::settings::preset_limits(
+        r#"<moqui-conf><media><preset name="lossless" container="matroska" max-output-mb="20000"/>
+            <preset name="small" container="webm"/><preset name="none" container="webm" max-output-mb="0"/></media></moqui-conf>"#,
+    );
+    assert_eq!(
+        limits.into_iter().collect::<Vec<_>>(),
+        [("lossless".to_string(), 20_000 * 1024 * 1024)]
+    );
 }
 
 #[test]

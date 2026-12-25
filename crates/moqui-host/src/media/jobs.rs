@@ -90,6 +90,8 @@ pub(crate) struct Jobs<'a> {
     pub queue_wait: Duration,
     /// The user the job is for, whose jobs wait in a part of the queue only.
     pub who: Option<String>,
+    /// The most a transcode writes, where an administrator's preset says it; else what the source's size allows.
+    pub max_output: Option<u64>,
     pub progress: Option<ProgressFn>,
     /// The free bytes under a root; [`free_bytes`] but in the tests.
     pub free: fn(&Path) -> Option<u64>,
@@ -229,7 +231,8 @@ impl Jobs<'_> {
         store: impl FnOnce(&Path, &str) -> Result<(), JobError>,
     ) -> Result<(Encoded, String), JobError> {
         let mut asked = String::new();
-        let (dir, answer) = self.run(input, transcoded_most, |dir, path| {
+        let most = |input| self.max_output.unwrap_or_else(|| transcoded_most(input));
+        let (dir, answer) = self.run(input, most, |dir, path| {
             asked = dir.output("output", extension);
             Command::Transcode(Transcode {
                 dirs: dir.dirs(),

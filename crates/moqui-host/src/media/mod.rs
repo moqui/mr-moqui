@@ -125,11 +125,24 @@ fn media() -> &'static Media {
 /// The admin's presets of the running conf, read again after a conf reload.
 struct Presets(Vec<AdminPreset>);
 
+/// The most each of them may make, where it says so.
+struct PresetLimits(std::collections::BTreeMap<String, u64>);
+
 fn presets(factory: &ExecutionContextFactory) -> Vec<AdminPreset> {
     factory
         .conf_derived(|factory| Presets(settings::admin_presets(&factory.conf_text())))
         .0
         .clone()
+}
+
+/// The most the output of `preset` may be, where it is an administrator's that says so (`media/preset@max-output-mb`).
+fn preset_most(factory: &ExecutionContextFactory, preset: &Preset) -> Option<u64> {
+    let Preset::Admin(name) = preset else { return None };
+    factory
+        .conf_derived(|factory| PresetLimits(settings::preset_limits(&factory.conf_text())))
+        .0
+        .get(name)
+        .copied()
 }
 
 /// The key of the variants' names: from the server's own secret (`entity-facade@crypt-pass`), so only this server
@@ -387,6 +400,7 @@ fn jobs_of<'a>(
         max_input: settings.max_input_bytes(),
         queue_wait: Duration::from_secs(wait).min(settings.job_timeout),
         who: moqui_core::user::current_user_id().ok().flatten(),
+        max_output: None,
         progress: None,
         free: jobs::free_bytes,
     }
@@ -808,7 +822,11 @@ pub fn variant(
                 offered(&pool, preset, params)?;
                 let input = resources::source_input(factory, source, settings.max_input_bytes())?;
                 let job_base = job_base(factory);
-                let (encoded, extension) = jobs_of(&pool, &job_base, &settings, source).transcode(
+                let jobs = jobs::Jobs {
+                    max_output: preset_most(factory, preset),
+                    ..jobs_of(&pool, &job_base, &settings, source)
+                };
+                let (encoded, extension) = jobs.transcode(
                     input,
                     preset.clone(),
                     params.clone(),
@@ -937,10 +955,13 @@ pub fn transcode(
     let input = resources::source_input(factory, source, settings.max_input_bytes())?;
     let store = ResourceStore { factory };
     let job_base = job_base(factory);
-    let (encoded, extension) =
-        jobs_of(&pool, &job_base, &settings, source).transcode(input, preset, params, expected, |file, _| {
-            store.put_file(output_location, file)
-        })?;
+    let jobs = jobs::Jobs {
+        max_output: preset_most(factory, &preset),
+        ..jobs_of(&pool, &job_base, &settings, source)
+    };
+    let (encoded, extension) = jobs.transcode(input, preset, params, expected, |file, _| {
+        store.put_file(output_location, file)
+    })?;
     Ok(Transcoded {
         content_type: jobs::content_type_of(&extension).to_string(),
         bytes: encoded.bytes,

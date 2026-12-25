@@ -2661,6 +2661,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="options" type="xs:string"><xs:annotation><xs:documentation>FFmpeg options as name=value pairs
                 apart by spaces (crf=40 b:v=0), applied through its typed option calls.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="filter" type="xs:string"><xs:annotation><xs:documentation>A filter graph (at most 1,024 bytes).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-output-mb" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The
+                most a job of it writes, for a preset that makes files larger than their source (lossless video); 0 is what
+                every other preset has, four times the source and 1 GiB.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
