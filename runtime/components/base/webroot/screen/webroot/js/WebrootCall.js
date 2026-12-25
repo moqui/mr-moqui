@@ -1083,10 +1083,12 @@
             const id = frame.callSessionId;
             const going = frame.state === "recording" || frame.state === "paused";
             const was = state.recordingOf[id] || {};
-            const known = was.recording && was.recording.callRecordingId === frame.callRecordingId;
+            // the last frame's id too: the state a guest is answered with has none
+            const known = was.recording && [was.frameId, was.recording.callRecordingId].includes(frame.callRecordingId);
             call.noteRecording(id, { recording: going ? { callRecordingId: frame.callRecordingId, state: frame.state, pauseReason: frame.pauseReason || null,
                 kind: frame.kind || null, ackRequired: !!frame.ackRequired } : null });
             state.recordingOf[id].failed = frame.state === "failed";
+            state.recordingOf[id].frameId = frame.callRecordingId;
             // a new recording: this leg's notice is new too
             if (going && !known) call.loadRecording(id);
         },

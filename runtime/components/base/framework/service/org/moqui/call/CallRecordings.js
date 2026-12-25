@@ -146,8 +146,9 @@ function recordingView(recording) {
 }
 
 /**
- * A recording as the caller (caller(): their session and userId) sees it: a guest what the notice says, no ids, times or
- * errors; a member all but the recorder's error, which is for a host or the recording's owner.
+ * A recording as the caller (caller(): their session and userId) sees it: a guest what the notice says, no times or errors,
+ * and no id (the media node's frame to every leg, a guest's too, carries the recording's id: noticeFrame); a member all but
+ * the recorder's error, which is for a host or the recording's owner.
  */
 function viewFor(recording, who) {
   const view = recordingView(recording)
