@@ -3,6 +3,15 @@
 
 # ========== Chromium ==========
 
+# The pinned snapshots: MILESTONE PLATFORM REVISION FILE SHA256.
+CHROMIUM_PINS=scripts/moq/chromium-snapshots.txt
+
+# Field $3 (1 the milestone, 3 the revision, 5 the SHA-256) of the pinned snapshot of platform $1, of revision $2 when given.
+chromium_pinned() {
+    awk -v plat="$1" -v rev="$2" -v field="$3" '$1 !~ /^#/ && $2 == plat && (rev == "" || $3 == rev) { print $field; exit }' \
+        "$ROOT/$CHROMIUM_PINS"
+}
+
 # The newest snapshot of $1 with the file $3 at or before the main-branch position the current Stable release of
 # chromiumdash platform $2 branched from. Positions all have 7 digits, so the listing's name order is numeric order.
 chromium_stable_revision() {
@@ -51,10 +60,11 @@ EOF
 }
 
 task_chromium_download() {
-    local revision='' latest='' cache_only='' plat dash zip name url archive work top cache cached
+    local revision='' latest='' stable='' cache_only='' plat dash zip name url archive work top cache cached sum pinned
     while [ $# -gt 0 ]; do
         case $1 in
             --latest) latest=1 ;;
+            --stable) stable=1 ;;
             --cache-only) cache_only=1 ;;
             -*) die "unknown option $1" ;;
             *[!0-9]* | '') die "a revision is a snapshot number, like 1697588, not $1" ;;
@@ -89,8 +99,11 @@ task_chromium_download() {
         if [ -n "$latest" ]; then
             revision=$(curl -fsS --max-time 60 "$CHROMIUM_SNAPSHOTS/$plat/LAST_CHANGE" | tr -cd '0-9')
             [ -n "$revision" ] || die "could not read $CHROMIUM_SNAPSHOTS/$plat/LAST_CHANGE"
-        else
+        elif [ -n "$stable" ]; then
             revision=$(chromium_stable_revision "$plat" "$dash" "$zip") || exit 1
+        else
+            revision=$(chromium_pinned "$plat" '' 3)
+            [ -n "$revision" ] || die "$CHROMIUM_PINS has no snapshot for $plat"
         fi
     fi
     name=chromium-$revision-$zip
@@ -103,7 +116,19 @@ task_chromium_download() {
         run_cmd curl -fL --progress-bar -o "$archive.part" "$url" || die "download failed"
         run_cmd mv "$archive.part" "$archive"
     fi
-    check_download_sum "$archive" "chromium:$plat/$revision/$zip"
+    pinned=$(chromium_pinned "$plat" "$revision" 5)
+    if [ -z "$pinned" ]; then
+        check_download_sum "$archive" "chromium:$plat/$revision/$zip"
+        [ -z "$stable" ] || dry_run ||
+            info "To pin it, in $CHROMIUM_PINS: MILESTONE $plat $revision $zip $(sha256_line "$archive" | awk '{print $1}')"
+    elif ! dry_run; then
+        sum=$(sha256_line "$archive" | awk '{print $1}')
+        if [ "$sum" != "$pinned" ]; then
+            rm -f -- "$archive"
+            die "$name is not the snapshot $CHROMIUM_PINS pins (SHA-256 $sum, pinned $pinned)"
+        fi
+        info "Checked $name against the SHA-256 $CHROMIUM_PINS pins"
+    fi
     [ -n "$cache_only" ] || rm_path "$CHROMIUM_DIR"
     if dry_run; then
         show_cmd unzip -q "$archive" -d "<temp>"
@@ -158,9 +183,10 @@ is not set or names no file, before an installed Chromium, Google Chrome or Edge
 use it too. Without it an installed one is found on the PATH or where the OS installs it; set
 moqui_conf__screen_facade__pdf__chromium_path to use another.
 
-The default build is the one at the main-branch position the current Stable release branched
-from (from chromiumdash.appspot.com), or the nearest snapshot before it; it has the Stable code
-without the fixes merged to the Stable branch later. A revision argument takes that snapshot.
+The default build is the one scripts/moq/chromium-snapshots.txt pins, checked against the SHA-256
+there. It is at the main-branch position a Stable release branched from, so it has the Stable code
+without the fixes merged to the Stable branch later. ./moq advisories tells when the pin is too old.
+A revision argument takes that snapshot.
 
 Snapshots exist for Linux x64 and macOS (x64 and arm64). On Linux it needs the libraries Chromium
 uses (nss, nspr, expat, and the like), as the distro chromium package does. Where AppArmor limits
@@ -172,7 +198,9 @@ build --embed-chromium) takes it from, with its revision beside it (MOQUI_EMBED_
 with --cache-only it only goes there, and runtime/chromium is left alone.
 
 Options:
-      --latest         The newest snapshot (tip of tree) instead of the Stable position
+      --stable         The snapshot at the current Stable position (from chromiumdash.appspot.com),
+                       or the nearest before it, with the line that pins it
+      --latest         The newest snapshot (tip of tree)
       --cache-only     Only put the archive in the cache, for an --embed-chromium build
 EOF
 }

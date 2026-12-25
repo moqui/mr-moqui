@@ -162,6 +162,7 @@ task_desktop() {
         # notices from the cef crate the lock names before cargo tauri runs.
         (cd "$app" && run_cmd cargo metadata --format-version 1 >/dev/null) || die "could not resolve $(rel "$app")/Cargo.lock"
     fi
+    check_crate_sources "$app/Cargo.toml" "$app/Cargo.lock"
     local -a tauri_args bundle_args
     tauri_args=()
     # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, dmg)

@@ -16,12 +16,13 @@
 //! the crates each build links (`cargo tree`, from Cargo.lock, with the lock's checksum), the crates that only run while
 //! building (scope `excluded`), the libraries of each component's `MANIFEST.json`, the packages of its JavaScript locks
 //! that those libraries bundle or are built with, the programs `.cargo/config.toml` pins by version, and what is built
-//! outside the workspace: the crates of the apps' and the GPL helper's own locks, and the archives a build script pins
-//! (the GPL helper's FFmpeg). It is written here, with no tool to download
+//! outside the workspace: the crates of the apps' and the GPL helper's own locks, the archives a build script pins (the GPL
+//! helper's FFmpeg), the desktop app's browser engine, the Chromium `./moq chromium-download` takes, and the libraries the
+//! Android builds name themselves (what those bring in turn, Gradle resolves as it builds). It is written here, with no tool to download
 //! (docs/security/proofs/V15-Secure-Coding-and-Architecture.md, 15.1.2).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -29,6 +30,7 @@ use serde_json::{json, Value};
 use crate::cmd;
 use crate::licenses::{self, Library, Package};
 use crate::notices;
+use crate::programs;
 
 /// The programs a build embeds or `moq` downloads, by their variable in `.cargo/config.toml`'s `[env]`: name, variable,
 /// home page.
@@ -100,7 +102,15 @@ pub fn run(opts: &Options) -> Result<String, String> {
                 .filter(|c| !listed.contains(&reference(c))),
         );
     }
-    components.extend(programs(&read(".cargo/config.toml")?)?);
+    components.extend(pinned_programs(&read(".cargo/config.toml")?)?);
+    components.extend(browsers(
+        &read(programs::CEF_PINS)?,
+        &programs::snapshots(&read(programs::CHROMIUM_PINS)?)?,
+    ));
+    for file in gradle_files(&opts.root) {
+        let rel = file.strip_prefix(&opts.root).unwrap_or(&file).display().to_string();
+        add(&mut components, gradle(&read(&rel)?), &rel);
+    }
     for rel in &opts.locks {
         let lock = locked(&read(rel)?);
         let all = lock.iter().map(|l| (l.name.clone(), l.version.clone())).collect();
@@ -353,16 +363,12 @@ pub fn scripts(libraries: &[Library]) -> Vec<Value> {
 
 /// A component for each of [`PROGRAMS`], at the version `.cargo/config.toml`'s text pins. `optional`: a build or an
 /// instance may be without it.
-pub fn programs(config: &str) -> Result<Vec<Value>, String> {
+pub fn pinned_programs(config: &str) -> Result<Vec<Value>, String> {
     PROGRAMS
         .iter()
         .map(|(name, variable, url)| {
-            let version = config
-                .lines()
-                .find_map(|line| line.strip_prefix(variable)?.trim_start().strip_prefix('='))
-                .and_then(|value| value.split('"').nth(1))
-                .ok_or_else(|| format!(".cargo/config.toml has no {variable}"))?
-                .trim_start_matches('=');
+            let version =
+                config_version(config, variable).ok_or_else(|| format!(".cargo/config.toml has no {variable}"))?;
             Ok(json!({
                 "type": "application",
                 "bom-ref": format!("{name}@{version}"),
@@ -371,6 +377,117 @@ pub fn programs(config: &str) -> Result<Vec<Value>, String> {
                 "scope": "optional",
                 "externalReferences": [{"type": "website", "url": url}],
             }))
+        })
+        .collect()
+}
+
+/// The version the variable has in `.cargo/config.toml`'s text.
+pub fn config_version(config: &str, variable: &str) -> Option<String> {
+    config
+        .lines()
+        .find_map(|line| line.strip_prefix(variable)?.trim_start().strip_prefix('='))
+        .and_then(|value| value.split('"').nth(1))
+        .map(|version| version.trim_start_matches('=').to_string())
+}
+
+/// A component for each browser engine the repository pins: the CEF archives the desktop app is built from, and the
+/// Chromium snapshots an instance or a build may download.
+fn browsers(cef: &str, snapshots: &[programs::Snapshot]) -> Vec<Value> {
+    let component = |name: &str, version: &str, file: &str, scope: &str, sum: &str, from: &str| {
+        json!({
+            "type": "application",
+            "bom-ref": format!("{name}@{version}#{file}"),
+            "name": name,
+            "version": version,
+            "scope": scope,
+            "hashes": [{"alg": "SHA-256", "content": sum}],
+            "properties": [{"name": "moqui:from", "value": from}, {"name": "moqui:file", "value": file}],
+        })
+    };
+    let mut found: Vec<Value> = programs::cef_archives(cef)
+        .iter()
+        .map(|archive| {
+            let version = format!("{}+chromium-{}", archive.cef, archive.chromium);
+            component(
+                "cef",
+                &version,
+                &archive.file,
+                "required",
+                &archive.sha256,
+                programs::CEF_PINS,
+            )
+        })
+        .collect();
+    found.extend(snapshots.iter().map(|snapshot| {
+        let version = format!("{}-r{}", snapshot.milestone, snapshot.revision);
+        let file = format!("{}/{}", snapshot.platform, snapshot.file);
+        component(
+            "chromium",
+            &version,
+            &file,
+            "optional",
+            &snapshot.sha256,
+            programs::CHROMIUM_PINS,
+        )
+    }));
+    found
+}
+
+/// The Gradle files of the apps and the plugins: every `build.gradle.kts` under a crate's `android` or `gen/android`.
+fn gradle_files(root: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                // a build's output, and Tauri's copy of its own library
+                if depth > 0 && !["build", ".gradle", ".tauri"].iter().any(|name| path.ends_with(name)) {
+                    walk(&path, depth - 1, found);
+                }
+            } else if path.ends_with("build.gradle.kts") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root.join("crates")).into_iter().flatten().flatten() {
+        for part in ["android", "gen/android"] {
+            walk(&entry.path().join(part), 3, &mut found);
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A component for each library a Gradle file's text names: `required` for what is in the app, `excluded` for the build's
+/// plugins and the tests'. One with no version takes it from the platform (the BOM) named beside it.
+fn gradle(text: &str) -> Vec<Value> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .filter_map(|line| {
+            let (configuration, rest) = line.split_once('(')?;
+            let scope = match configuration {
+                "implementation" | "api" | "runtimeOnly" | "coreLibraryDesugaring" => "required",
+                "classpath" | "testImplementation" | "androidTestImplementation" | "kapt" | "ksp" => "excluded",
+                _ => return None,
+            };
+            let rest = rest.strip_prefix("platform(").unwrap_or(rest);
+            let coordinates = rest.strip_prefix('"')?.split('"').next()?;
+            let mut parts = coordinates.split(':');
+            let (group, name, version) = (parts.next()?, parts.next()?, parts.next());
+            let mut component = json!({
+                "type": "library",
+                "group": group,
+                "name": name,
+                "scope": scope,
+                "purl": format!("pkg:maven/{group}/{name}"),
+            });
+            if let Some(version) = version {
+                component["version"] = json!(version);
+                component["purl"] = json!(format!("pkg:maven/{group}/{name}@{version}"));
+            }
+            component["bom-ref"] = component["purl"].clone();
+            Some(component)
         })
         .collect()
 }

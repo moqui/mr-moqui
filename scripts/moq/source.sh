@@ -94,6 +94,7 @@ task_source_archive() (
     if [ ${#addons[@]} -gt 0 ]; then
         app=$temp/app
         write_app_crate "$app" "${addons[@]}"
+        check_crate_sources "$app/Cargo.toml" "$app/Cargo.lock"
         cargo fetch --manifest-path "$app/Cargo.toml"
         cp "$app/Cargo.lock" "$tree/vendor/app-Cargo.lock"
         sync+=(--sync "$app/Cargo.toml")

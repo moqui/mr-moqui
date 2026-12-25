@@ -18,9 +18,9 @@
 //! check fails, to remind the maintainers, on one past its goal, and with `--release` on everything found, since the goal
 //! of what has no day of its own is the next release. CI runs it every night in a job of its own, not on a push (ci.xml).
 //!
-//! It sees crates only (`./moq audit-js` has the JavaScript libraries), the GPL helper's among them. The programs the
-//! packages carry (Postgres, OpenSearch, the browser engine, the GPL helper's FFmpeg and codecs) and the crates taken
-//! from git forks are in no advisory check.
+//! The crates of git forks, which cargo deny does not see, and the programs the packages carry (Postgres, OpenSearch, the
+//! browser engines, the GPL helper's FFmpeg) are [`programs`]'s. `./moq audit-js` has the JavaScript libraries. pgvector and
+//! the GPL helper's codecs are in no check.
 
 use std::path::PathBuf;
 
@@ -28,6 +28,7 @@ use jiff::civil::Date;
 use jiff::ToSpan as _;
 
 use crate::licenses::{self, Diagnostic};
+use crate::programs;
 
 /// The goals: days from an advisory's publication to its fix.
 const CRITICAL_DAYS: i64 = 14;
@@ -41,6 +42,8 @@ pub struct Options {
     pub apps: Vec<(String, String)>,
     /// A release is being made: everything found fails.
     pub release: bool,
+    /// The build scripts that pin an FFmpeg, from the root.
+    pub pins: Vec<String>,
 }
 
 /// How soon the goal is to fix a finding.
@@ -123,7 +126,10 @@ pub fn goal(place: &str, found: &Diagnostic, today: Date, release: bool) -> Goal
     let severity = Severity::of(found);
     let mut line = format!(
         "{} {} in {place}: {} ({})",
-        found.advisory.as_deref().unwrap_or(&found.code),
+        found.advisory.as_deref().unwrap_or(match found.code.as_str() {
+            "vulnerability" => "fixes",
+            code => code,
+        }),
         found.subject,
         found.message,
         severity.label()
@@ -181,6 +187,15 @@ pub fn run(opts: &Options) -> Result<(), String> {
             }
         }
     }
+    let apps: Vec<String> = opts.apps.iter().map(|(dir, _)| dir.clone()).collect();
+    let (found, not_asked) = programs::check(&opts.root, &apps, &opts.pins);
+    for (place, found) in &found {
+        let goal = goal(place, found, today, opts.release);
+        println!("{}", goal.line);
+        seen += 1;
+        past += usize::from(goal.failed);
+    }
+    not_run.extend(not_asked);
     if opts.release {
         println!("{seen} advisories found on {today}");
     } else {

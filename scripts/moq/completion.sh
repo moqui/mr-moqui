@@ -349,7 +349,7 @@ complete_task() {
             esac
             ;;
         opensearch-download) filter_prefix "$cur" -f --force --cache-only "$OPENSEARCH_VERSION" ;;
-        chromium-download) filter_prefix "$cur" --latest --cache-only ;;
+        chromium-download) filter_prefix "$cur" --stable --latest --cache-only ;;
         desktop)
             case $prev in
                 --bundles) filter_prefix "$cur" deb appimage rpm app dmg; return ;;

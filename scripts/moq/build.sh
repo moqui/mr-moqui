@@ -330,8 +330,41 @@ build_binary() {
         manifest=$(win_path "$manifest")
         target_dir=$(win_path "$target_dir")
     fi
+    check_crate_sources "$manifest" "$app/Cargo.lock"
     run_cmd cargo build "${package_args[@]}" --manifest-path "$manifest" --target-dir "$target_dir" "$@" >&2 \
         || die "cargo build failed"
+}
+
+# Before a build that links component crates: every crate its lock ($2, brought up to date with the manifest $1) names is
+# from crates.io or a git repository that deny.toml's [sources] allows, so a component's own dependency brings in no other
+# source without the deployer naming it there (OWASP ASVS 15.2.4). cargo metadata downloads crates and runs none of them.
+check_crate_sources() {
+    if dry_run; then
+        show_cmd cargo metadata --format-version 1 --manifest-path "$1"
+        return
+    fi
+    [ -f "$ROOT/deny.toml" ] || die "no deny.toml, which names the sources the crates of a build may come from"
+    cargo metadata --format-version 1 --manifest-path "$1" >/dev/null || die "cargo could not resolve the component crates"
+    local refused
+    refused=$(awk '
+        # deny.toml: the quoted repositories of allow-git, one a line
+        FNR == NR {
+            sub(/#.*/, "")
+            if ($0 ~ /^allow-git *=/) inside = 1
+            if (inside && match($0, /"[^"]+"/)) allowed["git+" substr($0, RSTART + 1, RLENGTH - 2)]
+            if (inside && $0 ~ /\]/) inside = 0
+            next
+        }
+        $1 == "name" { gsub(/"/, "", $3); name = $3 }
+        $1 == "source" {
+            gsub(/"/, "", $3)
+            from = $3
+            sub(/[?#].*/, "", from)
+            sub(/\.git$/, "", from)
+            if (from != "registry+https://github.com/rust-lang/crates.io-index" && !(from in allowed)) print name " from " $3
+        }' "$ROOT/deny.toml" "$2") || die "could not read the sources in $2"
+    [ -z "$refused" ] || die "crates from a source that deny.toml does not name (allow-git under [sources]; add it only if you expect it):
+$refused"
 }
 
 # The Postgres archive a package with embedded Postgres embeds (crates/moqui-drivers/build.rs): downloaded and stripped of

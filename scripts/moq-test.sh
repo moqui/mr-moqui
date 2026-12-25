@@ -123,7 +123,7 @@ mkdir -p "$R/target/release" "$R/runtime/components/base/framework/data" "$R/run
 cp "$SRC/moq" "$R/moq"
 chmod +x "$R/moq"
 mkdir -p "$R/scripts/moq"
-cp "$SRC"/scripts/moq/*.sh "$R/scripts/moq/"
+cp "$SRC"/scripts/moq/*.sh "$SRC"/scripts/moq/*.txt "$R/scripts/moq/"
 cp "$SRC/scripts/js-state.pl" "$R/scripts/"
 # need_cargo downloads NASM on Windows (scripts/nasm.sh), and the desktop task CMake and Ninja (cmake.sh, ninja.sh), all
 # with scripts/win-tool.sh. The fixture is this tree, so the scripts have to be here.
@@ -725,6 +725,7 @@ printf '[workspace]\n\n[patch.crates-io]\n# a patched crate\ncrate-p = { path = 
 : >"$R/Cargo.lock"
 check "single build refuses to omit a Rust component" 1 'generated application crate' -- dry "$M" test-framework --single-build
 lacks "a native component selects the package build by default" 'CARGO_PROFILE_TEST_OPT_LEVEL' -- dry "$M" test-framework
+cp "$SRC/deny.toml" "$R/deny.toml"
 check "build links an add-on component crate" 0 'Linking component crate crate-x' -- "$M" build --debug
 # On Windows the path in that Cargo.toml is a forward-slash drive path (D:/...), which cargo.exe can open. A Git Bash
 # /d/... path is not: cargo.exe looks for D:\d\... and does not find the crate. A backslash in a TOML basic string is
@@ -751,6 +752,23 @@ case $(uname -s) in
         fi
         ;;
 esac
+# what the component crates bring in comes from crates.io or a repository that deny.toml names (ASVS 15.2.4)
+lock_from() {
+    printf '[[package]]\nname = "serde"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n'
+    printf '[[package]]\nname = "crate-x"\nversion = "0.1.0"\n\n[[package]]\nname = "its-dependency"\nsource = "%s"\n' "$1"
+}
+for from in 'git+https://github.com/moqui/candle?rev=abc#abc' 'registry+https://github.com/rust-lang/crates.io-index'; do
+    lock_from "$from" >"$R/target/moqui-app/Cargo.lock"
+    check "a build takes a component's crate from $from" 0 '' -- "$M" build --debug
+done
+for from in 'git+https://github.com/moqui/candle-2?rev=abc#abc' 'git+https://git.example.com/moqui/candle#abc' \
+    'registry+https://crates.example.com/index' 'sparse+https://crates.example.com/index/'; do
+    lock_from "$from" >"$R/target/moqui-app/Cargo.lock"
+    rm -f "$R/cargo.log"
+    check "a build refuses a component's crate from $from" 1 "its-dependency from " -- "$M" build --debug
+    lacks "and builds nothing" ' build ' -- cat "$R/cargo.log"
+done
+rm -f "$R/deny.toml"
 lacks "the generated crate takes no other table of the repository's" '^lto = true' -- cat "$R/target/moqui-app/Cargo.toml"
 rm -rf "$R/runtime/components/addon/crate-x" "$R/patches" "$R/Cargo.toml" "$R/Cargo.lock" "$R/target/moqui-app" "$R/cargo.log"
 check "release flag is gone" 1 'unknown option -r' -- "$M" run -r
@@ -1734,6 +1752,12 @@ check "import-rehearsal refuses a password argument" 1 'private --settings file'
 rm -rf "$R/runtime/components/addon/app-x" "$R/runtime/components/addon/app-y" "$R/runtime/components/base/fw-x"
 check "test still resolves to test" 0 'moqui test$' -- dry "$M" test
 check "chromium-download unknown option" 1 'unknown option --full' -- "$M" chromium-download --full
+case $(uname -s)/$(uname -m) in
+    Linux/x86_64 | Darwin/*)
+        check "chromium-download takes the pinned snapshot" 0 'curl .*chromium-browser-snapshots/[A-Z][A-Za-z0-9_]*/[0-9]{7}/chrome-(linux|mac).zip' -- \
+            dry "$M" chromium-download --cache-only
+        ;;
+esac
 check "chromium-download bad revision" 1 'snapshot number' -- "$M" chromium-download 12x
 if [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] && have curl && have unzip; then
     check "chromium-download dry run" 0 'curl .*Linux_x64/1697588/chrome-linux.zip' -- dry "$M" chromium-download 1697588

@@ -107,8 +107,8 @@ task_sbom() {
 }
 
 task_advisories() {
-    local line dir release=''
-    local -a apps
+    local line dir release='' helper=helpers/mr-gpl-helper
+    local -a apps pins
     while [ $# -gt 0 ]; do
         case $1 in
             --release) release=1 ;;
@@ -124,7 +124,9 @@ task_advisories() {
         deny_app_ready "$dir"
         apps+=(--app "$dir=${line#*|}")
     done
-    release_tool advisories --root "$ROOT" ${release:+--release} "${apps[@]}"
+    pins=()
+    [ ! -f "$ROOT/$helper/scripts/build-ffmpeg.sh" ] || pins=(--pins "$helper/scripts/build-ffmpeg.sh")
+    release_tool advisories --root "$ROOT" ${release:+--release} "${apps[@]}" ${pins[@]+"${pins[@]}"}
 }
 
 # The project's open issues in the file that a self audit reads (docs/ai/Self-Audit.md), before the tag; it asks GitHub
@@ -551,9 +553,14 @@ when it is critical, 30 when it is high, by its CVSS 3 score or what the advisor
 nothing, as about half do, is taken as high and listed as "no score, look at it". The goal for everything
 else is the next release. These are goals of a volunteer project, not commitments. As a reminder to the maintainers the exit is 1 when one is past its goal, and with --release
 when there is any; CI runs it every night (ci.xml), not on a push. The libraries of npm are
-./moq audit-js's. The bundled programs (Postgres, OpenSearch, the browser engine, and the FFmpeg with its
-codecs that the GPL helper links) and the crates taken from git forks are in no advisory check.
-Needs cargo-deny (cargo install --locked cargo-deny) and the network.
+./moq audit-js's.
+
+The crates taken from git forks are looked up by name and version at api.osv.dev. The programs a build
+carries or downloads (Postgres, OpenSearch, the browser engines, and the FFmpeg the GPL helper links)
+publish their fixes as the newest release of a line: each has 30 days from the day a newer one of its
+line came out, or its line ended (endoflife.date), whatever that release fixes. pgvector and the
+codecs beside FFmpeg are in no check.
+Needs cargo-deny (cargo install --locked cargo-deny), curl and the network.
   ./moq advisories
   ./moq advisories --release
 EOF

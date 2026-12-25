@@ -26,7 +26,7 @@ fn strings<'a>(components: &'a [Value], key: &str) -> Vec<&'a str> {
 
 /// The inventory of this repository as a release makes it (`./moq sbom`): each crate cargo links into the server or the ML
 /// helper, with the lock's checksum; the crates that only build it, marked so; every library of the webroot's manifest, with
-/// its archive's sum; the pinned programs (ASVS 15.1.2). What it does not show: that the versions are free of advisories,
+/// its archive's sum; the pinned programs and browser engines, and the Android builds' libraries (ASVS 15.1.2). What it does not show: that the versions are free of advisories,
 /// which `advisories` checks.
 #[test]
 fn the_inventory_lists_the_crates_the_libraries_and_the_programs() {
@@ -114,6 +114,19 @@ fn the_inventory_lists_the_crates_the_libraries_and_the_programs() {
         let version = named(program)["version"].as_str().unwrap();
         assert!(version.starts_with(|c: char| c.is_ascii_digit()), "{program} {version}");
     }
+    // the browser engines, each with its archive's sum, and what the Android builds name
+    for browser in ["cef", "chromium"] {
+        assert_eq!(named(browser)["hashes"][0]["content"].as_str().unwrap().len(), 64);
+    }
+    let work = named("work-runtime");
+    assert!(work["purl"]
+        .as_str()
+        .unwrap()
+        .starts_with("pkg:maven/androidx.work/work-runtime@"));
+    assert_eq!(
+        (&work["scope"], &named("junit")["scope"]),
+        (&json!("required"), &json!("excluded"))
+    );
     // a reference names one component
     let mut references = strings(components, "bom-ref");
     let count = references.len();
@@ -138,6 +151,25 @@ fn a_build_scripts_pinned_archives_are_listed() {
     );
     assert_eq!(found[0]["hashes"][0]["content"], "4ac0");
     assert!(pinned("empty.sh", "echo\n").is_err());
+}
+
+/// A Gradle file's libraries: a BOM and a library with no version of its own too, a comment and a project of the build not.
+#[test]
+fn a_gradle_files_libraries_are_listed() {
+    let found = gradle(
+        "dependencies {\n    implementation(platform(\"com.google.firebase:firebase-bom:33.7.0\"))\n    \
+         implementation(\"com.google.firebase:firebase-messaging\")\n    // implementation(\"a:b:1\")\n    \
+         implementation(project(\":tauri-android\"))\n    testImplementation(\"junit:junit:4.13.2\")\n}\n",
+    );
+    assert_eq!(
+        strings(&found, "purl"),
+        [
+            "pkg:maven/com.google.firebase/firebase-bom@33.7.0",
+            "pkg:maven/com.google.firebase/firebase-messaging",
+            "pkg:maven/junit/junit@4.13.2"
+        ]
+    );
+    assert_eq!(strings(&found, "scope"), ["required", "required", "excluded"]);
 }
 
 /// A crate taken from git names its repository and commit, and a crate cargo tree lists with no entry in the lock is an
