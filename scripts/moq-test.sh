@@ -930,6 +930,8 @@ rm -rf "${R:?}/target" "$R/Cargo.lock"
 [ ! -e "$FIX/target-kept" ] || mv "$FIX/target-kept" "$R/target"
 [ ! -e "$FIX/cargo.lock.kept" ] || mv "$FIX/cargo.lock.kept" "$R/Cargo.lock"
 
+# this script may run in a one-build itself, whose mark would keep the ones here from taking the lock
+unset MOQ_ONE_BUILD
 # cargo is a stub that says what it was given and whether the lock is held
 mkdir -p "$FIX/onebuild"
 cat >"$FIX/onebuild/cargo" <<'SH'
