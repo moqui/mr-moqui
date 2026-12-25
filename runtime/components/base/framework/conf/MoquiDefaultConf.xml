@@ -1598,7 +1598,7 @@
         docs/ai/Built-In-Models.md): false where
         the model files are on a network filesystem, where a map may fault when the server goes away. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="120" parked-mb="8192" device="auto" isolation="in-process"
+            max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
             helper="auto" helper-idle-exit-minutes="120" map-weights="true"/>
 
     <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,

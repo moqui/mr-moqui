@@ -69,6 +69,8 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 const TTS_RATE: u32 = 24_000;
 /// The rate a transcription is given its samples at.
 const STT_RATE: u32 = 16_000;
+/// The content type of a streamed chat.
+const EVENTS: &str = "text/event-stream";
 /// The most seconds of audio a transcription takes.
 const MAX_AUDIO_SECONDS: usize = 600;
 /// A reranker's instruction, as Qwen3-Reranker's model card gives it, unless the model's settings name a `task`.
@@ -95,6 +97,9 @@ pub(super) struct Reply {
     /// The runtime the answer's connection is on, whose timer a send waits on.
     runtime: tokio::runtime::Handle,
     started: AtomicBool,
+    /// Held while a piece of a streamed answer is handed over, with when the last one was: the start goes before the
+    /// first, whichever thread writes it.
+    wrote: Mutex<Instant>,
     /// A piece was not taken (the client gone, or too slow) or the answer failed: nothing more is sent, and the
     /// stream is not ended as whole.
     broken: AtomicBool,
@@ -119,6 +124,7 @@ impl Reply {
             sender,
             runtime,
             started: AtomicBool::new(false),
+            wrote: Mutex::new(Instant::now()),
             broken: AtomicBool::new(false),
             deadline: Mutex::new(None),
             cut,
@@ -200,10 +206,29 @@ impl Reply {
 
     /// `bytes` of a streamed answer of `content_type`, started with the first; false when the client is gone.
     fn data(&self, content_type: &'static str, bytes: Bytes) -> bool {
+        let mut wrote = super::lock(&self.wrote);
+        self.write(content_type, bytes, &mut wrote)
+    }
+
+    fn write(&self, content_type: &'static str, bytes: Bytes, wrote: &mut Instant) -> bool {
         if !self.started.swap(true, Ordering::SeqCst) && !self.send(Out::Start(content_type)) {
             return false;
         }
-        bytes.is_empty() || self.send(Out::Data(bytes))
+        let sent = bytes.is_empty() || self.send(Out::Data(bytes));
+        *wrote = Instant::now();
+        sent
+    }
+
+    /// A comment on a stream of events that has said nothing for `quiet`: a model reading a long prompt gives no
+    /// token for minutes, and its client, or a proxy between, would take the silence for a lost connection. Nothing
+    /// while a piece is being handed over.
+    fn keep_alive(&self, quiet: Duration) {
+        let Ok(mut wrote) = self.wrote.try_lock() else {
+            return;
+        };
+        if wrote.elapsed() >= quiet {
+            self.write(EVENTS, Bytes::from_static(b": working\n\n"), &mut wrote);
+        }
     }
 }
 
@@ -399,13 +424,14 @@ fn open(
 }
 
 /// Sends `request` on `session` and waits for its response, each chunk to `on_chunk` (false stops the call: asked to,
-/// with `ask`); a client that goes away stops it too.
+/// with `ask`); a client that goes away stops it too. A stream of `events` is kept alive while the model says nothing.
 fn run_call(
     state: &State,
     session: &Session,
     request: Request,
     reply: &Reply,
     ask: bool,
+    events: bool,
     on_chunk: &mut dyn FnMut(Chunk) -> bool,
 ) -> Result<Response, SessionError> {
     let stop = || {
@@ -428,6 +454,9 @@ fn run_call(
                     if reply.gone() {
                         stop();
                         return;
+                    }
+                    if events {
+                        reply.keep_alive(state.limits.keep_alive);
                     }
                 }
                 // the call ended (its sender dropped)
@@ -534,7 +563,7 @@ impl ChatAnswer {
     }
 
     fn send(&self, frames: &[String], reply: &Reply) -> bool {
-        frames.is_empty() || reply.data("text/event-stream", Bytes::from(frames.concat()))
+        frames.is_empty() || reply.data(EVENTS, Bytes::from(frames.concat()))
     }
 
     /// A refusal: an error with its status before the stream started, its error frame after.
@@ -642,7 +671,7 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
         options,
         images: std::mem::take(&mut ask.images),
     };
-    let result = run_call(state, &session, generate, reply, true, &mut |chunk| {
+    let result = run_call(state, &session, generate, reply, true, request.stream, &mut |chunk| {
         let Chunk::Token { token } = chunk else {
             return true;
         };
@@ -698,7 +727,7 @@ fn embed_call(state: &State, model: &Offered, request: &api_request::Request, ca
         texts: ask.texts.clone(),
         kind: EmbedKind::Document,
     };
-    match run_call(state, &session, embed, reply, false, &mut |_| true) {
+    match run_call(state, &session, embed, reply, false, false, &mut |_| true) {
         Ok(Response::Embeddings(vectors)) => {
             let size = vectors.first().map_or(0, Vec::len);
             match embeddings::check_dimensions(&ask, size, &model.spec.id) {
@@ -780,7 +809,7 @@ fn transcribe_call(state: &State, model: &Offered, request: &api_request::Reques
         language: language.map(str::to_string),
         timestamps: words,
     };
-    match run_call(state, &session, transcribe, reply, false, &mut |_| true) {
+    match run_call(state, &session, transcribe, reply, false, false, &mut |_| true) {
         Ok(Response::Transcript(transcript)) => {
             let json = audio::transcript_json(&api_transcript(transcript), seconds, format, words, language);
             match audio::transcription_text(&json, format) {
@@ -825,7 +854,7 @@ fn speech_call(state: &State, model: &Offered, request: &api_request::Request, c
         rate: speech.speed.map(f64::from),
     };
     let mut samples: Vec<i16> = Vec::new();
-    let spoken = run_call(state, &session, speak, reply, false, &mut |chunk| {
+    let spoken = run_call(state, &session, speak, reply, false, false, &mut |chunk| {
         let Chunk::Frame { pcm, .. } = chunk else {
             return true;
         };
@@ -882,7 +911,7 @@ fn image_call(state: &State, model: &Offered, request: &api_request::Request, ca
         options: Json::Object(options),
         images: ask.images.to_vec(),
     };
-    match run_call(state, &session, generate, reply, false, &mut |_| !reply.gone()) {
+    match run_call(state, &session, generate, reply, false, false, &mut |_| !reply.gone()) {
         // the client went away
         Ok(Response::Image { stopped: true, .. }) => {}
         Ok(Response::Image {
@@ -943,7 +972,7 @@ fn rerank_call(state: &State, model: &Offered, rerank: &Rerank, caller: &str, re
             labels: Vec::new(),
             schema: Some(json!({"type": "boolean"})),
         };
-        match run_call(state, &session, classify, reply, false, &mut |_| true) {
+        match run_call(state, &session, classify, reply, false, false, &mut |_| true) {
             Ok(Response::Classification(classification)) => {
                 let yes = classification.scores.get("yes").copied().unwrap_or(f64::NAN);
                 scores.push(yes as f32);

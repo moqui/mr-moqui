@@ -764,7 +764,7 @@ environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="120" parked-mb="8192" device="auto" isolation="in-process"
+    max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
     helper="auto" helper-idle-exit-minutes="120" map-weights="true"/>
 ```
 
@@ -777,6 +777,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
 | `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Two hours keep a model, and the conversations it keeps, warm across a working session's pauses and a long build without holding its memory overnight; an idle model is unloaded sooner when its thread or memory is wanted for another. |
+| `call-timeout-seconds` | How long a call may take that brings no deadline of its own, its prompt included; at least 10 ([Long prompts](#long-prompts)). |
 | `parked-mb` | The RAM, in MiB, a model that parks conversations off its GPUs (Qwen4) may park them in, past which the one used longest ago goes: the `parked_mb` of every catalog model that offers the setting and whose entry sets none. A model's Set up page sets its own over it; 0 parks none. Admission charges a model that places itself this much of the host's memory at its load. |
 | `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
@@ -815,9 +816,13 @@ environment name, `moqui_conf__ml__download=auto`):
   room. Out of macOS's figure (free, inactive and speculative pages) come the mapped bytes past what the active file
   pages can hold of them: a page not read yet is in the figure, and one the cache held before the model read it often
   stays in it. What is mapped on Metal is counted as the GPU's, by the memory the device says it has allocated, and an
-  unloaded model's is given back at once. System's fit and its free figure are the same check. The tiles candle repacks
-  a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's own memory
-  and are not counted, as before; the blocks they were made from are counted, though read once. A mapped file must not
+  unloaded model's is given back at once. System's fit and its free figure are the same check. The tiles the
+  CPU repacks a matrix's blocks into at the first multiply (x86 with AVX2 or AVX-512 VNNI, arm64 with DotProd) are the
+  process's own memory and are counted: on x86 1.33 times the blocks for Q4_K, 1.52 for Q6_K and as much for Q8_0 (with
+  AVX-512 VNNI), on arm64 as much as the blocks. Mapped blocks are not read again after that and may go, so the tiles
+  count in their place; blocks in the process's own memory (`map-weights` off, `quantize`) count beside them. A chat's
+  first call on a Ryzen 9 9900X took 2.96 GiB of its own memory for Qwen3-4B Q4_K_M and 1.87 for Qwen3-1.7B Q8_0, whose
+  tiles are 2.77 and 1.70 (2026-12-25). Experts are multiplied from their blocks. A mapped file must not
   be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
@@ -861,6 +866,19 @@ environment name, `moqui_conf__ml__download=auto`):
 - **Shutdown** closes every session for good: a load or call running is interrupted, a later call refused. It waits, for
   at most twice the stop grace, for the session threads to end and free what they hold, so a process that exits next
   does not leave one running on the GPU; a session a caller still holds ends when it is let go.
+
+### Long prompts
+
+A model reads a prompt before it writes its first word. On an RTX 5070 Ti and a 5060 Ti (2026-12-21), Muse Glimmer 1.5
+INT4 on Vulkan read 32,500 tokens in 33 s, and 130,800 tokens in about 280 s before its two GPUs worked at once; on CUDA
+66,000 tokens took about 57 s. Later turns of a conversation read only what is new.
+
+- A call ends at its own deadline (an agent's run, the gateway's `timeout-seconds`), and one that brings none at
+  `ml@call-timeout-seconds`. On a helper run by `serve`, standalone or managed, the setting is `call-timeout-seconds` in
+  its settings file, and it holds for every call there: raise it (900, say) before a model is given a context of 128k.
+- While the model reads, a streamed answer carries a comment every 15 s, so the silence is not taken for a lost call by
+  the endpoint's `idle-timeout` or a proxy. An answer asked for whole sends nothing until it is done: its client has to
+  wait that long.
 
 ### Room on a GPU
 

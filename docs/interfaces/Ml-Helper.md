@@ -78,7 +78,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The versions are 1 to 5** (each side speaks each). A new device or engine name reads (kept as it came, passed
+- **The versions are 1 to 7** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`;
   `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) added a device's
@@ -96,7 +96,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   no such status and the server does not wait for one. **Version 5** is a helper that takes the images of a chat
   request ([Images](#images)). To one welcomed to version 4 or earlier the server sends none: it says so to the caller,
   naming the helper's build and `./moq build`, and text goes on as before: the server's scripts ask for what is new before
-  they use it.
+  they use it. **Version 6** is a helper that makes images and videos, which the server asks of no earlier one.
+  **Version 7** is a helper that sends a call's chunks as its caller takes them (`taken`, [Calls](#calls)); to an earlier
+  one the server sends no `taken`.
 
 ## Calls
 
@@ -125,8 +127,13 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **A stream is bounded end to end in the helper**: a script's frames and tokens wait for its session's thread at most
   64 at a time (the script's `onFrame`/`onToken` waits for room, a stop, a close or its deadline still ending the wait;
   none is dropped), and that thread waits for room in the writer's data queue, so a server that reads slowly slows the
-  script. The server's own side reads every message as it comes into the call's channel.
-  These answers, and an `error` for a message not served, go out ahead of the sessions' chunks and answers: a stream
+  script.
+- **And in the server**: it reads every message as it comes into the call's channel, and says `taken` (how many of the
+  call's chunks its caller took, in all) every 16 chunks or 4 MiB. The helper sends at most 64 chunks, or 16 MiB of
+  samples, beyond those taken, and the script waits. A caller that lets its call go says it wants none held back. A
+  helper that sends 256 chunks or 256 MiB beyond them (4,096 chunks for one before version 7) is out of step, and the
+  call fails. One answer's samples are at most 1 GiB.
+- These answers, and an `error` for a message not served, go out ahead of the sessions' chunks and answers: a stream
   the server reads slowly does not hold them back, and they are not dropped while it fills the helper's queue.
 - **`shutdown`**, or the end of its input, shuts the engine down (sessions stopped, their threads waited for, bounded)
   and the helper exits 0.
@@ -320,7 +327,8 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); a pending connection's
   first request that passes its key within 10 s (its TLS handshake within that, and within 10 s itself); each request's
   head within 30 s, which also closes a keep-alive connection idle that long; its body within 120 s (408). A client
-  that has taken none of its answer for 60 s is closed. A call waits to hand a piece to a client reading slowly only
+  that has taken none of its answer for 60 s is closed. A streamed chat that has said nothing for 15 s (a long prompt)
+  sends a comment, `: working`, so a client or a proxy does not take the silence for a lost connection. A call waits to hand a piece to a client reading slowly only
   until the engine's `call_timeout` and 5 s more from when its engine call was sent (the queue's wait and a model's
   load do not count), then is stopped and lets its session go; a streamed answer not taken within 60 s of its call's
   end is cut and its connection closed. A stream ends as whole only when its call returned: a chat that fails after
@@ -362,6 +370,7 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   max-concurrent = 4                # ml@max-concurrent, or "auto"
   max-memory-mb = 0                 # ml@max-memory-mb
   idle-unload-minutes = 120         # ml@idle-unload-minutes
+  call-timeout-seconds = 120        # ml@call-timeout-seconds: a call's time, its prompt included
   parked-mb = 8192                  # ml@parked-mb
   map-weights = true                # ml@map-weights: false for model files on a network filesystem
   listen = "127.0.0.1:8090"         # serve's --listen, --keys, --tls-cert and --tls-key, which override these

@@ -404,6 +404,44 @@ fn speech_streams_as_frames_of_samples_and_a_cancel_stops_it() {
     assert_eq!(server.end(), 0);
 }
 
+/// A call's chunks go no further ahead of the server's caller than [`CHUNKS_AHEAD`]: the rest wait in the script until the
+/// server says some were taken, or that it waits for none.
+#[test]
+fn a_calls_chunks_wait_for_the_servers_caller() {
+    use moqui_ml_proto::message::CHUNKS_AHEAD;
+    let mut server = Server::start("paced", |_| {});
+    let spec = spec(&server.dir, "tiny-tts", Mode::Tts, TTS);
+    let session = server.open(&spec);
+    let text = "300".to_string();
+    let speak = Request::Speak {
+        text,
+        voice: None,
+        rate: None,
+    };
+    let call = server.call(session, speak);
+    let chunks = |server: &mut Server, count: u64| {
+        for _ in 0..count {
+            let message = server.answer();
+            assert!(matches!(message.body, Body::Chunk(_)), "{message:?}");
+        }
+        // the next thing it says is the answer to this, not another chunk
+        let ask = server.call_id();
+        server.send(Envelope::of_call(ask, Body::AskStatus));
+        let message = server.answer();
+        assert!(matches!(message.body, Body::Status(_)), "{message:?}");
+    };
+    chunks(&mut server, CHUNKS_AHEAD);
+    server.send(Envelope::of_call(call, Body::Taken { chunks: 10 }));
+    chunks(&mut server, 10);
+    server.send(Envelope::of_call(call, Body::Taken { chunks: u64::MAX }));
+    for _ in CHUNKS_AHEAD + 10..300 {
+        assert!(matches!(server.answer().body, Body::Chunk(_)));
+    }
+    assert!(matches!(server.answer().body, Body::Done(_)));
+    server.send(Envelope::new(Body::Shutdown));
+    assert_eq!(server.end(), 0);
+}
+
 #[test]
 fn a_stream_keeps_its_state_across_calls_and_its_partial_is_an_empty_push() {
     let mut server = Server::start("stream", |_| {});

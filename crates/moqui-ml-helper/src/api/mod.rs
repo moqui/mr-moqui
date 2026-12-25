@@ -81,6 +81,8 @@ pub struct Limits {
     /// How long past an engine call's `call_timeout` (from when the call is sent) it waits to hand its answer's pieces
     /// to a client reading slowly before it is stopped.
     pub answer_grace: Duration,
+    /// How long a streamed chat says nothing before a comment tells its client that the model is at work.
+    pub keep_alive: Duration,
 }
 
 /// The bytes of a transcription form past its audio: its text fields and the parts' headers.
@@ -108,6 +110,7 @@ impl Default for Limits {
             handshake_timeout: Duration::from_secs(10),
             write_stall: Duration::from_secs(60),
             answer_grace: Duration::from_secs(5),
+            keep_alive: Duration::from_secs(15),
         }
     }
 }

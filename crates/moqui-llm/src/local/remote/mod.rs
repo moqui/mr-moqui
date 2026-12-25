@@ -48,7 +48,7 @@ mod link;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -58,7 +58,9 @@ use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::checked::CheckedFile;
 use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
-use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status, CUDA_CACHE_ENV, CUDA_KERNELS};
+use moqui_ml_proto::message::{
+    Body, Configure, DeviceInfo, Envelope, Hello, Status, CHUNKS_AHEAD, CHUNK_BYTES_AHEAD, CUDA_CACHE_ENV, CUDA_KERNELS,
+};
 use moqui_ml_proto::types::{
     Chunk, DeviceKind, EngineConfig, ErrorKind, Fit, FitReport, LoadedModel, Mode, ModelSpec, Request, Response,
     SessionError,
@@ -66,7 +68,7 @@ use moqui_ml_proto::types::{
 use serde_json::Value as Json;
 
 pub use choose::{built_helper, choose, installed, probe, Chosen, CPU_HELPER, CUDA_HELPER};
-use link::{NotReady, Reply, Unready, Wire};
+use link::{Answers, NotReady, Reply, Unready, Wire};
 
 /// How long a helper has to say hello (a GPU's driver starting, its probe's kernels compiled).
 pub const HELLO_WAIT: Duration = Duration::from_secs(60);
@@ -1305,6 +1307,9 @@ impl RemoteSession {
             call,
             answers,
             done: false,
+            taken: 0,
+            told: 0,
+            bytes_untold: 0,
             until: Instant::now() + self.timeout + ANSWER_SLACK,
         }
     }
@@ -1348,8 +1353,12 @@ impl Drop for RemoteSession {
 pub struct RemotePending<'s> {
     session: &'s RemoteSession,
     call: u64,
-    answers: Result<Receiver<Reply>, SessionError>,
+    answers: Result<Answers, SessionError>,
     done: bool,
+    /// Its chunks taken, and what the helper was told of them: how many, and the bytes taken since.
+    taken: u64,
+    told: u64,
+    bytes_untold: u64,
     /// Past the call's deadline and the slack: answered without the helper.
     until: Instant,
 }
@@ -1358,6 +1367,18 @@ impl RemotePending<'_> {
     /// Stops this call and those of its session before it (and none sent after it).
     pub fn stop(&self) {
         self.session.wire.cancel(self.call, false);
+    }
+
+    /// A chunk of `bytes` was taken: the helper is told every quarter of what it sends ahead, so it need not wait.
+    fn took(&mut self, bytes: u64) {
+        self.taken += 1;
+        self.bytes_untold += bytes;
+        if self.taken - self.told >= CHUNKS_AHEAD / 4 || self.bytes_untold >= CHUNK_BYTES_AHEAD / 4 {
+            self.told = self.taken;
+            self.bytes_untold = 0;
+            let session = self.session;
+            session.wire.taken(self.call, self.taken, Some(session.generation));
+        }
     }
 
     /// The answer, after any chunks (dropped).
@@ -1388,7 +1409,10 @@ impl Iterator for RemotePending<'_> {
         let wait = self.until.saturating_duration_since(Instant::now());
         let event = match answers.recv_timeout(wait) {
             Ok(Reply::Message(envelope)) => match envelope.body {
-                Body::Chunk(chunk) => return Some(Event::Chunk(chunk)),
+                Body::Chunk(chunk) => {
+                    self.took(chunk.payload_bytes());
+                    return Some(Event::Chunk(chunk));
+                }
                 Body::Done(response) => Event::Done(Ok(response)),
                 Body::Failed(error) => Event::Done(Err(error)),
                 other => Event::Done(Err(self.session.closed(&unexpected(&other)))),

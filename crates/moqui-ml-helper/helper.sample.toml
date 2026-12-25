@@ -16,6 +16,7 @@ device = "auto"
 # max-concurrent = 4                  # calls at once, or "auto" (from the device)
 # max-memory-mb = 0                   # what loaded models may hold in the host's memory; 0: no limit but what is free
 # idle-unload-minutes = 120           # a model not used this long is unloaded
+# call-timeout-seconds = 120          # how long a call may take, its prompt included; raise it for very long prompts
 # parked-mb = 8192                    # a Qwen4 model's RAM for conversations parked off its GPUs
 
 # Where serve listens (--listen over it). Off loopback it needs keys, and TLS here or a reverse proxy in front of it.

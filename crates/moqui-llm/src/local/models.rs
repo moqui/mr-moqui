@@ -52,7 +52,7 @@ use moqui_ml_meta::catalog::Catalog;
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::store::download::{self, Answer, Download, Get, Transport};
 use moqui_ml_meta::store::{is_mount_point, location, OwnLocation, Store};
-use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation};
+use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, Isolation, DEFAULT_CALL_TIMEOUT_SECONDS};
 
 use moqui_core::context::ExecutionContextFactory;
 
@@ -62,6 +62,8 @@ pub const DEFAULT_MAX_CONCURRENT: usize = 4;
 pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 120;
 /// The default of `ml@models-location`, relative to the runtime directory.
 pub const DEFAULT_MODELS_LOCATION: &str = "models";
+/// The least `ml@call-timeout-seconds`; a smaller one is taken as this.
+pub const MIN_CALL_TIMEOUT_SECONDS: u64 = 10;
 /// Where the scripts of a component with no files on disk are copied to, in the runtime directory.
 pub const SCRIPTS_SCRATCH: &str = "tmp/ml-scripts";
 /// The default of `ml@helper-idle-exit-minutes` (MoquiDefaultConf.xml has the same).
@@ -70,7 +72,7 @@ pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 120;
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes parked-mb device isolation helper helper-idle-exit-minutes map-weights/>`.
+/// idle-unload-minutes call-timeout-seconds parked-mb device isolation helper helper-idle-exit-minutes map-weights/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -84,6 +86,8 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
+    /// `ml@call-timeout-seconds`: how long a call that brings no deadline of its own may take.
+    pub call_timeout_seconds: u64,
     /// `ml@parked-mb`: the `parked_mb` of a catalog model that offers it and whose entry sets none (Qwen4's RAM for
     /// conversations parked off its GPUs); a model's row sets its own over it.
     pub parked_mb: u64,
@@ -209,6 +213,8 @@ impl MlSettings {
             },
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
+            call_timeout_seconds: number("call-timeout-seconds", DEFAULT_CALL_TIMEOUT_SECONDS)
+                .max(MIN_CALL_TIMEOUT_SECONDS),
             parked_mb: number("parked-mb", moqui_ml_meta::catalog::DEFAULT_PARKED_MB),
             device,
             isolation,
@@ -245,6 +251,7 @@ impl MlSettings {
             max_concurrent: self.max_concurrent,
             max_memory_mb: self.max_memory_mb,
             idle_unload_minutes: self.idle_unload_minutes,
+            call_timeout: Duration::from_secs(self.call_timeout_seconds),
             device: self.device,
             isolation: self.isolation,
             map_weights: self.map_weights,
