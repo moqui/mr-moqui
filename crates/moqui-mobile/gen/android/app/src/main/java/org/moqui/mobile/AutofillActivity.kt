@@ -189,17 +189,21 @@ class AutofillActivity : Activity() {
     private fun itemLabel(item: JSONObject): String =
         item.optString("name") + (item.optString("username").takeIf { it.isNotBlank() && it != "null" }?.let { " · $it" } ?: "")
 
+    /** Rust's words on why a form is not the app's own, so nothing is added or saved for the app; null when it is. */
+    private fun notAdded(answer: JSONObject): String? =
+        answer.optString("notAdded", "").takeIf { it.isNotBlank() && it != "null" }
+
     private fun show(answer: JSONObject) {
         list.removeAllViews()
         if (answer.has("error")) { note.text = answer.optString("error"); return }
         if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
         val items = answer.optJSONArray("items")
         val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
+        // why the app may not be added to a sign-in: its form is a web page (src/autofill.rs `not_the_apps`)
+        val notAdded = notAdded(answer)
         // items the vault left out as older copies than this phone has seen: the one looked for may be among them
         val leftOut = answer.optString("leftOut", "").takeIf { it.isNotBlank() && it != "null" }?.let { "\n$it" } ?: ""
         if (items == null || items.length() == 0) {
-            // why the app may not be added to a sign-in: its form is a web page (src/autofill.rs `not_the_apps`)
-            val notAdded = answer.optString("notAdded", "").takeIf { it.isNotBlank() && it != "null" }
             note.text = (if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app") +
                 (if (site == null && notAdded != null) "\n$notAdded" else "") + leftOut
             if (site == null && notAdded == null) showOthers()
@@ -211,10 +215,10 @@ class AutofillActivity : Activity() {
             "http" -> "\n" + getString(R.string.autofill_connection_http)
             "unknown" -> "\n" + getString(R.string.autofill_connection_unknown)
             else -> ""
-        } + leftOut
+        } + (if (site == null && notAdded != null) "\n$notAdded" else "") + leftOut
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
-            // an item for the site's http address: said beside it, as the desktop's picker does
+            // an item for the site's http address, on a page over http: said beside it, as the desktop's picker does
             val insecure = if (item.optBoolean("insecure")) " · " + getString(R.string.autofill_not_secure) else ""
             list.addView(button(itemLabel(item) + insecure) { pick(item.optString("vaultId"), item.optString("itemId")) })
         }
@@ -222,7 +226,8 @@ class AutofillActivity : Activity() {
 
     /**
      * The save mode's choices: each matching sign-in, its password updated (the one of the same username first), and
-     * each open vault for a new sign-in; Not now.
+     * each open vault for a new sign-in, unless the form is a web page whose site is not known (its reason is said
+     * instead); Not now.
      */
     private fun showSave(answer: JSONObject) {
         list.removeAllViews()
@@ -234,6 +239,8 @@ class AutofillActivity : Activity() {
             "unknown" -> "\n" + getString(R.string.autofill_save_unknown)
             else -> ""
         }
+        val notSaved = if (site == null) notAdded(answer) else null
+        if (notSaved != null) note.text = getString(R.string.autofill_save_no_site, answer.optString("notTheApps", ""))
         nameField?.takeIf { it.text.isNullOrBlank() }?.setText(defaultName(site))
         val typed = saving?.username ?: ""
         val items = answer.optJSONArray("items")
@@ -245,7 +252,7 @@ class AutofillActivity : Activity() {
             })
         }
         val vaults = answer.optJSONArray("vaults")
-        for (i in 0 until (vaults?.length() ?: 0)) {
+        for (i in 0 until (if (notSaved == null) vaults?.length() ?: 0 else 0)) {
             val vault = vaults!!.getJSONObject(i)
             list.addView(button("New sign-in in " + vault.optString("name")) { save(vault.optString("vaultId"), "") })
         }

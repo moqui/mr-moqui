@@ -287,7 +287,7 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
         .collect();
     let status = vaults.host_status(&account);
     json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(), "connection": request.connection(),
-            "notAdded": request.not_added(), "vaults": open_vaults(&status), "leftOut": left_out(&status) })
+            "notAdded": request.not_added(), "notTheApps": request.not_the_apps(), "vaults": open_vaults(&status), "leftOut": left_out(&status) })
 }
 
 /// What a host session's status says of items left out as older copies than this phone has seen, a line for each vault: an
