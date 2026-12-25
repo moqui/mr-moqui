@@ -16,10 +16,11 @@
 //! the provider down and the local network up, or a site's routed network with no internet at all.
 //!
 //! An account learns the pins of its server's keys and the server's local addresses from the client config, over the
-//! public name, which WebPKI checks ([`Routes::learn`]); one with no pin never leaves the public name. It keeps up to
-//! eight pins, the last learned first: the nodes behind one name may each have a key of their own, and a local address
-//! may present any of them. A request (the proxy's, [`crate::proxy`]) or a socket ([`crate::socket`]) goes to the
-//! configured address first. When that fails to connect (no answer, a name that does not resolve, a TLS failure: not
+//! public name, which WebPKI checks ([`Routes::learn`]); one with no pin never leaves the public name. The server lists
+//! the pins that are good now and the account keeps exactly those: the nodes behind one name may each have a key of
+//! their own, and a local address may present any of them, while a key that was replaced is no longer taken. A pin the
+//! server did not name for thirty days ends by itself ([`Account::good_pins`]). A request (the proxy's,
+//! [`crate::proxy`]) or a socket ([`crate::socket`]) goes to the configured address first. When that fails to connect (no answer, a name that does not resolve, a TLS failure: not
 //! an HTTP error) the local addresses are scanned: those that answered before, those the user entered and those the
 //! server announced, probed a quarter second apart so the earlier ones win, then the first eight a short DNS-SD browse
 //! for `_moqui._tcp` finds ([`discover`]). A probe connects by IP with the ALPN `moqui-lan/1` and checks the key
@@ -60,10 +61,13 @@ const RETRY_AFTER: Duration = Duration::from_secs(15);
 /// The local addresses an account remembers.
 const REMEMBERED: usize = 4;
 
-/// The pins an account keeps.
-pub(crate) const PINS: usize = 8;
+/// The most pins an account keeps.
+pub(crate) const PINS: usize = 32;
 
-/// The most listed addresses one scan probes, and the most DNS-SD answers it takes.
+/// How old a pin's date may be before it is written again, so not every client config writes the accounts.
+const DATED_EVERY: u64 = 24 * 60 * 60;
+
+/// The most listed addresses one scan looks up and probes, and the most DNS-SD answers it takes.
 const LISTED: usize = 16;
 const DISCOVERED: usize = 8;
 
@@ -131,6 +135,8 @@ pub(crate) struct LanConf {
     pub remembered: Vec<String>,
     pub entered: Vec<String>,
     pub announced: Vec<String>,
+    /// Said by the server's radio: only addresses in the private ranges are tried.
+    pub heard: Vec<String>,
 }
 
 /// What is known of one server's paths.
@@ -249,22 +255,26 @@ impl Routes {
         lock(&self.state).get(base).map(|state| state.path).unwrap_or_default()
     }
 
-    /// The LAN settings of the server `base`: those of its first account with a pin. None without one, or for a
+    /// The LAN settings of the server `base`: those of its first account with a good pin. None without one, or for a
     /// server not on https.
     pub(crate) fn conf(&self, base: &str) -> Option<LanConf> {
         if !base.starts_with("https://") {
             return None;
         }
+        let now = now_secs();
         let accounts = lock(self.accounts.as_ref()?);
-        let account = accounts
+        let (account, pins) = accounts
             .list()
             .iter()
-            .find(|account| account.server == base && account.pins.iter().any(|pin| parse_hex(pin).is_some()))?;
+            .filter(|account| account.server == base)
+            .map(|account| (account, account.good_pins(now)))
+            .find(|(_, pins)| !pins.is_empty())?;
         Some(LanConf {
-            pins: account.pins.iter().filter_map(|pin| parse_hex(pin)).collect(),
+            pins,
             remembered: account.remembered_local.clone(),
             entered: account.local_addresses.clone(),
             announced: account.server_local.clone(),
+            heard: account.mesh_local.clone(),
         })
     }
 
@@ -386,8 +396,7 @@ impl Routes {
 
     /// The listed addresses of `conf`, then those DNS-SD finds, raced: the first that answers with a pinned key.
     fn find(&self, base: &str, conf: &LanConf) -> Option<SocketAddr> {
-        let mut listed = candidates(conf, default_port(base));
-        listed.truncate(LISTED);
+        let listed = candidates(conf, default_port(base));
         if let Some(found) = self.race(&listed, &conf.pins) {
             return Some(found);
         }
@@ -554,11 +563,12 @@ impl Routes {
     }
 
     /// What the server `base` said of its LAN path in a client config (`server.features.lan`, `lan` null when it said
-    /// nothing, which changes nothing): the pin and announced addresses kept on its accounts. A pin is added (first, up
-    /// to [`PINS`]), or the pins dropped on `lan: {}` (the path off), only from an answer over the public name
-    /// (`over_lan` false); over a local address, whose key is a
-    /// pinned one, only the addresses. A new pin leaves the remembered addresses alone: behind a load balancer each node
-    /// may answer with its own. Saved when it changed.
+    /// nothing, which changes nothing): the pins and announced addresses kept on its accounts. The pins change only by
+    /// an answer over the public name (`over_lan` false); over a local address, whose key is a pinned one, only the
+    /// addresses. They become exactly those of its list `pins` (at most [`PINS`]); a server that names one `pin` and no
+    /// list adds it to those still good; `lan: {}`, its word that the path is off, drops them; anything else, a list
+    /// with nothing usable in it included, leaves them. New pins leave the remembered addresses alone: behind a load
+    /// balancer each node may answer with its own. Saved when it changed.
     pub fn learn(&self, base: &str, lan: &serde_json::Value, over_lan: bool) {
         let Some(accounts) = self.accounts.as_ref() else {
             return;
@@ -568,16 +578,22 @@ impl Routes {
         if !lan.is_object() {
             return;
         }
-        let pin = lan["pin"]
-            .as_str()
-            .and_then(parse_hex)
-            .map(|pin| hex(&pin))
-            .unwrap_or_default();
+        let pin_of = |value: &serde_json::Value| value.as_str().and_then(parse_hex).map(|pin| hex(&pin));
+        let one = pin_of(&lan["pin"]);
+        let mut listed: Vec<String> = Vec::new();
+        for pin in lan["pins"].as_array().into_iter().flatten().filter_map(pin_of) {
+            if listed.len() < PINS && !listed.contains(&pin) {
+                listed.push(pin);
+            }
+        }
+        let off = lan.as_object().is_some_and(serde_json::Map::is_empty);
+        let now = now_secs();
         let announced: Vec<String> = lan["addresses"]
             .as_array()
             .map(|list| {
                 list.iter()
                     .filter_map(|value| value.as_str())
+                    .take(LISTED)
                     .map(str::to_string)
                     .collect()
             })
@@ -586,22 +602,30 @@ impl Routes {
         let mut changed = false;
         for account in accounts.on_server(base) {
             if !over_lan {
-                if pin.is_empty() {
+                if off {
                     if !account.pins.is_empty() {
                         tracing::info!("{base}: no LAN path any more");
-                        account.pins.clear();
                         changed = true;
                     }
-                } else if account.pins.first() != Some(&pin) {
-                    account.pins.retain(|known| *known != pin);
-                    account.pins.insert(0, pin.clone());
-                    account.pins.truncate(PINS);
-                    changed = true;
+                    account.pins.clear();
+                    account.pin_dates.clear();
+                } else if !listed.is_empty() {
+                    changed |= confirm(account, &listed, now);
+                } else if let Some(pin) = &one {
+                    let good = account.good_pins(now);
+                    let mut pins = vec![pin.clone()];
+                    pins.extend(good.iter().map(hex).filter(|known| known != pin));
+                    pins.truncate(PINS);
+                    changed |= confirm_one(account, pins, pin, now);
                 }
             }
-            if account.server_local != announced && !(over_lan && announced.is_empty()) {
-                account.server_local.clone_from(&announced);
-                changed = true;
+            if !(announced.is_empty() && over_lan) {
+                // what the server says here is newer than what its radio said before
+                if account.server_local != announced || !account.mesh_local.is_empty() {
+                    account.server_local.clone_from(&announced);
+                    account.mesh_local.clear();
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -612,10 +636,10 @@ impl Routes {
     }
 
     /// The server `base`'s local addresses as its radio said them over the mesh (`Here: ...`, the `where` answer, sent
-    /// unasked when they change: plans/archive/Chat-Mesh.md §4.8, CM15): kept as its announced addresses on its
-    /// accounts that have a pin, so the next scan tries them at once (a scan that found nothing is not waited out). The
-    /// pin is checked on use as always, so a radio that lied leads nowhere; an account with no pin never leaves the
-    /// public name and takes nothing. True when an account took them.
+    /// unasked when they change: plans/archive/Chat-Mesh.md §4.8, CM15): kept beside its announced addresses on
+    /// its accounts that have a good pin, so the next scan tries them at once (a scan that found nothing is not waited
+    /// out), those in the private ranges only ([`candidates`]). The pin is checked on use as always; an account with no
+    /// pin never leaves the public name and takes nothing. True when an account took them.
     pub fn heard_by_mesh(&self, base: &str, addresses: &[String]) -> bool {
         let Some(accounts) = self.accounts.as_ref() else {
             return false;
@@ -629,16 +653,17 @@ impl Routes {
         if addresses.is_empty() {
             return false;
         }
+        let now = now_secs();
         let mut accounts = lock(accounts);
         let mut taken = false;
         let mut changed = false;
         for account in accounts.on_server(base) {
-            if !account.pins.iter().any(|pin| parse_hex(pin).is_some()) {
+            if account.good_pins(now).is_empty() {
                 continue;
             }
             taken = true;
-            if account.server_local != addresses {
-                account.server_local.clone_from(&addresses);
+            if account.mesh_local != addresses {
+                account.mesh_local.clone_from(&addresses);
                 changed = true;
             }
         }
@@ -691,6 +716,36 @@ impl Routes {
         clients.insert(key, client.clone());
         Ok(client)
     }
+}
+
+/// Unix seconds now.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Make `pins` the pins of `account`, all named by the server at `now`: whether anything changed that is to be saved.
+fn confirm(account: &mut Account, pins: &[String], now: u64) -> bool {
+    let due = |named: Option<&u64>| named.is_none_or(|named| now.abs_diff(*named) >= DATED_EVERY);
+    let changed = account.pins != pins || pins.iter().any(|pin| due(account.pin_dates.get(pin)));
+    if changed {
+        account.pins = pins.to_vec();
+        account.pin_dates = pins.iter().map(|pin| (pin.clone(), now)).collect();
+    }
+    changed
+}
+
+/// Make `pins` the pins of `account`, of which the server named `pin` alone at `now`: the others keep their dates.
+fn confirm_one(account: &mut Account, pins: Vec<String>, pin: &str, now: u64) -> bool {
+    let named = account.pin_dates.get(pin).copied();
+    let changed = account.pins != pins || named.is_none_or(|named| now.abs_diff(named) >= DATED_EVERY);
+    if changed {
+        account.pin_dates.retain(|known, _| pins.contains(known));
+        account.pin_dates.insert(pin.to_string(), now);
+        account.pins = pins;
+    }
+    changed
 }
 
 /// Whether `address` answers a TLS handshake with one of `pins` and the ALPN `moqui-lan/1`, within [`LAN_CONNECT`].
@@ -789,18 +844,33 @@ impl std::io::Write for Deadlined {
 }
 
 /// The local addresses to try for `conf`, in order: those that answered before, those entered, those the server
-/// announced; each once, `port` where one gives none. A name is looked up (a site's DNS may answer it with the internet
-/// down); one that does not resolve is passed over.
+/// announced, those its radio said; each once, `port` where one gives none, at most [`LISTED`] of them read and as many
+/// addresses given. A name is looked up (a site's DNS may answer it with the internet down); one that does not resolve
+/// is passed over. What a radio said counts only where it is, or resolves to, an address of a private range
+/// ([`on_site`]).
 pub(crate) fn candidates(conf: &LanConf, port: u16) -> Vec<SocketAddr> {
     let mut out: Vec<SocketAddr> = Vec::new();
-    for text in conf.remembered.iter().chain(&conf.entered).chain(&conf.announced) {
+    let known = conf.remembered.iter().chain(&conf.entered).chain(&conf.announced);
+    let texts = known
+        .map(|text| (text, false))
+        .chain(conf.heard.iter().map(|text| (text, true)));
+    for (text, by_radio) in texts.take(LISTED) {
         for address in resolve(text, port) {
-            if !out.contains(&address) {
+            if (!by_radio || on_site(address.ip())) && !out.contains(&address) {
                 out.push(address);
             }
         }
     }
+    out.truncate(LISTED);
     out
+}
+
+/// Whether `ip` is of a private, link-local or unique local range, as a site's own network has.
+fn on_site(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
 }
 
 /// The socket addresses of `text` (`ip`, `ip:port`, `[v6]:port`, `name`, `name:port`), `port` where it gives none.
@@ -860,14 +930,20 @@ pub(crate) fn host_of(base: &str) -> String {
 /// The local addresses of `account` as the shell shows them (plans/archive/Chat-Mesh.md §4.8): `entered` by the user
 /// (for a routed network with no multicast), `announced` by its server (over its name, or over the mesh), `remembered`
 /// (those that answered with the pinned key, the last first) and `pinned`, false until the account learned a pin over
-/// the public name: with none it never uses a local address.
+/// the public name and once its last ended: with none it never uses a local address.
 #[must_use]
 pub fn addresses_of(account: &Account) -> serde_json::Value {
+    let mut announced = account.server_local.clone();
+    for address in &account.mesh_local {
+        if !announced.contains(address) {
+            announced.push(address.clone());
+        }
+    }
     serde_json::json!({
         "entered": account.local_addresses,
-        "announced": account.server_local,
+        "announced": announced,
         "remembered": account.remembered_local,
-        "pinned": account.pins.iter().any(|pin| parse_hex(pin).is_some()),
+        "pinned": !account.good_pins(now_secs()).is_empty(),
     })
 }
 

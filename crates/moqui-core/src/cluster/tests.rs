@@ -294,6 +294,7 @@ fn put_member(
             edge_link_url: String::new(),
             edge_member_key: String::new(),
             mail_addresses: String::new(),
+            lan_pin: None,
         },
     )
     .unwrap();
@@ -336,6 +337,53 @@ fn a_member_publishes_its_edge_key_from_the_rows_first_write() {
     let report = super::member_report(ctx.factory(), &facade).unwrap();
     assert_eq!(report[0].edge_member_key, second);
     moqui_lib::env::set_property(super::EDGE_MEMBER_KEY_PROPERTY, "");
+}
+
+/// The pin of a member's LAN path is on its row once the host said it, stays there through a new start until the host
+/// says it again, and goes with an empty one; the list has each member's of this cluster once.
+#[test]
+fn the_pins_of_the_lan_path_are_those_the_members_rows_name() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-lan");
+    let (ctx, facade) = open_facade();
+    let _recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    super::start(ctx.factory()).unwrap();
+    let pins = || super::lan_pins(ctx.factory(), &facade).unwrap();
+    assert!(pins().is_empty());
+    let (own, other) = ("ab".repeat(32), "cd".repeat(32));
+    super::set_lan_pin(ctx.factory(), &own);
+    assert_eq!(pins(), vec![own.clone()]);
+    // another member with a key of its own, its heartbeat a while ago, and one of another cluster
+    let me = super::lock(&super::ClusterState::of(ctx.factory()).member)
+        .clone()
+        .unwrap();
+    for (id, cert, pin) in [
+        ("inst-lan-2", me.cert_fp.clone(), other.clone()),
+        ("inst-lan-3", me.cert_fp.clone(), own.clone()),
+        ("inst-lan-4", "another".to_string(), "ef".repeat(32)),
+    ] {
+        super::write_member(
+            &facade,
+            &Member {
+                instance_id: id.to_string(),
+                heartbeat: super::millis_value(super::db_now(&facade) - 900_000),
+                cert_fp: cert,
+                lan_pin: Some(pin),
+                ..me.clone()
+            },
+        )
+        .unwrap();
+    }
+    let mut listed = pins();
+    listed.sort();
+    assert_eq!(listed, vec![own.clone(), other.clone()]);
+    // this member starting again: its row keeps the pin until its LAN path is up
+    super::start(ctx.factory()).unwrap();
+    assert!(pins().contains(&own));
+    super::set_lan_pin(ctx.factory(), &"12".repeat(32));
+    assert!(pins().contains(&"12".repeat(32)));
 }
 
 /// A member of an edge cluster writes the addresses its mail leaves from on its row, `edge@mail-addresses` (else its
@@ -1913,6 +1961,7 @@ fn a_live_member_with_another_ssh_host_key_is_named() {
         edge_link_url: String::new(),
         edge_member_key: String::new(),
         mail_addresses: String::new(),
+        lan_pin: String::new(),
     };
     let members = [
         member("self", Some(1_000), "SHA256:a"),
@@ -1942,6 +1991,7 @@ fn messages_go_only_to_a_row_of_this_members_material() {
         edge_link_url: String::new(),
         edge_member_key: String::new(),
         mail_addresses: String::new(),
+        lan_pin: String::new(),
     };
     let own = super::Member {
         instance_id: "self".to_string(),
@@ -1954,6 +2004,7 @@ fn messages_go_only_to_a_row_of_this_members_material() {
         edge_link_url: String::new(),
         edge_member_key: String::new(),
         mail_addresses: String::new(),
+        lan_pin: None,
     };
     assert!(super::same_material(&row("S", "C"), Some(&own)));
     assert!(!super::same_material(&row("S", "other"), Some(&own)));

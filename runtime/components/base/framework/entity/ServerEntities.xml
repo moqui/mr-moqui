@@ -130,6 +130,10 @@ along with this software (see the LICENSE.md file). If not, see
             mail leaves from (its edge@mail-addresses, else its edge@public-addresses): the mail of the edge node's local
             nodes leaves from any live member, so the offer names each one's for their SPF records (plans/archive/Edge-Node2.md
             E19).</description></field>
+        <field name="lanPin" type="text-medium"><description>The pin of the key the member presents to the apps on a
+            local address (the SHA-256 of its edge@link-key's public key, hex), written when its LAN path starts; empty
+            with the path off. The client config lists the pins of all members, and an app keeps exactly those
+            (get#ClientLan).</description></field>
         <field name="listenerSummary" type="text-medium"><description>What the member's switched listeners are doing,
             written with its heartbeat from its listener registry (plans/archive/Runtime-Config.md 3.6): each that is not off as
             NAME STATE[ PORT] (on, failed or skipped, the port while it is bound), or "none on"; then each service

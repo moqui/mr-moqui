@@ -421,17 +421,21 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="ClientLan" type="rust" location="moqui_core::service::client_lan::get_client_lan"
             allow-remote="false" transaction="ignore">
         <description>What an app needs to reach this server on a local address when its public name cannot be reached
-            (plans/archive/Chat-Mesh.md §4.8), for /qapps/clientConfig's server.features.lan: pin, the SHA-256 of the
-            SubjectPublicKeyInfo of the key this server presents for the ALPN moqui-lan/1 (its edge@link-key, hex), and
-            addresses, its local addresses as host:port (client-lan@addresses, then its interfaces' own when that is set or
+            (plans/archive/Chat-Mesh.md §4.8), for /qapps/clientConfig's server.features.lan: pins, the SHA-256 of the
+            SubjectPublicKeyInfo of the key each member of the cluster presents for the ALPN moqui-lan/1 (its
+            edge@link-key, hex), this one's first, which an app keeps exactly (left out when the members cannot be
+            read); pin, the first of them, for an app that reads no list; and addresses, this server's local addresses as host:port (client-lan@addresses, then its interfaces' own when that is set or
             DNS-SD is on, virtual ones left out). Only for a request signed in by a device's key (the desktop and mobile
-            apps' login_key, ec.user.loginKeyKind device): empty for any other sign-in, when the server has no LAN path
-            (client-lan@enabled false, HTTPS off, or a build without it), or when nobody is signed in. The device-key rule
+            apps' login_key, ec.user.loginKeyKind device): empty for any other sign-in, or when nobody is signed in. off is
+            true when this server has no LAN path (client-lan@enabled false, or HTTPS off) and no member has one; with
+            neither off nor a pin nothing is known (the listeners are still starting). The device-key rule
             keeps the addresses out of other clients' answers; it is not access control for them (anyone with a password
             can sign in an app and get a device key), and the pin is a public key's digest.</description>
         <out-parameters>
             <parameter name="pin"/>
+            <parameter name="pins" type="List"><parameter name="pin"/></parameter>
             <parameter name="addresses" type="List"><parameter name="address"/></parameter>
+            <parameter name="off" type="Boolean"/>
         </out-parameters>
     </service>
 </services>

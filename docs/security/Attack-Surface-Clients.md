@@ -148,7 +148,7 @@ The server address the user types decides where the password and the device key 
 
 ## The account's server on the local network
 
-When the server's public name cannot be reached, the client tries its local addresses (`crates/moqui-client/src/lan.rs`; [Desktop-Client](../ui/Desktop-Client.md#reaching-the-server-on-the-lan)): those that answered before, those the user typed, those the server announced and those a short DNS-SD browse finds. It connects by IP with the ALPN `moqui-lan/1` and takes only a server whose key is one of the pins the account learned over the public name, which the web PKI checks; an account with no pin never leaves the public name. It keeps at most eight pins, the last learned first. The contacts sync uses the configured address only.
+When the server's public name cannot be reached, the client tries its local addresses (`crates/moqui-client/src/lan.rs`; [Desktop-Client](../ui/Desktop-Client.md#reaching-the-server-on-the-lan)): those that answered before, those the user typed, those the server announced and those a short DNS-SD browse finds. It connects by IP with the ALPN `moqui-lan/1` and takes only a server whose key is one of the pins the account learned over the public name, which the web PKI checks; an account with no pin never leaves the public name. It keeps exactly the pins the server's last client config listed, each for 30 days after the server last named it, and of the addresses a mesh radio said it tries only those in private, link-local and unique local ranges. The contacts sync uses the configured address only.
 
 ## Device keys and the offline store
 

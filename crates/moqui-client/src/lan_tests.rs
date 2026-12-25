@@ -51,6 +51,7 @@ fn accounts_with(
         server: server.to_string(),
         username: "john.doe".to_string(),
         pins: pins.to_vec(),
+        pin_dates: pins.iter().map(|pin| (pin.clone(), super::now_secs())).collect(),
         local_addresses: entered.iter().map(ToString::to_string).collect(),
         server_local: announced.iter().map(ToString::to_string).collect(),
         ..Default::default()
@@ -87,6 +88,13 @@ fn the_local_addresses_are_tried_remembered_then_entered_then_announced_each_onc
             "10.0.0.7:443".to_string(),
             "not an address:x".to_string(),
         ],
+        // the radio's word leads only to addresses a site's own network has
+        heard: vec![
+            "10.0.0.11:443".to_string(),
+            "203.0.113.4:443".to_string(),
+            "[fe80::7]:443".to_string(),
+            "[2001:db8::7]:443".to_string(),
+        ],
     };
     assert_eq!(
         candidates(&conf, 443),
@@ -95,8 +103,15 @@ fn the_local_addresses_are_tried_remembered_then_entered_then_announced_each_onc
             address("10.0.0.7:443"),
             address("[fd00::3]:443"),
             address("192.168.1.4:443"),
+            address("10.0.0.11:443"),
+            address("[fe80::7]:443"),
         ]
     );
+    let many = LanConf {
+        announced: (0..40).map(|n| format!("10.0.1.{n}:443")).collect(),
+        ..LanConf::default()
+    };
+    assert_eq!(candidates(&many, 443).len(), super::LISTED);
 }
 
 #[test]
@@ -384,8 +399,8 @@ fn pins_are_learned_over_the_public_name_kept_several_and_never_changed_over_a_l
     let kept = lock(&accounts).get("acct").unwrap().clone();
     assert_eq!(kept.pins, vec![first.clone(), second.clone()]);
     assert_eq!(kept.remembered_local, vec!["10.0.0.5:443"]);
-    // at most eight, the oldest dropped
-    for n in 10..20_u8 {
+    // a bound for a server that names one at a time
+    for n in 10..60_u8 {
         routes.learn(base, &serde_json::json!({"pin": hex(&[n; 32])}), false);
     }
     assert_eq!(lock(&accounts).get("acct").unwrap().pins.len(), super::PINS);
@@ -416,6 +431,50 @@ fn pins_are_learned_over_the_public_name_kept_several_and_never_changed_over_a_l
 }
 
 #[test]
+fn the_pins_are_exactly_those_the_server_lists_and_each_ends_when_it_is_not_named_for_thirty_days() {
+    let dir = scratch("listed");
+    let base = "https://erp.example.test";
+    let accounts = accounts_with(&dir, base, &[hex(&[9; 32])], &[], &[]);
+    let routes = Routes::with_discovery(Some(Arc::clone(&accounts)), Box::new(|_| Vec::new()));
+    let pins = || routes.conf(base).map(|conf| conf.pins).unwrap_or_default();
+    let (one, two, three) = (hex(&[1; 32]), hex(&[2; 32]), hex(&[3; 32]));
+    // two members, each with a key of its own: both, and not the one from before
+    routes.learn(base, &serde_json::json!({"pin": one, "pins": [one, two, one]}), false);
+    assert_eq!(pins(), vec![[1; 32], [2; 32]]);
+    // the second member's key replaced
+    routes.learn(base, &serde_json::json!({"pin": one, "pins": [one, three]}), false);
+    assert_eq!(pins(), vec![[1; 32], [3; 32]]);
+    // a list with nothing in it, an answer with no list and no pin, and a list over a local address change no pin
+    routes.learn(base, &serde_json::json!({"pins": []}), false);
+    routes.learn(base, &serde_json::json!({"addresses": ["10.0.0.5:443"]}), false);
+    routes.learn(base, &serde_json::json!({"pin": two, "pins": [two]}), true);
+    assert_eq!(pins(), vec![[1; 32], [3; 32]]);
+
+    let day = 24 * 60 * 60;
+    let date = |pin: &str, days: u64| {
+        let mut accounts = lock(&accounts);
+        for account in accounts.on_server(base) {
+            account
+                .pin_dates
+                .insert(pin.to_string(), super::now_secs() - days * day);
+        }
+    };
+    // near the end still good, past it not; named again it is good again
+    date(&one, 29);
+    date(&three, 31);
+    assert_eq!(pins(), vec![[1; 32]]);
+    date(&one, 31);
+    assert!(routes.conf(base).is_none(), "the public name only");
+    routes.learn(base, &serde_json::json!({"pin": one, "pins": [one, three]}), false);
+    assert_eq!(pins(), vec![[1; 32], [3; 32]]);
+    // a server that names its own pin alone: the others go on until their time
+    date(&three, 31);
+    routes.learn(base, &serde_json::json!({"pin": two}), false);
+    assert_eq!(pins(), vec![[2; 32], [1; 32]]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn addresses_heard_by_mesh_are_announced_for_a_pinned_account_and_scanned_at_once() {
     let dir = scratch("mesh");
     let base = "https://erp.example.test";
@@ -433,7 +492,7 @@ fn addresses_heard_by_mesh_are_announced_for_a_pinned_account_and_scanned_at_onc
     assert_eq!(routes.path(base), Path::Offline);
     // the server's radio says where it is now: kept, and the next request scans it at once
     assert!(routes.heard_by_mesh(base, &["10.0.0.9:443".to_string()]));
-    assert_eq!(lock(&accounts).get("acct").unwrap().server_local, vec!["10.0.0.9:443"]);
+    assert_eq!(lock(&accounts).get("acct").unwrap().mesh_local, vec!["10.0.0.9:443"]);
     let reached = routes.route(base, |target: &Target| -> Result<(), Tried<()>> {
         match target {
             Target::Lan { address, .. } if *address == self::address("10.0.0.9:443") => Ok(()),
@@ -447,7 +506,7 @@ fn addresses_heard_by_mesh_are_announced_for_a_pinned_account_and_scanned_at_onc
     let unpinned = accounts_with(&other, base, &[], &[], &[]);
     let routes = Routes::with_discovery(Some(Arc::clone(&unpinned)), Box::new(|_| Vec::new()));
     assert!(!routes.heard_by_mesh(base, &["10.0.0.9:443".to_string()]));
-    assert!(lock(&unpinned).get("acct").unwrap().server_local.is_empty());
+    assert!(lock(&unpinned).get("acct").unwrap().mesh_local.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);
 }

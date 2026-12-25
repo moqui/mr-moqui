@@ -730,19 +730,28 @@ reaches its server on a local address, with everything working as online; the br
 page cannot pin a key.
 
 - **What the account learns.** The client config (`/qapps/clientConfig`, `server.features.lan`, given only to a
-  request signed in by a device key) gives the pin of the key the server presents on a local address (SHA-256 of the
-  SubjectPublicKeyInfo of its `edge@link-key`) and its local addresses (`client-lan@addresses`, then its interfaces'
+  request signed in by a device key) gives the pins of the keys the server presents on a local address (SHA-256 of the
+  SubjectPublicKeyInfo of its `edge@link-key`, one for each member of a cluster) and its local addresses (`client-lan@addresses`, then its interfaces'
   own when that is set or DNS-SD is on). The app takes them at sign-in and at each answer of the client config over the
   public name, which WebPKI checks; an account added before this was built learns them at its next online sync. Over a
-  local address only the addresses are taken, never a new pin. An account keeps up to eight pins, the last learned
-  first, as the nodes behind a load balancer may each answer with their own key; a new pin leaves the remembered
-  addresses alone. An account with no pin never uses a local
-  address. Each account in `accounts.json` keeps `pins`, `localAddresses` (entered by the user, for a routed network
-  with no multicast; `Client::set_local_addresses`), `serverLocal` (announced) and `rememberedLocal` (those that
-  answered with a pinned key, the last first), all absent in a file of an earlier app. A client config with no `lan`
-  at all changes nothing; the server answers an app `lan: {}` when its path is off, and the pins are dropped. Giving the
+  local address only the addresses are taken, never a pin. The account keeps exactly the pins of the last list
+  (`lan.pins`; the nodes behind a load balancer may each answer with their own key), and each is good for 30 days
+  after the server last named it: an app that did not reach the public name for longer uses that name alone until it
+  answers again. From a server that names its own pin and no list the pin is added to those still good. New pins leave
+  the remembered addresses alone. An account with no good pin never uses a local
+  address. Each account in `accounts.json` keeps `pins` with `pinDates`, `localAddresses` (entered by the user, for a
+  routed network with no multicast; `Client::set_local_addresses`), `serverLocal` (announced), `meshLocal` (said by the
+  server's radio since then; only addresses of the private, link-local and unique local ranges are tried) and
+  `rememberedLocal` (those that answered with a pinned key, the last first), all absent in a file of an earlier app. A
+  client config with no `lan` at all, or with an empty list, changes no pin; the server answers an app `lan: {}` when
+  its path is off, and the pins are dropped. Giving the
   addresses to device keys alone keeps them out of the browsers' and other clients' answers, but it is not access
   control: anyone with a password can sign in an app and get a device key, and the pin is a public key's digest.
+- **Ending a key.** After a copy of a server's `edge@link-key` may have got out, replace the key
+  ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)) and restart the server, each node with a key of its own
+  that is concerned. The next client config each app gets over the public name lists the new pin and no longer the old
+  one, which ends the old key for it; an app that does not come online ends it by itself 30 days after its last one.
+  For a single lost device sign the device out instead: its own key is what the server takes.
 - **The order.** A request and a socket go to the configured address first. On a failure to connect (no answer, a
   name that does not resolve, a TLS failure; not an HTTP error) the app scans the local addresses: the remembered ones,
   then those entered, then those announced, probed a quarter second apart (the earlier win when several answer), and
