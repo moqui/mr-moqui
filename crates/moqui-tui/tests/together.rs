@@ -631,7 +631,8 @@ fn a_save_is_of_all_that_was_typed() {
     said.extend(ben.sent(0));
     assert_eq!(ben.server.saved.lock().unwrap()[0].1["memo"], "One two three");
     assert!(
-        said.contains(&json!({ "form": "saved", "ok": true, "fields": { "memo": "4-1", "name": "2-1" } })),
+        said.iter()
+            .any(|one| one["form"] == "saved" && one["fields"] == json!({ "memo": "4-1", "name": "2-1" })),
         "{said:?}"
     );
 }

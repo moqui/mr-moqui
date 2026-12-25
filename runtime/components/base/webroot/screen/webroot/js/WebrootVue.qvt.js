@@ -1862,7 +1862,7 @@
                     });
                 },
                 // changes made elsewhere (WebrootWatch.js): the screen stays, and each m-form takes its new first values
-                watchTake(json) { moqui.watch.merging(); this.pkg = json; },
+                watchTake(json) { moqui.watch.merging(this); this.pkg = json; },
                 watchReload() { this.loadPackage(); }
             },
             render() {

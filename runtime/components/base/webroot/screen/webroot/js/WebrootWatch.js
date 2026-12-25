@@ -467,7 +467,12 @@
             } catch (err) { failed = err || {}; }
             watch.flying.delete(load);
             // loaded again or gone meanwhile
-            if (watch.parts.get(part.id) !== part || part.load !== shown) { watch.say(); return; }
+            if (watch.parts.get(part.id) !== part || part.load !== shown) {
+                // the server knows the later request of the two: once more
+                if (watch.parts.get(part.id) === part && load > part.load) watch.tell(part, told, SECOND);
+                watch.say();
+                return;
+            }
             // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
             // own (signed out, no access any more), which the next use of it says.
             if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
@@ -491,17 +496,29 @@
             const html = part.kind === "screen" || /^\s*</.test(result.text || "");
             const was = html ? watch.read(base) : null;
             const now = html ? watch.read(result.text) : null;
-            const what = html ? (alike(was.all, now.all) ? "" : part.kind === "list" || alike(was.page, now.page) ? "list" : "page")
+            let what = html ? (alike(was.all, now.all) ? "" : part.kind === "list" || alike(was.page, now.page) ? "list" : "page")
                 : alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page";
+            const { passed } = part;
+            part.passed = false;
+            if (!what && (passed || (told.changed && watch.undone(part)))) what = "page";
             if (!what) {
                 if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
-                else { if (now) watch.takeHidden(part, was, now); Object.assign(part, { text: result.text, textAt: madeAt }); }
+                else {
+                    if (now) watch.takeHidden(part, was, now);
+                    Object.assign(part, { text: result.text, textAt: madeAt });
+                    if (moqui.together) moqui.together.looked(part);
+                }
                 // a dialog of a card is made of the rows as it opens, and would send the stamp they had
                 if (part.vm.watchRows && JSON.stringify(was.hidden) !== JSON.stringify(now.hidden)) part.vm.watchTake();
                 return;
             }
             // the user's own save in this tab: what it answered with is what they saw
-            if (told.own && !told.changed && !part.pending) { Object.assign(part, { text: result.text, textAt: madeAt }); return; }
+            if (told.own && !told.changed && !part.pending && !passed) {
+                Object.assign(part, { text: result.text, textAt: madeAt });
+                watch.has(part);
+                if (moqui.together) moqui.together.looked(part);
+                return;
+            }
             const before = part.pending;
             const change = { told: before ? { records: before.told.records.concat(told.records) } : told, what: before && before.what === "page" ? "page" : what, text: result.text, textAt: madeAt, result };
             // what one of those who edit the form together saved: they all saw it as it was typed
@@ -512,6 +529,15 @@
             }
             watch.pend(part, change);
         },
+
+        // A form of the part stays with what the user saved, which is not what the page came with: with another's save since the
+        // record may have that again.
+        undone: (part) => watch.formsIn(part).some((form) => Object.keys(form.watchSaved_ || {}).some((name) => {
+            const has = form.watchHas_ || {};
+            return !same(form.watchSaved_[name], own(has, name) ? has[name] : form.fieldsOriginal[name]);
+        })),
+        // The text of the part has by now what was saved in its forms.
+        has(part) { watch.formsIn(part).forEach((form) => { form.watchHas_ = Object.assign({}, form.watchSaved_); }); },
 
         // ---- what a page says ----
 
@@ -766,6 +792,11 @@
         // m-form: these values were saved and the form stays
         saved(form, values) {
             if (!watch.on) return;
+            // it took another's changes meanwhile: what is there now is not what was saved
+            const now = watch.forms().includes(form) || !(form.coEdit || nameOf(form)) ? null
+                : watch.forms().find((one) => nameOf(one) === nameOf(form) && one.coEdit === form.coEdit);
+            const part = now ? watch.partOf(now) : null;
+            if (part) part.passed = true;
             form.watchSaved_ = Object.assign({}, form.watchSaved_);
             Object.keys(values).forEach((name) => { form.watchSaved_[name] = copy(values[name]); });
         },
@@ -830,10 +861,15 @@
         // m-form: it was saved with these values and comes again on this screen, where it goes on for those who edit it together:
         // what was typed since is put in the form made anew.
         goesOn(form, sent) {
-            if (!watch.on || !moqui.together || !moqui.together.of(form)) return;
-            watch.saved(form, sent);
-            watch.kept = watch.typedIn(form);
-            watch.keptUntil = watch.now() + 20 * SECOND;
+            // the one that is there now, which was made since when they saved twice
+            const now = watch.on && moqui.together ? moqui.together.formOf(form.coEdit) : null;
+            if (!now) return;
+            // what another put in that is not what the user typed
+            const typed = now === form ? null : watch.typedNames(now);
+            watch.saved(now, typed ? Object.fromEntries(Object.entries(sent).filter(([name]) => typed.includes(name))) : sent);
+            watch.kept = [];
+            // until the next is made
+            watch.went = raw({ vm: now, until: watch.now() + 2 * MINUTE });
         },
         // What Apply cannot keep: text outside the forms, and what was typed in a row that cannot be told from another.
         cannotKeep(parts, kept) {
@@ -872,6 +908,8 @@
                 return false;
             }
             const place = watch.place();
+            // what is made now is not yet what a save answered with
+            if (watch.went) watch.went.again = true;
             watch.kept = kept.filter((item) => !(item.row || item.inRow) || item.key);
             watch.keptUntil = watch.now() + KEPT_FOR;
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
@@ -901,6 +939,12 @@
         reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(vm.id); },
         // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
         carry(form, now) {
+            const went = watch.went && watch.now() <= watch.went.until ? watch.went : null;
+            if (went && went.vm !== form && went.vm.coEdit === form.coEdit && nameOf(went.vm) === nameOf(form)) {
+                watch.kept = watch.kept.filter((item) => item.form !== went.vm).concat(watch.typedIn(went.vm));
+                watch.keptUntil = watch.now() + KEPT_FOR;
+                watch.went = went.again ? raw({ vm: form, until: went.until }) : null;
+            }
             if (!watch.on || !watch.kept.length || watch.now() > watch.keptUntil) return;
             const name = nameOf(form);
             const values = form.fieldsOriginal;
@@ -947,9 +991,13 @@
             typed.forEach((name) => { if (own(now || {}, name)) form.fields[name] = copy(now[name]); });
             form.watchSaved_ = null;
             watch.carry(form, true);
+            if (moqui.together) moqui.together.anew(form);
         },
         // a server-static screen is about to take other data in place
-        merging() { watch.mergeUntil = watch.now() + SECOND; },
+        merging(vm) {
+            watch.mergeUntil = watch.now() + SECOND;
+            setTimeout(() => { if (moqui.together) moqui.together.stays(vm.watchPart_); }, 0);
+        },
         // The fields both changed show the others' values now: ask.
         ask() {
             watch.state.conflicts.forEach((item) => { if (!item.theirsText) item.theirsText = watch.textOf(item.form.vm, item.name); });
@@ -961,10 +1009,14 @@
         resolve() {
             watch.asking = false;
             watch.state.conflicts.forEach((item) => {
-                const fields = item.form.vm.fields;
+                // the form may have been made again since
+                const { vm } = item.form;
+                const form = watch.forms().includes(vm) ? vm : watch.forms().find((one) => nameOf(one) === nameOf(vm) && one.coEdit === vm.coEdit) || vm;
+                const { fields } = form;
+                if (item.choice === "theirs" && moqui.together) moqui.together.chose(form, item.name);
                 if (item.choice === "edit") fields[item.name] = item.edited;
                 else if (item.choice !== "theirs") fields[item.name] = item.mine.value;
-                watch.touch(item.form.vm);
+                watch.touch(form);
             });
             watch.state.conflicts = [];
             watch.state.lost = [];

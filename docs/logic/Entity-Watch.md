@@ -76,6 +76,10 @@ field they are in, until they choose **Stop editing together** or leave the page
 - **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
+- **A save from outside**, by someone who does not edit the form together with them: what it changed in a text area is put in the
+  text of those who do, once for all of them, and nobody is asked. In another field the draft's value stands until one of them
+  saves. When such a save was sent before the user could see a value that the others saved meanwhile, and so put the older one
+  back, the others' value is in the draft again and goes with the next save.
 - **Coming back**, after a lost connection or a form drawn again, sends only what the user typed since they last heard from the
   others. What was saved meanwhile stays saved, with what the user typed since put in it, and a long text is not there twice.
   A save made without a connection is told to the others when there is one again, so no older value goes over it.

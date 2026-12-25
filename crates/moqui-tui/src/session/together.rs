@@ -171,7 +171,9 @@ impl Session {
         // the server knows whether that load has what the record has now
         let share = self.together.shares.get(&text_of(&message, "key"));
         if let Some(share) = share.filter(|_| ["join", "set", "record", "saved"].contains(&kind.as_str())) {
-            let load = if kind == "saved" {
+            // of a save the room was not told of then, what the screen has by now says whether that holds
+            let late = message.as_object_mut().and_then(|message| message.remove("late"));
+            let load = if kind == "saved" && late.is_none() {
                 share.load
             } else {
                 self.watch_load(&share.form)

@@ -43,7 +43,7 @@
             Object.assign(watch, { now: () => clock, random: () => 0.5, registerNotice() {}, drawNotice() {}, drawPeople() {}, offered() {}, place: () => null, putBack() {}, pump() {}, look() {} });
             watch.begin({ userId: "u", notificationEndpoint: "/notws" });
             this.screen = { $parent: null, watchTake: (what) => this.draw(JSON.parse(what.text)) };
-            this.part = this.screen.watchPart_ = { id: "s1", kind: "screen", vm: this.screen, owner: this.screen, live: true, at: clock, pending: null, text: "" };
+            this.part = this.screen.watchPart_ = { id: "s1", kind: "screen", vm: this.screen, owner: this.screen, live: true, load: 1, at: clock, told: null, pending: null, text: "" };
             watch.parts.set("s1", this.part);
             this.draw(row);
             this.part.text = JSON.stringify(row);
@@ -98,18 +98,23 @@
             } else if (op === "answered") {
                 if (this.answer) this.answer(what.ok);
                 // an answer that names no screen leaves the form as it is
-                if (what.ok && this.posted.form === form) { if (what.screen) watch.goesOn(form, this.posted.fields); else watch.saved(form, this.posted.fields); }
+                if (what.ok && what.screen) watch.goesOn(this.posted.form, this.posted.fields);
+                else if (what.ok) { watch.saved(this.posted.form, this.posted.fields); }
                 this.answer = this.posted = null;
-            } else if (op === "read") { this.part.pending = null; this.part.text = JSON.stringify(what); this.draw(what); }
+            } else if (op === "read") { this.part.load++; this.part.pending = null; this.part.text = JSON.stringify(what); this.draw(what); }
             // the page was looked at quietly: what differs is told, or taken at once
             else if (op === "look") {
                 const text = JSON.stringify(what);
                 this.part.at = clock;
-                this.part.pending = text === this.part.text ? null : { what: "page", told: { records: [] }, text, textAt: 0, result: { headers: null } };
+                this.part.load++;
+                const is = text === this.part.text && !this.part.passed && !watch.undone(this.part);
+                this.part.passed = false;
+                if (is) together.looked(this.part);
+                this.part.pending = is ? null : { what: "page", told: { records: [] }, text, textAt: 0, result: { headers: null } };
                 if (this.part.pending && together.takes(this.part)) watch.apply({ part: this.part });
             } else if (op === "apply") watch.apply();
             // what the user's own save made of the page
-            else if (op === "mine") { if (!this.part.pending) this.part.text = JSON.stringify(what); }
+            else if (op === "mine") { if (this.part.passed) return { passed: true }; this.part.text = JSON.stringify(what); watch.has(this.part); }
             else if (op === "choose") { watch.state.conflicts.forEach((item) => { item.choice = what[item.name]; }); watch.resolve(); }
         }
         shown() {
@@ -132,8 +137,9 @@
             page.pass();
             return out;
         },
-        shown(no) {
+        shown(no, still) {
             const page = pages.get(no);
+            if (still) return { tab: page.moqui.watch.tab };
             return Object.assign(page.shown(), { tab: page.moqui.watch.tab, frames: page.frames.splice(0) });
         }
     };

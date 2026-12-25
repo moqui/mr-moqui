@@ -113,6 +113,17 @@ pub struct Edited {
     pub began: bool,
 }
 
+/// What the text is that a change was made in, when it is none the draft had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MadeIn {
+    /// What the record has now.
+    Record,
+    /// What the record had, as far as the page knows, which may be older.
+    Old,
+    /// What the change that was sent just before made of it, which is not answered yet.
+    Sent,
+}
+
 /// What came of an edit of a longer text that is not made.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotEdited {
@@ -203,10 +214,10 @@ impl Draft {
         base: Option<Version>,
         from: Option<&str>,
     ) -> Result<Edited, NotEdited> {
-        self.edit_of(field, edits, (base, from), false)
+        self.edit_of(field, edits, (base, from), MadeIn::Record)
     }
 
-    /// The same of a page that may be `old`: the record may have another text now than `from`.
+    /// The same of a page that may have been read before the record was changed, or that says what it sent before.
     ///
     /// # Errors
     ///
@@ -216,15 +227,17 @@ impl Draft {
         field: &str,
         edits: Vec<Edit>,
         (base, from): (Option<Version>, Option<&str>),
-        old: bool,
+        made_in: MadeIn,
     ) -> Result<Edited, NotEdited> {
+        let old = made_in == MadeIn::Old;
         // with nothing unsaved in it, a text that is not what the record has now is an old one: it was saved since
         let unsaved = self.unsaved_in(field);
         let held = self.texts.get(field);
         if old && !unsaved && held.is_some_and(|text| !text.knows(base, from)) {
             return Err(NotEdited::Unknown);
         }
-        let is_now = |text: &&LongText| unsaved || from.is_none_or(|from| old || text.text() == from);
+        let is_now =
+            |text: &&LongText| unsaved || from.is_none_or(|from| made_in != MadeIn::Record || text.text() == from);
         let held = held.filter(is_now);
         let began = held.is_none();
         let held = held.map_or_else(|| from.unwrap_or_default().len(), |text| text.text().len());
@@ -247,7 +260,7 @@ impl Draft {
             before = self.begin(field, begins);
         }
         let text = self.texts.get_mut(field).ok_or(NotEdited::Unknown)?;
-        let Some((update, merged)) = text.edit(edits, base, from, !old, version) else {
+        let Some((update, merged)) = text.edit(edits, base, from, made_in, version) else {
             if began {
                 self.texts.remove(field);
                 self.texts.extend(before.map(|text| (field.to_string(), text)));

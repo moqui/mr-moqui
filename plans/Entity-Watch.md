@@ -236,6 +236,13 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 - **What is whose** (after a review of P12 and P13): each client keeps of every field the value its text was made of, and sends only the difference from that, over leaving, joining again, reading the screen again, a save
   and a lost connection. `together.rs` says it in full, `WebrootTogether.js` does the same. The server says with `joined` which fields it knows to be saved: a field in neither list is of a draft that is gone, and
   only the user's own edits go out again. A save waits up to 1.5 seconds until the others' draft has all of it; when it does not, the server is told of the rest as soon as that arrives.
+- **By chance:** a random test (`notws/form_chance.rs`) has two to four people fill one form in, at the real terminal session and with the page's real scripts, against the real room, with every message, answer, lost connection,
+  restart, save and reading of the screen in an order of its own. Each word typed is one nobody else types, so it can be told afterwards that nothing was lost, doubled or undone. The suite runs a small range of
+  it; `CHANCE_WHO` (`t`, `b`, `m`), `CHANCE_FROM`, `CHANCE_SEEDS` and `CHANCE_SHOW` run and show others.
+- **What it brought to the messages:** a client numbers its joins, so an answer to one from before it left is not heard. It names the load of the page (`load`) its values are of, and the server knows whether the
+  record was changed since (`old`): only a page that is current is believed. `record` says what the record has of a field: what somebody saved who is not in the room goes in the draft once for all, by the server and
+  not by each. With `own` it is a text the user's changes are made in, which bring it with them. The server confirms what is saved, to the one who saved too. `saved` names with `of` which value of a short field went over which version.
+  A change sent before the last was answered, by one who leaves, says so (`next`).
 - **Kinds `date` and `masked`** are new names, so a page from before the update shares such a field with no newer one until it is read again: it would send half a date.
 
 ## Phases
@@ -258,7 +265,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
 | P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
 | P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24, with the fixes of a review |
-| P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Forms done 2026-12-24, with the fixes of a review; Knowledge pages planned |
+| P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Forms done 2026-12-25, with the fixes of a review and of a random test; Knowledge pages planned |
 
 ## Measured
 

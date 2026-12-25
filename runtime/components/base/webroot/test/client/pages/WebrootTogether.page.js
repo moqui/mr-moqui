@@ -135,7 +135,7 @@ test("what two made of one text is put together: each change where it belongs, a
         ["The quick brown fox jumped over the lazy dog.", "The quick brown fox jumps over the lazy dogs.", "The quick brown fox jumped over the lazy dogs."],
         ["The quick brown fox really jumps over the lazy dog.", "The quick dog.", "The quick really dog."],
         ["The dog.", "The quick brown fox jumps over the lazy old dog.", "The old dog."],
-        ["", base + " More.", " More."],
+        ["", base + " More.", "More."],
         [base, base + "x", base + "x"],
         ["The quick brown \u{1F98A} jumps over the lazy dog.", "The quick brown fox jumps over the lazy \u{1F436}.", "The quick brown \u{1F98A} jumps over the lazy \u{1F436}."]
     ].forEach(([mine, theirs, all]) => assert.equal(merge(base, mine, theirs), all));
@@ -279,7 +279,7 @@ test("two write in one text area at once: both stay, and the user stays where th
     assert.equal(area().value, "Now: ONE two and three");
     area().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
     await until("after it", () => area().value === "Now: ONE two and three!");
-    assert.ok(!watch.typedNames(form()).includes("note"), "all of it is in the draft");
+    assert.ok(watch.typedNames(form()).includes("note"), "what the user typed in it is theirs until it is saved");
     // not in the way of what the tests after this one look at
     delete room.draft.note;
     form().fieldsOriginal.note = form().fields.note;
@@ -571,4 +571,21 @@ test("a field written in a way this script does not know is left alone", async (
     assert.equal(form().fields.day, own);
     const joins = room.log.filter(([mark, message]) => mark === "me" && message.form === "join");
     assert.deepEqual(joins.pop()[1].kinds.slice().sort(), ["choice", "choices", "date", "instant", "long", "masked", "number", "plain", "text"]);
+});
+
+test("what is typed after a save, and what is chosen when asked, goes in the form that is there by then", async () => {
+    const before = form();
+    // the save is answered, and the screen it names is still to come
+    watch.goesOn(before, Object.assign({}, before.fields));
+    await type("own", "typed after it");
+    watch.conflict(before, "name", { value: "Mine again", text: "Mine again", label: "Name", typed: true });
+    vm.shown = false;
+    await settle();
+    vm.shown = true;
+    await until("the next form", () => form() && form() !== before && form().fields.own === "typed after it");
+    const asked = await until("the question", () => $("[data-conflict=name]"));
+    asked.querySelectorAll(".q-radio")[0].click();
+    await settle();
+    await press("resolve");
+    assert.equal(form().fields.name, "Mine again");
 });

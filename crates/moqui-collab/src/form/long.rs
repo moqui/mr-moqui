@@ -25,7 +25,7 @@ use yrs::block::ClientID;
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, TextRef, Transact, Update};
 
-use super::Version;
+use super::{MadeIn, Version};
 
 const TEXT: &str = "text";
 /// The edits kept to find where one made in an earlier text belongs: a page sends the next when the last is answered.
@@ -174,7 +174,10 @@ impl LongText {
 
     /// It was saved as it was at `version`.
     pub(super) fn saved(&mut self, version: Version) {
-        self.record = self.since(version).map(|made| self.text_at(made));
+        // a version that is not known here says nothing of what the record has
+        if let Some(made) = self.since(version) {
+            self.record = Some(self.text_at(made));
+        }
     }
 
     pub(super) fn record(&self) -> Option<Vec<u16>> {
@@ -215,8 +218,8 @@ impl LongText {
             || from.and_then(|from| self.since_text(&units(from))).is_some()
     }
 
-    /// Make `edits`, the last in the text first, which were made in the text of the version `base` or in the text `from`: one
-    /// that was not here is what the record has now (`is_now`), so what is new in that comes in with them.
+    /// Make `edits`, the last in the text first, which were made in the text of the version `base` or in the text `from`. When
+    /// that was not here `made_in` says what it is, and what is new in the record comes in with them.
     /// Answers what the other members are sent, and whether others changed the text since; none when they cannot be made:
     /// the text they were made in is not known any more, or one is not within it.
     pub(super) fn edit(
@@ -224,25 +227,16 @@ impl LongText {
         edits: Vec<Edit>,
         base: Option<Version>,
         from: Option<&str>,
-        is_now: bool,
+        made_in: MadeIn,
         version: Version,
     ) -> Option<(Vec<u8>, bool)> {
         let since = base
             .and_then(|base| self.since(base))
             .or_else(|| self.since_text(&units(from?)));
         let merged = since.is_none_or(|since| since < self.made.len());
-        let (was, record) = match since {
-            Some(since) => (self.text_at(since), Vec::new()),
-            None if is_now => {
-                let was = self.record();
-                let record = self.of_record(from?);
-                let size: usize = record.iter().map(|edit| edit.put.len()).sum();
-                if self.now.len() + size > super::MAX_VALUE {
-                    self.stands_on(was);
-                    return None;
-                }
-                (units(from?), record)
-            }
+        let was = match since {
+            Some(since) => self.text_at(since),
+            None if made_in != MadeIn::Old => units(from?),
             None => return None,
         };
         // checked in full before anything is made: each is before the one made last, so it is not moved by that
@@ -264,6 +258,21 @@ impl LongText {
             edit.apply(&mut now);
             made.push((edit, put));
         }
+        let mut record = Vec::new();
+        // one that makes what the record has by now is a save the draft knows of
+        if since.is_some() || made_in == MadeIn::Sent {
+            // nothing of the record
+        } else if self.record.as_ref() != Some(&now) {
+            let before = self.record();
+            record = self.of_record(from?);
+            let size: usize = record.iter().map(|edit| edit.put.len()).sum();
+            if self.now.len() + size > super::MAX_VALUE {
+                self.stands_on(before);
+                return None;
+            }
+        } else {
+            made.clear();
+        }
         let since = since.filter(|_| {
             made.iter()
                 .any(|(edit, _)| [edit.at, edit.at + edit.out].iter().any(|at| is_within_word(&was, *at)))
@@ -281,7 +290,7 @@ impl LongText {
             for (edit, put) in &mut made {
                 *put = String::from_utf16_lossy(&edit.put);
             }
-        } else if merged {
+        } else if merged && !made.is_empty() {
             // what the others did since stays, as in the text of each of them
             let [was, own] = [&was, &now].map(|text| String::from_utf16_lossy(text));
             let mut with_record = self.now.clone();

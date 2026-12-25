@@ -14,7 +14,7 @@
 
 use serde_json::json;
 
-use super::{allowed, Draft, Edit, Edited, Entry, Heard, NotEdited, Version, LONG, MAX_DRAFT, MAX_VALUE};
+use super::{allowed, Draft, Edit, Edited, Entry, Heard, MadeIn, NotEdited, Version, LONG, MAX_DRAFT, MAX_VALUE};
 
 fn values(draft: &Draft) -> Vec<(String, serde_json::Value)> {
     draft
@@ -180,7 +180,7 @@ fn an_edit_of_a_text_that_is_not_known_or_not_within_it_is_not_made() {
             Some("a\u{1F600}"),
         ),
     ] {
-        let made = draft.edit_of("note", edit, (base, from), true);
+        let made = draft.edit_of("note", edit, (base, from), MadeIn::Old);
         assert_eq!(made.unwrap_err(), NotEdited::Unknown);
     }
     let much = change(0, 0, &"x".repeat(MAX_VALUE));
@@ -287,6 +287,6 @@ fn a_lost_edit_is_asked_for_and_a_text_saved_as_another_begins_anew() {
         assert_eq!(text_of(draft, "note"), "1, two, three, four.");
     }
     // while something unsaved is in it, it is the text of all
-    let stranger = one.edit_of("note", change(0, 0, "x"), (None, Some("another")), true);
+    let stranger = one.edit_of("note", change(0, 0, "x"), (None, Some("another")), MadeIn::Old);
     assert_eq!(stranger.unwrap_err(), NotEdited::Unknown);
 }

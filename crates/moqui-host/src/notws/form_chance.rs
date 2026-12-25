@@ -24,7 +24,8 @@
 //! - nothing saved is undone by an older draft.
 //!
 //! A run is its seed: `CHANCE_FROM` and `CHANCE_SEEDS` say which and how many (`CHANCE_SECONDS` for how long at most), and
-//! `CHANCE_WHO` who is there (`t` terminals, `b` browsers, `m` both). One that fails is made as short as it can be and told
+//! `CHANCE_WHO` who is there (`t` terminals, `b` browsers, `m` both; a few of each without it). What is known to fail is in
+//! plans/Remaining-Work.md. One that fails is made as short as it can be and told
 //! step by step.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -329,6 +330,8 @@ struct Person {
     posted: Vec<Posted>,
     /// The longer texts they chose when they were asked.
     chosen: Vec<String>,
+    /// What their form showed when they left.
+    left_with: Vec<Row>,
     /// How often a terminal was told of a change: it looks less often then.
     news: u64,
     /// The screens a terminal read, and those it had when it looked last: a look at an older one is nothing.
@@ -513,6 +516,7 @@ impl<'a> World<'a> {
             had: BTreeSet::new(),
             posted: Vec::new(),
             chosen: Vec::new(),
+            left_with: Vec::new(),
             news: 0,
             screens: 0,
             looks: 0,
@@ -529,7 +533,9 @@ impl<'a> World<'a> {
             self.serve(at, false);
             self.answer(at);
         }
-        if !terminal {
+        if let Client::Page(no) = self.people[at].client {
+            let tab = self.call("shown", no, &json!({ "still": true }))["tab"].clone();
+            self.people[at].tab = tab.as_str().unwrap().to_string();
             let read = self.as_now();
             self.read(at, read, ("s1".to_string(), 1));
         }
@@ -554,6 +560,12 @@ impl<'a> World<'a> {
         self.people[at].behind = read.writes < self.writes;
         let watches = self.server.facade.watches();
         self.people[at].part = part;
+        // what one who left took out of their own form since goes with that form
+        if !self.people[at].wanted {
+            for word in self.words.values_mut().filter(|word| word.deleted.contains(&at)) {
+                word.fate = Fate::Free;
+            }
+        }
         let (scope, load) = &self.people[at].part;
         let fields = FIELDS.iter().map(|(name, kind)| (Arc::from(*name), Arc::from(*kind)));
         let form = Form {
@@ -615,6 +627,7 @@ impl<'a> World<'a> {
         let person = &mut self.people[at];
         person.inbox.clear();
         person.outbox.clear();
+        person.joined = false;
         if let Some((slot, _)) = person.socket.take() {
             person.gone.push(slot.id);
         }
@@ -732,7 +745,8 @@ impl<'a> World<'a> {
         let person = &self.people[at];
         let saved =
             person.posted.last().is_some_and(|posted| posted.row[*name] == value) || self.link.row()[*name] == value;
-        if !saved && last.is_none_or(|act| act.value != value) {
+        let left_with = person.left_with.iter().any(|row| row[*name] == value);
+        if !saved && !left_with && last.is_none_or(|act| act.value != value) {
             let letter = person.letter;
             self.fault(format!("{letter} sent {name} {value} as their own"));
         }
@@ -766,8 +780,8 @@ impl<'a> World<'a> {
         let person = &self.people[at];
         // of what others set, as far as the person heard
         let is_heard = |(name, _): &&(&'static str, &str)| {
-            let mut on_way = person.inbox.iter().filter(|one| one["form"] == "set");
-            person.joined && person.socket.is_some() && !on_way.any(|one| one["field"] == *name)
+            let on_way = |one: &Json| one["form"] == "joined" || (one["form"] == "set" && one["field"] == *name);
+            person.joined && person.socket.is_some() && !person.inbox.iter().any(on_way)
         };
         let turns = |(name, _): &(&'static str, &str)| (*name, self.turns.get(name).map_or(0, Vec::len));
         let turns = FIELDS[2..].iter().filter(is_heard).map(turns).collect();
@@ -902,10 +916,19 @@ impl<'a> World<'a> {
         self.clock += millis;
         if let Client::Terminal(session) = &mut self.people[at].client {
             session.on_time(Instant::now() + Duration::from_millis(millis));
-        } else {
-            self.page(at, "", &Json::Null);
         }
+        self.pages_pass();
         self.look_at(at);
+    }
+
+    /// The pages have one clock.
+    fn pages_pass(&mut self) {
+        for one in 0..self.people.len() {
+            if self.people[one].open && matches!(self.people[one].client, Client::Page(_)) {
+                self.page(one, "", &Json::Null);
+                self.look_at(one);
+            }
+        }
     }
 
     /// The oldest request comes to the server, which answers it.
@@ -919,7 +942,7 @@ impl<'a> World<'a> {
         let says = self.people[at]
             .outbox
             .iter()
-            .rposition(|text| text.starts_with("{\"form\":\"saved\""));
+            .rposition(|text| text.contains("\"form\":\"saved\"") || text.contains("\"own\":true"));
         for _ in 0..says.filter(|_| reads).map_or(0, |last| last + 1) {
             self.deliver_out(at);
         }
@@ -1101,9 +1124,11 @@ impl<'a> World<'a> {
                 self.page(at, "answered", &json!({ "ok": ok, "screen": self.link.goes_on }));
                 if ok && self.link.goes_on {
                     self.people[at].http.push_back(Http::Read(None));
-                } else if ok && !self.people[at].behind {
-                    self.people[at].looked = self.writes;
-                    self.page(at, "mine", &json!(self.link.row()));
+                } else if ok && !self.people[at].behind && !self.people[at].seen.notice {
+                    let passed = self.page(at, "mine", &json!(self.link.row()))["passed"] == true;
+                    if !passed {
+                        self.people[at].looked = self.writes;
+                    }
                 }
             }
             Some(Http::Read(Some((row, read)))) => {
@@ -1211,6 +1236,17 @@ impl<'a> World<'a> {
         let drafts = &self.people[at].drafts;
         let is_known = drafts.is_empty() || self.draft_id().is_some_and(|draft| drafts.contains(&draft));
         for word in there.iter().skip(from).take(out).flat_map(|run| words(run)) {
+            // a word that is taken out while a save with it is on its way comes back with that: who saved it has it as theirs
+            // until they hear of both, and the others see it in the record
+            let is_sent = |person: &Person| {
+                let sent = |http: &Http| matches!(http, Http::Save(row, _) if words(&row[name]).contains(&word));
+                let posted = |posted: &Posted| words(&posted.row[name]).contains(&word);
+                person
+                    .http
+                    .iter()
+                    .any(|http| http.is_save() && (sent(http) || person.posted.iter().any(posted)))
+            };
+            let is_known = is_known && !self.people.iter().any(is_sent);
             if let Some(word) = self.words.get_mut(word) {
                 word.deleted.insert(at);
                 if word.fate == Fate::Lives {
@@ -1357,6 +1393,9 @@ impl<'a> World<'a> {
         self.say(at, if join { "joins" } else { "leaves" });
         self.people[at].wanted = join;
         if !join {
+            // what the others put in their form is theirs from then on
+            let shown = self.people[at].seen.fields.clone();
+            self.people[at].left_with.push(shown);
             // what was taken out since they pressed Save is known to nobody else yet
             let saves = self.people[at].http.iter().filter(|http| http.is_save()).count();
             let posted = &self.people[at].posted;
@@ -1477,6 +1516,7 @@ impl<'a> World<'a> {
         chance.below(7);
         let at = chance.below(self.people.len());
         self.clock += 10;
+        self.pages_pass();
         if !self.people[at].open {
             if chance.one_in(3) {
                 let terminal = matches!(self.people[at].client, Client::Terminal(_));
@@ -1863,6 +1903,48 @@ impl Runs<'_> {
         }
         steps
     }
+
+    /// So many runs from one seed on. Answers what failed.
+    fn range(&mut self, from: u64, many: u64, until: Instant) -> Option<String> {
+        let length = number("CHANCE_STEPS", 80);
+        let steps_of = |seed: u64| (0..length).map(|step| seed * 100_003 + step).collect::<Vec<_>>();
+        let mut sorts: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+        let mut done = 0;
+        for seed in from..from + many {
+            if Instant::now() > until {
+                break;
+            }
+            let (faults, _) = self.run(seed, &steps_of(seed));
+            done += 1;
+            if let Some(fault) = faults.first() {
+                sorts.entry(sort_of(fault)).or_default().push(seed);
+            }
+        }
+        println!("{}: {done} runs from {from}", self.who);
+        let failed: usize = sorts.values().map(Vec::len).sum();
+        let mut told = format!("{}: {failed} of {done} runs failed\n", self.who);
+        for (sort, seeds) in &sorts {
+            writeln!(told, "{} of: {sort}: {:?}", seeds.len(), &seeds[..seeds.len().min(12)]).unwrap();
+        }
+        for seeds in sorts.values().take(usize::try_from(number("CHANCE_SHOW", 1)).unwrap()) {
+            let shortest = seeds
+                .iter()
+                .take(4)
+                .map(|seed| (*seed, self.shortest(*seed, steps_of(*seed))));
+            if let Some((seed, steps)) = shortest.min_by_key(|(_, steps)| steps.len()) {
+                let (faults, log) = self.run(seed, &steps);
+                writeln!(
+                    told,
+                    "seed {seed}, {} steps: {}\n{}",
+                    steps.len(),
+                    faults.join("; "),
+                    log.join("\n")
+                )
+                .unwrap();
+            }
+        }
+        (failed > 0).then_some(told)
+    }
 }
 
 fn number(name: &str, other: u64) -> u64 {
@@ -1892,47 +1974,23 @@ fn what_people_type_stays_by_chance() {
     let mut runs = Runs {
         server: &server,
         js: &js,
-        who: std::env::var("CHANCE_WHO").unwrap_or_else(|_| "t".to_string()),
+        who: String::new(),
         keys: 0,
     };
-    let (from, many) = (number("CHANCE_FROM", 1), number("CHANCE_SEEDS", 100));
     let until = Instant::now() + Duration::from_secs(number("CHANCE_SECONDS", 240));
-    let length = number("CHANCE_STEPS", 80);
-    let steps_of = |seed: u64| (0..length).map(|step| seed * 100_003 + step).collect::<Vec<_>>();
-    let mut sorts: BTreeMap<String, Vec<u64>> = BTreeMap::new();
-    let mut done = 0;
-    for seed in from..from + many {
-        if Instant::now() > until {
-            break;
-        }
-        let (faults, _) = runs.run(seed, &steps_of(seed));
-        done += 1;
-        if let Some(fault) = faults.first() {
-            sorts.entry(sort_of(fault)).or_default().push(seed);
-        }
-    }
-    println!("{done} runs from {from}");
-    let failed: usize = sorts.values().map(Vec::len).sum();
-    let mut told = format!("{failed} of {done} runs failed\n");
-    for (sort, seeds) in &sorts {
-        writeln!(told, "{} of: {sort}: {:?}", seeds.len(), &seeds[..seeds.len().min(12)]).unwrap();
-    }
-    for seeds in sorts.values().take(usize::try_from(number("CHANCE_SHOW", 1)).unwrap()) {
-        let shortest = seeds
-            .iter()
-            .take(4)
-            .map(|seed| (*seed, runs.shortest(*seed, steps_of(*seed))));
-        if let Some((seed, steps)) = shortest.min_by_key(|(_, steps)| steps.len()) {
-            let (faults, log) = runs.run(seed, &steps);
-            writeln!(
-                told,
-                "seed {seed}, {} steps: {}\n{}",
-                steps.len(),
-                faults.join("; "),
-                log.join("\n")
-            )
-            .unwrap();
-        }
-    }
-    assert!(sorts.is_empty(), "{told}");
+    let many = |some: u64| number("CHANCE_SEEDS", some);
+    let ranges = match std::env::var("CHANCE_WHO") {
+        Ok(who) => vec![(who, many(100))],
+        Err(_) => [("t", 100), ("b", 20), ("m", 20)]
+            .map(|(who, some)| (who.to_string(), many(some)))
+            .to_vec(),
+    };
+    let told: Vec<String> = ranges
+        .into_iter()
+        .filter_map(|(who, many)| {
+            runs.who = who;
+            runs.range(number("CHANCE_FROM", 1), many, until)
+        })
+        .collect();
+    assert!(told.is_empty(), "{}", told.join("\n"));
 }
