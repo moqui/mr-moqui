@@ -424,6 +424,8 @@ in forms a person does not type.
   `reasonCode` `reauthRequired`), and a link code `/qapps/meshLinkCode` (a sign-in in the last five minutes, else the
   same). The command key ends with the device whose app made it: when the app signs out or the device is revoked, the
   key goes and admin commands are off for the radio until its user turns them on again.
+- **Whose line it is.** The app asks its radio which contact sent a direct message, as the server does: one that two
+  contacts could have sent is left out, never taken for the server's or a peer's.
 - **Two apps and no server.** With no IP and no answer from the server's radio, an app writes a direct room's message
   to the other person's key, radio to radio (`~<ref> text`, the ref of its `clientRef`), and both keep it. Only to a
   radio whose owner allowed it: the client config gives a peer's keys only for the addresses whose user turned on

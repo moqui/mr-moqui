@@ -619,6 +619,57 @@ fn a_followed_room_s_lines_are_kept_by_mesh_and_replaced_at_the_next_sync() {
 }
 
 #[test]
+fn a_line_whose_sender_two_contacts_could_be_is_left_out() {
+    let mesh = FakeMesh::new();
+    let (hq, mine) = (
+        mesh.add(FakeRadioConfig::named("HQ")).unwrap(),
+        mesh.add(FakeRadioConfig::named("Mine")).unwrap(),
+    );
+    mesh.introduce(&hq, &mine);
+    // a contact whose key starts as the server's radio's
+    let mut twin = hq.contact();
+    twin.key.0[31] ^= 0xff;
+    twin.name = "Twin".to_string();
+    let twin_key = twin.key;
+    mine.add_contact(twin);
+    let server = FakeServer::start(&hq, HashMap::new());
+    let app = app(
+        "twin",
+        &mine,
+        &mesh_config(&hex_of(&hq), &hex_of(&mine), &[(1, "R1")], json!([])),
+        true,
+    );
+    let texts = || {
+        app.client
+            .with_store(ACCOUNT, |store| store.mesh_messages(Some("R1")))
+            .unwrap()
+            .into_iter()
+            .map(|message| message.text)
+            .collect::<Vec<_>>()
+    };
+    let link = app.client.mesh.link_of(ACCOUNT).unwrap();
+    let prefix = NodeKey(hq.public_key().0[..6].to_vec());
+    assert_eq!(
+        link.core.resolve_sender(&prefix),
+        Ok(moqui_mesh::SenderMatch::Ambiguous)
+    );
+    server.say(&mine, "1 Bob Brown: from whom?");
+    wait_for("the line to be read", || mine.waiting() == 0);
+    // the other gone, the server's radio is known by its prefix again
+    mine.delete_contact(&twin_key);
+    wait_for("the contact to go", || {
+        matches!(
+            link.core.resolve_sender(&prefix),
+            Ok(moqui_mesh::SenderMatch::One { .. })
+        )
+    });
+    server.say(&mine, "1 Bob Brown: from the server");
+    wait_for("the server's line", || !texts().is_empty());
+    assert!(texts().contains(&"from the server".to_string()));
+    assert!(!texts().contains(&"from whom?".to_string()), "{:?}", texts());
+}
+
+#[test]
 fn two_apps_with_no_server_send_by_mesh_and_file_it_once() {
     let mesh = FakeMesh::new();
     let quick = |name: &str| FakeRadioConfig {
