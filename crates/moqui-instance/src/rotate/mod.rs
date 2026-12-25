@@ -461,6 +461,7 @@ fn network_of(
         image: plan::server_image(instance, &image),
         server: field(instance, "instanceName"),
         port: field(kind, "containerPort"),
+        certificate: field(instance, "tlsCertificate"),
         conf_name: field(kind, "confName"),
         instance_id: id,
     })

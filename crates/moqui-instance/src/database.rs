@@ -17,8 +17,10 @@
 //!
 //! - **A database instance** is reached only on its own network: a one-shot client container of the server's image
 //!   runs on its host and network, reads the admin login and the statements from secret files under `/run/secrets`
-//!   ([`one_shot_make`]), and makes the user and database there. No login crosses another network, the server
-//!   publishes no port for the manager, and nothing secret is in the container's command or environment.
+//!   ([`one_shot_make`]), and makes the user and database there. It signs in only over TLS to the server whose
+//!   certificate is on its instance's row, by its name (`verify-full`, `VERIFY_IDENTITY`); a server with none is given no
+//!   login. No login crosses another network, the server publishes no port for the manager, and nothing secret is in the
+//!   container's command or environment.
 //! - **A database host** (not managed here) is reached by the manager over TLS that checks the server's certificate and
 //!   name (`verify-full`, [`direct`]); the drivers send no password in clear text over a connection without TLS.
 //!
@@ -155,7 +157,7 @@ fn option_value(text: &str) -> String {
 pub struct OneShot {
     pub entrypoint: Vec<String>,
     pub cmd: Vec<String>,
-    pub files: Vec<(String, Zeroizing<Vec<u8>>)>,
+    pub files: Vec<SecretFile>,
     pub mounts: Vec<(String, String)>,
     pub wait: Option<std::time::Duration>,
 }
@@ -170,12 +172,22 @@ impl std::fmt::Debug for OneShot {
     }
 }
 
-/// Where a one-shot reaches the server: its name on the network and its port.
+/// Where a one-shot reaches the server: its name on the network and its port, and the certificate (PEM) that says it is
+/// that server.
 #[derive(Debug, Clone, Copy)]
 pub struct Server<'a> {
     pub conf_name: &'a str,
     pub host: &'a str,
     pub port: &'a str,
+    pub certificate: &'a str,
+}
+
+/// The settings that have every Postgres client of a script check the server's certificate and name.
+fn postgres_tls() -> String {
+    format!(
+        "export PGSSLMODE=verify-full PGSSLROOTCERT=/run/secrets/{}\n",
+        crate::kinds::DATABASE_CA_FILE
+    )
 }
 
 /// The shell lines that wait for the server and define `q`, the admin's client, for a script.
@@ -188,11 +200,12 @@ fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
     let admin = plain_word(admin_user, "admin user")?;
     Ok(match server.conf_name {
         "postgres" => format!(
-            "export PGPASSFILE=/run/secrets/pgpass\n\
+            "{}export PGPASSFILE=/run/secrets/pgpass\n\
              i=0\n\
              until pg_isready -q -h {host} -p {port} -U {admin}; do i=$((i+1)); \
              if [ $i -ge 120 ]; then echo 'moqui: the database server took no connection'; exit 4; fi; sleep 1; done\n\
-             q() {{ psql -h {host} -p {port} -U {admin} -d postgres -v ON_ERROR_STOP=1 -tAq \"$@\"; }}\n"
+             q() {{ psql -h {host} -p {port} -U {admin} -d postgres -v ON_ERROR_STOP=1 -tAq \"$@\"; }}\n",
+            postgres_tls()
         ),
         "mysql" | "mysql8" => format!(
             "q() {{ mysql --defaults-extra-file=/run/secrets/admin.cnf -h {host} -P {port} -N \"$@\"; }}\n\
@@ -204,25 +217,39 @@ fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
     })
 }
 
-/// The admin login's file: `.pgpass` for Postgres, an option file for MySQL.
-fn admin_file(server: Server, admin: &AdminLogin) -> (String, Zeroizing<Vec<u8>>) {
-    if server.conf_name == "postgres" {
+/// A one-shot's secret file: its name and what is in it.
+type SecretFile = (String, Zeroizing<Vec<u8>>);
+
+/// The files a client signs in with: the login's (`.pgpass` for Postgres, an option file for MySQL) and the server's
+/// certificate, which it trusts alone. Refused for a server with no certificate.
+fn login_files(server: Server, login: &AdminLogin) -> Result<Vec<SecretFile>, LibError> {
+    if server.certificate.trim().is_empty() {
+        return Err(fail(format!(
+            "The database server {} has no TLS certificate on its instance's row, so a client cannot tell it from another \
+             on its network and is given no login: provision a server with its tls secret (reasonCode noCertificate)",
+            server.host
+        )));
+    }
+    let ca_file = crate::kinds::DATABASE_CA_FILE;
+    let own = if server.conf_name == "postgres" {
         let line = Zeroizing::new(format!(
             "{}:{}:*:{}:{}\n",
             pgpass_field(server.host),
             server.port,
-            pgpass_field(&admin.user),
-            pgpass_field(&admin.password)
+            pgpass_field(&login.user),
+            pgpass_field(&login.password)
         ));
         ("pgpass".to_string(), Zeroizing::new(line.as_bytes().to_vec()))
     } else {
         let text = Zeroizing::new(format!(
-            "[client]\nuser={}\npassword={}\n",
-            option_value(&admin.user),
-            option_value(&admin.password)
+            "[client]\nuser={}\npassword={}\nssl-mode=VERIFY_IDENTITY\nssl-ca=/run/secrets/{ca_file}\n",
+            option_value(&login.user),
+            option_value(&login.password)
         ));
         ("admin.cnf".to_string(), Zeroizing::new(text.as_bytes().to_vec()))
-    }
+    };
+    let certificate = Zeroizing::new(server.certificate.as_bytes().to_vec());
+    Ok(vec![own, (ca_file.to_string(), certificate)])
 }
 
 /// The statements that make the user and the database.
@@ -266,7 +293,7 @@ fn exists_queries(conf_name: &str, database: &str, user: &str) -> (String, Strin
     }
 }
 
-pub(crate) fn one_shot(script: String, mut files: Vec<(String, Zeroizing<Vec<u8>>)>) -> OneShot {
+pub(crate) fn one_shot(script: String, mut files: Vec<SecretFile>) -> OneShot {
     files.push(("database.sh".to_string(), Zeroizing::new(script.into_bytes())));
     OneShot {
         entrypoint: vec!["/bin/sh".to_string()],
@@ -318,7 +345,7 @@ pub fn one_shot_backup(
          echo 'moqui: backup {file}'\n",
         client_lines(server, &admin.user)?
     );
-    let mut shot = one_shot(script, vec![admin_file(server, admin)]);
+    let mut shot = one_shot(script, login_files(server, admin)?);
     shot.mounts.push((volume.to_string(), BACKUPS_DIR.to_string()));
     let seconds: u64 = moqui_core::context::conf_env::setting("manage@backup-wait-seconds")
         .parse()
@@ -359,13 +386,9 @@ pub fn one_shot_make(
         client_lines(server, &admin.user)?
     );
     let statements = make_statements(server.conf_name, database, user, password)?;
-    Ok(one_shot(
-        script,
-        vec![
-            admin_file(server, admin),
-            ("make.sql".to_string(), Zeroizing::new(statements.as_bytes().to_vec())),
-        ],
-    ))
+    let mut files = login_files(server, admin)?;
+    files.push(("make.sql".to_string(), Zeroizing::new(statements.as_bytes().to_vec())));
+    Ok(one_shot(script, files))
 }
 
 /// The one-shot that drops what [`one_shot_make`] made, when the provision that made it failed after it.
@@ -383,16 +406,12 @@ pub fn one_shot_drop(server: Server, admin: &AdminLogin, database: &str, user: &
          echo 'moqui: dropped database {database} and user {user}'\n",
         client_lines(server, &admin.user)?
     );
-    Ok(one_shot(
-        script,
-        vec![
-            admin_file(server, admin),
-            (
-                "drop.sql".to_string(),
-                Zeroizing::new(drop_statements(server.conf_name, database, user).into_bytes()),
-            ),
-        ],
-    ))
+    let mut files = login_files(server, admin)?;
+    files.push((
+        "drop.sql".to_string(),
+        Zeroizing::new(drop_statements(server.conf_name, database, user).into_bytes()),
+    ));
+    Ok(one_shot(script, files))
 }
 
 /// The one-shot that says whether `user` and `database` are there: `moqui: user <count>` and `moqui: database <count>`.
@@ -408,7 +427,7 @@ pub fn one_shot_check(server: Server, admin: &AdminLogin, database: &str, user: 
          echo \"moqui: user $u\"\necho \"moqui: database $d\"\n",
         client_lines(server, &admin.user)?
     );
-    Ok(one_shot(script, vec![admin_file(server, admin)]))
+    Ok(one_shot(script, login_files(server, admin)?))
 }
 
 // ----- rotation (plans/archive/Vault-Instances.md §4.7) -----
@@ -471,16 +490,12 @@ pub fn one_shot_set_password(
          echo 'moqui: set the password of {user}'\n",
         client_lines(server, &admin.user)?
     );
-    Ok(one_shot(
-        script,
-        vec![
-            admin_file(server, admin),
-            (
-                "password.sql".to_string(),
-                Zeroizing::new(statements.as_bytes().to_vec()),
-            ),
-        ],
-    ))
+    let mut files = login_files(server, admin)?;
+    files.push((
+        "password.sql".to_string(),
+        Zeroizing::new(statements.as_bytes().to_vec()),
+    ));
+    Ok(one_shot(script, files))
 }
 
 /// The one-shot that signs in to the server as `login` (to `database` on Postgres, `postgres` when none) and does
@@ -495,8 +510,9 @@ pub fn one_shot_login(server: Server, login: &AdminLogin, database: Option<&str>
     let user = identifier(&login.user, "user")?;
     let sign_in = match server.conf_name {
         "postgres" => format!(
-            "export PGPASSFILE=/run/secrets/pgpass\n\
+            "{}export PGPASSFILE=/run/secrets/pgpass\n\
              psql -h {host} -p {port} -U {user} -d {} -tAq -c 'SELECT 1'",
+            postgres_tls(),
             identifier(database.unwrap_or("postgres"), "database")?
         ),
         "mysql" | "mysql8" => {
@@ -508,7 +524,7 @@ pub fn one_shot_login(server: Server, login: &AdminLogin, database: Option<&str>
         "set -u\n{sign_in} >/dev/null 2>&1 || {{ echo 'moqui: the login of {user} was refused'; exit 5; }}\n\
          echo 'moqui: {user} signed in'\n"
     );
-    Ok(one_shot(script, vec![admin_file(server, login)]))
+    Ok(one_shot(script, login_files(server, login)?))
 }
 
 /// Sets `user`'s password on a database host as its leased admin, over verified TLS ([`password_statements`]).

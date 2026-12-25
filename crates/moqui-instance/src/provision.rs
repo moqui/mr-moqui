@@ -241,7 +241,14 @@ fn execute(facade: &EntityFacade, plan: &Plan, report: &mut Vec<String>) -> Resu
                 );
             }
             if let Some(database) = &step.database {
-                make_database(step, database, &values, &made_admins, report, &mut made)?;
+                make_database(
+                    step,
+                    &database.as_made(facade)?,
+                    &values,
+                    &made_admins,
+                    report,
+                    &mut made,
+                )?;
             }
             make_container(facade, plan, step, &values, report, &mut made)?;
             if field(&step.kind, "instanceKindId") == "ml-helper" {
@@ -650,12 +657,14 @@ pub(crate) fn create_on(
             image,
             server,
             port,
+            certificate,
         } => {
             let shot = database::one_shot_make(
                 Server {
                     conf_name: &database.conf_name,
                     host: server,
                     port,
+                    certificate,
                 },
                 admin,
                 &database.database,
@@ -712,12 +721,14 @@ pub(crate) fn drop_on(database: &DatabaseUse, admin: &AdminLogin) -> Result<(), 
             image,
             server,
             port,
+            certificate,
         } => {
             let shot = database::one_shot_drop(
                 Server {
                     conf_name: &database.conf_name,
                     host: server,
                     port,
+                    certificate,
                 },
                 admin,
                 &database.database,
@@ -755,12 +766,14 @@ pub(crate) fn check_on(
             image,
             server,
             port,
+            certificate,
         } => {
             let shot = database::one_shot_check(
                 Server {
                     conf_name: &database.conf_name,
                     host: server,
                     port,
+                    certificate,
                 },
                 admin,
                 &database.database,

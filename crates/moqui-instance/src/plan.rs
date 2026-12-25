@@ -66,6 +66,9 @@ pub enum Reach {
         /// The server's container name on the network.
         server: String,
         port: String,
+        /// The server's certificate, which its clients trust alone; empty for a server this provision makes, until it is
+        /// made ([`DatabaseUse::as_made`]).
+        certificate: String,
     },
     /// A database host: the manager connects over TLS that checks the server's certificate and name.
     Direct { host: String, port: String },
@@ -96,6 +99,15 @@ pub struct DatabaseUse {
 }
 
 impl DatabaseUse {
+    /// The use with the certificate of a server this provision made since it was planned.
+    pub(crate) fn as_made(&self, facade: &EntityFacade) -> Result<DatabaseUse, LibError> {
+        let mut made = self.clone();
+        if let (AdminSource::Made(id), Reach::Network { certificate, .. }) = (&self.admin, &mut made.reach) {
+            *certificate = field(&own(facade, id)?, "tlsCertificate");
+        }
+        Ok(made)
+    }
+
     /// Where the server's leased admin login goes: a one-shot client on its network, or the server itself.
     pub(crate) fn admin_destination(&self, binding: &str) -> Destination {
         match &self.reach {
@@ -700,6 +712,7 @@ fn database_use(
                 image: server_image(&other, &image),
                 server: server.clone(),
                 port: port.clone(),
+                certificate: field(&other, "tlsCertificate"),
             },
             expect_host: server.clone(),
             expect_port: port.clone(),

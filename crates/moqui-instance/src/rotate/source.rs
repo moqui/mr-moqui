@@ -62,6 +62,8 @@ pub struct Network {
     /// Its container's name on the network.
     pub server: String,
     pub port: String,
+    /// Its certificate, which a database client trusts alone; empty for OpenSearch.
+    pub certificate: String,
     /// Its kind's database name (postgres, mysql); empty for OpenSearch.
     pub conf_name: String,
     /// The instance the one-shot is for (its name's prefix).
@@ -118,6 +120,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                     image,
                     server,
                     port,
+                    certificate,
                 } => shot(
                     &Network {
                         host: host.as_ref().clone(),
@@ -125,6 +128,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                         image: image.clone(),
                         server: server.clone(),
                         port: port.clone(),
+                        certificate: certificate.clone(),
                         conf_name: database.conf_name.clone(),
                         instance_id: server.clone(),
                     },
@@ -133,6 +137,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                             conf_name: &database.conf_name,
                             host: server,
                             port,
+                            certificate,
                         },
                         &admin,
                         &database.user,
@@ -183,6 +188,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                 image,
                 server,
                 port,
+                certificate,
             } => shot(
                 &Network {
                     host: host.as_ref().clone(),
@@ -190,6 +196,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                     image: image.clone(),
                     server: server.clone(),
                     port: port.clone(),
+                    certificate: certificate.clone(),
                     conf_name: database.conf_name.clone(),
                     instance_id: server.clone(),
                 },
@@ -198,6 +205,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                         conf_name: &database.conf_name,
                         host: server,
                         port,
+                        certificate,
                     },
                     &login(&database.user, value),
                     Some(&database.database),
@@ -259,6 +267,7 @@ fn server_of(network: &Network) -> Server<'_> {
         conf_name: &network.conf_name,
         host: &network.server,
         port: &network.port,
+        certificate: &network.certificate,
     }
 }
 

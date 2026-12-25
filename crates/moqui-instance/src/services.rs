@@ -1265,6 +1265,7 @@ fn backup_database_instance(params: &Params, facade: &EntityFacade) -> Out {
             conf_name: &conf_name,
             host: &server,
             port: &port,
+            certificate: &field(&row, "tlsCertificate"),
         },
         &admin,
         database.as_deref(),

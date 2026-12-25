@@ -3908,7 +3908,9 @@ Postgres or MySQL instance serves TLS too. Its provision makes a key pair: an EC
 network. The certificate is public, so it is on the instance's row (`tlsCertificate`), not in the vault, and is given as
 `tls.crt`; the kind's command (its `Cmd` host config) turns TLS on with the two. An instance whose database is a
 managed instance gets that certificate as `db-ca.crt`, named by its datasource's `sslrootcert`: it trusts it alone and
-checks the server's name against it (`verify-full`), and a deploy needs no lease for it. A database host (not managed
+checks the server's name against it (`verify-full`), and a deploy needs no lease for it. The one-shot clients that sign
+in with the admin login (a provision's database, a backup, a rotation) do the same, for Postgres and MySQL, and are given
+no login for a server whose row has no certificate. A database host (not managed
 here) is reached as before, by verified TLS against the public authorities or its own `sslrootcert`. To rotate the key,
 follow its binding's by-hand steps on the instance page.
 
