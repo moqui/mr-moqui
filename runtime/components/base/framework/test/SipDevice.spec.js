@@ -231,6 +231,55 @@ feature("another user is refused with the same parameters; a voice admin is not"
     }
 })
 
+feature("a phone's password is made after a recent sign-in: another is asked to confirm who they are", {
+    when() {
+        const PASSWORD = "Lagoon-quartz-9!"
+        sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", ADMIN).one()
+            account.setFields({currentPassword: ec.user.hashPassword(PASSWORD), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"}, true, null, null)
+            account.update()
+        })
+        // the services with authorization on, as a component's own grant would have them
+        const grant = {artifactGroupId: "SIPDEV_SPEC_SERVICES"}
+        const install = ec.resource.script("component://framework/test/GrantFixtures.js").install
+        install(() => sys(() => {
+            for (const [entity, fields] of [["ArtifactGroup", {}], ["ArtifactGroupMember", {artifactName: "org\\.moqui\\.call\\.SipDeviceServices\\..*",
+                nameIsPattern: "Y", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y"}],
+                ["ArtifactAuthz", {artifactAuthzId: "SIPDEV_SPEC", userGroupId: "ADMIN", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}]])
+                ec.entity.makeValue("moqui.security." + entity).setFields({...grant, ...fields}, true, null, null).create()
+        }))
+        ec.user.logoutUser()
+        ec.user.internalLoginUser(username(ADMIN))
+        // with authorization on, as a page or a REST call has it
+        const call = (name, parameters) => {
+            const out = ec.service.sync().name("org.moqui.call.SipDeviceServices." + name).parameters(parameters).call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : ""
+            ec.message.clearErrors()
+            return Object.assign({errors}, out)
+        }
+        const asked = call("create#SipDevice", {name: "Voice desk"})
+        const askedRotate = call("rotate#SipDeviceCredential", {sipDeviceId: first.sipDeviceId})
+        const confirmed = as(null, "org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: PASSWORD})
+        const made = call("create#SipDevice", {name: "Voice desk"})
+        const rotated = call("rotate#SipDeviceCredential", {sipDeviceId: made.sipDeviceId})
+        const removed = call("revoke#SipDevice", {sipDeviceId: made.sipDeviceId})
+        install(() => sys(() => {
+            ec.entity.find("moqui.call.SipDevice").condition("userId", ADMIN).deleteAll()
+            for (const entity of ["ArtifactAuthz", "ArtifactGroupMember", "ArtifactGroup"]) ec.entity.find("moqui.security." + entity).condition(grant).deleteAll()
+        }))
+        return {asked, askedRotate, confirmed, made, rotated, removed, row: deviceRow(first.sipDeviceId)}
+    },
+    then({asked, askedRotate, confirmed, made, rotated, removed, row}) {
+        asked.reasonCode == "reauthRequired" && asked.password == null
+        askedRotate.reasonCode == "reauthRequired"
+        Number(row.credentialRevision) == 1
+        confirmed.reauthenticated == true
+        made.errors == "" && !!made.password
+        rotated.errors == "" && rotated.password != made.password
+        removed.errors == ""
+    }
+})
+
 feature("rotation makes new credentials and ends the old ones and the registrations", {
     when() {
         const before = internal("get#SipDeviceAuth", {username: first.username, realm: "moqui"})

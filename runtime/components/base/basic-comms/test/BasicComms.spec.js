@@ -391,6 +391,30 @@ feature("an app that mounts BasicComms shows its screens with its extensions und
     }
 })
 
+feature("a phone of one's own is added after a recent sign-in: the page answers who has none with what it asks by, and the terminal says so", {
+    when() {
+        const previousUser = ec.user.username || "john.doe"
+        const phones = () => Number(sys(() => ec.entity.find("moqui.call.SipDevice").condition("userId", USER).count()))
+        ec.user.logoutUser()
+        ec.user.internalLoginUser("basic.comms.spec")
+        const before = phones()
+        const out = ec.screen.makeTest().rootScreen(root).render("Settings/PhoneDevices/add", {name: "Desk"}, "post")
+        ec.message.clearErrors()
+        const asked = {answer: out.jsonObject, header: out.header("X-Moqui-Reauth"), added: phones() - before}
+        const terminal = render(root, "Settings/PhoneDevicesTui", "tui", {})
+        ec.user.internalLoginUser(previousUser)
+        return {asked, terminal}
+    },
+    then({asked, terminal}) {
+        asked.answer.reasonCode == "reauthRequired"
+        asked.answer.errors.includes("Confirm it is you")
+        asked.header == "required"
+        asked.added == 0
+        terminal.status == 200 && !terminal.broken
+        terminal.output.includes("Confirm it is you")
+    }
+})
+
 feature("the System Voice screens render in qvt and tui through the System app, and History has Call a number", {
     when() {
         assert.ok(ec.user.internalLoginUser("john.doe"))
