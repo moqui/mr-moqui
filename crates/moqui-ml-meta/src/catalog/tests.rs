@@ -431,16 +431,11 @@ fn the_framework_catalog_offers_qwen4_its_settings() {
 }
 
 #[test]
-fn nemochonk_pins_the_original_and_both_concise_variants_with_optional_mtp() {
+fn nemochonk_pins_the_original_and_the_concise_variant_with_optional_mtp() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../runtime/components/base/framework/ml/catalog.json");
     let catalog = Catalog::parse(&std::fs::read_to_string(path).unwrap(), "framework").unwrap();
     let model = catalog.get("nemochonk-nano-95b-a7b-preview-mxfp4_moe").unwrap();
-    let small = catalog.get("nemochonk-nano-95b-a7b-concise-v2-iq1_m").unwrap();
-    assert_eq!(small.download_bytes(), 26_996_816_768);
-    assert_eq!(small.files.len(), 1);
-    assert_eq!(small.settings["expert_quant"], "IQ1_M");
-    assert!(small.files[0].url.ends_with(&format!("/IQ1_M/{}", small.files[0].path)));
     let q3 = catalog.get("nemochonk-nano-95b-a7b-concise-v2-q3_k").unwrap();
     assert_eq!(q3.settings["expert_quant"], "Q3_K");
     assert_eq!(q3.files.len(), 2);
@@ -449,7 +444,7 @@ fn nemochonk_pins_the_original_and_both_concise_variants_with_optional_mtp() {
         assert!(f.path.ends_with(&format!("Q3_K-{:05}-of-00002.gguf", i + 1)));
         assert!(f.url.ends_with(&format!("/Q3_K/{}", f.path)));
     }
-    for entry in [q3, small, model] {
+    for entry in [q3, model] {
         assert_eq!(entry.settings["mtp_drafts"], 0);
         assert_eq!(entry.script, model.script);
     }
