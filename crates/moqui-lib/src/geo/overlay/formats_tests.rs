@@ -286,6 +286,27 @@ fn delimited_rows_take_their_names_from_the_header_columns() {
     );
 }
 
+/// The elements above a geometry are asked once for it, however many lists of positions it has and however deep they are.
+#[test]
+fn gml_the_elements_above_a_geometry_are_asked_once() {
+    let asked = |members: usize| {
+        let line =
+            r#"<gml:curveMember><gml:LineString><gml:posList>1 2 3 4</gml:posList></gml:LineString></gml:curveMember>"#;
+        let open = "<gml:curveMember><gml:CompositeCurve>".repeat(20);
+        let close = "</gml:CompositeCurve></gml:curveMember>".repeat(20);
+        let text = format!(
+            r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml/3.2"><gml:member><way>
+                <gml:MultiCurve srsName="EPSG:4326">{open}{}{close}</gml:MultiCurve></way></gml:member></gml:FeatureCollection>"#,
+            line.repeat(members)
+        );
+        let before = super::gml::ASKED.get();
+        let overlay = read(text.as_bytes(), OverlayFormat::Gml);
+        assert_eq!(overlay.features.len(), 1);
+        super::gml::ASKED.get() - before
+    };
+    assert_eq!(asked(1), asked(200));
+}
+
 #[test]
 fn gml_features_axis_order_and_crs() {
     let text = r#"<?xml version="1.0" encoding="UTF-8"?>

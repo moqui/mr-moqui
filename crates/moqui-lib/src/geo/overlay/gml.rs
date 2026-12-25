@@ -75,10 +75,18 @@ fn own_dimension(node: &MNode) -> Option<usize> {
     Some(found.clamp(2, 4))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The elements that [`dimension`] asked on this thread: what a test holds the cost of a file by.
+    pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The ordinates of a position by `srsDimension` on the node or above it, 2 when none says.
 fn dimension(node: &MNode) -> usize {
     let mut at = Some(node.clone());
     while let Some(node) = at {
+        #[cfg(test)]
+        ASKED.set(ASKED.get() + 1);
         if let Some(found) = own_dimension(&node) {
             return found;
         }
