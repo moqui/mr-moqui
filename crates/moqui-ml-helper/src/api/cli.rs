@@ -202,7 +202,40 @@ pub fn main(args: &[String]) -> i32 {
             if setup.tls.is_some() { "https" } else { "http" }
         );
     }
-    super::run(setup, std::future::pending())
+    super::run(setup, stopped())
+}
+
+/// How long the engine's shutdown may take after a stop signal, before the process ends without it.
+#[cfg(unix)]
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Completes when the process is told to stop. The first process of a container has no default for these signals:
+/// unhandled, `docker stop` waits out its whole grace and kills it.
+#[cfg(unix)]
+async fn stopped() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (mut term, mut interrupt) = match (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
+        (Ok(term), Ok(interrupt)) => (term, interrupt),
+        (Err(error), _) | (_, Err(error)) => {
+            tracing::warn!("a stop signal ends the helper without shutting its engine down: {error}");
+            return std::future::pending().await;
+        }
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+    tracing::info!("told to stop");
+    std::thread::spawn(|| {
+        std::thread::sleep(STOP_WAIT);
+        std::process::exit(0);
+    });
+}
+
+/// Elsewhere the system ends the process.
+#[cfg(not(unix))]
+async fn stopped() {
+    std::future::pending().await
 }
 
 #[cfg(test)]

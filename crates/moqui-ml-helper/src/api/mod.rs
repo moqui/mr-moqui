@@ -204,7 +204,7 @@ fn confined(
     Ok(())
 }
 
-/// Serves `setup` until `shutdown` completes (the binary's never does: a signal ends it); the exit code.
+/// Serves `setup` until `shutdown` completes (the binary's does on a stop signal); the exit code.
 pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) -> i32 {
     let Setup {
         admin,
@@ -286,6 +286,8 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     let code = runtime.block_on(server::serve(listener, Arc::clone(&state), tls, shutdown));
     drop(runtime);
     state.engine.shutdown();
+    // the kernels built since the last write, for the next start
+    moqui_ml::device::save_kernel_caches();
     code
 }
 

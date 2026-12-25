@@ -36,7 +36,7 @@ serde_json = { workspace = true }
 moqui-ml-api = { workspace = true }
 moqui-audio = { workspace = true }
 # HTTP/1.1 on hyper alone (no axum or tower), on a small Tokio runtime; the engine's calls stay on threads of their own.
-tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros", "io-util", "signal"] }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 bytes = { workspace = true }
