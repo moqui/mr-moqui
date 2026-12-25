@@ -196,7 +196,8 @@ function linesOf(value) {
  * simBridge: the phone's check-in, or its sync turned on or off. sync (true): the user's SIM bridge of this install
  * made, or enabled again, with the phone's name and lines (pushService and importDone as given, else kept); every post
  * sets its device key. sync false: the bridge is disabled, and with deleteRooms its rooms are left by their owner,
- * archived, unmapped and deleted by retention within a day. Out: chatBridgeId, created, importDone, reasonCode
+ * archived, unmapped and deleted by retention within a day. An administrator's disable of one of the user's SIM
+ * bridges holds for a new install of theirs too (syncOff). Out: chatBridgeId, created, importDone, reasonCode
  * (httpStatus for the transition).
  */
 function storeBridge(p) {
@@ -213,8 +214,11 @@ function storeBridge(p) {
     let bridge = Array.from(
         find(BRIDGE).condition("typeEnumId", TYPE).condition("ownerUserId", me).condition("deviceInstallId", install).list()
     )[0]
-    // one an administrator disabled is not turned on again by its phone
-    const stopped = disabledByAdmin(bridge)
+    // one an administrator disabled is not turned on again by its phone, and while its user has one no other install of
+    // theirs makes a new bridge; another phone's bridge they have already goes on
+    const stopped = bridge
+        ? disabledByAdmin(bridge)
+        : Array.from(find(BRIDGE).condition({typeEnumId: TYPE, ownerUserId: me, statusId: "CbsDisabled"}).list()).some(disabledByAdmin)
     const now = ec.user.nowTimestamp
     if (p.sync === false) {
         if (!bridge) return {chatBridgeId: null}
