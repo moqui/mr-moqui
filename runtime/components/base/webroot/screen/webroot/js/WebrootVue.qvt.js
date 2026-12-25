@@ -3632,9 +3632,9 @@
                 root.fetch(target, init).then((response) => {
                     arrived = true;
                     root_.loading--;
-                    root_.getCsrfToken(response);
                     const disposition = response.headers.get("Content-Disposition");
                     if (response.ok && disposition && (disposition.indexOf("attachment") !== -1 || disposition.indexOf("inline") !== -1)) {
+                        root_.getCsrfToken(response);
                         return response.blob().then((blob) => {
                             const match = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
                             const filename = disposition.indexOf("attachment") !== -1 && match && match[1] ? match[1].replace(/['"]/g, "") : "";
@@ -3651,6 +3651,7 @@
                         if (moqui.isJsonAnswer(response.headers)) {
                             try { json = JSON.parse(text); } catch (err) { json = undefined; }
                         }
+                        root_.getCsrfToken(response, json);
                         if (!response.ok) throw { status: response.status, statusText: response.statusText, text, json,
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
@@ -13015,7 +13016,7 @@
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
                 // the sign-out under way (signOutNow)
                 signingOut: null,
-                notificationClient: null, sessionTokenBc: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
+                notificationClient: null, sessionTokenBc: null, ofUserBefore: false, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
                 // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
                 leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
                 // the m-screen-context registrations, oldest first; formsVersion changes as the forms of the screens come and go
@@ -13861,12 +13862,14 @@
                 const color = moqui.getQuasarColor(type);
                 return color === "positive" ? "check_circle" : color === "negative" ? "error" : color === "warning" ? "warning" : "info";
             },
-            // the session token changes with a new session, after login
-            getCsrfToken(response) {
+            // the session token changes with a new session, after login; one whose answer goes to another page may be another
+            // user's (Login as), so the page that loads tells the other tabs
+            getCsrfToken(response, answer) {
                 const token = response && response.headers && response.headers.get ? response.headers.get("X-CSRF-Token") : null;
-                if (token && token.length && token !== this.moquiSessionToken) this.setSessionToken(token, true);
+                if (token && token !== this.moquiSessionToken) this.setSessionToken(token, !(answer && answer.redirectUrl));
             },
             setSessionToken(token, share) {
+                if (this.ofUserBefore) return;
                 this.moquiSessionToken = token;
                 moqui.sessionToken = token;
                 if (share) this.shareSessionToken();
@@ -13875,23 +13878,24 @@
             shareSessionToken() {
                 if (this.sessionTokenBc && this.userId) this.sessionTokenBc.postMessage({ token: this.moquiSessionToken, userId: this.userId });
             },
-            // another user has signed in in this browser: a page of the user before sends nothing more and is loaded anew, as
-            // the user of now
             receiveBcCsrfToken(event) {
                 const { token, userId } = event.data || {};
                 if (!token || !userId) return;
-                if (this.userId && this.userId !== userId) this.reloadForUser();
+                if (this.userId && this.userId !== userId) this.leaveToUser();
                 else if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
             },
-            // at once, but with something typed in it or a call going on, once the user says so
-            reloadForUser() {
-                if (moqui.requestsStopped) return;
-                moqui.requestsStopped = true;
-                const inCall = !!(moqui.call && moqui.call.state && moqui.call.state.current);
-                if (!inCall && !(moqui.watch && moqui.watch.editing())) { moqui.reloadPage(); return; }
-                this.$q.dialog({ title: locText("Another user has signed in"), persistent: true,
+            // Another user has signed in in this browser: this page has no session token from now on, so the server refuses what it
+            // would write. It says so at its top edge, what is behind to be read and copied, and loads as the user of now: by
+            // itself, but not with a form changed or a call on or held.
+            leaveToUser() {
+                if (this.ofUserBefore) return;
+                this.setSessionToken("", false);
+                this.ofUserBefore = true;
+                this.$q.dialog({ title: locText("Another user has signed in"), position: "top", seamless: true, persistent: true, noFocus: true,
                     message: locText("Another user has signed in in this browser. This page is of the user before and saves nothing more: copy what you need, then load it again."),
                     ok: { label: this.labels.reloadPage || locText("Reload Page"), color: "primary", unelevated: true, noCaps: true } }).onOk(() => moqui.reloadPage());
+                const calls = (moqui.call && moqui.call.state) || {};
+                if (!calls.current && !calls.held && !(moqui.watch && moqui.watch.editing())) moqui.reloadPage();
             },
             // a session that expired or that the server ended (a 401): the walk of [ and ] is dropped, as a sign-out drops it
             reLoginCheckShow() {
@@ -13900,6 +13904,7 @@
                 this.reLoginShowDialog();
             },
             reLoginShowDialog() {
+                if (this.ofUserBefore) return;
                 // no MFA data, that would skip the login with the password
                 this.reLoginMfaData = null;
                 this.reLoginOtp = null;
@@ -14295,7 +14300,7 @@
             moqui.sessionToken = this.moquiSessionToken;
             moqui.pageTraceId = config.pageTraceId || "";
             moqui.appRootPath = this.appRootPath;
-            moqui.onSessionToken = (token) => { if (token !== this.moquiSessionToken) this.setSessionToken(token, true); };
+            moqui.onSessionToken = (token, answer) => { if (token !== this.moquiSessionToken) this.setSessionToken(token, !(answer && answer.redirectUrl)); };
             this.$q.dark.set(config.darkMode === "auto" ? "auto" : !!config.darkMode);
             moqui.applyDensity(config.density);
             moqui.applyAppearanceAll();

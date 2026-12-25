@@ -909,9 +909,7 @@
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         // reauth (options): an answer refused for want of a recent sign-in (X-Moqui-Reauth, docs/security/Recent-Auth.md) asks the
         // user to confirm who they are and the request is sent once more, as a form is; a cancel gives the refusal.
-        // stopped: the page is of a user who is signed in no more (reloadForUser): nothing is sent, and no answer comes
         request: (url, options) => {
-            if (moqui.requestsStopped) return new Promise(() => {});
             const opts = options || {};
             const method = (opts.method || "GET").toUpperCase();
             const headers = Object.assign({ Accept: opts.accept || "application/json" }, opts.headers);
@@ -958,7 +956,7 @@
                 const result = { ok: response.ok, status: response.status, statusText: response.statusText, headers: response.headers, text, json, response };
                 moqui.noteAnswer(response.status, response.headers);
                 const token = response.headers.get("X-CSRF-Token");
-                if (token && moqui.onSessionToken) moqui.onSessionToken(token);
+                if (token && moqui.onSessionToken) moqui.onSessionToken(token, json);
                 // the user preferences the request set (percent-encoded JSON), which the page applies (moqui.applyPreference)
                 const preferences = response.headers.get("X-Moqui-Preferences");
                 if (preferences && moqui.onPreferences) {

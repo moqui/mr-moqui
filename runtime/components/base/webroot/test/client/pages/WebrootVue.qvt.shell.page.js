@@ -903,7 +903,7 @@ test("the browser's tabs share a user's session token, and a tab of another user
     const sent = [];
     const tab = (userId) => {
         const vm = makeRoot({ sessionToken: "T1" }, { userId, reloads: 0, sessionTokenBc: { postMessage: (message) => sent.push(message) } });
-        vm.reloadForUser = () => { vm.reloads++; };
+        vm.leaveToUser = () => { vm.reloads++; };
         return vm;
     };
     const saved = moqui.sessionToken;
@@ -940,31 +940,15 @@ test("a page tells the other tabs whose session it has as it loads, the one afte
     }
 });
 
-test("a tab of the user before loads anew at once, but with something typed in it or a call going on once its user says so; it sends nothing", async () => {
-    const saved = { reload: moqui.reloadPage, call: moqui.call, watch: moqui.watch, fetch: window.fetch };
-    const asked = async (watch, call) => {
-        let reloads = 0, fetched = 0, shown = null, press = null;
-        moqui.reloadPage = () => { reloads++; };
-        window.fetch = () => { fetched++; return new Promise(() => {}); };
-        Object.assign(moqui, { watch, call });
-        const vm = makeRoot({ sessionToken: "T1" }, { userId: "U1", $q: { dialog: (options) => { shown = options; return { onOk(run) { press = run; } }; } } });
-        try {
-            vm.receiveBcCsrfToken({ data: { token: "T2", userId: "U2" } });
-            vm.receiveBcCsrfToken({ data: { token: "T3", userId: "U2" } });
-            moqui.watch = saved.watch;
-            moqui.request("/rest/anything", { method: "POST" });
-            const atOnce = reloads;
-            if (press) press();
-            return [atOnce, !!shown && shown.persistent && !shown.cancel, reloads, fetched];
-        } finally { moqui.requestsStopped = false; }
-    };
+test("a token whose answer goes to another page is not told to the other tabs", () => {
+    const sent = [], saved = moqui.sessionToken;
+    const vm = makeRoot({ sessionToken: "T1" }, { userId: "U1", sessionTokenBc: { postMessage: (message) => sent.push(message.token) } });
     try {
-        assert.deepEqual(await asked({ editing: () => false }, { state: { current: null } }), [1, false, 1, 0]);
-        assert.deepEqual(await asked({ editing: () => true }, null), [0, true, 1, 0], "something typed");
-        assert.deepEqual(await asked(undefined, { state: { current: "C1" } }), [0, true, 1, 0], "a call");
-    } finally {
-        moqui.reloadPage = saved.reload; moqui.call = saved.call; moqui.watch = saved.watch; window.fetch = saved.fetch;
-    }
+        vm.getCsrfToken({ headers: { get: () => "T2" } }, { redirectUrl: "/qapps" });
+        assert.deepEqual([vm.moquiSessionToken, sent], ["T2", []]);
+        vm.getCsrfToken({ headers: { get: () => "T3" } }, { screenUrl: "/qapps" });
+        assert.deepEqual([vm.moquiSessionToken, sent], ["T3", ["T3"]]);
+    } finally { moqui.sessionToken = saved; }
 });
 
 // Runs work with a shell that signs out: what it told, where it went, and what of the user it ended (push, the crypto store, a hook).

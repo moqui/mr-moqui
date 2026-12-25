@@ -41,7 +41,7 @@ inline script and no inline event handler, and the settings are a data block:
 
 | Key | Meaning |
 |---|---|
-| `sessionToken` | the CSRF token. `moqui.request` sends it as `X-CSRF-Token` on writes and a form adds `moquiSessionToken`. A response header `X-CSRF-Token` replaces it, and the other tabs are told through a `BroadcastChannel`, with whose session it is, as they are when a page loads: a tab of another user sends nothing more and loads anew, one with something typed in it or a call going on once its user presses the button of the dialog that says so. |
+| `sessionToken` | the CSRF token. `moqui.request` sends it as `X-CSRF-Token` on writes and a form adds `moquiSessionToken`. A response header `X-CSRF-Token` replaces it, and the other tabs are told through a `BroadcastChannel`, with whose session it is, as they are when a page loads: a tab of another user has no token from then on, so the server refuses what it would write; it says so in a notice at its top edge and loads anew by itself, but with a form changed or a call on or held only by the notice's button. A token whose answer has a `redirectUrl` (Login as) is not told to the others: the page that loads tells its own. |
 | `appHost`, `appRootPath` | host with port, and the context path (empty here) |
 | `basePath`, `linkBasePath` | `/apps` and `/qapps`: screens are fetched under the first and the address of the page is under the second. `getLinkPath` converts. |
 | `userId`, `username`, `userFullName` | the signed-in user |
