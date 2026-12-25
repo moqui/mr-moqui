@@ -1183,7 +1183,7 @@ impl EntityFacade {
     /// REPEATABLE READ or SERIALIZABLE, see [`EntityGroup::with_snapshot_reads`]) rather than what was committed when
     /// the statement began. Such a frame does not store its finds in the shared cache: a commit it does not see may
     /// have been evicted for before the find's store fence was taken.
-    pub fn snapshot_frame(&self, name: &str) -> bool {
+    pub(crate) fn snapshot_frame(&self, name: &str) -> bool {
         let model = self.inner.model.model();
         let Ok(entity) = self.definition(&model, name) else {
             return false;
