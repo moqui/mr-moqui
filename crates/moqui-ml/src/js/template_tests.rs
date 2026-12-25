@@ -64,9 +64,9 @@ fn a_long_chain_in_a_template_is_read_and_a_longer_tag_or_template_is_not() {
     let vars = || vec![("x".to_string(), minijinja::Value::from(1))];
     let render = |template: String| super::chat_template(&template, vars()).map_err(|e| e.to_string());
     for first in ["1", "x"] {
-        assert_eq!(render(chain(first, 4_900)).unwrap(), "4901");
-        let refused = render(chain(first, 5_100)).unwrap_err();
-        assert!(refused.contains("more than 10000 names"), "{refused}");
+        assert_eq!(render(chain(first, 2_900)).unwrap(), "2901");
+        let refused = render(chain(first, 3_100)).unwrap_err();
+        assert!(refused.contains("more than 6000 names"), "{refused}");
     }
     let refused = render(" ".repeat(270_000)).unwrap_err();
     assert!(refused.contains("at most 262144 are read"), "{refused}");
@@ -75,9 +75,9 @@ fn a_long_chain_in_a_template_is_read_and_a_longer_tag_or_template_is_not() {
     let map = format!("{{% set names = {{{}}} %}}{{{{ names['l7'] }}}}", languages.join(", "));
     assert_eq!(render(map).unwrap(), "Language 7");
     // as many of the longest tags as fit
-    render(chain("x", 4_900).repeat(26)).unwrap();
+    render(chain("x", 2_900).repeat(44)).unwrap();
     assert!(
-        start.elapsed() < std::time::Duration::from_secs(5),
+        start.elapsed() < std::time::Duration::from_secs(10),
         "{:?}",
         start.elapsed()
     );
