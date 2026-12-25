@@ -71,7 +71,7 @@ fn a_read_over_its_budget_is_cut_and_shows_only_the_refs_it_kept() {
 fn what_is_marked_in_the_page_is_not_in_a_read_nor_in_the_names_made_of_it() {
     // (node, its parent, its attributes), each node's id 100 more than its place
     type Node = (&'static str, i64, &'static [(&'static str, &'static str)]);
-    let dom: [Node; 12] = [
+    let dom: [Node; 15] = [
         ("#document", -1, &[]),
         ("TR", 0, &[]),
         ("TD", 1, &[]),
@@ -84,6 +84,9 @@ fn what_is_marked_in_the_page_is_not_in_a_read_nor_in_the_names_made_of_it() {
         ("INPUT", 0, &[("id", "note")]),
         ("SECTION", 0, &[("aria-label", "Orders")]),
         ("B", 10, &[("data-picture-kept", "0")]),
+        ("DETAILS", 0, &[]),
+        ("P", 12, &[]),
+        ("P", 12, &[("data-picture-kept", "0")]),
     ];
     let mut strings: Vec<String> = Vec::new();
     let mut string = |text: &str| {
@@ -111,7 +114,7 @@ fn what_is_marked_in_the_page_is_not_in_a_read_nor_in_the_names_made_of_it() {
             "childIds": children.iter().map(ToString::to_string).collect::<Vec<_>>() })
     };
     let mut nodes = vec![
-        node(100, "RootWebArea", "", &[101, 106, 108, 109, 110, 900]),
+        node(100, "RootWebArea", "", &[101, 106, 108, 109, 110, 112, 900]),
         node(101, "row", "Ann 123-45", &[102, 104]),
         node(102, "cell", "Ann", &[103]),
         node(103, "StaticText", "Ann", &[]),
@@ -125,6 +128,11 @@ fn what_is_marked_in_the_page_is_not_in_a_read_nor_in_the_names_made_of_it() {
         node(901, "StaticText", "123-45", &[]),
         node(110, "region", "Orders", &[111]),
         node(111, "StaticText", "123-45", &[]),
+        node(112, "group", "", &[902]),
+        // the browser's own part of an open panel, with what the page put in it
+        node(902, "generic", "", &[113, 114]),
+        node(113, "StaticText", "Total 41", &[]),
+        node(114, "StaticText", "123-45", &[]),
         // it came and went while the page was read
         node(900, "StaticText", "123-45", &[]),
     ];
@@ -143,6 +151,9 @@ fn what_is_marked_in_the_page_is_not_in_a_read_nor_in_the_names_made_of_it() {
          [kept from agents: field ssn, kept from AI]\n\
          [e109] textbox\n\
          [e110] region \"Orders\"\n  \
+         [kept from agents: field ssn, kept from AI]\n\
+         [e112] group\n  \
+         text \"Total 41\"\n  \
          [kept from agents: field ssn, kept from AI]\n\
          [kept from agents: a part of the page that changed while it was read]\n"
     );

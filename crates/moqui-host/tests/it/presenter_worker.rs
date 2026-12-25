@@ -36,6 +36,9 @@ const HOME: &str = "<!doctype html><title>Orders</title><h1>Find Orders</h1>\
     <label>Due <input id=due type=date value=2026-03-04></label>\
     <label>Count <input id=count type=number value=17></label>\
     <label>Note <textarea id=note>two words</textarea></label>\
+    <label>Status <select id=status><option>Placed</option><option selected>Approved</option></select></label>\
+    <details open><summary>Totals</summary><p>grand total 41</p></details>\
+    <label>Done <progress max=100 value=60></progress></label>\
     <label>Attachment <input id=file type=file></label>\
     <button onclick=\"document.getElementById('out').textContent = document.getElementById('region').value + ' shown'\">Show</button>\
     <p id=out>nothing yet</p>";
@@ -256,7 +259,7 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         let after = after["text"].as_str().unwrap();
         assert!(after.contains("west shown"), "{after}");
         // a field's own inner parts are part of it: its value is read, and nothing of it is said to be left out
-        for value in ["value=\"west\"", "2026-03-04", "17", "two words"] {
+        for value in ["value=\"west\"", "2026-03-04", "17", "two words", "Approved", "grand total 41"] {
             assert!(after.contains(value), "{value} in {after}");
         }
         assert!(!after.contains("kept from agents"), "{after}");

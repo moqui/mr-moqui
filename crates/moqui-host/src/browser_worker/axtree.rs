@@ -69,6 +69,21 @@ pub(crate) struct Kept {
     known: HashSet<i64>,
     /// Those of them that are inputs and text areas, whose inner parts the browser makes and a copy does not have.
     fields: HashSet<i64>,
+    /// Those that the browser puts parts of its own in, around the page's ([`HOLDERS`]).
+    holders: HashSet<i64>,
+}
+
+/// The elements that the browser makes parts of its own in, which a copy of the page does not have: what the page put in
+/// an open `details` or a `select` stands under one.
+const HOLDERS: [&str; 6] = ["select", "details", "audio", "video", "progress", "meter"];
+
+/// What a node is in, for the browser's own parts in it, which carry no mark.
+#[derive(Clone, Copy, PartialEq)]
+enum Inside {
+    /// An input or a text area: they are its value, which is `told` or not.
+    Field { told: bool },
+    /// One of [`HOLDERS`]: they say nothing, and what the page put in them is judged by its own marks.
+    Holder,
 }
 
 impl Kept {
@@ -141,6 +156,15 @@ impl Kept {
             }
         }
         let id_of = |node: usize| ids.get(node).and_then(Value::as_i64);
+        let named = |elements: &[&str]| -> HashSet<i64> {
+            (0..count)
+                .filter(|node| {
+                    let name = string(names.get(*node)).unwrap_or_default();
+                    elements.iter().any(|element| name.eq_ignore_ascii_case(element))
+                })
+                .filter_map(id_of)
+                .collect()
+        };
         Some(Self {
             closed: (0..count)
                 .filter_map(|node| {
@@ -155,15 +179,8 @@ impl Kept {
                 .filter_map(|node| Some((id_of(node)?, attribute(node, "aria-label").map(str::to_string))))
                 .collect(),
             known: (0..count).filter_map(id_of).collect(),
-            fields: (0..count)
-                .filter(|node| {
-                    let name = string(names.get(*node)).unwrap_or_default();
-                    ["input", "textarea"]
-                        .iter()
-                        .any(|field| name.eq_ignore_ascii_case(field))
-                })
-                .filter_map(id_of)
-                .collect(),
+            fields: named(&["input", "textarea"]),
+            holders: named(&HOLDERS),
         })
     }
 
@@ -173,6 +190,7 @@ impl Kept {
         self.unnamed.extend(other.unnamed);
         self.known.extend(other.known);
         self.fields.extend(other.fields);
+        self.holders.extend(other.holders);
     }
 
     /// Why the node `id` is left out, if it is.
@@ -294,13 +312,14 @@ impl<'a> Page<'a> {
     }
 }
 
-/// `field` is the input or text area the node is in, if any: whether its value is not told.
+/// `inside` is the nearest element above the node that the browser makes parts of its own in, if no other of the page's is
+/// between.
 fn walk(
     node: &Value,
     page: &Page<'_>,
     depth: usize,
     parent_name: Option<&str>,
-    mut field: Option<bool>,
+    mut inside: Option<Inside>,
     out: &mut Writer,
 ) {
     let ignored = node.get("ignored").and_then(Value::as_bool).unwrap_or(false);
@@ -309,10 +328,17 @@ fn walk(
     let id = node.get("backendDOMNodeId").and_then(Value::as_i64);
     let mut unnamed = false;
     if let (Some(kept), Some(id)) = (page.kept, id) {
-        // a part of the field it is in, which is not marked; of one whose value is not told nothing is
-        let part = field.filter(|_| !kept.known.contains(&id));
-        if part == Some(true) {
-            return;
+        // a part of the browser's own, which is not marked
+        let part = inside.filter(|_| !kept.known.contains(&id));
+        match part {
+            Some(Inside::Field { told: false }) => return,
+            Some(Inside::Holder) => {
+                for child in page.children(node) {
+                    walk(child, page, depth, parent_name, inside, out);
+                }
+                return;
+            }
+            Some(Inside::Field { told: true }) | None => {}
         }
         if let Some(why) = kept.why(id).filter(|_| part.is_none()) {
             if why != SECRET_FIELD || !page.typed(node, depth, out) {
@@ -325,7 +351,11 @@ fn walk(
             unnamed = true;
         }
         if kept.fields.contains(&id) {
-            field = Some(unnamed);
+            inside = Some(Inside::Field { told: !unnamed });
+        } else if kept.holders.contains(&id) {
+            inside = Some(Inside::Holder);
+        } else if part.is_none() {
+            inside = None;
         }
     }
     let mut child_depth = depth;
@@ -366,7 +396,7 @@ fn walk(
         return;
     }
     for child in page.children(node) {
-        walk(child, page, child_depth, named, field, out);
+        walk(child, page, child_depth, named, inside, out);
     }
 }
 
