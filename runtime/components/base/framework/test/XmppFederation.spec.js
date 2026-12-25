@@ -400,6 +400,8 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const messages = () => sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: id, eventTypeEnumId: "CetMessage"})
             .orderBy("eventSeq").list()).map((row) => row.redactedDate ? "taken back" : row.bodyText))
         const corrected = say("guest@remote.test/phone", "Hello all", "g2", {replaceId: "g1"})
+        // sent again with the same id: taken, and passed on to nobody again, nor kept
+        const repeated = say("guest@remote.test/phone", "Hello others", "g2", {replaceId: "g1"})
         const afterEdit = messages()
         const meddled = [say("other@else.test/pc", "Mine", "o1", {replaceId: "g1"}), say("other@else.test/pc", "gone", "o2", {retractId: "g1"})]
         const afterMeddling = messages()
@@ -414,7 +416,7 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
             .condition("transactionId", "like", "xmpp-change:%").list())).map((row) => row.transactionId.split(":")[1])
         join("third@chat.remote.test/pc", "Third", "unavailable")
         const takenBack = say("guest@remote.test/phone", "This person took a message back", "g3", {retractId: "g1"})
-        const changes = {corrected, afterEdit, meddled, afterMeddling, unknown, awaited, afterAwaited, servers, takenBack, afterRetract: messages()}
+        const changes = {corrected, repeated, afterEdit, meddled, afterMeddling, unknown, awaited, afterAwaited, servers, takenBack, afterRetract: messages()}
         const guestName = sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "guest@remote.test").one()?.displayName)
         // a person's apps in the room: the ten that joined last
         for (let app = 0; app < 11; app++) join("apps@else.test/app" + app, "App" + app)
@@ -451,6 +453,7 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         said.occupantList.length == 2
         stored == 1
         changes.corrected.outcome == "reflect" && changes.corrected.body == "Hello all"
+        changes.repeated.outcome == "accepted" && changes.repeated.occupantList == null
         changes.afterEdit == ["Hello all"]
         changes.meddled.every((answer) => answer.outcome == "refused" && answer.reasonCode == "notOwn")
         changes.afterMeddling == ["Hello all"]

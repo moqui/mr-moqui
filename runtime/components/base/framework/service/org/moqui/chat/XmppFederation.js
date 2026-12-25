@@ -768,7 +768,8 @@ function roomMessage(p) {
     shared[APPLIED] = null
   }
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
-  if (change && outcome.outcome !== 'accepted') return { outcome: 'accepted', chatRoomId: p.chatRoomId }
+  // a change sent again was passed on the first time, or is when it is applied; the text of the repeat is nobody's
+  if (change && (outcome.duplicate || outcome.outcome !== 'accepted')) return { outcome: 'accepted', chatRoomId: p.chatRoomId }
   return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId,
     body: String(p.body || '').slice(0, MAX_TEXT), oobList: media, changeList: applied }
 }
@@ -837,7 +838,7 @@ function ingestChange(item) {
   return ingestMarked(person + digest(item.externalUserId + '\n' + item.externalEventId, 40), Object.assign(item, { waitMinutes: CHANGE_WAIT_MINUTES }))
 }
 
-/** ingest#Event of one item on the federation bridge, as its adapter's webhook would: the item's outcome. */
+/** ingest#Event of one item on the federation bridge, as its adapter's webhook would: the item's outcome, and duplicate for one sent before. */
 function ingestMarked(transactionId, item) {
   const shared = ec.context.sharedMap
   const marked = shared._chatBridgeWebhook
@@ -850,7 +851,8 @@ function ingestMarked(transactionId, item) {
     shared._chatBridgeWebhook = marked === undefined ? null : marked
   }
   const outcome = Array.from(ingested.outcomeList || [])[0] || {}
-  return { outcome: outcome.outcome || (ingested.reasonCode ? 'rejected' : null), reasonCode: outcome.reasonCode || ingested.reasonCode || null }
+  return { outcome: outcome.outcome || (ingested.reasonCode ? 'rejected' : null), reasonCode: outcome.reasonCode || ingested.reasonCode || null,
+    duplicate: ingested.duplicate === true }
 }
 
 /**
