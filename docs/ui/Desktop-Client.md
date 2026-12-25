@@ -500,6 +500,11 @@ files the library's `parts.json` lists for the part) are in `libs.txt`; a golden
   OS or a notification (`mailto:`, `tel:`, `sip:`, a chat or ring notification) is kept by the host until the shell takes it, across a sign-in or a load (`client/windows.rs` `open_page`);
   a sign-in keeps it only when the account that was current when it came signs in again, and another account's drops
   it.
+- **The header's counts** (`countItems` of `Root.qvue`, the same in the mobile app): Chat, mail and Notifications, each a
+  button to its screen with a badge from `shellCounts`, live. Mail and messages have one button where the theme has both
+  screens (`STRT_MAIL_SCREEN`, `STRT_MESSAGES_SCREEN`): the mail icon, to the mail screen (the unified inbox), its badge the two
+  counts added up, its tooltip and accessible label each of them (Mail: 3, Messages: 2). With only one of the two screens it is
+  that one's button, name and count; with neither, Mail to the comms app's Inbox.
 - **The palette:** the header's Search and Mod+K (Ctrl+K, ⌘K on a Mac) open the web's palette (`m-shell-palette`,
   [Qvt-Client](Qvt-Client.md#the-shell-in-the-client)) over the server's `shellSearch`, with the apps' screens and actions
   (which open in app windows), and Recent and Saved finds: the server's screens opened in app windows, newest first (at
@@ -581,8 +586,10 @@ the tabs' Chromium is the one the app was built with and can fall behind Chromiu
 browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet.
 The strip over the tabs is the app's own: the tabs, ＋
 for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
-beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
-its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
+beside the page as a column, the counts of the app (each opens the column on its tray tab; mail and messages are one
+count where the app has both, which opens the inbox; in a window under 880 px, with no room for the column, a count
+brings the app in front) and the call you are in, with its microphone and Leave. When the column closes, the app goes
+back to the screen a count took it from. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
 the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
 Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
 the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What

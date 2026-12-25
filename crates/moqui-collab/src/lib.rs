@@ -23,9 +23,11 @@
 //! A document key names its record: `WikiPage:<wikiPageId>` is a wiki page, whose markdown the document is
 //! ([`markdown`]); the user needs view access to join and update access to change it (`WikiServices.get#WikiPageAccess`).
 //! The page's text is written only as a version (`WikiServices.update#WikiPage`), never on each keystroke, so its history
-//! is the saves; the document between saves is its CollabDocument row. A page changed outside co-editing while no one had
-//! changes open is read again when the next editor joins; with changes open, the co-edited text is kept (logged) and
-//! the next save writes over it, the other change staying in the page's history.
+//! is the saves; the document between saves is its CollabDocument row. The version is made of the document as it is once
+//! `update#WikiPage` holds the page, and its row is stored with it ([`page::own_save`]). A page's file changed outside
+//! co-editing is merged into the document when the next editor opens it, when an agent reads or edits it, and at the latest
+//! by the next version ([`page::take_outside`]); a board with open changes keeps its own drawing. A service that writes a
+//! page's text does not change it outside: `update#WikiPage` goes through the document ([`page::before_write`]).
 //!
 //! In a cluster an update is relayed once to the other servers that have the document open (`collab-update`). One that
 //! is lost there is recovered from the row (plans/archive/High-Level-Review.md HL-018): each [`tick`] reads the stamps of the
@@ -41,12 +43,14 @@
 //! entry below: `org.moqui.resource.CollabServices` ([`service`]). moqui-host links it in every build and calls the rooms
 //! from its WebSocket; the browser build leaves it out, and its services report that `collab` is not built in.
 
+pub mod agents;
 mod board;
 mod edit;
 pub mod form;
 pub mod markdown;
 mod meeting;
 mod nesting;
+pub mod page;
 pub use edit::{edit_board, read_board, BoardEdit};
 pub use meeting::Meeting;
 pub mod service;
@@ -82,6 +86,9 @@ const COLLAB_DOCUMENT: &str = "moqui.resource.CollabDocument";
 const COLLAB_EDITOR: &str = "moqui.resource.CollabDocumentEditor";
 /// The state is written this long after the last edit.
 const FLUSH_AFTER: Duration = Duration::from_millis(1500);
+/// The state is written this long after it was last, though the typing goes on: the other servers of a cluster and those who
+/// read the page's text are no further behind.
+const FLUSH_LATEST: Duration = Duration::from_secs(5);
 /// A document on database files is saved as a version after this long without an edit.
 const IDLE_SAVE: Duration = Duration::from_secs(120);
 /// A member's access to the page is asked again by the [`tick`] once its answer is this old (SEC-TLS-112).
@@ -156,10 +163,10 @@ pub enum Event {
 #[derive(Debug, Clone)]
 struct WikiTarget {
     codec: Codec,
+    /// Its file is Markdown, not HTML or a plain text.
+    markdown: bool,
     wiki_space_id: String,
     wiki_page_id: String,
-    page_path: String,
-    page_name: String,
     /// The space keeps its pages on database files (each save a version row), not in git.
     on_database: bool,
 }
@@ -219,11 +226,11 @@ struct Room {
     /// The depth of the document's shared types, which an editor's update may not take past its bound (SEC-TLS-118).
     nesting: nesting::Nesting,
     target: WikiTarget,
-    /// Changed since the state was last written.
-    dirty: bool,
+    /// Since when it has changes that are not in its row.
+    dirty: Option<Instant>,
     changed_at: Instant,
     /// The editors whose changes are in no version yet, and the last of them: a user's id, or the editor key of an
-    /// agent's changes for one ([`agent_tools::editor_key`]).
+    /// agent's changes for one ([`editor_of`]).
     unsaved: BTreeSet<String>,
     meeting_names: BTreeSet<String>,
     last_editor: Option<String>,
@@ -246,6 +253,12 @@ struct Room {
 }
 
 impl Room {
+    /// It was changed just now.
+    fn touched(&mut self) {
+        self.changed_at = Instant::now();
+        self.dirty.get_or_insert(self.changed_at);
+    }
+
     /// No one is in it, and nothing holds it open.
     fn left(&self) -> bool {
         lock(&self.present).members == 0 && self.held_until.is_none_or(|until| until <= Instant::now())
@@ -412,44 +425,59 @@ fn access(page_id: &str, user_id: &str) -> Result<Access, Refusal> {
     })
 }
 
+/// Have the next find of what a page and its file are kept in read the database. A transaction with a cache answers a find by the
+/// whole key from the row it read before, which another may have written since; its own writes stay.
+fn forget_pages_read() -> Result<(), Error> {
+    let facade = entity()?;
+    for entity in [
+        "moqui.resource.wiki.WikiPage",
+        "moqui.resource.DbResource",
+        "moqui.resource.DbResourceFile",
+    ] {
+        moqui_core::entity::cache::forget_frame_reads(&facade, entity);
+    }
+    Ok(())
+}
+
+/// The text of a page's file as it is now, empty when there is none, and the version that is.
+pub(crate) fn file_now(location: &str) -> Result<(String, Option<String>), Refusal> {
+    forget_pages_read()?;
+    let read = ExecutionContext::with_current(|ec| {
+        let _authz = ec.disable_authz();
+        let resources = ec.factory().resource();
+        let file = resources.get(location)?;
+        // one that is there and cannot be read is not an empty page
+        let text = if file.try_exists()? && file.is_file() {
+            file.read_text()?
+        } else {
+            String::new()
+        };
+        let version = resources.current_version(location).ok().flatten();
+        Ok::<_, Error>((text, version.map(|version| version.version_name)))
+    });
+    let read = read.ok_or_else(|| Refusal::new(500, "no execution context"))?;
+    read.map_err(|err| Refusal::new(500, format!("the page's file is not read: {}", err.message())))
+}
+
 /// The page, its text and the version it is at.
 fn read_page(page_id: &str, on_database: bool) -> Result<(WikiTarget, String, Option<String>), Refusal> {
+    forget_pages_read()?;
     let info = call_internal(
         "org.moqui.resource.WikiServices.get#WikiPageInfoById",
         &[("wikiPageId", Value::string(page_id))],
     )
     .map_err(|err| Refusal::new(404, err.message()))?;
     let location = text(&info, "pageLocation");
-    let (page_text, version) = ExecutionContext::with_current(|ec| {
-        let _authz = ec.disable_authz();
-        let resources = ec.factory().resource();
-        let page_text = resources.location_text(&location).unwrap_or_default();
-        let version = resources
-            .current_version(&location)
-            .ok()
-            .flatten()
-            .map(|version| version.version_name);
-        (page_text, version)
-    })
-    .ok_or_else(|| Refusal::new(500, "no execution context"))?;
-    // the name update#WikiPage keeps the page at its path by: the last segment, the space's own id for its home page
-    let wiki_space_id = text(&info, "wikiSpaceId");
-    let page_path = text(&info, "pagePath");
-    let page_name = match page_path.rsplit_once('/') {
-        Some((_, last)) => last.to_string(),
-        None if page_path.is_empty() => wiki_space_id.clone(),
-        None => page_path.clone(),
-    };
+    let (page_text, version) = file_now(&location)?;
     let target = WikiTarget {
         codec: if location.ends_with(".excalidraw") {
             Codec::Board
         } else {
             Codec::Markdown
         },
-        wiki_space_id,
+        markdown: location.ends_with(".md") || location.ends_with(".markdown"),
+        wiki_space_id: text(&info, "wikiSpaceId"),
         wiki_page_id: page_id.to_string(),
-        page_path,
-        page_name,
         on_database,
     };
     Ok((target, page_text, version))
@@ -461,12 +489,27 @@ fn entity() -> Result<moqui_core::entity::EntityFacade, Error> {
         .ok_or_else(|| Error::new("no entity facade"))
 }
 
+/// The document's row as the database has it, past what this transaction read of it before.
 fn stored(key: &str) -> Result<Option<moqui_core::entity::EntityValue>, Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     Ok(entity()?
         .find(COLLAB_DOCUMENT)?
         .eq("documentKey", Value::string(key))
+        .stored()
         .one()?)
+}
+
+/// Whose a change is that is made on this thread for `user_id`: an agent's are told from its user's own, by a tool of a screen
+/// ([`agent_tools::editor_key`]) as by a call of an agent of another program, which has no screen.
+fn editor_of(user_id: &str) -> String {
+    if ExecutionContext::with_current(ExecutionContext::agent_origin)
+        .flatten()
+        .is_some()
+    {
+        format!("{ASSIST_EDITOR}{user_id}")
+    } else {
+        agent_tools::editor_key(user_id)
+    }
 }
 
 /// The user an editor is, or changes the document for.
@@ -488,6 +531,7 @@ fn editors_of(facade: &moqui_core::entity::EntityFacade, key: &str) -> Result<BT
     Ok(facade
         .find(COLLAB_EDITOR)?
         .eq("documentKey", Value::string(key))
+        .stored()
         .list()?
         .iter()
         .map(row_editor)
@@ -533,6 +577,19 @@ fn write_editors(
         row.create(facade)?;
     }
     Ok(())
+}
+
+/// Note in `row` that the document is the same as the page's `text`, at `version`: by its hash, and as the text itself, from
+/// which a change of the file is told ([`page::take_outside`]).
+fn set_base(row: &mut moqui_core::entity::EntityValue, codec: Codec, text: &str, version: Option<&str>) {
+    row.set("baseTextHash", Value::string(text_hash(text)));
+    // a board is not merged by its text
+    if matches!(codec, Codec::Markdown) {
+        row.set("baseText", Value::string(text));
+    }
+    if let Some(version) = version {
+        row.set("baseVersionName", Value::string(version));
+    }
 }
 
 fn bytes_of(row: &moqui_core::entity::EntityValue, field: &str) -> Vec<u8> {
@@ -679,28 +736,33 @@ struct Kept {
     meeting_names: BTreeSet<String>,
     /// Read from the page's text: its row is not there, or has another text's state.
     seeded: bool,
+    /// The page's text was changed outside co-editing since the row's state: that state is there, and `doc` is what it becomes
+    /// ([`page::adopt`]).
+    outside: bool,
     stored: bool,
     stamp: Option<i64>,
-    text_hash: String,
+    text: String,
     version: Option<String>,
 }
 
 /// Read a document from its row, or from the page's text. Nothing is written.
 fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
-    let (target, page_text, version) = read_page(page_id, on_database)?;
-    let hash = text_hash(&page_text);
+    // the row first: the document of a version made between the two is read as changed by that version, and taken again
     let row = stored(key)?;
+    let (target, page_text, version) = read_page(page_id, on_database)?;
     let mut doc = Doc::new();
     let mut nesting = nesting::Nesting::for_room(key);
     let mut unsaved = BTreeSet::new();
     let mut meeting_names = BTreeSet::new();
     let mut seed = true;
+    let mut outside = false;
     if let Some(row) = &row {
         let editors = stored_editors(key)?;
-        let same_text = row.get("baseTextHash").map(to_plain_string).as_deref() == Some(hash.as_str());
-        if same_text || !editors.is_empty() {
-            if !same_text {
-                tracing::warn!("co-edited {key}: the page changed outside co-editing while changes were open; the co-edited text is kept and its next save writes over the change, which stays in the page's history");
+        let same_text = page::has_text(row, &page_text);
+        // another server may have the page open with the row's state: a new document of the text would say it all twice there
+        if same_text || target.markdown || !editors.is_empty() {
+            if !same_text && !target.markdown {
+                tracing::warn!("co-edited {key}: it changed outside co-editing while changes were open; the co-edited one is kept and its next save writes over the change, which stays in the page's history");
             }
             let state = bytes_of(row, "stateData");
             // a state stored before its updates were checked (SEC-TLS-118) may nest types past the bound, which a
@@ -712,6 +774,16 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
                 match read {
                     Ok(()) => {
                         seed = false;
+                        if target.markdown {
+                            match page::take_outside(&doc, row, &page_text, !editors.is_empty()) {
+                                Ok(taken) => outside = taken,
+                                // it opens as it was, so that it can be made shorter
+                                Err(refusal) => tracing::error!(
+                                    "co-edited {key}: a change of the page outside co-editing is not in it: {}",
+                                    refusal.message
+                                ),
+                            }
+                        }
                         unsaved = editors;
                         meeting_names = row
                             .get("meetingEditorNames")
@@ -740,17 +812,31 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
         unsaved,
         meeting_names,
         seeded: seed,
+        outside,
         stored: row.is_some(),
         stamp: row.as_ref().and_then(stamp_of),
-        text_hash: hash,
+        text: page_text,
         version,
     })
 }
 
+/// How often a document is read again because its page was written while it was read.
+const LOAD_ROUNDS: usize = 5;
+
 /// The room of a document, loaded from its row or seeded from the page's text.
 fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>, Refusal> {
+    for _ in 0..LOAD_ROUNDS {
+        if let Some(room) = load_once(key, page_id, on_database)? {
+            return Ok(room);
+        }
+    }
+    Err(Refusal::new(409, "the page is changing just now: try again"))
+}
+
+/// [`load`], or None when the page or its document was written meanwhile.
+fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<Mutex<Room>>>, Refusal> {
     if let Some(room) = room_of(key) {
-        return Ok(room);
+        return Ok(Some(room));
     }
     let Kept {
         target,
@@ -759,25 +845,32 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         unsaved,
         meeting_names,
         seeded,
+        outside,
         stored,
         mut stamp,
-        text_hash,
+        text,
         version,
     } = kept(key, page_id, on_database)?;
+    if outside {
+        if page::adopt(key, page_id, on_database)? {
+            return Ok(None);
+        }
+        return Err(Refusal::new(409, "the page is changing just now: try again"));
+    }
     if seeded {
         let written = write_row(
             key,
             (target.codec, &doc, &mut nesting),
             (if stored { Stored::Replace } else { Stored::Insert }, None),
-            Some(&text_hash),
-            version.as_deref(),
+            Some((&text, version.as_deref())),
             (&unsaved, &meeting_names),
+            None,
             None,
         )?;
         if written.adopt_existing {
             // Another node seeded the document while this join read its wiki page.
             // Its Yjs item ids are already authoritative for other editors.
-            return load(key, page_id, on_database);
+            return Ok(None);
         }
         stamp = written.stamp;
     }
@@ -792,7 +885,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         board_candidate: None,
         nesting,
         target,
-        dirty: false,
+        dirty: None,
         changed_at: Instant::now(),
         unsaved,
         meeting_names,
@@ -807,7 +900,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     // another join may have loaded it meanwhile: keep the first
     let mut all = lock(rooms());
     let open = all.entry(key.to_string()).or_insert(Open { room, present });
-    Ok(Arc::clone(&open.room))
+    Ok(Some(Arc::clone(&open.room)))
 }
 
 /// How a row's stored state is taken.
@@ -833,15 +926,21 @@ struct Written {
     state_bytes: usize,
 }
 
-/// Write the document's state and snapshot. `known` is the stamp of the row this server last read or wrote.
+/// A change of the document made while its row is held, once what the row has is merged: false when it made none, and
+/// nothing is written.
+type Edit<'a> = &'a mut dyn FnMut(&Doc, &mut nesting::Nesting) -> bool;
+
+/// Write the document's state and snapshot, and with `base`, the page's text that it is the same as and its version, that.
+/// `known` is the stamp of the row this server last read or wrote.
+#[allow(clippy::too_many_arguments)] // each caller gives other ones
 fn write_row(
     key: &str,
     (codec, doc, nesting): (Codec, &Doc, &mut nesting::Nesting),
     (stored, known): (Stored, Option<i64>),
-    base_hash: Option<&str>,
-    base_version: Option<&str>,
+    base: Option<(&str, Option<&str>)>,
     (unsaved, meeting_names): (&BTreeSet<String>, &BTreeSet<String>),
     last_editor: Option<&str>,
+    mut edit: Option<Edit<'_>>,
 ) -> Result<Written, Error> {
     let facade = entity()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -853,8 +952,8 @@ fn write_row(
             Value::Null
         }
     };
-    // written out before the page's row is held, so nobody waits on the row for it
-    let mut snapshot = snapshot_of(doc);
+    // written out before the page's row is held, so nobody waits on the row for it; with an edit to make, after that
+    let mut snapshot = edit.as_ref().map_or_else(|| snapshot_of(doc), |_| Value::Null);
     let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
     tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
         let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
@@ -890,7 +989,18 @@ fn write_row(
             merged = merge_checked(key, codec, (doc, &mut *nesting), &bytes_of(row, "stateData"))
                 .ok()
                 .flatten();
-            if known.is_none() || stamp_of(row) != known {
+            if edit.is_none() && (known.is_none() || stamp_of(row) != known) {
+                snapshot = snapshot_of(doc);
+            }
+            if let Some(edit) = &mut edit {
+                if !edit(doc, &mut *nesting) {
+                    return Ok(Written {
+                        adopt_existing: false,
+                        stamp: stamp_of(row),
+                        merged: merged.take(),
+                        state_bytes: doc.transact().encode_state_as_update_v1(&StateVector::default()).len(),
+                    });
+                }
                 snapshot = snapshot_of(doc);
             }
         }
@@ -917,11 +1027,8 @@ fn write_row(
         if stored == Stored::Save {
             row.set("lastSaveDate", now_value());
         }
-        if let Some(hash) = base_hash {
-            row.set("baseTextHash", Value::string(hash));
-        }
-        if let Some(version) = base_version {
-            row.set("baseVersionName", Value::string(version));
+        if let Some((text, version)) = base {
+            set_base(&mut row, codec, text, version);
         }
         row.set(
             "meetingEditorNames",
@@ -1171,8 +1278,7 @@ fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(Vec<u8>, bool), 
     let more = !taken.is_empty() || nesting::waiting(doc) > waited;
     if more {
         room.state_bytes = room.state_bytes.saturating_add(update.len());
-        room.dirty = true;
-        room.changed_at = Instant::now();
+        room.touched();
     }
     match applied {
         Ok(()) => Ok((taken, more)),
@@ -1259,9 +1365,8 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     markdown::append(&room.doc, markdown);
     let update = room.doc.transact().encode_state_as_update_v1(&before);
     room.state_bytes = room.state_bytes.saturating_add(update.len());
-    room.dirty = true;
-    room.changed_at = Instant::now();
-    let editor = agent_tools::editor_key(user_id);
+    room.touched();
+    let editor = editor_of(user_id);
     room.unsaved.insert(editor.clone());
     room.last_editor = Some(editor);
     drop(room);
@@ -1564,11 +1669,12 @@ fn age_grants(key: &str, by: Duration) {
     }
 }
 
-fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error> {
-    let (dirty, quiet, left, unsaved, on_database, failed_lately) = {
+fn tick_room(key: &str, room: &Arc<Mutex<Room>>, elsewhere: bool) -> Result<(), Error> {
+    let (dirty, late, quiet, left, unsaved, on_database, failed_lately) = {
         let room = lock(room);
         (
-            room.dirty,
+            room.dirty.is_some(),
+            room.dirty.is_some_and(|since| since.elapsed() >= FLUSH_LATEST),
             room.changed_at.elapsed(),
             room.left(),
             !room.unsaved.is_empty(),
@@ -1579,13 +1685,13 @@ fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error
     let waits = unsaved && elsewhere;
     let left = left && !waits;
     let editors_left = unsaved && !waits && !failed_lately && lock(room).editors_left();
-    if dirty && quiet >= FLUSH_AFTER {
+    if late || (dirty && quiet >= FLUSH_AFTER) {
         flush(key, room)?;
     }
     let idle_save = unsaved && on_database && quiet >= IDLE_SAVE && !failed_lately;
     if left || idle_save || editors_left {
         if unsaved {
-            if !save_as_an_editor(key, room) && lock(room).dirty {
+            if !save_as_an_editor(key, room) && lock(room).dirty.is_some() {
                 // the state, with its editors, is in the row: the next join or Save versions it
                 flush(key, room)?;
             }
@@ -1593,16 +1699,12 @@ fn tick_room(key: &str, room: &Mutex<Room>, elsewhere: bool) -> Result<(), Error
             flush(key, room)?;
         }
         if left {
-            // taken out under both locks, so a join between finds the room closed and loads it again
-            let (closed, compact, stamp) = {
-                let mut room = lock(room);
-                let mut all = lock(rooms());
-                let compact = matches!(room.target.codec, Codec::Board) && room.unsaved.is_empty() && !room.dirty;
-                if room.left() {
-                    room.closed = true;
-                    all.remove(key);
-                }
-                (room.closed, compact, room.stamp)
+            let closed = close_room(key, room, Room::left);
+            let (compact, stamp) = {
+                let room = lock(room);
+                let compact =
+                    matches!(room.target.codec, Codec::Board) && room.unsaved.is_empty() && room.dirty.is_none();
+                (compact, room.stamp)
             };
             if closed && compact {
                 if let Err(err) = compact_row(key, stamp) {
@@ -1694,13 +1796,29 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
         (room.target.codec, &room.doc, &mut room.nesting),
         (Stored::Merge, room.stamp),
         None,
-        None,
         (&unsaved, &room.meeting_names),
         editor.as_deref(),
+        None,
     )?;
     wrote(key, room, written);
-    room.dirty = false;
+    room.dirty = None;
     Ok(())
+}
+
+/// What others do in a test at a place that is named there: once a document is rendered and its page not yet written
+/// (`saving`), once an edit has read the page's row and not yet its file (`editing`), once a page is written with its row and
+/// not yet committed (`stored`).
+#[cfg(test)]
+type Meanwhile = (&'static str, Box<dyn FnOnce() + Send>);
+#[cfg(test)]
+static MEANWHILE_FOR_TEST: Mutex<Option<Meanwhile>> = Mutex::new(None);
+
+#[cfg(test)]
+fn meanwhile(place: &str) {
+    let others = lock(&MEANWHILE_FOR_TEST).take_if(|(at, _)| *at == place);
+    if let Some((_, act)) = others {
+        act();
+    }
 }
 
 /// Save the document as a version of its record, as `user_id` (an editor with update access), with `note` or one that
@@ -1712,15 +1830,17 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
     // wrote it into its note
     let row = stored(key)?;
     let wrote_elsewhere = stored_editors(key)?;
-    let (target, rendered, editors, meeting_names, saved_at) = {
+    let (target, rendered, state, editors, meeting_names, saved_at) = {
         let mut room = lock(room);
         if let Some(row) = &row {
             merge_stored(key, &mut room, row);
         }
         room.unsaved.extend(wrote_elsewhere);
+        let state = room.doc.transact().encode_state_as_update_v1(&StateVector::default());
         (
             room.target.clone(),
             room.target.codec.render(&room.doc),
+            state,
             room.unsaved.clone(),
             room.meeting_names.clone(),
             room.changed_at,
@@ -1767,15 +1887,8 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
     let parameters: BTreeMap<String, Value> = [
         ("wikiSpaceId", Value::string(&target.wiki_space_id)),
         ("wikiPageId", Value::string(&target.wiki_page_id)),
-        ("pagePath", Value::string(&target.page_path)),
-        ("pageName", Value::string(&target.page_name)),
-        (
-            "parentPath",
-            target
-                .page_path
-                .rsplit_once('/')
-                .map_or(Value::Null, |(parent, _)| Value::string(parent)),
-        ),
+        // the space's id for its name: it keeps the name and place it has, which may be others since it was opened
+        ("pageName", Value::string(&target.wiki_space_id)),
         ("pageText", Value::string(&page_text)),
         ("versionNote", Value::string(&note)),
     ]
@@ -1791,11 +1904,21 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         disable_authz: true,
         ..Default::default()
     };
-    let result = {
-        let _of = moqui_core::watch::saves_document(key);
+    #[cfg(test)]
+    meanwhile("saving");
+    let (result, own) = page::own_save(key, state, || {
         sync_checked("org.moqui.resource.WikiServices.update#WikiPage", &parameters, &options)
-    };
+    });
     ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    if result.is_err() {
+        if let Err(err) = page::keep_written(key, &target, &own) {
+            tracing::error!(
+                "co-edited {key}: what its failed save wrote is not known: {}",
+                err.message()
+            );
+        }
+        ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    }
     if switched {
         moqui_core::user::session::restore_identity(&identity);
     }
@@ -1816,19 +1939,34 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         } else {
             room.meeting_names.clone()
         };
-        let written = write_row(
-            key,
-            (room.target.codec, &room.doc, &mut room.nesting),
-            (Stored::Save, room.stamp),
-            Some(&text_hash(&page_text)),
-            version_name.as_deref(),
-            (&unsaved, &names),
-            None,
-        )?;
+        if own.stored {
+            // what the page has now, with what others wrote until it was held
+            if let Some(row) = stored(key)? {
+                merge_stored(key, room, &row);
+            }
+            room.state_bytes = room
+                .doc
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default())
+                .len();
+            if room.changed_at == saved_at {
+                room.dirty = None;
+            }
+        } else {
+            let written = write_row(
+                key,
+                (room.target.codec, &room.doc, &mut room.nesting),
+                (Stored::Save, room.stamp),
+                Some((&page_text, version_name.as_deref())),
+                (&unsaved, &names),
+                None,
+                None,
+            )?;
+            room.dirty = None;
+            wrote(key, room, written);
+        }
         room.meeting_names = names;
         room.unsaved = unsaved;
-        room.dirty = false;
-        wrote(key, room, written);
     }
     lock(events()).push(Event::Saved {
         document_key: key.to_string(),
@@ -1869,15 +2007,28 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     if saved.is_some() {
         fence::note_live_change();
     }
-    {
-        let mut room = lock(&room);
+    // what was written meanwhile is saved by the next tick
+    close_room(key, &room, |room| {
+        lock(&room.present).members == 0 && room.unsaved.is_empty()
+    });
+    Ok(saved)
+}
+
+/// Take the room out of [`rooms`] when `may` and nothing in it is only there, under both locks, so that a join between finds it
+/// closed and loads it again. What was added while it was saved or written is so at the next [`tick`].
+/// The room's first: who waits for a room, which a write to the database may hold, holds up no other one. Out: whether it is
+/// closed.
+fn close_room(key: &str, shared: &Arc<Mutex<Room>>, may: impl Fn(&Room) -> bool) -> bool {
+    let mut room = lock(shared);
+    if room.dirty.is_none() && may(&room) {
+        room.closed = true;
         let mut all = lock(rooms());
-        if lock(&room.present).members == 0 {
-            room.closed = true;
+        // another one may have been loaded in place of one whose page was deleted
+        if all.get(key).is_some_and(|open| Arc::ptr_eq(&open.room, shared)) {
             all.remove(key);
         }
     }
-    Ok(saved)
+    room.closed
 }
 
 /// The rooms, their events and the stood-in access answers are the process's: every test that uses them (the

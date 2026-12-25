@@ -763,7 +763,7 @@ pub(crate) struct Memory {
     scoped_key: Option<String>,
     /// This context's user signed in by an app password, for this request only, as `login_key_kind`: a credential the
     /// sealed permissions refuse ([`narrow_credential`], plans/archive/Sealed-Secrets.md §3.6).
-    app_password: bool,
+    app_password: Option<String>,
     /// The scope of the narrow credential this context's user signed in with, for this request only: the route an app
     /// password was taken for (`ai`, `ssh`, ...), or the one service a key was made for (`gateway`, `terminal`, `git`
     /// for an access token). The sealed permissions it still holds are that scope's own ([`narrow_scope`]).
@@ -1659,7 +1659,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         session.dirty_columns.clear();
         session.dirty_json.clear();
@@ -3111,7 +3111,7 @@ pub fn set_user(user_id: &str, username: &str) {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
@@ -3166,9 +3166,14 @@ pub fn login_key_kind() -> Option<super::login::LoginKeyKind> {
     with_session(|session| session.login_key_kind)
 }
 
-/// Note that this context's user just signed in by an app password.
-pub(crate) fn set_app_password_login(app_password: bool) {
-    with_session(|session| session.app_password = app_password);
+/// Note that this context's user just signed in by the app password `app_password_id` (empty where it is not known).
+pub(crate) fn set_app_password_login(app_password_id: &str) {
+    with_session(|session| session.app_password = Some(app_password_id.to_string()));
+}
+
+/// The id of the app password this context's user signed in by, if they did, as [`login_key_id`] is of a login key.
+pub fn app_password_id() -> Option<String> {
+    with_session(|session| session.app_password.clone()).filter(|id| !id.is_empty())
 }
 
 /// Note the scope of the narrow credential this context's user just signed in with ([`narrow_scope`]).
@@ -3195,7 +3200,7 @@ pub fn narrow_scope() -> Option<String> {
 /// signed-in session are not narrow ([`super::signin_core::SCOPE_EXCEPTIONS`]).
 pub fn narrow_credential() -> bool {
     with_session(|session| {
-        session.app_password
+        session.app_password.is_some()
             || matches!(
                 session.login_key_kind,
                 Some(super::login::LoginKeyKind::Token | super::login::LoginKeyKind::Scoped)
@@ -3242,7 +3247,7 @@ pub fn clear_login() {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
@@ -3347,7 +3352,7 @@ pub(crate) fn release_scoped_hold() {
             session.login_key_kind = None;
             session.login_key_id = None;
             session.scoped_key = None;
-            session.app_password = false;
+            session.app_password = None;
             session.narrow_scope = None;
             if let Some(kept) = hold.kept {
                 session.csrf_token = kept.csrf_token;
@@ -3402,7 +3407,7 @@ pub struct Identity {
     scoped_key: Option<String>,
     /// How the session's user signed in, as a local login round trip must not change it: an app password, and a narrow
     /// credential's scope ([`narrow_scope`]), whose sealed permissions the request keeps.
-    app_password: bool,
+    app_password: Option<String>,
     narrow_scope: Option<String>,
 }
 
@@ -3426,7 +3431,7 @@ pub fn identity() -> Identity {
         login_key_id: session.login_key_id.clone(),
         device_key: session.device_key.clone(),
         scoped_key: session.scoped_key.clone(),
-        app_password: session.app_password,
+        app_password: session.app_password.clone(),
         narrow_scope: session.narrow_scope.clone(),
     })
 }
@@ -3446,7 +3451,7 @@ pub fn restore_identity(identity: &Identity) {
         session.login_key_id.clone_from(&identity.login_key_id);
         session.device_key.clone_from(&identity.device_key);
         session.scoped_key.clone_from(&identity.scoped_key);
-        session.app_password = identity.app_password;
+        session.app_password.clone_from(&identity.app_password);
         session.narrow_scope.clone_from(&identity.narrow_scope);
         mark_column(session, Column::UserId);
         mark_column(session, Column::Locale);
@@ -4174,7 +4179,7 @@ fn install_thread(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<()
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         project_known(session);
         session.bound_id = Some(id.to_string());
@@ -4726,7 +4731,7 @@ fn clear_bind() {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         session.dirty_columns.clear();
         session.dirty_json.clear();

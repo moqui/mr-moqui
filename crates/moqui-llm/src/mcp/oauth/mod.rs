@@ -394,6 +394,38 @@ pub fn grant_of_key(facade: &EntityFacade, hash: &str) -> Result<Option<Access>,
     }))
 }
 
+/// The grant whose current access token is the key of `hash`, whether or not it is live.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn grant_with_key(facade: &EntityFacade, hash: &str) -> Result<Option<String>, Error> {
+    let grant = facade
+        .find(GRANT)?
+        .eq("loginKey", Value::string(hash))
+        .use_cache(false)
+        .disable_authz()
+        .one()?;
+    Ok(grant.and_then(|grant| text_of(&grant, "mcpOAuthGrantId")))
+}
+
+/// Whether the grant `grant_id` is `user_id`'s and live: not revoked, nor past its end.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn grant_stands(facade: &EntityFacade, grant_id: &str, user_id: &str) -> Result<bool, Error> {
+    let grant = facade
+        .find(GRANT)?
+        .eq("mcpOAuthGrantId", Value::string(grant_id))
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_null("revokedDate"))
+        .use_cache(false)
+        .disable_authz()
+        .one()?;
+    Ok(grant.is_some_and(|grant| millis(&grant, "refreshExpireDate").is_some_and(|end| now() <= end)))
+}
+
 // ---- upkeep and administration ----
 
 /// `clean#McpOAuth` (the job `clean_McpOAuth_hourly`): delete the grants that ended (revoked, past their hard end, or

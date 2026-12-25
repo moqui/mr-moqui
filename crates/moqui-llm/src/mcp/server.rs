@@ -27,7 +27,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::web::origin::SiteOrigin;
 
 /// The methods whose `Mcp-Name` header must name `params.name` (or `params.uri`).
-const NAMED: [&str; 3] = ["tools/call", "resources/read", "prompts/get"];
+const NAMED: [&str; 4] = ["tools/call", "resources/read", "prompts/get", "events/poll"];
 
 /// The Server Card's schema.
 const CARD_SCHEMA: &str = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json";
@@ -467,6 +467,7 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
     };
     // an OAuth access token counts only while its grant is live (and OAuth is on), and brings the grant's access level
     let mut read_only = false;
+    let mut connection = crate::agent_watch::outside::id_of(&credential);
     if moqui_core::user::session::narrow_scope().as_deref() == Some(moqui_core::user::MCP_KEY_SCOPE) {
         let crate::gateway::Credential::LoginKey(hash) = &credential else {
             return Err(unauthenticated("the credentials are not valid", true));
@@ -490,6 +491,7 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
             ));
         };
         read_only = access.read_only;
+        connection = crate::agent_watch::outside::id_of_grant(&access.grant_id);
     }
     let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
     if !permitted("McpServerUse") || !permitted("AgentUse") {
@@ -518,6 +520,8 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
         user_id,
         base_url,
         read_only,
+        connection,
+        scope: moqui_core::user::session::narrow_scope(),
     })
 }
 
@@ -553,6 +557,8 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
             | "resources/list"
             | "resources/templates/list"
             | "resources/read"
+            | "events/list"
+            | "events/poll"
     ) {
         return Answer::Reply(
             McpError::new(404, code::METHOD_NOT_FOUND, format!("Method not found: {}", rpc.method))
@@ -575,6 +581,8 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
         "prompts/get" => now(super::prompts::get(factory, &caller, &rpc.params)),
         "resources/list" => now(super::resources::list(factory, &caller, &rpc.params)),
         "resources/templates/list" => now(super::resources::templates(factory, &rpc.params)),
+        "events/list" => now(super::watch::list_events(factory, &caller, &rpc.params)),
+        "events/poll" => now(super::watch::poll_events(factory, &caller, &rpc.params)),
         "resources/read" => now(super::resources::read(factory, &caller, &rpc.params)),
         _ => {
             let id = rpc.id.clone();
@@ -582,7 +590,7 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
                 Ok(super::tools::Called::Now(result)) => Answer::Reply(result_reply(&id, result)),
                 Ok(super::tools::Called::Wait(wait)) => Answer::Later {
                     user_id: caller.user_id.clone(),
-                    finish: Box::new(move |_stop: crate::a2a::Stop<'_>| result_reply(&id, wait())),
+                    finish: Box::new(move |stop: crate::a2a::Stop<'_>| result_reply(&id, wait(stop))),
                 },
                 Err(error) => Answer::Reply(error.reply(Some(&id))),
             }
@@ -610,10 +618,14 @@ pub fn discover(factory: &ExecutionContextFactory) -> Json {
         "supportedVersions".to_string(),
         json!(super::supported_versions(factory)),
     );
-    result.insert(
-        "capabilities".to_string(),
-        json!({"tools": {}, "prompts": {}, "resources": {}}),
-    );
+    let mut capabilities = json!({"tools": {}, "prompts": {}, "resources": {}});
+    if factory
+        .entity()
+        .is_some_and(|facade| crate::agent_watch::enabled(&facade))
+    {
+        capabilities["extensions"] = json!({super::watch::EVENTS: {}});
+    }
+    result.insert("capabilities".to_string(), capabilities);
     let instructions = instructions(factory);
     if !instructions.is_empty() {
         result.insert("instructions".to_string(), json!(instructions));

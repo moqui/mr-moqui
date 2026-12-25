@@ -13,8 +13,8 @@
  */
 
 //! The watch tool against the scripted provider on the in-memory database: a record watched with the permission, what its agent
-//! is told and is not, a wait, and a turn that a change starts. Pages, sheets and screens are in the framework's
-//! `test/AgentWatch.spec.js`.
+//! is told and is not, a wait, and a turn that a change starts. Pages and screens are in moqui-host's
+//! `tests/it/agent_watch.rs`.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -21,9 +21,9 @@ use std::sync::Arc;
 use moqui_lib::object::Value;
 
 use super::{header_value, request, webroot, World};
-use crate::screen::serve_at;
+use crate::screen::{serve_at, RenderOrigin};
 use crate::watch::check::CHECK_HEADER;
-use crate::watch::{form_text, record_key, Credential, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
+use crate::watch::{form_text, record_key, Credential, Form, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
 use crate::web::{WebRequest, WebResponse};
 
 const JOB: &str = "moqui.basic.print.PrintJob";
@@ -296,6 +296,100 @@ fn a_page_looking_for_changes_leaves_nothing_behind() {
     assert_eq!(watched(&after).as_deref(), Some("1"));
 }
 
+/// A terminal client in this process has neither a session nor a login key: its link stands for them, for its own renders
+/// alone. A look of it writes nothing, what a screen renders within itself is not what the terminal shows, and what it
+/// watched ends with the link.
+#[test]
+fn a_terminal_in_this_process_watches_by_its_link() {
+    let page = Page::open("link");
+    // a screen of one record that renders the screen of another
+    let home = format!(
+        "<screen require-authentication=\"false\"><actions><script>ec.entity.find(\"{JOB}\").condition(\"printJobId\", \"P2\").disableAuthz().one();\
+         context.inner = ec.screen.render({{ rootScreen: \"{}\", screenPath: \"Point.qvt\", parameters: {{ id: \"P1\" }} }}).text;\
+         </script></actions><widgets><label text=\"with ${{inner}}\"/></widgets></screen>",
+        page.root
+    );
+    let root = std::path::Path::new(&page.root).with_file_name("Root");
+    std::fs::write(root.join("Home.xml"), home).unwrap();
+    let link: Arc<str> = Arc::from("7");
+    let send = |path: &str, tab: &str, origin: RenderOrigin, checks: bool| {
+        let context = page.world.factory.new_context();
+        let _entered = context.enter();
+        crate::user::internal_login_user("ada").unwrap();
+        let asked = crate::watch::of_link(&link, checks);
+        let output = crate::screen::make_render(&page.world.factory)
+            .root_screen(page.root.as_str())
+            .screen_path(path)
+            .parameters([("id".to_string(), Value::string("P1"))].into())
+            .origin(origin)
+            .as_request(true)
+            .header(TAB_HEADER, tab)
+            .render();
+        let mark = output
+            .ok()
+            .and_then(|output| output.header(WATCHED_HEADER).map(str::to_string));
+        (mark, asked.refused())
+    };
+    let agent = RenderOrigin::Agent {
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    assert_eq!(send("/Point.qvt", "tab1;;t1;1", agent, false), (None, false));
+    let watched = (Some("1".to_string()), false);
+    assert_eq!(send("/Point.qvt", "tab1;;t1;1", RenderOrigin::Terminal, false), watched);
+    assert!(page.news("tab1", "t1", 1).is_empty());
+    page.save("P1", "tab2");
+    assert!(page.news("tab1", "t1", 1)[0].scopes[0].changed);
+
+    assert_eq!(send("/Point.qvt", "tab1;;t1;2", RenderOrigin::Terminal, true), watched);
+    assert!(send("/Writes.qvt", "tab1;;t2;3", RenderOrigin::Terminal, true).1);
+    let name = page.get("/Point/read", "tab2").body_text();
+    assert!(name.contains("name1"), "{name}");
+    // what the screen within it shows is not of its tab
+    let shown = page.get("/Home.qvt", "").body_text();
+    assert!(shown.contains("with ") && shown.contains("x&lt;"), "{shown}");
+    assert_eq!(send("/Home.qvt", "tab3;;t1;1", RenderOrigin::Terminal, false), watched);
+    page.save("P1", "tab2");
+    let news = || {
+        let news = page.news("tab3", "t1", 1).into_iter();
+        news.filter(|news| &*news.tab == "tab3").count()
+    };
+    assert_eq!(news(), 0, "P1 is not on the screen");
+    page.save("P2", "tab2");
+    assert_eq!(news(), 1);
+    // a render after it is of no link
+    let context = page.world.factory.new_context();
+    let _entered = context.enter();
+    assert!(!crate::watch::link_request());
+    let watches = page.world.facade.watches();
+    assert_eq!((watches.clear_link("8"), watches.clear_link("7")), (0, 1));
+}
+
+/// A terminal client is told how its user's language says how long ago something was, which is another at each look.
+#[test]
+fn a_watched_terminal_document_has_the_words_of_a_time_ago() {
+    let page = Page::open("ago");
+    let document = |tab: &str| {
+        let body = page.get("/Notes.tui", tab).body_text();
+        serde_json::from_str::<serde_json::Value>(&body).expect("a document")
+    };
+    assert!(
+        document("tab1;;t1;1").get("ago").is_none(),
+        "the client knows the English words"
+    );
+    let mut words = page.world.facade.make_value("moqui.basic.LocalizedMessage").unwrap();
+    for (name, value) in [
+        ("original", "min ago"),
+        ("locale", "default"),
+        ("localized", "min atrás"),
+    ] {
+        words.set(name, Value::string(value));
+    }
+    words.create(&page.world.facade).unwrap();
+    assert_eq!(document("tab1;;t1;2")["ago"], serde_json::json!(["min atrás"]));
+    assert!(document("").get("ago").is_none());
+}
+
 /// The watches of a session end with it.
 #[test]
 fn a_logout_ends_the_watches_of_its_tabs() {
@@ -360,7 +454,7 @@ fn only_a_check_the_server_asked_for_is_no_tarpit_hit() {
 
 /// A form of a record is known by the same key to all who have it open, and says which fields its user may edit there: not
 /// what is only shown, hidden, disabled, a password, encrypted in some entity, or said to be the user's own. A form that adds a record, one
-/// of a script's map that names no entity, and one turned off are their user's alone.
+/// of a script's map that names no entity, and one turned off are their user's alone. At a terminal they are the same forms.
 #[test]
 fn a_form_of_a_record_says_what_its_user_may_edit() {
     let page = Page::open("forms");
@@ -380,6 +474,9 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
         field("username", "co-edit=\"false\"", line),
         field("contentType", "", "<text-line disabled=\"true\"/>"),
         field("createdDate", "", "<date-time type=\"date-time\"/>"),
+        field("colorMode", "", "<date-time type=\"date\" format=\"dd/MM/yyyy\"/>"),
+        field("orientation", "", "<date-time type=\"time\"/>"),
+        field("pageRanges", "", "<text-line mask=\"999-9999\"/>"),
         field("comments", "", line),
     ]
     .concat();
@@ -424,7 +521,7 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
     assert_eq!(forms.len(), 2, "{body}");
     assert_eq!(
         fields(0),
-        "jobName:text copies:number jobId:plain createdDate:instant YYYY-MM-DD HH:mm"
+        "jobName:text copies:number jobId:plain createdDate:instant YYYY-MM-DD HH:mm colorMode:date DD/MM/YYYY orientation:date HH:mm pageRanges:masked"
     );
     assert_eq!(fields(1), "jobName:text comments:long");
     for (_, form) in &forms {
@@ -444,4 +541,13 @@ fn a_form_of_a_record_says_what_its_user_may_edit() {
     assert_eq!(again, [forms[0].1.key, forms[1].1.key]);
     // a request that is no tab's draws the form as it always was
     assert!(!page.get("/Forms.qvt", "").body_text().contains("co-edit="));
+
+    let body = page.get("/Forms.tui", "t3;;s1;1").body_text();
+    let there = page.world.facade.watches().take_new_forms();
+    let known = |forms: &[(TabKey, Arc<Form>)]| -> Vec<_> {
+        forms.iter().map(|(_, form)| (form.key, form.fields.clone())).collect()
+    };
+    assert_eq!(known(&there), known(&forms), "{body}");
+    assert_eq!(body.matches("\"coEdit\"").count(), 2, "{body}");
+    assert!(!page.get("/Forms.tui", "").body_text().contains("coEdit"));
 }

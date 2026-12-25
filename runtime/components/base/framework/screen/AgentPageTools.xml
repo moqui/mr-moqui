@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The tools agents work on a wiki page with, for the screens that show one (agent-tool-include; docs/ai/Assist.md "Pages edited
+    together"): the page as it is now, open or not, and changes of it beside the people and agents who edit it at the same time.
+    WikiPageTools.js has what they do. Not a screen to open. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false">
+    <parameter name="wikiPageId"/>
+
+    <agent-tool name="page_read" title="Read the page" authz-action="view">
+        <description>The page now, with what others are writing: Markdown, section revisions, who edits it, where agents work.</description>
+        <in-parameters>
+            <parameter name="wikiPageId" required="true"/>
+            <parameter name="sections" type="List"><description>Only these headings</description><parameter name="section"/></parameter>
+            <parameter name="from" type="Integer"/>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').read(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="page_edit" title="Edit the page" document="wikiPageId" readers="org.moqui.resource.WikiServices.get#WikiPageReaders">
+        <description>Change a text page beside its editors: all changes or none. If that part changed since, you get it anew.</description>
+        <in-parameters>
+            <parameter name="wikiPageId" required="true"/>
+            <parameter name="changes" type="List" allow-html="any"><description>Each: find+replace, insert, text or delete (section+revision)</description>
+                <parameter name="change" type="Map">
+                    <parameter name="find" allow-html="any"><description>Exact text, there once</description></parameter>
+                    <parameter name="replace" allow-html="any"/>
+                    <parameter name="insert" allow-html="any"><description>At the end of section or page</description></parameter>
+                    <parameter name="at"><description>start: at its start</description></parameter>
+                    <parameter name="section"><description>Its heading</description></parameter>
+                    <parameter name="text" allow-html="any"><description>All under the heading</description></parameter>
+                    <parameter name="delete" type="Boolean"/>
+                    <parameter name="revision"/>
+                </parameter></parameter>
+            <parameter name="working_on"><description>Section you go on with; empty: done</description></parameter>
+            <parameter name="minutes" type="Integer"/>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').preview(context)</script></preview>
+        <take-back><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').takeBack(wikiPageId, inverse)</script></take-back>
+        <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').edit(context)</script></actions>
+    </agent-tool>
+    <widgets><label text="Tools of a wiki page for agents"/></widgets>
+</screen>

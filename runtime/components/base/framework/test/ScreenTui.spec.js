@@ -1,6 +1,6 @@
 // The tui render mode's document for widgets the terminal once drew wrong (TUI review 2026-11-15): a list link whose text
 // is a localized template reads each row's values, a skip-header list says so, a section-iterate in a list cell is its
-// entries, the show-total row is marked and holds only the total, encode="false" text is plain text (and an &nbsp;
+// entries, a list that posts names the key fields of its records, the show-total row is marked and holds only the total, encode="false" text is plain text (and an &nbsp;
 // spacer is left out), an html-view with HTML draws the HTML, and a board's expression column-order is expanded.
 // One render, with every check on it. Run: ./moq test framework --spec ScreenTui
 const ROOT = "component://framework/test/screen/ScreenTui.xml"
@@ -40,9 +40,9 @@ feature("the tui document of list links, headers, cells, totals, markup and a bo
         const text = String(out.output || "")
         const all = nodes(JSON.parse(text))
         const list = (name) => all.find((node) => node.t === "formList" && node.name === name)
-        return {status: out.status, errors, text, all, items: list("ItemList"), bare: list("BareList"), board: list("StageBoard")}
+        return {status: out.status, errors, text, all, list, items: list("ItemList"), bare: list("BareList"), board: list("StageBoard")}
     },
-    then({status, errors, text, all, items, bare, board}) {
+    then({status, errors, text, all, list, items, bare, board}) {
         status == 200 && errors == ""
         // the link text expands the localized template on each row, not the first row's value on every row
         items.rows[0].cells[0].text == "I1: Alpha"
@@ -57,6 +57,9 @@ feature("the tui document of list links, headers, cells, totals, markup and a bo
         String(items.rows[2].cells[2]) == "5"
         items.paging.count == 2
         items.skipHeader == null
+        // the fields that say which record a row is, where the list posts and its rows are of an entity
+        list("MessageList").keyFields.join() == "original,locale"
+        [items, list("OwnList")].every((one) => one && !one.keyFields)
         // skip-header
         bare.skipHeader == true
         // encode="false": plain text, and the &nbsp; spacer left out

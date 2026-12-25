@@ -269,9 +269,11 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .m-palette .q-item__section--avatar.m-palette-icon { min-width:32px; }
 .m-palette .q-item.m-palette-active { color:inherit; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }
 .body--dark .m-palette .q-item.m-palette-active { background:color-mix(in srgb, var(--q-primary) 24%, transparent); }
-/* the tray panel: at the right of the canvas below the header, over the screen; the full width on a phone */
+/* the tray panel: at the right of the canvas below the header, over the screen, as wide as its left border is dragged
+   (m-tray-resize, the shell's trayResizeStart); the full width on a phone */
 .q-page-sticky.m-tray-sticky { z-index:1000; align-items:stretch; justify-content:flex-end; max-width:100%; }
 .m-tray { width:400px; max-width:100%; height:100%; border-top:none; border-bottom:none; border-right:none; }
+.m-drawer-resize.m-tray-resize { left:-5px; right:auto; }
 @media (max-width: 599.98px) { .q-page-sticky.m-tray-sticky, .m-tray { width:100%; } }
 .m-float-body > .m-tray { width:100%; border:none; }
 .m-tray > .row .q-tab { padding:0 8px; min-height:40px; }
@@ -850,6 +852,12 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-coedit { position:relative; width:100%; }
 .m-coedit-presence { gap:0 4px; min-height:26px; margin-bottom:2px; color:var(--m-text-muted); }
 .m-coedit-peer + .m-coedit-state-icon { margin-left:4px; }
+.m-coedit-agent { display:inline-flex; align-items:center; min-width:0; margin-right:6px; white-space:pre; }
+.m-coedit-agent > .q-icon { margin-right:2px; }
+.m-coedit-agent-name, .m-coedit-agent-section { overflow:hidden; text-overflow:ellipsis; }
+.m-coedit-agent-name { flex:0 1 auto; min-width:3em; max-width:12em; }
+.m-coedit-agent-section { flex:0 2 auto; min-width:0; max-width:18em; }
+.m-coedit-agent-for { flex:none; }
 .m-coedit-looks-on { opacity:.55; }
 .m-coedit-state { line-height:1.2; }
 .m-coedit[data-state="saving"] .m-coedit-state-icon, .m-coedit[data-state="connecting"] .m-coedit-state-icon { color:var(--q-primary); }

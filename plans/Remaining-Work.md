@@ -133,7 +133,6 @@ Dashboards); the deliberate differences from Java are in [Parity-Diffs](Parity-D
 | System messages | `queueAckMessage` (System › Integrations › SystemMessageDetail) queues no acknowledgement: the framework ships no `produce#AckSystemMessage` producer a message type can name (its format is a decision); with one, the ack is sent once its row commits (`sendNow`, default true) | [Admin-Screens-Down F139](archive/Admin-Screens-Down.md#leftovers-nov-12-2026) |
 | Tests | One moqui-desktop test failed once (117 of 118) in `./moq test-clients tauri mobile desktop` on master after the OF3 merge, 2026-11-27; it passed in eight runs alone and two through `./moq test-clients desktop`, so its name was not caught: record it the next time it fails | `crates/moqui-desktop` |
 | Tests | mr-boss `PeopleAccess` (and at times `PeoplePositions`) failed in full runs on rows other People specs left (Nov 11 and 12, 2026); all 28 People specs passed together on Dec 4 (121 features), and `PeopleFoundationWalk`'s expectations were brought up to People P10 and A6 in mr-boss `5d8f6140`. Look again only if a full mr-boss run fails them | [Admin-Screens-Down, Finishing](archive/Admin-Screens-Down.md#finishing-nov-11-and-12-2026) |
-| Today | The Today panel puts every item of the day on its page: 421 items made a page of 1.4 MB in 5.4 s (2026-12-24, a loaded machine). The first 50 of each group, with a link to the rest, would end it; it changes what a person sees, so it is the owner's choice | mr-boss `CommonsServices.xml` `get#TodayView` (`itemLimit`) |
 
 ## Entity Watch
 
@@ -141,9 +140,11 @@ Built 2026-12-24; plan [Entity-Watch](Entity-Watch.md), guide [Entity-Watch](../
 
 | Area | Item | Source |
 |---|---|---|
-| Clients | The plain html client and the terminal are told of no changes; drive text files are not edited together | [Limits](Entity-Watch.md#limits-and-why) |
+| Clients | The plain html client is told of no changes; drive text files are not edited together | [Limits](Entity-Watch.md#limits-and-why) |
+| Terminal | Of a Knowledge page or a note: where the others are in the text, formatted editing, history and versions, reviews, files, tags and a new Knowledge page are the browser's. | [The terminal](Entity-Watch.md#13-the-terminal) |
 | Forms | Those of server-static screens are not filled in together; in a formatted text area (`rich`, `rich-light`, `html`) the last text set stands, where a shared document as Knowledge's would merge it | [Measured, P6 and P7](Entity-Watch.md#measured) |
-| Agents | The `watch` tool is for agents of this server; outside ones, pages edited by agents and the terminal are phases P10 to P13 | [Agents and the terminal](Entity-Watch.md#agents-and-the-terminal) |
+| Forms | A random test of forms filled in together (`crates/moqui-host/src/notws/form_chance.rs`) still fails in 17 of 14,649 runs with terminals (seeds 3981, 5060, 6633, 7634, 7636, 10897, 12104, 12732: words that two brought are there twice; 3200, 13511: a save pressed while the page joins goes over a longer text the user saved before; 7622, 11435, 12013: which of two values set and saved at once stands; 12058: the same of a longer text; 12156: a deleted word is back; 8798, 14550: a word is sent on as another's), 3 of 2,235 with terminals and browsers (`CHANCE_WHO=m`: 1449, 1820, 2097) and 3 of 1,200 with browsers (`CHANCE_WHO=b`: 32, 790, 816) | [The terminal](Entity-Watch.md#13-the-terminal) |
+| Agents | The cloud agent of a person is not woken at an endpoint of its own when what it watches changes (P10b) | [Agents and the terminal](Entity-Watch.md#agents-and-the-terminal) |
 | Lists | A new row that a list's find would match now is not told; only one whose owner the page shows is | [Limits](Entity-Watch.md#limits-and-why) |
 | Records | Ten record types that screens name in `<context>` (a job offer, financial and GL accounts, gateway and schedule setup) show nobody, as `check#RecordVisible` of mr-boss does not know them | [Measured, P5](Entity-Watch.md#measured) |
 
@@ -223,7 +224,6 @@ work in [Future-Plans](Future-Plans.md#desktop-and-mobile-apps). Checked against
 
 | Item | Source |
 |---|---|
-| A repository made with an import address (`ironstone.projects.CodeServices.create#Repository`) imports in the transaction that makes it, so a slow malware scan can outlast it. Importing after the commit, as a mirror's first fetch does since 2026-12-24, would leave an empty repository and a warning when the import fails, in place of nothing: the owner's choice, advised | MySQL and files, 2026-12-24 |
 | PDF fonts, cmaps and JPEG 2000 or JBIG2 images (pdf.js `standard_fonts`, `cmaps` and `wasm` are not vendored: License-Review) | mr-boss `plan/impl-drawers-commons.md` §5 M8 |
 | WebDAV: locks are per server (a client stays on one, `resource/locks.rs`), dead properties are not kept, no quota properties | [Sync](../docs/interfaces/Sync.md) |
 
@@ -261,7 +261,6 @@ comes after v0.1.0 is in [Future-Plans](Future-Plans.md#dev-aide).
 
 | Item | Source |
 |---|---|
-| An agent's work in a worktree is committed with the repository's git identity; on a machine with none (no `user.name` or `user.email`) the commit fails. Say plainly that git has no identity and what to set, or commit with a configured identity of the instance | moqui-host `tests/it/dev_implement.rs` (mr-moqui 271109bdd gives its sites an identity) |
 | Hosted roots in the terminal twin: its Workspace saves a hosted root's file as a commit named "Edit <path>", with no message asked and none of the browser's hosted-root details | [§4.10](archive/design-dev-aide.md#410-projects-code-reviewed), `screen/DevAide/WorkspaceTui.xml` |
 | The TypeScript checker takes a component's `script/` files only, not the inline scripts of XML (a `<script>` in actions) | [§5.4](archive/design-dev-aide.md#54-javascript), `screen/devstatic/DevAideTypes.js` |
 

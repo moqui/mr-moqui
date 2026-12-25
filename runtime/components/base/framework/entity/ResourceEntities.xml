@@ -1067,6 +1067,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="snapshotText" type="text-very-long"/>
         <field name="baseTextHash" type="text-medium"><description>The SHA-256 of the record's text the state was made from
             or last saved as; a text that no longer has it was changed outside co-editing</description></field>
+        <field name="baseText" type="text-very-long"><description>That text itself, of a page: what both the document and the
+            page's file have changed of it since is told by it</description></field>
         <field name="baseVersionName" type="text-medium"/>
         <field name="meetingEditorNames" type="text-medium"/>
         <field name="lastChangeDate" type="date-time"/>
@@ -1090,6 +1092,25 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.CollabDocument" short-alias="document">
             <description>No FK: a wiki page's removal deletes its document (WikiServices), and a member on an older version
                 deletes it without these rows.</description></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+    </entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#df4d5 -->
+    <entity entity-name="CollabDocumentAgent" package="moqui.resource" use="transactional" cache="never" watch="false">
+        <description>An agent that works on a co-edited page, for a while after its last edit there or for as long as it said that
+            it works on a section (moqui_collab::agents; docs/data/Revision-Management.md, Co-editing): what others who have
+            the page open are shown, and what other agents read. It stops nobody. A row an hour past its thruDate is deleted by
+            the next agent's edit of the page.</description>
+        <field name="documentKey" type="id-long" is-pk="true"/>
+        <field name="agentKey" type="id" is-pk="true"><description>What tells the agent from the others: a hash of its
+            conversation, or for one of another program of what it signed in with and its name</description></field>
+        <field name="userId" type="id"><description>Whom it works for</description></field>
+        <field name="agentName" type="text-medium"/>
+        <field name="sectionHeading" type="text-medium"><description>The section it works on, or its last edit was of</description></field>
+        <field name="takenMinutes" type="number-integer"><description>Given when it said that it works on that section: for this
+            long after its last edit</description></field>
+        <field name="lastEditDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.resource.CollabDocument" short-alias="document"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <!-- hemp: framework:data-statement/WikiPageRecord#doiyv -->

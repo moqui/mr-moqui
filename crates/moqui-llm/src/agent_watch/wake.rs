@@ -199,7 +199,7 @@ pub(crate) fn wake(
         woken: Some(Woken { told }),
         ..StartRequest::default()
     };
-    let started = as_watcher(factory, facade, &asked.run_id, |_| start_run(factory, &request))?;
+    let started = as_watcher(factory, facade, &asked.asker(), |_| start_run(factory, &request))?;
     match started {
         None => Ok(Woke::Not),
         Some(Ok(started)) if started.existing => Ok(Woke::Not),

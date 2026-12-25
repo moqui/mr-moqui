@@ -72,11 +72,21 @@ field they are in, until they choose **Stop editing together** or leave the page
   what each types is kept: only what was changed is sent, it is put where it belongs in the text as it is by then, and the
   cursor stays after the same word. In a formatted text (`editor-type` `rich`, `rich-light` or `html`) the last text set
   stands, as in any other field. A name on a field is a word to the others and no lock. What the user had typed before joining goes along; a field the others gave another value is asked about.
+  A date, a time or a text with a mask goes to the others when it is whole, or cleared.
 - **One save.** Whoever saves saves all of it, as that person. The others' forms then stand on what was saved, and take the
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
+- **A save from outside**, by someone who does not edit the form together with them: what it changed in a text area is put in the
+  text of those who do, once for all of them, and nobody is asked. In another field the draft's value stands until one of them
+  saves. When such a save was sent before the user could see a value that the others saved meanwhile, and so put the older one
+  back, the others' value is in the draft again and goes with the next save.
+- **Coming back**, after a lost connection or a form drawn again, sends only what the user typed since they last heard from the
+  others. What was saved meanwhile stays saved, with what the user typed since put in it, and a long text is not there twice.
+  A save made without a connection is told to the others when there is one again, so no older value goes over it.
 - **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
-  is not saved is kept nowhere else.
+  is not saved is kept nowhere else but in the forms that show it. Who comes back after that starts a new draft with what they typed
+  themselves, and with all that a longer text has in their form; what another brings of the same text is there once.
+- **A text over 64 KiB** (less when much of it is changed at once) stays in the user's form, and they are told once that the others do not see it. They can save it.
 - A date and time shows in each user's own time zone, a number with their own separators.
 
 Which forms:
@@ -111,6 +121,44 @@ about, so the window "Also here" shows who has it open, who writes in it and the
   the page of one who just closed it shows it without asking.
 - **Names** in a document (carets, cells, presence) are for each user what the window tells them of the others (Names, above).
 
+### The terminal
+
+The [terminal client](../ui/TUI.md) of a person (over SSH, in the browser, and `moqui tui --server`) is told as a tab is. Every one
+of its dialogs takes the keys, so it opens none: the title line says **Changed by Ana, F5 reads it**, "by you elsewhere" for the
+user's own change in another tab, or only "Changed". Where there is little room that is **Changed (F5)**. Next to it stands who else has the
+record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded before the user presses F5 (or clicks the notice), but for
+the text of a Knowledge page or a note.
+
+- F5 reads the dialog that is open too, also a quick create and the tray.
+- What was typed stays over F5 as before. A field that was typed in and whose value others changed meanwhile is asked about, one
+  by one: **Keep mine** (Enter or Esc) or **Take theirs**. A date and time that a form starts with as the present one is no such change.
+- A save on a screen that is said to have changed asks first: **Read it first**, **Save anyway** or Cancel.
+- A stamp alone that others changed shows nothing, so nothing is said. A save is then refused as before, and goes through after F5.
+  The size of the terminal, the view of a list, and the words for how long ago something was (in the user's language too) are no
+  change either.
+- A browser terminal goes on for a while when its page is closed or its user logs out. The user is then not among the people at a
+  record, nor with a page out of view, and a form filled in with others is left until the page is there again.
+- **Forms filled in together.** With others at the record Alt+E is **Edit together**, or joins those who already do, whether they
+  are at a browser or a terminal; Alt+E again stops. The title line says **Editing with Ana**, and a name stands after the field its
+  user is in. It works as [above](#editing-a-form-together): one draft, one save, and what each types in a text area is kept. A
+  field both typed in is asked about: **Keep mine** or **Take theirs**. A formatted text, which the terminal only shows, is left out.
+  Leaving asks about the user's own edits alone. **Discard** takes only these back: the draft of the others stays as it is, and a user
+  who stays on the screen edits the form alone from then on.
+- **A Knowledge page or a note** that someone writes shows their text as they write it, under a line that says who: **Being edited by
+  Ana**. The screen follows them without F5, at most every two seconds, and the lines the reader has before them stay where they are. It
+  asks when the server says that the page's document was stored, a second or two after an edit; a page nobody writes is not asked for.
+- **Edit** and **Edit a section** open the page's Markdown in a dialog, for a user who may change the page; anyone else is refused with the
+  browser's words. **Save** puts the text into the page as it is then: what others wrote meanwhile stays, those who have the page open
+  see the change at once, and it is saved as a version with the note given. Where someone changed the same lines nothing is written: the
+  screen says who and what is there now, and the text stays in the dialog, to be changed, or saved with **Keep mine where someone changed
+  the same lines**. Esc or closing the dialog changes nothing. Carets, formatted editing, history, reviews and files are the browser's.
+- **Rows of a list** that move as the screen is read again take what was typed in them along, and an open editor. A row is known by the
+  key fields of its record, or, where a script made the rows, by what tells it from the others: an id that nobody else has there and
+  that is not a status or a kind, which others may change. Text of a row that is not shown any more, or that cannot be told from another,
+  is kept while the user stays on the screen, which says so, and is in the row again when that is shown. It goes to no other record.
+- The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
+  it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
+
 ### Between the tab and the server
 
 The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
@@ -130,6 +178,10 @@ that writes anything else as it is made answers a check with `X-Moqui-Watch: ref
 
 The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
 after its socket is gone.
+
+A terminal client over HTTP does all of this with its login key, as a page does with its session. One in the server's process has
+no session, key or socket: its link stands for all three (`moqui_core::watch::of_link`, `notws::link`), known to this process
+alone, and its watches end with the link. Its messages are held to the same rates.
 
 ### In a cluster
 
@@ -155,6 +207,11 @@ together by those on one server.
 An agent can watch too: a record, a page, a sheet or what a screen shows, with the `watch` tool. It is told what changed and by whom, waits for it
 or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-changes)). Such a watch is no tab: it lasts for hours, counts
 for none of the limits below, and shows nobody as being at a record.
+
+An agent that edits a page is at it, though: the window "Also here" and the line over the editor name it with the user it works for and the section it
+is on ([Assist, Pages edited together](../ai/Assist.md#pages-edited-together)). It counts as one who edits for two minutes after an edit, not
+while it only said which section it works on. There is no chat with it, and it is told to those who see the
+people of the page, by the names they may see. The window does not open by itself for the user's own agent.
 
 ## What is watched
 

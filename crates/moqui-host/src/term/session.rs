@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use moqui_lib::sync::lock;
+use moqui_tui::Window;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -107,6 +108,8 @@ pub(crate) struct Program {
     pub resize: Box<dyn FnMut(u16, u16) + Send>,
     /// Draw the whole screen again, for a program that keeps no ring (an apps session).
     pub redraw: Option<Box<dyn FnMut() + Send>>,
+    /// Whether its user can see it, each time that is another (an apps session, which others are told of).
+    pub window: Option<Box<dyn FnMut(Window) + Send>>,
     /// Ask the program to end, beside closing its input (SIGHUP to a host program's group).
     pub hang_up: Option<Box<dyn FnOnce() + Send>>,
     /// End it now, when it has not ended [`KILL_AFTER`] the hang-up (SIGKILL).
@@ -921,7 +924,14 @@ impl Pump {
         let mut released = false;
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut shown = Window::default();
         loop {
+            let window = self.window();
+            if window != std::mem::replace(&mut shown, window) {
+                if let Some(tell) = program.window.as_mut() {
+                    tell(window);
+                }
+            }
             let paused = self.client.as_ref().is_some_and(|client| client.paused);
             let ack_deadline = self
                 .client
@@ -1143,6 +1153,17 @@ impl Pump {
     fn looking(&self) -> bool {
         self.client.as_ref().is_some_and(|client| client.visible)
             || self.observers.iter().any(|client| client.owner && client.visible)
+    }
+
+    /// Whether its user can see it. Who only watches a session shared with them is not its user.
+    fn window(&self) -> Window {
+        if self.looking() {
+            Window::Shown
+        } else if self.client.is_some() || self.observers.iter().any(|client| client.owner) {
+            Window::Hidden
+        } else {
+            Window::Gone
+        }
     }
 
     /// The session wants its user: unseen, and told when nobody looks.

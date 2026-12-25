@@ -366,7 +366,7 @@
 
     // The user's preferences in the page are config.preferences (the snapshot the server wrote). moqui.applyPreference(key, value)
     // keeps a new value there and applies at once one the shell reads: QUASAR_DARK (dark mode), QUASAR_LEFT_OPEN (the app drawer), QUASAR_LEFT_MINI (its rail),
-    // QUASAR_LEFT_WIDTH (its width),
+    // QUASAR_LEFT_WIDTH (its width), QUASAR_TRAY_WIDTH (the width of the drawer at the right, the tray),
     // KEYMAP (the key overrides), SHELL_DENSITY (comfortable or compact: the m-density-compact body class) and the THEME_* appearance
     // keys (moqui.applyAppearance). A response to a request
     // that set preferences carries them (the X-Moqui-Preferences header, which moqui.request reads), and they are applied the same
@@ -377,6 +377,7 @@
         QUASAR_LEFT_OPEN: (value, vm) => { if (vm && "leftOpen" in vm) vm.leftOpen = value === "true"; },
         QUASAR_LEFT_MINI: (value, vm) => { if (vm && "leftMini" in vm) vm.leftMini = value === "true"; },
         QUASAR_LEFT_WIDTH: (value, vm) => { if (vm && "leftWidth" in vm) vm.leftWidth = moqui.drawerWidth(value); },
+        QUASAR_TRAY_WIDTH: (value, vm) => { if (vm && "trayWidth" in vm) vm.trayWidth = moqui.drawerWidth(value, 0, moqui.traySizes); },
         KEYMAP: (value) => { if (!moqui.keymap.setOverrides(value === undefined ? null : value)) console.info("The KEYMAP preference is not JSON of {scope: {action: keys}}, ignored"); },
         SHELL_DENSITY: (value) => moqui.applyDensity(value),
         // Entity Watch: on, the screens loaded from now on are watched
@@ -1862,7 +1863,7 @@
                     });
                 },
                 // changes made elsewhere (WebrootWatch.js): the screen stays, and each m-form takes its new first values
-                watchTake(json) { moqui.watch.merging(); this.pkg = json; },
+                watchTake(json) { moqui.watch.merging(this); this.pkg = json; },
                 watchReload() { this.loadPackage(); }
             },
             render() {
@@ -3694,6 +3695,7 @@
                         focusBack.keep(this.mDialog ? this.mDialog.openerNow() : this.pressed);
                     // the screen the answer names: when it is this one again, this form's focus-field takes the cursor (formFocus)
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0 && !moqui.responseHasErrors(resp)) formFocus.submit(this, again);
+                    if (!wizard && !keep && resp.screenAgain === true && sent && this.coEdit && moqui.watch && !moqui.responseHasErrors(resp)) moqui.watch.goesOn(this, sent);
                     if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) { if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl); }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
                 // an empty answer is a transition's type="none" response; other text that is not JSON is worth a warning
@@ -6870,7 +6872,8 @@
             else if (!this.joined) state = this.wasOpen && !this.client.isOpen() ? "offline" : "connecting";
             else if (!this.canEdit) state = "readonly";
             else state = this.unacked.size || this.queue.length ? "saving" : "synced";
-            return { state, peers: this.peers.map((peer) => ({ client: peer.client, userId: peer.userId, name: peer.name, edits: peer.edits })), pending: this.unacked.size };
+            return { state, peers: this.peers.map((peer) => Object.assign({ client: peer.client, userId: peer.userId, name: peer.name, edits: peer.edits },
+                peer.agent ? { agent: peer.agent, section: peer.section } : {})), pending: this.unacked.size };
         }
         tell() {
             const status = this.status();
@@ -6902,7 +6905,7 @@
     const peerOf = (message) => ({ client: message.client, userId: message.userId || "", name: message.name || moqui.t("Someone"),
         edits: message.canEdit !== false && message.follows !== true,
         awareness: message.awareness === undefined || message.awareness === null ? null : Number(message.awareness),
-        legId: message.legId || null });
+        legId: message.legId || null, agent: message.agent || null, section: message.section || null });
     moqui.coedit.Provider = CoeditProvider;
 
     if (root.Vue && root.Vue.defineAsyncComponent) {
@@ -6932,7 +6935,13 @@
         template:
             '<div class="m-coedit" :data-state="status.state">' +
                 '<div class="m-coedit-presence row items-center no-wrap" role="status">' +
-                    '<m-avatar v-for="person in people" :key="person.key" class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
+                    '<template v-for="person in people" :key="person.key">' +
+                        // only what the agent calls itself, and its section, are cut when they are long: whom it works for is not
+                        '<span v-if="person.agent" class="m-coedit-peer m-coedit-agent text-caption" :title="person.label"><q-icon name="sym_o_smart_toy" size="16px" aria-hidden="true"></q-icon>' +
+                            '<span class="m-coedit-agent-for">{{person.parts[0]}}</span><span class="m-coedit-agent-name">{{person.parts[1]}}</span><span class="m-coedit-agent-for">{{person.parts[2]}}</span>' +
+                            '<span v-if="person.section" class="m-coedit-agent-section">{{person.section}}</span></span>' +
+                        '<m-avatar v-else class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
+                    '</template>' +
                     '<q-icon :name="stateIcon" size="16px" class="m-coedit-state-icon"></q-icon>' +
                     '<span class="m-coedit-state text-caption">{{t(stateLabel)}}</span>' +
                 '</div>' +
@@ -6946,6 +6955,13 @@
                 const seen = {};
                 const out = [];
                 this.status.peers.forEach((peer) => {
+                    // an agent is one of its own, also when it works for the user here
+                    if (peer.agent) {
+                        const parts = moqui.agentParts(peer.agent, peer.name, !!me && peer.userId === me);
+                        const section = peer.section ? " · " + peer.section : "";
+                        out.push({ key: peer.client, agent: true, parts, section, label: parts.join("") + section });
+                        return;
+                    }
                     const key = peer.userId || peer.client;
                     if (me && peer.userId === me) return;
                     if (seen[key]) { seen[key].edits = seen[key].edits || peer.edits; return; }
@@ -7624,18 +7640,21 @@
 
     // The sizes of the shell drawer, in px: a dragged width is kept within [min, max] (and at most half the window), and a
     // drag to under snap makes it the rail (miniWidth wide); dragged past snap again, the rail opens at min or more.
-    moqui.drawerSizes = { min: 180, max: 480, miniWidth: 56, snap: 140, width: 260 };
-    const drawerMax = (viewport) => {
-        const sizes = moqui.drawerSizes;
+    moqui.drawerSizes = { min: 180, max: 480, miniWidth: 56, snap: 140, width: 260, share: 1 / 2 };
+    // Those of the drawer at the right, the tray (m-shell-tray): no rail, no narrower than its four tabs fit in, and at most two
+    // thirds of the page's space (the root's trayWidthFor), so in a window with no docked drawer it has its default width from
+    // 600 px on (below that it is as wide as the window).
+    moqui.traySizes = { min: 360, max: 720, width: 400, share: 2 / 3 };
+    const drawerMax = (viewport, sizes) => {
         const view = Number(viewport) > 0 ? Number(viewport) : 0;
-        return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view / 2))) : sizes.max;
+        return view ? Math.min(sizes.max, Math.max(sizes.min, Math.floor(view * sizes.share))) : sizes.max;
     };
-    // The drawer's width from the saved one (QUASAR_LEFT_WIDTH) and the window's width: the saved width within the limits,
-    // else the default. Pure, for the node tests.
-    moqui.drawerWidth = (saved, viewport) => {
-        const sizes = moqui.drawerSizes;
+    // A drawer's width from the saved one (QUASAR_LEFT_WIDTH, or QUASAR_TRAY_WIDTH with moqui.traySizes) and the window's width:
+    // the saved width within the limits, else the default. Pure, for the node tests.
+    moqui.drawerWidth = (saved, viewport, limits) => {
+        const sizes = limits || moqui.drawerSizes;
         const width = Number(saved) > 0 ? Math.round(Number(saved)) : sizes.width;
-        return Math.min(Math.max(width, sizes.min), drawerMax(viewport));
+        return Math.min(Math.max(width, sizes.min), drawerMax(viewport, sizes));
     };
     // The drawer after a drag of its right border to x px from its left edge: {mini: true} under snap (the width is
     // left as it was), else {mini: false, width} with the width within the limits. Pure, for the node tests.
@@ -12423,7 +12442,8 @@
         }
     });
 
-    // The tray panel (design §1.4): one panel at the right of the canvas, 400 px from 600 px and the full width below, with a tab
+    // The tray panel (design §1.4): one panel at the right of the canvas, the full width below 600 px; from there on 400 px, or as
+    // wide as its left border was dragged (QUASAR_TRAY_WIDTH, the root's trayResizeStart). It has a tab
     // for each tray screen the theme names. A tab is an m-dynamic-container loaded on its first opening and kept (v-show), so
     // its state lasts across navigation; the root keeps the open state, the tab and each tab's scroll position.
     // Undocked (plans/archive/Terminal-Fancy.md §10.6, D17) a tab is a float of kind tray on its own: its body is held
@@ -12440,12 +12460,18 @@
             // the floated tabs whose window has its body, as text: a change is a move
             moved() { return this.$root.trayTabs.filter((tab) => this.$root.trayFloatTarget(tab.key)).map((tab) => tab.key).join(","); },
             // Undock is offered where something may float (not below 600 px nor on a handheld screen)
-            canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); }
+            canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); },
+            // the user's width, but not where the tray is as wide as the window or is in a window of its own
+            ownWidth() { return this.$q.screen.width >= 600 && !this.$root.trayGroup; },
+            canResize() { return this.ownWidth && !this.$root.handheld; }
         },
         template:
             '<q-page-sticky v-if="$root.trayMounted" v-show="!groupTarget && $root.trayOpen && $root.trayDockedTabs.length" position="right" expand class="m-tray-sticky">' +
                 '<teleport :to="groupTarget || \'body\'" :disabled="!groupTarget">' +
-                '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap">' +
+                '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap" :style="ownWidth ? {width: $root.trayWidthShown + \'px\'} : undefined">' +
+                    '<div v-if="canResize" class="m-drawer-resize m-tray-resize" :class="{\'m-drawer-resize-active\': $root.trayResizing}" role="separator" aria-orientation="vertical" tabindex="0"' +
+                            ' :aria-label="$root.labels.resizeTray" :aria-valuenow="$root.trayWidthShown" :aria-valuemin="Math.min(moqui.traySizes.min, $root.trayWidthMax)" :aria-valuemax="$root.trayWidthMax" :title="$root.labels.resizeTray"' +
+                            ' @pointerdown="$root.trayResizeStart" @keydown="$root.trayResizeKey"></div>' +
                     '<div class="row items-center no-wrap q-pl-xs">' +
                         '<q-tabs :model-value="$root.trayTab" @update:model-value="$root.openTray($event)" dense no-caps :inline-label="$root.trayDockedTabs.length < 4" narrow-indicator align="left"' +
                                 ' class="col text-grey-7" active-color="primary" indicator-color="primary">' +
@@ -12463,6 +12489,11 @@
                         '<teleport :to="$root.trayFloatTarget(tab.key) || \'body\'" :disabled="!$root.trayFloatTarget(tab.key)">' +
                             '<div v-show="$root.trayTab === tab.key || $root.trayFloating[tab.key]" :ref="(el) => { bodies[tab.key] = el; }"' +
                                     ' class="col scroll q-pa-sm m-tray-body" :data-tray-tab="tab.key" @scroll="onScroll(tab.key, $event)">' +
+                                // the calls the Call button counts: the dialer in the tab does not list them
+                                '<q-item v-if="tab.key === \'dialer\' && $root.missedCalls" id="m-tray-missed-calls" clickable dense class="rounded-borders" @click="$root.openMissedCalls()">' +
+                                    '<q-item-section avatar><q-icon name="sym_o_phone_missed" color="negative"></q-icon></q-item-section>' +
+                                    '<q-item-section>{{$root.labels.missedCalls}}</q-item-section>' +
+                                    '<q-item-section side><q-badge color="negative" rounded>{{$root.missedCalls.count}}</q-badge></q-item-section></q-item>' +
                                 '<m-dynamic-container v-if="$root.trayLoaded[tab.key]" :ref="(vm) => { containers[tab.key] = vm; }" :id="\'m-tray-\' + tab.key" :url="tab.loadUrl"></m-dynamic-container>' +
                             '</div>' +
                         '</teleport>' +
@@ -12485,6 +12516,14 @@
                 const container = this.containers[key];
                 if (container && container.shellRefresh) container.shellRefresh();
                 else if (container && container.reload) container.reload();
+            },
+            // the page's space, which its padding leaves beside the docked drawers (the root's trayRoom)
+            measureRoom(canvas) {
+                const style = root.getComputedStyle(canvas), box = canvas.getBoundingClientRect();
+                const right = Math.round(box.right - (parseFloat(style.paddingRight) || 0));
+                const width = Math.max(0, right - Math.round(box.left + (parseFloat(style.paddingLeft) || 0)));
+                const known = this.$root.trayRoom;
+                if (box.width && !(known && known.width === width && known.right === right)) this.$root.trayRoom = { width, right };
             }
         },
         watch: {
@@ -12497,8 +12536,19 @@
                 was.filter((key) => key && is.indexOf(key) < 0).concat(is.filter((key) => key && was.indexOf(key) < 0)).forEach((key) => this.restoreScroll(key));
             }
         },
-        mounted() { this.$root.shellTray = this; },
-        unmounted() { if (this.$root.shellTray === this) this.$root.shellTray = null; }
+        mounted() {
+            this.$root.shellTray = this;
+            const canvas = root.document.getElementById("m-canvas");
+            if (!canvas || !root.ResizeObserver) return;
+            this.measureRoom(canvas);
+            // its content box, so a drawer that opens, shuts or is dragged is told too
+            this.roomObserver = markRaw(new root.ResizeObserver(() => this.measureRoom(canvas)));
+            this.roomObserver.observe(canvas);
+        },
+        unmounted() {
+            if (this.roomObserver) this.roomObserver.disconnect();
+            if (this.$root.shellTray === this) this.$root.shellTray = null;
+        }
     });
 
     // The quick-create frame (design §1.5): the screen of a + menu kind in a dialog, with the screen context as parameters
@@ -12796,8 +12846,8 @@
         "                </q-item>\n" +
         "            </q-list></q-menu>\n" +
         "        </q-btn>\n" +
-        // Today, Chat and Notifications, which open the tray on their tab, then a divider and Mail, Messages and Missed calls, which
-        // go to their screens; each only when the theme names its screen
+        // Today and Alerts, then a divider and Chat, Call, and Mail with Messages (headerCounters); a tray button opens the tray on its
+        // tab, another goes to its screen; each only when the theme names its screen
         "        <template v-for=\"counter in headerCounters\" :key=\"counter.key\">\n" +
         "        <q-separator v-if=\"counter.dividerBefore\" vertical inset class=\"q-mx-xs m-header-divider\"></q-separator>\n" +
         "        <q-btn flat round dense :id=\"'m-counter-' + counter.key\" :icon=\"counter.icon\" :aria-label=\"counter.label\"\n" +
@@ -12820,7 +12870,7 @@
         "\n" +
         "        <template v-for=\"navPlugin in navPlugins\"><component :is=\"navPlugin\"></component></template>\n" +
         "\n" +
-        // the notifications of this page, when no Notifications tab is in the tray (a deployment without BOSS)
+        // the notifications of this page, when no Alerts tab is in the tray (a deployment without BOSS)
         "        <q-btn v-if=\"!shellValues.trayNotifications\" flat round dense icon=\"notifications\" :aria-label=\"labels.notifyHistory\">\n" +
         "            <q-tooltip>{{labels.notifyHistory}}</q-tooltip>\n" +
         "            <q-menu><q-list dense separator style=\"min-width:320px;max-width:440px;\">\n" +
@@ -12980,7 +13030,7 @@
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
     qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
-        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", openInWindow: "Open in a window",
+        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", resizeTray: "Resize the drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
         listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
@@ -13027,7 +13077,12 @@
                 // the palette's Recent from the server (loadRecentRecords): null until answered, and when it was last asked
                 recentRecords: null, recentRecordsAt: 0, recentPending: null,
                 trayOpen: false, trayTab: "", trayMounted: false, trayLoaded: {}, trayScroll: {},
-                quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
+                // the tray's width (QUASAR_TRAY_WIDTH), and while its border is dragged
+                trayWidth: moqui.drawerWidth(config.trayWidth, 0, moqui.traySizes), trayResizing: false, trayResizeTimer: null, trayResizeFrom: 0,
+                // the page's space between the docked drawers, which the tray lies over: its width, and its right end from the
+                // window's left edge; m-shell-tray measures it, null before that
+                trayRoom: null,
+                quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, browseLeft: null, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
                 recordWalk: recordWalk.load(),
                 shell: Object.assign({ logoUrl: "", title: "", logoutUrl: "/Login/logout", builtOn: "" }, config.shell), labels: Object.assign({}, qvt.shellLabels, config.labels)
@@ -13375,6 +13430,8 @@
             },
             // a count of shellCounts: a number, or a map's total or count
             countOf(key) {
+                // the tray's Call tab counts the missed calls, when there is a screen to see them on
+                if (key === "dialer") return this.shellValues.callsScreen ? this.countOf("calls") : 0;
                 const value = this.shellCounts ? this.shellCounts[key] : null;
                 if (moqui.isPlainObject(value)) return Number(value.total !== undefined ? value.total : value.count) || 0;
                 return Number(value) || 0;
@@ -13418,16 +13475,35 @@
             onAssistContext(event) {
                 if (moqui.assist && moqui.assist.withWebContext) moqui.assist.withWebContext((event && event.detail) || {});
             },
+            // the desktop app's side panel: beside a web tab this page is a 400 px column, with the tray open, on the tab of the count
+            // pressed (detail.tab, a key of shellCounts or mail) when one was; the whole window again (column false), it is as it was
             onBrowse(event) {
                 const detail = (event && event.detail) || {};
                 if (detail.column) {
-                    const tab = this.trayTabs.some((t) => t.key === detail.tab) ? detail.tab
+                    // the tab that shows a count is the one of its key, but for these
+                    const asked = { updates: "notifications", approvals: "notifications", overdue: "today", calls: "dialer" }[detail.tab] || detail.tab;
+                    const hasTab = this.trayTabs.some((t) => t.key === asked);
+                    // mail and messages have no tab, nor the missed calls where the theme has no Call tab: the screen of the header's
+                    // link for them, which the tray would cover in the column. The page and the tray left for it are kept, once
+                    const counts = ["mail", "email", "messages"].includes(detail.tab) ? ["email", "messages"] : detail.tab === "calls" && !hasTab ? ["calls"] : [];
+                    const link = this.headerCounters.find((one) => !one.tray && one.counts.some((key) => counts.includes(key)));
+                    if (link) {
+                        if (!this.browseLeft) this.browseLeft = { url: this.currentLinkUrl, tab: this.trayOpen && !this.browseOpenedTray ? this.trayTab : null };
+                        this.closeTray();
+                        this.setUrl(link.url);
+                        return;
+                    }
+                    const tab = hasTab ? asked
                         : this.trayDockedTabs.some((t) => t.key === this.trayTab) ? this.trayTab : (this.trayDockedTabs[0] || {}).key;
                     if (!this.trayOpen) this.browseOpenedTray = true;
                     if (tab) this.openTray(tab);
-                } else if (this.browseOpenedTray) {
+                } else {
+                    const left = this.browseLeft;
+                    if (this.browseOpenedTray) this.closeTray();
                     this.browseOpenedTray = false;
-                    this.closeTray();
+                    this.browseLeft = null;
+                    if (left) this.setUrl(left.url);
+                    if (left && left.tab) this.openTray(left.tab);
                 }
             },
             toggleTray(key) {
@@ -13502,8 +13578,10 @@
                         const area = floats.state.area;
                         const canvas = root.document && root.document.getElementById("m-canvas");
                         const box = canvas ? canvas.getBoundingClientRect() : null;
-                        const right = box && box.width ? Math.min(box.right, area.x + area.w) : area.x + area.w;
-                        const w = Math.min(400, area.w);
+                        // left of a drawer docked at the right (Assist's), where the tray docks (trayRoom)
+                        const edge = this.trayRoom ? this.trayRoom.right : box && box.width ? box.right : area.x + area.w;
+                        const right = Math.min(edge, area.x + area.w);
+                        const w = Math.min(this.trayWidthShown, area.w);
                         return { edge: "right", rect: { x: right - w, y: area.y, w, h: area.h } };
                     } });
                 if (!floats.kinds.trayGroup || floats.kinds.trayGroup.owner !== this) floats.register("trayGroup", {
@@ -13514,6 +13592,13 @@
                     dock: (shown) => { if (shown) this.openTray(this.trayTab); else this.closeTray(); }
                 });
                 return floats;
+            },
+            // the Call tab's link: a tray as wide as the window closes, or it would cover the screen it opens
+            openMissedCalls() {
+                const missed = this.missedCalls;
+                if (!missed) return;
+                if (this.$q.screen.lt.sm) this.closeTray();
+                this.setUrl(missed.url);
             },
             reloadTrayTab(key) { if (key && this.trayLoaded[key] && this.shellTray) this.shellTray.reload(key); },
             keepTrayScroll(key, top) {
@@ -13793,24 +13878,30 @@
             // rail and past it again open; the preferences once it is let go
             leftResizeStart(event) {
                 if (event.button !== 0) return;
-                const handle = event.currentTarget;
-                const drawer = handle.closest(".q-drawer");
+                const drawer = event.currentTarget.closest(".q-drawer");
                 const left = drawer ? drawer.getBoundingClientRect().left : 0;
                 const from = { mini: this.leftMini, width: this.leftWidth };
+                this.leftResizing = true;
+                this.dragDrawerBorder(event, (x) => this.leftResizeTo(x - left), () => {
+                    this.leftResizing = false;
+                    this.leftResizeSave(from);
+                });
+            },
+            // a drag of a drawer's border from its pointerdown: to(x) at each move of the pointer, done() once it is let go
+            dragDrawerBorder(event, to, done) {
+                const handle = event.currentTarget;
                 event.preventDefault();
                 // the pointer's events come to the handle while it is held; the document's listeners hear them either way
                 try { if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId); } catch (err) { /* no capture: the document still hears it */ }
-                this.leftResizing = true;
                 const doc = root.document;
                 doc.body.classList.add("m-drawer-resizing");
-                const move = (moveEvent) => this.leftResizeTo(moveEvent.clientX - left);
+                const move = (moveEvent) => to(moveEvent.clientX);
                 const end = () => {
                     doc.removeEventListener("pointermove", move);
                     doc.removeEventListener("pointerup", end);
                     doc.removeEventListener("pointercancel", end);
                     doc.body.classList.remove("m-drawer-resizing");
-                    this.leftResizing = false;
-                    this.leftResizeSave(from);
+                    done();
                 };
                 doc.addEventListener("pointermove", move);
                 doc.addEventListener("pointerup", end);
@@ -13832,6 +13923,45 @@
                 this.leftResizeTimer = setTimeout(() => {
                     this.leftResizeFrom = null;
                     this.leftResizeSave(from);
+                }, 800);
+            },
+            // the tray's left border, as the left drawer's right one: dragged, or 16 px a press of the arrow keys on it; the width
+            // is within moqui.traySizes and saved once the pointer is let go or the keys stop
+            trayResizeTo(width, from) {
+                const next = this.trayWidthFor(Math.max(1, width));
+                // held at the widest there is room for now, a wider one of the user's stays theirs
+                this.trayWidth = next === this.trayWidthMax && from > next ? from : next;
+            },
+            // The tray's width in the room it has, for the user's own width: at most two thirds of the page's space between the
+            // docked drawers (Assist's at the right, the menu at the left), but not under its least width for that: in a space
+            // narrower than that it lies over the menu's drawer too. Where the window has no room for even that beside Assist
+            // it is narrower, with 8 px left of it, so its left border can be held.
+            trayWidthFor(width) {
+                const room = this.trayRoom;
+                if (!room) return moqui.drawerWidth(width, this.$q && this.$q.screen ? this.$q.screen.width : 0, moqui.traySizes);
+                return Math.min(moqui.drawerWidth(width, Math.max(1, room.width), moqui.traySizes), Math.max(0, room.right - 8));
+            },
+            trayResizeSave(from) { if (from !== this.trayWidth) this.setPreference("QUASAR_TRAY_WIDTH", String(this.trayWidth)); },
+            trayResizeStart(event) {
+                if (event.button !== 0) return;
+                const right = event.currentTarget.closest(".m-tray").getBoundingClientRect().right;
+                const from = this.trayWidth;
+                this.trayResizing = true;
+                this.dragDrawerBorder(event, (x) => this.trayResizeTo(right - x, from), () => {
+                    this.trayResizing = false;
+                    this.trayResizeSave(from);
+                });
+            },
+            trayResizeKey(event) {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const from = this.trayResizeFrom || this.trayWidth;
+                this.trayResizeTo(this.trayWidthShown + (event.key === "ArrowLeft" ? 16 : -16), from);
+                this.trayResizeFrom = from;
+                clearTimeout(this.trayResizeTimer);
+                this.trayResizeTimer = setTimeout(() => {
+                    this.trayResizeFrom = 0;
+                    this.trayResizeSave(from);
                 }, 800);
             },
             getNavHref(navIndex) {
@@ -14120,6 +14250,9 @@
             // the drawer's width within its limits for the window (moqui.drawerWidth), and the widest it may be dragged
             leftWidthShown() { return moqui.drawerWidth(this.leftWidth, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
             leftWidthMax() { return moqui.drawerWidth(Number.MAX_SAFE_INTEGER, this.$q && this.$q.screen ? this.$q.screen.width : 0); },
+            // the tray's, in the room it has now (trayWidthFor): trayWidth is the user's own, which comes back with the room
+            trayWidthShown() { return this.trayWidthFor(this.trayWidth); },
+            trayWidthMax() { return this.trayWidthFor(Number.MAX_SAFE_INTEGER); },
             shellValues() { return this.shellData && this.shellData.shell ? this.shellData.shell : {}; },
             currentAppName() { return this.currentPathList.length ? this.currentPathList[0] : ""; },
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },
@@ -14163,12 +14296,11 @@
             trayTabs() {
                 const values = this.shellValues;
                 const labels = this.labels;
-                // label: the tab's short name, to fit four in the 400 px tray; title: the full name of the header button
-                return [{ key: "today", icon: "sym_o_today", label: labels.today, title: labels.today, url: values.trayToday },
-                    { key: "chat", icon: "sym_o_chat", label: labels.chat, title: labels.chat, url: values.trayChat },
-                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, title: labels.notifications, url: values.trayNotifications },
-                    // the dialer (Comms V3): no count of its own, a tab of the tray only
-                    { key: "dialer", icon: "sym_o_dialpad", label: labels.trayDialer, title: labels.dialer, url: values.trayDialer }]
+                // in the order of the header's buttons, which have the tabs' names and icons
+                return [{ key: "today", icon: "sym_o_today", label: labels.today, url: values.trayToday },
+                    { key: "notifications", icon: "sym_o_notifications", label: labels.trayNotifications, url: values.trayNotifications },
+                    { key: "chat", icon: "sym_o_chat", label: labels.chat, url: values.trayChat },
+                    { key: "dialer", icon: "sym_o_call", label: labels.trayDialer, url: values.trayDialer }]
                     .filter((tab) => tab.url).map((tab) => Object.assign(tab, { loadUrl: this.shellLoadPath(tab.url) }));
             },
             // the tabs that float, by key (moqui.floats, kept with the float places), and the ones left in the tray's strip
@@ -14179,42 +14311,51 @@
             },
             trayGroup() { return moqui.floats?.find("trayGroup", "") || null; },
             trayDockedTabs() { return this.trayTabs.filter((tab) => !this.trayFloating[tab.key]); },
-            // the header's count buttons in their order: the ones that open the tray, in the tray's tab order (Today, Chat, Notifications),
-            // then the links to screens (Mail and Messages, Missed calls), each when its theme value is set; `counts` are the shellCounts
-            // keys of its badge, and the first link after a tray button has dividerBefore (a separator between the two kinds). Below
-            // 800 px Mail and Messages are one button to the mail screen with the two counts summed, and the tray tabs one tray button
-            // (key tray, any: it opens the tray on its last tab, whose tabs switch) with their counts summed, so a phone header does not
-            // overflow. The updates count has no button: the Notifications tab shows it.
+            // The header's count buttons in their order: Today and Alerts, a divider (dividerBefore), then Chat, Call, and Mail with
+            // Messages, each when its theme value is set. Those with a tab in the tray open the tray on it (tray: true, key: the tab's);
+            // the others are links to screens. `counts` are the shellCounts keys of a button's badge. Mail and Messages are one button
+            // to the mail screen, the unified inbox, with the two counts added up and each in its label; with one of the two screens
+            // the button is that one's. Call counts the missed calls, which the tray's Call tab links to (missedCalls); without
+            // that tab the button links to them itself. Below 800 px Today, Alerts and Chat are one tray button (key tray, any: it
+            // opens the tray on its last tab, whose tabs switch) with their counts summed, and below 600 px Call is there only while
+            // there are missed calls (or where no other button opens the tray), so a phone header does not overflow. The updates count has no button: the Alerts tab shows it.
             shellIndicatorList() { return moqui.shellIndicators.list(); },
             headerCounters() {
-                const tray = (key) => this.trayTabs.find((tab) => tab.key === key);
+                const tab = (key) => this.trayTabs.find((one) => one.key === key);
                 const values = this.shellValues;
+                const labels = this.labels;
                 const screen = this.$q && this.$q.screen;
-                const narrow = screen && (screen.lt.sm || screen.width < 800);
-                const out = [];
-                const trayTabs = this.trayTabs.filter((tab) => ["today", "chat", "notifications"].indexOf(tab.key) >= 0);
-                const foldTray = narrow && trayTabs.length > 1;
-                if (foldTray) {
-                    const icon = (tray("notifications") || trayTabs[0]).icon;
-                    out.push({ key: "tray", icon, label: trayTabs.map((tab) => tab.title).join(", "), tray: true, any: true, counts: trayTabs.map((tab) => tab.key) });
-                }
-                if (!foldTray) ["today", "chat", "notifications"].forEach((key) => { const tab = tray(key); if (tab) out.push({ key, icon: tab.icon, label: tab.title, tray: true, counts: [key] }); });
-                const trayCount = out.length;
-                const mail = values.mailScreen ? { key: "email", icon: "sym_o_mail", label: this.labels.mail, url: values.mailScreen, tray: false, counts: ["email"] } : null;
-                const messages = values.messagesScreen ? { key: "messages", icon: "sym_o_forum", label: this.labels.messages, url: values.messagesScreen, tray: false, counts: ["messages"] } : null;
-                if (mail && messages && narrow) {
-                    out.push({ key: "mail", icon: "sym_o_mail", label: this.labels.mail, url: mail.url, tray: false, counts: ["email", "messages"] });
+                const phone = !!(screen && screen.lt.sm);
+                const narrow = phone || !!(screen && screen.width < 800);
+                const trayButton = (one, label) => ({ key: one.key, icon: one.icon, label: label || one.label, tray: true, counts: [one.key] });
+                const link = (key, icon, label, url, counts) => ({ key, icon, label, url, tray: false, counts });
+                // a label with its count, for a button whose badge is not one count of what its label says
+                const counted = (label, key) => (this.countOf(key) ? label + ": " + this.countText(key) : label);
+                const first = ["today", "notifications"].map(tab).filter(Boolean), second = [];
+                const chat = tab("chat"), dialer = tab("dialer");
+                const folded = first.concat(chat || []);
+                let out;
+                if (narrow && folded.length > 1) {
+                    out = [{ key: "tray", icon: (tab("notifications") || folded[0]).icon, label: folded.map((one) => one.label).join(", "), tray: true, any: true,
+                        counts: folded.map((one) => one.key) }];
                 } else {
-                    if (mail) out.push(mail);
-                    if (messages) out.push(messages);
+                    out = first.map((one) => trayButton(one));
+                    if (chat) second.push(trayButton(chat));
                 }
-                // the missed calls (the calls count, Comms W2), to the theme's calls screen; below 600 px only while there are some
-                if (values.callsScreen && (!(screen && screen.lt.sm) || this.countOf("calls") > 0)) {
-                    out.push({ key: "calls", icon: "sym_o_phone_missed", label: this.labels.missedCalls, url: values.callsScreen, tray: false, counts: ["calls"] });
+                const missed = !!this.missedCalls;
+                if ((dialer || values.callsScreen) && (!phone || missed || (dialer && !folded.length))) {
+                    second.push(dialer ? trayButton(dialer, missed ? dialer.label + ", " + counted(labels.missedCalls, "calls") : "")
+                        : link("calls", "sym_o_phone_missed", labels.missedCalls, values.callsScreen, ["calls"]));
                 }
-                if (trayCount && out.length > trayCount) out[trayCount].dividerBefore = true;
-                return out;
+                if (values.mailScreen && values.messagesScreen) {
+                    second.push(link("mail", "sym_o_mail", counted(labels.mail, "email") + ", " + counted(labels.messages, "messages"), values.mailScreen, ["email", "messages"]));
+                } else if (values.mailScreen) second.push(link("email", "sym_o_mail", labels.mail, values.mailScreen, ["email"]));
+                else if (values.messagesScreen) second.push(link("messages", "sym_o_forum", labels.messages, values.messagesScreen, ["messages"]));
+                if (out.length && second.length) second[0].dividerBefore = true;
+                return out.concat(second);
             },
+            // the missed calls as the tray's Call tab links to them, while there are some: their screen, and how many
+            missedCalls() { return this.countOf("dialer") > 0 ? { url: this.shellValues.callsScreen, count: this.countText("calls") } : null; },
             paletteKeyHint() { return keymap.isMac ? "⌘K" : "Ctrl K"; },
             // the chat store (WebrootChat.js), for a signed in user: the status in the account menu and the user's own dot
             chatStatus() { return !!(moqui.chat && this.userId); },

@@ -612,7 +612,7 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const readOnly = flag(widget, "read-only") || rich;
             const rows = /^\d+$/.test(attr(widget, "rows")) ? attr(widget, "rows") : "0";
             const value = rich ? `$htmlPlain(${valueCall(widget)}, false)` : `${valueCall(widget)} || ""`;
-            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            const area = `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : flag(widget, "merge") ? ",merge:true" : ""}}`;
             if (readOnly || !attr(widget, "default-transition")) return area;
             return `$withRemote(${area}, ${remoteExpr(widget, attr(widget, "default-transition"))}, "defaultUrl", "defaultParameters")`;
         }
@@ -735,6 +735,33 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
     const notWidget = (widget) => widget.name === "set" || widget.name === "ignored" || widget.name === "visible-when" || widget.name === "require-when";
     const placeholderEmit = (id, text, url) =>
         `$emit({t:"placeholder",id:$uid(${jsString(id)}),text:${jsString(text)}${url ? `,url:${url}` : ""}});\n`;
+    // A field the user may edit in a form others may fill in with them (sri.coEditForm): how its value is written, the same
+    // as in ScreenQvt.js's together, as those at a browser and those at a terminal share one form. "" for one that is left
+    // out: also a formatted text, which the terminal shows and does not edit.
+    const coEditKind = (field, sub, widget) => {
+        if (!field || attr(field, "co-edit") === "false" || attr(field, "ai-opt-out") === "true" || SECRET.has((attr(field, "name") || "").toLowerCase())) return "";
+        if (widget.name === "text-line" || widget.name === "lookup") {
+            if (attr(widget, "ac-transition")) return '"choice"';
+            if (attr(widget, "input-type") === "password") return "";
+            if (attr(widget, "input-type") === "number") return '"plain"';
+            const validated = attr(sub, "validate-service") || attr(sub, "validate-entity");
+            const text = attr(widget, "mask") ? '"masked"' : '"text"';
+            return validated ? `/\\bnumber\\b/.test(String((sri.getFieldValidation(${S.nodeLit(sub, false)}) || {}).classes || "")) ? "number" : ${text}` : text;
+        }
+        if (widget.name === "text-area") {
+            return flag(widget, "read-only") || ["html", "rich", "rich-light"].includes(attr(widget, "editor-type")) ? "" : '"long"';
+        }
+        if (widget.name === "drop-down") {
+            const multiple = attr(widget, "allow-multiple");
+            return multiple.includes("${") ? `String(${S.expandNoL10nExpr(multiple)}) === "true" ? "choices" : "choice"` : multiple === "true" ? '"choices"' : '"choice"';
+        }
+        if (widget.name === "check") return '"choices"';
+        if (widget.name === "radio") return '"choice"';
+        if (widget.name === "date-time") {
+            return jsString((/^(date|time)$/.test(attr(widget, "type")) ? "date " : "instant ") + S.dateTimeFormat(widget).replace(/a/g, "A").replace(/d/g, "D").replace(/y/g, "Y"));
+        }
+        return "";
+    };
     const emitWidget = (field, sub, widget) => {
         // a link whose field has a title is the field's value: the title goes with it, drawn as its label, as a display's
         // is (MaintenanceRequestParts' "Equipment or facility"); a link in an untitled field stays one of the form's buttons
@@ -762,7 +789,9 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
         if (widget.name === "label" && sub.children.some((other) => other !== widget && !notWidget(other))) {
             return guarded(widget, `$emit(${expr});\n`);
         }
-        return `$emit(${expr});\n`;
+        const kind = coEditKind(field, sub, widget);
+        if (!kind) return `$emit(${expr});\n`;
+        return `{\n    const $node = ${expr};\n    $emit($node);\n    if ($coEdit && !$node.w.disabled) $coEdit.push([${jsString(attr(field, "name"))}, ${kind}]);\n}\n`;
     };
     const emitSub = (field, sub) => {
         let code = S.setCode(sub);
@@ -1152,8 +1181,13 @@ try {
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    ` : ""}${focusCode}$openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""}});
+    ` : ""}${focusCode}// for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = ${transition ? "$formMethod" : '""'} === "post" && $made && !$made.getDisableLink() ? sri.coEditForm(${jsString(attr(node, "name") || "")}, ${jsString(attr(node, "co-edit") || "")}) : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""},...($shared ? {coEdit:$shared} : {})});
     ${body}$closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, ${!attr(node, "co-edit") || attr(node, "co-edit") === "true"}, $coEdit);
 } finally {
     sri.popContext();
 }
@@ -1359,6 +1393,9 @@ try {
             $list.transitionUrl = $transitionUrl;
             if ($listWrites) $list.writes = true;
             ${multi ? "$list.multi = true;\n            " : ""}if ($listHidden.length) $list.hidden = $listHidden;
+            // what is typed in a row stays with its record, which the client knows by them
+            const $keyFields = Array.from(sri.formListKeyFields($info));
+            if ($keyFields.length) $list.keyFields = $keyFields;
             ${buttons ? `if ($info.count > 0) {
                 const $buttons = [];
                 ${buttons}if ($buttons.length) $list.buttons = $buttons;
@@ -2022,7 +2059,7 @@ $emit({t:"component",id:$uid(${jsString(idOf(node))}),name:"map",props:Object.as
 }
 `)),
         "markdown-view": stmt((node) => guarded(node,
-            `$emit({t:"markdown",id:$uid(${jsString(idOf(node))}),text:String(${S.markdownTextExpr(node)} || "")});\n`)),
+            `$emit({t:"markdown",id:$uid(${jsString(idOf(node))}),text:String(${S.markdownTextExpr(node)} || "")${flag(node, "live") ? ",live:true" : ""}});\n`)),
         "status-bar": stmt((node) => guarded(node, statusBarCode(node))),
         // The HTML when there is some, as blocks that keep its paragraphs and quotes, else the text.
         "html-view": stmt((node) => guarded(node, `{
@@ -2101,6 +2138,7 @@ ${items}$closeChildren();
     const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
     const $state = ${attr(node, "state") && !inAiOff(node) ? `Object.entries((${attr(node, "state")}) || {}).filter(([, $one]) => ["string", "number", "boolean"].includes(typeof $one)).slice(0, 20)` : "[]"};
     const $found = !!($entity && $record);
+    if ($found) sri.watchRecord($entity, $record, ${attr(node, "viewers") !== "false"});
     if ($found || $state.length) $emit(Object.assign({t:"context",id:$uid(${jsString(idOf(node))}),entity:$found ? $entity : "",record:$found ? $record : "",title:${attr(node, "title") ? `$found ? $value(${S.expandExpr(attr(node, "title"))}) : ""` : '""'}},
         $state.length ? {state:Object.fromEntries($state.map(([$name, $one]) => [$name, String($one)]))} : {}));
 }

@@ -68,6 +68,140 @@ along with this software (see the LICENSE.md file). If not, see
                 nothing was written, so read it again</description></parameter>
         </out-parameters>
     </service>
+    <service verb="get" noun="CollabPage" type="rust" location="moqui_collab::service::get_page">
+        <description>A wiki page's text as it is now, open or not and on whichever server, for one who works on it with others: as
+            Markdown, its sections (a heading and what is under it up to the next one), each with a revision that is another when
+            the section is, and the agents at work on it. Nothing is written. The current user needs view access.</description>
+        <in-parameters>
+            <parameter name="documentKey" required="true"><description>WikiPage:{wikiPageId}</description></parameter>
+            <parameter name="onlyEdited" type="Boolean"><description>Answer nothing for a page that has no change which is in no
+                version yet: its text is then its file's, and is not read here</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="text"/>
+            <parameter name="canEdit" type="Boolean"/>
+            <parameter name="markdown" type="Boolean"><description>False for a page of HTML or plain text, answered as its file has
+                it, which edit#CollabPage does not change</description></parameter>
+            <parameter name="sectionList" type="List"><parameter name="part" type="Map">
+                <parameter name="section"><description>The heading, with a number after it when the page has others alike; empty
+                    for what is before the first</description></parameter>
+                <parameter name="level" type="Integer"/><parameter name="revision"/>
+                <parameter name="heading"><description>Its heading as the page has it, with its line break</description></parameter>
+                <parameter name="text"/></parameter></parameter>
+            <parameter name="agentList" type="List"><parameter name="one" type="Map">
+                <parameter name="agent"/><parameter name="userId"/><parameter name="section"/>
+                <parameter name="taken" type="Boolean"><description>It said that it works on that section</description></parameter>
+                <parameter name="untilDate" type="Timestamp"/><parameter name="own" type="Boolean"/></parameter></parameter>
+            <parameter name="editorIdList" type="List"><description>The users whose own changes, not an agent's for them, are in no
+                version yet</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="edit" noun="CollabPage" type="rust" location="moqui_collab::service::edit_page" allow-remote="false">
+        <description>Change a wiki page of Markdown as the current user, who may update it, while others edit it: all of the changes
+            or none, on the page as it is at that moment, only where the text differs, and sent to everyone who has it open. The
+            page is stored at once and saved as one version a minute after the last such change, or when the last who edits it
+            leaves. Changes of an agent's tool are its own (a version's note names Assist for the user), and the agent is shown at
+            the page for two minutes, or for as long as it says that it works on a section.</description>
+        <in-parameters>
+            <parameter name="documentKey" required="true"/>
+            <parameter name="changeList" type="List" allow-html="any"><description>Maps, each one of: find (a text that is there once,
+                in the section when one is given) and replace; insert, with at start or end (the default) of the section, else of
+                the page; text, what is to be under the heading of section; delete true, of section with its heading. text and
+                delete need the revision the section was read with, and the others may have it. Without any, only workingOn
+                counts.</description></parameter>
+            <parameter name="workingOn"><description>The section the agent goes on working on, shown to others and told to those who
+                watch the page; empty when it is done</description></parameter>
+            <parameter name="workingMinutes" type="Integer"><description>For how long after its last change, 15 by default and 120 at
+                most</description></parameter>
+            <parameter name="previewOnly" type="Boolean"><description>Answer what the changes would come to and write
+                nothing</description></parameter>
+            <parameter name="takeBack" type="Map" allow-html="any"><description>In place of changeList: before and after, the texts of an
+                edit to undo; what someone changed since stays (leftList)</description></parameter>
+            <parameter name="rewrite" type="Map" allow-html="any"><description>In place of changeList: from and to, the whole text the
+                user had, or that of section when it is given (as sectionList has it), and what they made of it. What others changed
+                meanwhile stays; where they changed the same lines nothing is written (movedList says why, leftList has these lines
+                as they are now), or with mine true they are as to has them</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="text"/>
+            <parameter name="sectionList" type="List"/>
+            <parameter name="agentList" type="List"/>
+            <parameter name="editorIdList" type="List"/>
+            <parameter name="changedSectionList" type="List"><description>The sections that are another by it</description></parameter>
+            <parameter name="removedSectionList" type="List"><description>The sections that are gone by it, as they were called</description></parameter>
+            <parameter name="beforeText"><description>The text the changes were made on, when there are any</description></parameter>
+            <parameter name="leftList" type="List"><description>Of takeBack and rewrite: the lines someone changed since, as they
+                are</description></parameter>
+            <parameter name="movedList" type="List"><description>Given when nothing was written, as what a change is of is another since
+                the page was read: change (its number), section, why</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="read" noun="Page" allow-remote="false">
+        <description>The tool page_read of agents outside (the exposure in AgentTypeData.xml), as the screens' own of that name
+            (component://framework/screen/AgentPageTools.xml): a wiki page's text as it is now, the revisions of its sections, and
+            who else works on it. The current user's access is checked.</description>
+        <in-parameters>
+            <parameter name="page" required="true"><description>The page's id, or its space and path as SPACE/Parent/Page</description></parameter>
+            <parameter name="sections" type="List"><description>Only these, by their headings</description><parameter name="section"/></parameter>
+            <parameter name="from" type="Integer"><description>Of a long text, the character to read on from, as the note of the last answer says</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="result" type="Map"/></out-parameters>
+        <actions><script>result = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').read(context)</script></actions>
+    </service>
+    <service verb="change" noun="Page" allow-remote="false">
+        <description>The tool page_edit of agents outside (the exposure in AgentTypeData.xml), as the screens' own of that name: changes
+            made on a wiki page others may edit at the same time, all or none (edit#CollabPage). The current user's access is
+            checked.</description>
+        <in-parameters>
+            <parameter name="page" required="true"><description>The page's id, or its space and path as SPACE/Parent/Page</description></parameter>
+            <parameter name="changes" type="List" allow-html="any"><description>All are made, or none. Each is one of: find with replace; insert; text with section and revision; delete with section and revision</description>
+                <parameter name="change" type="Map">
+                    <parameter name="find" allow-html="any"><description>A text that is there once, exactly as page_read gives it</description></parameter>
+                    <parameter name="replace" allow-html="any"><description>What stands in its place; empty takes it out</description></parameter>
+                    <parameter name="insert" allow-html="any"><description>Markdown to put in at the end of the section, or of the page</description></parameter>
+                    <parameter name="at"><description>start puts it in at the start instead</description></parameter>
+                    <parameter name="section"><description>The heading of the section meant, as page_read names it</description></parameter>
+                    <parameter name="text" allow-html="any"><description>All that is to be under the section's heading, up to the next heading</description></parameter>
+                    <parameter name="delete" type="Boolean"><description>Take the section out with its heading</description></parameter>
+                    <parameter name="revision"><description>The section's revision from page_read</description></parameter>
+                </parameter></parameter>
+            <parameter name="working_on"><description>The section you go on working on: others see it, and those who watch the page are told. Empty when you are done</description></parameter>
+            <parameter name="minutes" type="Integer"><description>For how long after your last change, 15 without it</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="result" type="Map"/></out-parameters>
+        <actions><script>result = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').edit(context)</script></actions>
+    </service>
+    <service verb="merge" noun="CollabPageText" type="rust" location="moqui_collab::service::merge_page_text" allow-remote="false" authenticate="false">
+        <description>Internal: before update#WikiPage writes a Markdown page, whose row the caller holds: mergedText is pageText with
+            what others wrote since the page's file (at pageLocation, read as it is now) and is in no version yet, and with
+            baseText, the text that pageText was made from, what the file has beyond that; none when there is no such change. An
+            error names them when they changed the same lines, with conflict true. In the save of the page's own document
+            mergedText is that document as it is now. Give documentState to
+            store#CollabPageText once the page is written, with documentSave also when it had that text already.</description>
+        <in-parameters>
+            <parameter name="documentKey" required="true"/>
+            <parameter name="pageLocation" required="true"/>
+            <parameter name="baseText" allow-html="any"/>
+            <parameter name="pageText" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="mergedText"/>
+            <parameter name="documentState" type="Object"/>
+            <parameter name="documentSave" type="Boolean"/>
+            <parameter name="conflict" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="store" noun="CollabPageText" type="rust" location="moqui_collab::service::store_page_text" allow-remote="false" authenticate="false">
+        <description>Internal: the document of a page that was written becomes the page's text, in the transaction of the caller, so
+            those who have it open see the change (merge#CollabPageText). By the save of the document itself nothing in it is unsaved
+            any more.</description>
+        <in-parameters>
+            <parameter name="documentKey" required="true"/>
+            <parameter name="pageText" allow-html="any"/>
+            <parameter name="versionName"/>
+            <parameter name="documentState" type="Object"/>
+        </in-parameters>
+    </service>
     <service verb="get" noun="CollabDocument" type="rust" location="moqui_collab::service::get_document">
         <description>A co-edited document the current user may view: its markdown now (of the open document on this server,
             else as last stored), whether it is open here, who changed it last and when, the last save, and the users whose

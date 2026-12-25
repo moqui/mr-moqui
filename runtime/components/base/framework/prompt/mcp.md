@@ -10,4 +10,6 @@ Lists come in pages, as `(showing 10 of 312)`. Ask for 10 to 25 rows and page on
 
 Dates: `YYYY-MM-DD` or `YYYY-MM-DD HH:mm` in the user's time zone, or a phrase such as `start of last week`; the result shows the date used.
 
+To work with others on a page, sheet or record, use `watch` when it is listed instead of reading again and again: it tells you what changed and by whom.
+
 A write waits for the user's approval in Moqui (an admin can let a named tool run at once): the call answers with a link the user opens to approve or reject it there, then your retry with the same `requestState` runs it or says why not. Never claim a write happened before its result says so.

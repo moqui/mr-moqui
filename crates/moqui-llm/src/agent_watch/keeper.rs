@@ -42,7 +42,9 @@ use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 
 use super::target::{self, look, Look, Seen, Target};
-use super::{add_change, as_watcher, end, on_row, wake, EndReason, Settings, Told, WatchRow, Who, PEOPLE, WATCH};
+use super::{
+    add_change, as_watcher, end, on_row, outside, wake, EndReason, Settings, Told, WatchRow, Who, PEOPLE, WATCH,
+};
 use crate::run::{engine, load_run, now_millis, quietly, stamp};
 
 /// How long the keeper waits for a change before it looks at what is due.
@@ -115,6 +117,8 @@ fn keep(weak: &Weak<ExecutionContextFactory>) {
 /// What the keeper knows of a watch it holds.
 struct Held {
     conversation_id: String,
+    /// The connection of an agent outside, whose own changes are not told.
+    caller: Option<String>,
     target: Target,
     /// The one record it is told of, where it is a screen's.
     only: Option<u64>,
@@ -126,6 +130,7 @@ impl Held {
     fn of(facade: &EntityFacade, row: &WatchRow, looked: i64) -> Result<Self, Error> {
         Ok(Self {
             conversation_id: row.conversation_id.clone(),
+            caller: row.caller.clone().filter(|_| !row.own),
             target: row.target.clone(),
             only: quietly(|| target::only(facade, &row.target))?,
             looked,
@@ -189,6 +194,8 @@ struct Keeper {
     fresh: Vec<WatchRow>,
     /// The conversation and the agent of a run.
     runs: HashMap<Arc<str>, Option<(String, String)>>,
+    /// The OAuth grant of a login key that made a change.
+    grants: HashMap<Arc<str>, Option<String>>,
 }
 
 impl Keeper {
@@ -256,6 +263,29 @@ impl Keeper {
         Ok(run)
     }
 
+    /// Whether the change came over the connection `caller` of an agent outside.
+    fn came_over(&mut self, facade: &EntityFacade, caller: &str, login_key: &Arc<str>) -> Result<bool, Error> {
+        if outside::is_by(caller, login_key) {
+            return Ok(true);
+        }
+        let Some(of) = outside::grant_of(caller) else {
+            return Ok(false);
+        };
+        // an OAuth client has a new key each hour, of the one grant
+        let grant = match self.grants.get(login_key) {
+            Some(known) => known.clone(),
+            None => {
+                if self.grants.len() >= RUNS {
+                    self.grants.clear();
+                }
+                let grant = quietly(|| crate::mcp::oauth::grant_with_key(facade, login_key))?;
+                self.grants.insert(Arc::clone(login_key), grant.clone());
+                grant
+            }
+        };
+        Ok(grant.as_deref() == Some(of))
+    }
+
     /// Take in the changes that came. Those whose watch or run cannot be read now are kept and tried again.
     fn take_all(&mut self, facade: &EntityFacade, news: Vec<StandingNews>) {
         self.left.extend(news);
@@ -300,6 +330,11 @@ impl Keeper {
             Some(run_id) => self.run_of(facade, run_id)?,
             None => None,
         };
+        let caller = self.held.get(&watch).and_then(|held| held.caller.clone());
+        let over = match (&caller, &origin.login_key) {
+            (Some(caller), Some(login_key)) => self.came_over(facade, caller, login_key)?,
+            _ => false,
+        };
         let Some(held) = self.held.get(&watch) else {
             return Ok(());
         };
@@ -310,6 +345,7 @@ impl Keeper {
         // another record of a screen of which one is told: what the screen shows is to be known as it is after that
         let beside = held.only.is_some() && news.key.is_some() && news.key != held.only;
         let own = beside
+            || over
             || run
                 .as_ref()
                 .is_some_and(|(conversation_id, _)| *conversation_id == held.conversation_id);
@@ -369,7 +405,7 @@ impl Keeper {
         let told = record(facade, &row, &seen, pending, began)?;
         self.hold_seen(facade, &row, &seen)?;
         if told {
-            self.told(factory, facade, &row.conversation_id);
+            self.told(factory, facade, &row);
         }
         Ok(())
     }
@@ -381,14 +417,8 @@ impl Keeper {
         facade: &EntityFacade,
         row: &WatchRow,
     ) -> Result<Option<Box<Seen>>, Error> {
-        let looked = as_watcher(factory, facade, &row.run_id, |run| {
-            look(
-                factory,
-                facade,
-                &row.target,
-                &row.watch_id,
-                (&run.agent_id, &run.run_id),
-            )
+        let looked = as_watcher(factory, facade, &row.asker(), |who| {
+            look(factory, facade, &row.target, &row.watch_id, who)
         })?;
         let why = match looked {
             Some(Ok(Look::Seen(seen))) => return Ok(Some(seen)),
@@ -400,7 +430,7 @@ impl Keeper {
             None => EndReason::Closed,
         };
         if end(facade, &row.watch_id, why)? {
-            self.told(factory, facade, &row.conversation_id);
+            self.told(factory, facade, row);
         }
         self.drop_watch(facade, &row.watch_id);
         Ok(None)
@@ -485,8 +515,17 @@ impl Keeper {
         let (mut fresh, mut news) = (Vec::new(), HashSet::new());
         for row in rows {
             if row.expires <= now {
+                // what has not settled is told before that it ended
+                if let Some(pending) = self.pending.remove(&row.watch_id) {
+                    if let Err(error) = self.settle(factory, facade, &row.watch_id, &pending) {
+                        tracing::warn!(
+                            "the last changes of agent watch {} were not told: {error}",
+                            row.watch_id
+                        );
+                    }
+                }
                 if end(facade, &row.watch_id, EndReason::Expired)? {
-                    self.told(factory, facade, &row.conversation_id);
+                    self.told(factory, facade, &row);
                 }
                 self.drop_watch(facade, &row.watch_id);
                 continue;
@@ -530,10 +569,14 @@ impl Keeper {
         Ok(())
     }
 
-    /// The agent of a conversation has something to be told: end its wait, or start a turn.
-    fn told(&mut self, factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, conversation_id: &str) {
-        crate::run::waits::watch_moved(factory, facade, conversation_id);
-        self.wake(factory, facade, conversation_id);
+    /// The agent of a watch has something to be told: end its wait, or start a turn.
+    fn told(&mut self, factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, row: &WatchRow) {
+        if row.caller.is_some() {
+            outside::came();
+            return;
+        }
+        crate::run::waits::watch_moved(factory, facade, &row.conversation_id);
+        self.wake(factory, facade, &row.conversation_id);
     }
 
     fn wake(&mut self, factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, conversation_id: &str) {
@@ -549,6 +592,7 @@ fn same(seen: &Seen, row: &WatchRow) -> bool {
     let restless = row.mark.restless;
     seen.mark.whole == row.mark.whole
         && seen.mark.sections == row.mark.sections
+        && seen.mark.taken_since(&row.mark).is_empty()
         && seen.mark.gone == row.mark.gone
         && !restless
 }
@@ -588,17 +632,22 @@ fn record(facade: &EntityFacade, row: &WatchRow, seen: &Seen, pending: &Pending,
             let (sections, removed) = seen.mark.sections_since(&present.mark);
             let fields = pending.fields.iter().filter(|field| seen.fields.contains(field));
             let told = Told {
+                // numbered as it is added
+                seq: 0,
+                from: 0,
+                old: 0,
                 at: pending.last_at,
                 who: pending.who.clone(),
                 times: pending.times,
                 sections,
+                taken: seen.mark.taken_since(&present.mark),
                 removed,
                 fields: fields.cloned().collect(),
                 gone: seen.mark.gone,
             };
             add_change(stored, &present, told)?;
         }
-        if moved {
+        if moved || seen.mark.taken != present.mark.taken {
             let mut mark = seen.mark.clone();
             mark.restless = restless;
             let text = serde_json::to_string(&mark).map_err(|error| Error::new(error.to_string()))?;

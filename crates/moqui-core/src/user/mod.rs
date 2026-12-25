@@ -112,6 +112,7 @@ pub use preference::{
 };
 pub use screen::password_refused;
 pub(crate) use session::Memory;
+pub use session::{app_password_id, login_key_id, login_key_kind};
 pub use session::{
     bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
     end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
@@ -122,7 +123,6 @@ pub use session::{
     SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,
 };
 pub use session::{derived_cookie_key, purpose_keys};
-pub use session::{login_key_id, login_key_kind};
 pub use standing::PasswordStanding;
 pub use visit::record_visit;
 

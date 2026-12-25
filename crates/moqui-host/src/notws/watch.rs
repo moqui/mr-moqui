@@ -74,24 +74,39 @@ pub(super) fn handle(
     if message.get("watch").and_then(Json::as_str).is_none() {
         return false;
     }
+    let signed_in = || {
+        credential.follow(factory);
+        credential.watched()
+    };
+    take_message(factory, slot.id, &slot.user_id, signed_in, &message);
+    true
+}
+
+/// Take a tab's word on what it shows, from the socket or the terminal's link `id`, whose user is signed in by `credential`.
+pub(super) fn take_message(
+    factory: &Arc<ExecutionContextFactory>,
+    id: u64,
+    user_id: &str,
+    credential: impl FnOnce() -> watch::Credential,
+    message: &Json,
+) {
     static SOCKETS: OnceLock<Mutex<HashMap<u64, Bucket>>> = OnceLock::new();
-    if !take(SOCKETS.get_or_init(Default::default), &slot.id, LIVE_PER_MINUTE) {
-        return true;
+    if !take(SOCKETS.get_or_init(Default::default), &id, LIVE_PER_MINUTE) {
+        return;
     }
-    let (Some(facade), Some((tab, live))) = (factory.entity(), live_of(&message)) else {
-        return true;
+    let (Some(facade), Some((tab, live))) = (factory.entity(), live_of(message)) else {
+        return;
     };
     let watches = facade.watches();
     if !watches.enabled() {
-        push_to_socket(slot.id, json!({ "watch": "off" }).to_string());
-        return true;
+        push_to_socket(id, json!({ "watch": "off" }).to_string());
+        return;
     }
-    credential.follow(factory);
     let key = TabKey {
-        user: Arc::from(slot.user_id.as_str()),
+        user: Arc::from(user_id),
         tab: Arc::clone(&tab),
     };
-    let missing = watches.show(key, credential.watched(), slot.id, live);
+    let missing = watches.show(key, credential(), id, live);
     let answer = json!({
         "watch": "hold",
         "tab": &*tab,
@@ -99,8 +114,7 @@ pub(super) fn handle(
         "expire": watches.settings().expire_minutes,
         "missing": missing.iter().map(|scope| &**scope).collect::<Vec<&str>>(),
     });
-    push_to_socket(slot.id, answer.to_string());
-    true
+    push_to_socket(id, answer.to_string());
 }
 
 /// The tab a message is of and what it says it shows; none for one not in the form the client writes.

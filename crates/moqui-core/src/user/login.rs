@@ -1710,7 +1710,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         session::set_scoped_key(Some(hashed.clone()));
     }
     // a device's key shows when it was last used, in the user's device list (plans/archive/Mobile-Desktop.md, MD3)
-    if !text_field(&row, "deviceName").is_empty() {
+    // which a terminal's look for changes is not, as it is asked by nobody and may write nothing
+    if !text_field(&row, "deviceName").is_empty() && !crate::watch::check::checking() {
         note_key_used(&facade, &row, &hashed);
     }
     Ok(())
@@ -1909,7 +1910,7 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
         return Err(refused_credential(Credential::AppPassword, username));
     }
     recorded_login(&account_username, false, Credential::AppPassword)?;
-    session::set_app_password_login(true);
+    session::set_app_password_login(&text_field(&row, "appPasswordId"));
     session::set_narrow_scope(Some(scope));
     note_app_password_used(&facade, &row);
     Ok(())
@@ -2020,7 +2021,7 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
         None => None,
     };
     recorded_login(username, false, Credential::AppPassword)?;
-    session::set_app_password_login(true);
+    session::set_app_password_login(app_password_id.unwrap_or_default());
     session::set_narrow_scope(Some(XMPP_SCOPE));
     if let Some(row) = row {
         let _authz = without_authz();

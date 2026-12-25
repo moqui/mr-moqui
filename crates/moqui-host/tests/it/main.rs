@@ -184,6 +184,7 @@ mod tool_components;
 mod tools_screens;
 mod tools_services;
 mod tui_remote;
+mod tui_watch;
 mod types;
 mod user_status;
 mod vector_field;

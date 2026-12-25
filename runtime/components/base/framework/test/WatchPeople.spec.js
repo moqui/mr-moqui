@@ -170,3 +170,25 @@ feature("a chat with several is a room of theirs, and those who come later are a
         room.members == [A, B, C]
     }
 })
+
+feature("an agent at a page is among the people there, with whom it works for as each may be told, until it is done", {
+    when() {
+        const PAGE = "moqui.resource.wiki.WikiPage"
+        sys(() => {
+            const row = (agentKey, userId, more) => make("moqui.resource.CollabDocumentAgent", Object.assign({documentKey: "WikiPage:" + RECORD, agentKey, userId,
+                agentName: "Dev", sectionHeading: "Tasks", thruDate: new Date(Date.now() + 60000)}, more))
+            row("wp1", B)
+            row("wp2", A)
+            row("wp3", C, {thruDate: new Date(Date.now() - 1000)})
+        })
+        ec.cache.getCache("moqui.watch.record.visible").put([A, PAGE, RECORD].join("|"), {at: Date.now(), visible: true})
+        const watchers = [at(A), ...["wp1", "wp2", "wp3"].map((key) => ({userId: `agent:${key}:part`, visible: true, editing: key !== "wp2"}))]
+        return {seen: as(A, () => people().peopleAt(PAGE, RECORD, {watchers}))}
+    },
+    then({seen}) {
+        // not the one that is done; the one that wrote nothing lately edits no more
+        seen.people.map((one) => [one.agent, one.section, one.editing, one.own]).sort((a, b) => a[3] - b[3]) == [["Dev", "Tasks", true, false], ["Dev", "Tasks", false, true]]
+        ["Person B", username(B)].includes(seen.people.find((one) => !one.own).name)
+        seen.people.every((one) => !one.userId && !one.chat)
+    }
+})

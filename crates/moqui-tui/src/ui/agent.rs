@@ -1735,10 +1735,16 @@ impl<L: ScreenLink> Agent<L> {
             Overlay::Confirm(confirm) => format!(
                 "confirm {:?}, choices {}, at {:?}",
                 match &confirm.kind {
-                    ConfirmKind::Ask(text) => text.as_str(),
-                    ConfirmKind::Leave => "leave with unsaved changes?",
-                    ConfirmKind::Approval(card) => card.lines.first().map_or("approve?", String::as_str),
-                    ConfirmKind::Answer(_) => "what of a worker's answer goes on?",
+                    ConfirmKind::Ask(text) => text.clone(),
+                    ConfirmKind::Leave => "leave with unsaved changes?".to_string(),
+                    ConfirmKind::Changed(field) => format!(
+                        "{} was changed by others to {:?}, you typed {:?}",
+                        field.label, field.theirs, field.mine
+                    ),
+                    ConfirmKind::Stale => "save though this changed since it was read?".to_string(),
+                    ConfirmKind::Approval(card) =>
+                        card.lines.first().cloned().unwrap_or_else(|| "approve?".to_string()),
+                    ConfirmKind::Answer(_) => "what of a worker's answer goes on?".to_string(),
                 },
                 confirm.choices().join("|"),
                 confirm.choice()

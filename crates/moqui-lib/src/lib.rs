@@ -75,6 +75,7 @@ pub mod source_guard;
 pub mod string;
 pub mod sync;
 pub mod test_budget;
+pub mod text_edit;
 #[cfg(feature = "pin")]
 pub mod tls_pin;
 pub mod vfs;

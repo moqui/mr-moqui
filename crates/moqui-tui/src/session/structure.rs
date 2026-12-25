@@ -889,12 +889,13 @@ impl Session {
             self.joined.clear();
             self.frames_out.clear();
         }
+        self.watch_channel(on);
     }
 
     /// The frames to send now, in order: the joins of the topics the components on screen want and the session has
     /// not joined (or joined with another frame, as a sheet opened again with a new client: its old leave first), the
-    /// frames the components asked to send, then the leaves of the topics no component wants any more. Empty while
-    /// the loop sends no frames.
+    /// frames the components asked to send, the leaves of the topics no component wants any more, and which parts of the
+    /// screen are watched, when that is new. Empty while the loop sends no frames.
     pub fn take_frames(&mut self) -> Vec<serde_json::Value> {
         if !self.frames {
             return Vec::new();
@@ -937,6 +938,10 @@ impl Session {
                 out.push(had.leave);
             }
         }
+        // the parts first: a form is shared by one who shows it
+        out.extend(self.watch_say());
+        self.together_step(Instant::now());
+        out.append(&mut self.frames_out);
         out
     }
 

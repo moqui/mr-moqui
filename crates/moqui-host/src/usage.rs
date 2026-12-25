@@ -32,6 +32,7 @@ Server
   serve            [options]                                Start the server in the background, with no console log
   tui              [--path P] [--user U] [options]          The apps in this terminal, on this runtime
   term             list | capture | send | wait | events     Read and drive your terminal sessions on a running server
+  watch            --server URL --page ID | ...               Wait until a page, sheet, screen or record changes
   operator         status | init | rekey | unseal | ...     The seal and the listeners: a running server's, or the files
   vault            --server URL --user U <command>          A vault client on this machine: your key, vaults and items
   browser-worker   --listen ADDR --token-file F [options]   Run the Assist presenter's browsers for the nodes that dial it
@@ -379,6 +380,22 @@ Inside one of your shells on the server it uses that session's MOQUI_TERMINAL_UR
 which reach your command lines and shells from that machine only. Elsewhere, --server URL signs in with the
 login key moqui tui --server keeps for that server (or MOQUI_LOGIN_KEY); a command line or a shell from
 another machine also wants --ticket, a ticket of confirm#TerminalUser for a recent sign-in.
+";
+
+const WATCH: &str = "\
+moqui watch --server URL --page ID | --sheet ID | --path PATH | --entity NAME --id ID [--own] [--since POSITION] [--timeout S]
+    Wait until something changes on a running server: what and by whom, never the content.
+
+--page is a wiki page or board by its id or space/path, --sheet a CalcGrid sheet by its definitionId, --path a
+screen with its parameters, of which what it shows is watched; --entity and --id one record, with --path of those
+that screen shows, or by itself for a user who may watch all data (AgentWatchAll). It prints what changed and a
+position, and ends: 0 when something changed, 2 when --timeout passed (an hour without it), 1 on an error. Give
+the position as --since the next time, in the place of --page and the others, and nothing between two runs is
+missed. A program that works for an agent starts it in the background and goes on when it ends.
+
+Changes made with the same login key are not told, unless --own says that others work with it too. It signs in
+with the login key moqui tui --server keeps for that server (or MOQUI_LOGIN_KEY), and the server's MCP server is
+on (llm-facade/mcp@server-enabled) and its user has the permissions McpServerUse and AgentUse.
 ";
 
 const CHECK: &str = "\
@@ -1182,6 +1199,7 @@ pub fn command_help(name: &str) -> Option<&'static str> {
         "serve" => Some(SERVE),
         "tui" => Some(TUI),
         "term" => Some(TERM),
+        "watch" => Some(WATCH),
         "save-db" => Some(SAVE_DB),
         "load-save" => Some(LOAD_SAVE),
         "lint" => Some(LINT),
@@ -1278,6 +1296,7 @@ fn is_known_command(name: &str) -> bool {
             | "serve"
             | "tui"
             | "term"
+            | "watch"
             // the browser terminal's helper (`crate::terminal_helper`), hidden from the help
             | "term-exec"
             | "term-hold"

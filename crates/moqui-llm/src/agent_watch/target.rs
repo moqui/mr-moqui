@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::WATCH_ALL;
+use crate::mcp::resources::{groups_permit, MoquiUri};
 use crate::run::quietly;
 use crate::text_of;
 
@@ -141,6 +142,9 @@ pub(crate) struct Mark {
     /// Of a page, the hash of each section's heading and of its text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<(String, String)>,
+    /// Of a page, a hash for each agent that said which section it works on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<String>,
     /// Of anything else: a hash of it, or a sheet's last edit. Empty for a page.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub whole: String,
@@ -153,6 +157,12 @@ pub(crate) struct Mark {
 }
 
 impl Mark {
+    /// Those who took a section since `before`. That one is done with its section is nothing to tell.
+    pub(super) fn taken_since(&self, before: &Mark) -> Vec<String> {
+        let new = self.taken.iter().filter(|one| !before.taken.contains(one));
+        new.cloned().collect()
+    }
+
     /// The sections of a page that are another since `before`, by the hash of their heading, and how many are gone.
     pub(super) fn sections_since(&self, before: &Mark) -> (Vec<String>, usize) {
         let mut was: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -198,6 +208,8 @@ pub(crate) struct Seen {
     pub title: String,
     /// The headings of a page by their hash.
     pub headings: BTreeMap<String, String>,
+    /// The agents that work on a section of a page, by their hash: who, and the section.
+    pub takers: BTreeMap<String, (super::Who, String)>,
     /// The names of a record's fields that may be told.
     pub fields: Vec<String>,
     /// The records it is of, by their key and their entity's number in this process.
@@ -235,7 +247,7 @@ fn ask(name: &str, parameters: &[(&str, Value)]) -> Result<BTreeMap<String, Valu
     sync_checked(name, &parameters, &options).map_err(Error::from)
 }
 
-/// Look at `target` as the current user, for the agent `agent_id` and its run `run_id`. `salt` is the watch's own, so
+/// Look at `target` as the current user, for the agent `who`. `salt` is the watch's own, so
 /// that the hashes of two watches say nothing of each other.
 ///
 /// # Errors
@@ -246,7 +258,7 @@ pub(crate) fn look(
     facade: &EntityFacade,
     target: &Target,
     salt: &str,
-    (agent_id, run_id): (&str, &str),
+    who: &super::As,
 ) -> Result<Look, Error> {
     // writes are noted from here on, also when nobody else watches anything
     let _interest = facade.watches().take_interest();
@@ -255,12 +267,16 @@ pub(crate) fn look(
         mark,
         title,
         headings: BTreeMap::new(),
+        takers: BTreeMap::new(),
         fields: Vec::new(),
         records,
         since,
     };
     match target {
         Target::Page { page_id } => {
+            if !groups_permit(&who.roles, "org.moqui.resource.WikiServices.render#WikiPage") {
+                return Ok(Look::Refused(NO_PAGE.into()));
+            }
             let Some((name, text)) = page_text(factory, facade, page_id)? else {
                 return Ok(Look::Refused(NO_PAGE.into()));
             };
@@ -271,6 +287,11 @@ pub(crate) fn look(
                 seen.mark.sections.push((named.clone(), hash(salt, &text)));
                 seen.headings.insert(named, heading);
             }
+            for (key, who, section) in takers(facade, page_id)? {
+                let known = hash(salt, &format!("{key}\u{0}{section}"));
+                seen.mark.taken.push(known.clone());
+                seen.takers.insert(known, (who, section));
+            }
             Ok(Look::Seen(Box::new(seen)))
         }
         Target::Sheet { definition_id } => {
@@ -278,7 +299,8 @@ pub(crate) fn look(
                 "org.moqui.report.ReportServices.check#DefinitionRead",
                 &[("definitionId", Value::string(definition_id))],
             )?;
-            if !truthy(readable.get("readable")) {
+            let permitted = || groups_permit(&who.roles, "org.moqui.report.ReportServices.get#Definition");
+            if !truthy(readable.get("readable")) || !permitted() {
                 return Ok(Look::Refused(
                     "there is no such sheet, or the user may not read it".into(),
                 ));
@@ -357,7 +379,7 @@ pub(crate) fn look(
             Ok(Look::Seen(Box::new(seen)))
         }
         Target::Screen { path, record } => {
-            let shown = match rendered(factory, facade, path, agent_id, run_id)? {
+            let shown = match rendered(factory, facade, path, who)? {
                 Ok(shown) => shown,
                 Err(why) => return Ok(Look::Refused(why)),
             };
@@ -445,8 +467,7 @@ fn rendered(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     path: &str,
-    agent_id: &str,
-    run_id: &str,
+    who: &super::As,
 ) -> Result<Result<Shown, String>, Error> {
     if let Err(problem) = crate::screen::check_screen_path(factory, path) {
         return Ok(Err(problem));
@@ -466,8 +487,8 @@ fn rendered(
         .render_mode("tui")
         .options(RenderOptions {
             origin: RenderOrigin::Agent {
-                agent_id: agent_id.to_string(),
-                run_id: Some(run_id.to_string()),
+                agent_id: who.agent_id.clone(),
+                run_id: who.run_id.clone(),
             },
             gate: TransitionGate::Hold,
             write_fence: true,
@@ -541,11 +562,15 @@ fn page_read(facade: &EntityFacade, page_id: &str) -> Result<Option<EntityValue>
     })?;
     let Some(page) = page else { return Ok(None) };
     let space = text_of(&page, "wikiSpaceId").unwrap_or_default();
-    Ok(space_read(facade, &space)?.then_some(page))
+    Ok(space_read(facade, &space)?.unwrap_or(true).then_some(page))
 }
 
-/// Whether agents may read the wiki space `space_id` for all the chat rooms' rule says.
-fn space_read(facade: &EntityFacade, space_id: &str) -> Result<bool, Error> {
+/// Whether agents may read the wiki space `space_id` for all the chat rooms' rule says: none for a space of no room.
+///
+/// # Errors
+///
+/// When the room or the rule cannot be read.
+pub(crate) fn space_read(facade: &EntityFacade, space_id: &str) -> Result<Option<bool>, Error> {
     let room = quietly(|| {
         facade
             .find("moqui.chat.ChatRoom")?
@@ -555,7 +580,7 @@ fn space_read(facade: &EntityFacade, space_id: &str) -> Result<bool, Error> {
             .one()
     })?;
     let Some(room) = room.and_then(|room| text_of(&room, "chatRoomId")) else {
-        return Ok(true);
+        return Ok(None);
     };
     let hidden = ask(
         "org.moqui.chat.ChatServices.find#AgentHiddenRooms",
@@ -564,7 +589,8 @@ fn space_read(facade: &EntityFacade, space_id: &str) -> Result<bool, Error> {
             ("forRead", Value::Bool(true)),
         ],
     )?;
-    Ok(matches!(hidden.get("hiddenRoomIdList"), Some(Value::List(hidden)) if hidden.is_empty()))
+    let shown = matches!(hidden.get("hiddenRoomIdList"), Some(Value::List(hidden)) if hidden.is_empty());
+    Ok(Some(shown))
 }
 
 /// The name and the present text of a page the current user's agent may read: of the document people edit now, where they
@@ -608,32 +634,46 @@ fn page_text(
     Ok(Some((name.to_string(), text)))
 }
 
+/// The agents that said which section of the page `page_id` they work on (`page_edit`'s `working_on`): the key of each, who it
+/// is and the section.
+fn takers(facade: &EntityFacade, page_id: &str) -> Result<Vec<(String, super::Who, String)>, Error> {
+    let rows = quietly(|| {
+        facade
+            .find("moqui.resource.CollabDocumentAgent")?
+            .eq("documentKey", Value::string(format!("WikiPage:{page_id}")))
+            .condition(moqui_db::sql::Condition::greater(
+                "thruDate",
+                crate::run::stamp(crate::run::now_millis()),
+            ))
+            .order_by("agentKey", false)
+            .disable_authz()
+            .list()
+    })?;
+    let of = |row: &EntityValue| {
+        text_of(row, "takenMinutes")?;
+        let who = super::Who {
+            user: text_of(row, "userId"),
+            agent: text_of(row, "agentName"),
+        };
+        Some((text_of(row, "agentKey")?, who, text_of(row, "sectionHeading")?))
+    };
+    Ok(rows.values().iter().filter_map(of).collect())
+}
+
 /// The parts of a Markdown text by its headings: what comes before the first has an empty one. A text with none is one
 /// part.
 fn sections(text: &str) -> Vec<(String, String)> {
-    let mut parts: Vec<(String, String)> = vec![(String::new(), String::new())];
-    let mut fence: Option<&str> = None;
-    for line in text.lines() {
-        let bare = line.trim_start();
-        let mark = ["```", "~~~"].into_iter().find(|mark| bare.starts_with(mark));
-        match (fence, mark) {
-            (None, Some(mark)) => fence = Some(mark),
-            (Some(open), Some(mark)) if open == mark => fence = None,
-            _ => {}
-        }
-        let level = line.bytes().take_while(|byte| *byte == b'#').count();
-        let heading = (fence.is_none() && (1..=6).contains(&level) && line[level..].starts_with(' '))
-            .then(|| line[level..].trim().trim_end_matches('#').trim_end());
-        match heading.filter(|_| parts.len() < SECTIONS) {
-            Some(heading) => parts.push((heading.to_string(), String::new())),
-            None => {
-                let (_, text) = parts.last_mut().expect("it begins with one");
-                // blank lines and spaces at a line's end are no change to tell
-                if !line.trim_end().is_empty() {
-                    text.push_str(line.trim_end());
-                    text.push('\n');
-                }
-            }
+    // blank lines and spaces at a line's end are no change to tell
+    let kept = |text: &str| -> String {
+        let lines = text.lines().map(str::trim_end).filter(|line| !line.is_empty());
+        lines.map(|line| format!("{line}\n")).collect()
+    };
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for part in moqui_lib::markdown::sections(text) {
+        let full = parts.len() >= SECTIONS;
+        match parts.last_mut().filter(|_| full) {
+            Some((_, last)) => last.push_str(&kept(&text[part.start..part.end])),
+            None => parts.push((part.heading, kept(&text[part.body..part.end]))),
         }
     }
     if parts.len() > 1 && parts[0].1.is_empty() {
@@ -642,7 +682,27 @@ fn sections(text: &str) -> Vec<(String, String)> {
     parts
 }
 
-/// The page an argument names: by its id, or as `space/path` or a link of a page's screen.
+/// What the page that an argument names is called and where it is, for who is asked to approve a change of it. None for one that
+/// the current user's agent may not read.
+pub(crate) fn page_called(facade: &EntityFacade, named: &str) -> Result<Option<String>, Error> {
+    let Some(page_id) = find_page(facade, named)? else {
+        return Ok(None);
+    };
+    let Some(page) = page_read(facade, &page_id)? else {
+        return Ok(None);
+    };
+    let place = |name: &str| text_of(&page, name).unwrap_or_default();
+    let (space, path) = (place("wikiSpaceId"), place("pagePath"));
+    let name = path
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&space);
+    let name = crate::prompt::one_line(name, 80);
+    Ok(Some(crate::prompt::one_line(&format!("{name} ({space}/{path})"), 300)))
+}
+
+/// The page an argument names: by its id, as `space/path`, or by its address among the resources of agents outside.
 pub(crate) fn find_page(facade: &EntityFacade, named: &str) -> Result<Option<String>, Error> {
     let by_id = quietly(|| {
         facade
@@ -654,8 +714,20 @@ pub(crate) fn find_page(facade: &EntityFacade, named: &str) -> Result<Option<Str
     if by_id.is_some() {
         return Ok(Some(named.to_string()));
     }
-    let Some((space, path)) = named.trim_start_matches("moqui://wiki/").split_once('/') else {
-        return Ok(None);
+    let (space, path) = if named.starts_with("moqui://") {
+        // a space alone is its root page
+        match MoquiUri::parse(named)
+            .filter(|uri| uri.kind == "wiki")
+            .map(|uri| uri.segments)
+        {
+            Some(segments) if !segments.is_empty() => (segments[0].clone(), segments[1..].join("/")),
+            _ => return Ok(None),
+        }
+    } else {
+        match named.split_once('/') {
+            Some((space, path)) => (space.to_string(), path.to_string()),
+            None => return Ok(None),
+        }
     };
     let found = ask(
         "org.moqui.resource.WikiServices.get#WikiPageId",
@@ -782,6 +854,16 @@ mod tests {
         assert_eq!(since(&renamed), (vec!["Three".to_string()], 1));
         assert_eq!(sections("no heading"), [(String::new(), "no heading\n".to_string())]);
         assert_eq!(sections(""), [(String::new(), String::new())]);
+    }
+
+    #[test]
+    fn one_who_takes_a_section_is_told_and_not_one_who_is_done() {
+        let of = |taken: &[&str]| Mark {
+            taken: taken.iter().map(ToString::to_string).collect(),
+            ..Mark::default()
+        };
+        assert_eq!(of(&["a", "b"]).taken_since(&of(&["a"])), ["b"]);
+        assert!(of(&[]).taken_since(&of(&["a"])).is_empty());
     }
 
     #[test]

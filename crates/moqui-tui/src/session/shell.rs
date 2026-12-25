@@ -251,7 +251,12 @@ impl Session {
     /// The screen's record: the last `context` of the levels shown, the leaf's after its parents', as (entity, id,
     /// title). Quick create sends it, and offers the kinds that need one only while there is one.
     pub fn screen_record(&self) -> Option<(String, String, String)> {
-        let mut found = None;
+        self.screen_records().pop()
+    }
+
+    /// The records of the levels shown, as [`Self::screen_record`] has the last of them.
+    pub(super) fn screen_records(&self) -> Vec<(String, String, String)> {
+        let mut found = Vec::new();
         for model in self.nav.models() {
             crate::model::walk(&model.c, &mut |node| {
                 if let Node::Context {
@@ -259,7 +264,7 @@ impl Session {
                 } = node
                 {
                     if !entity.is_empty() && !record.is_empty() {
-                        found = Some((entity.clone(), record.clone(), title.clone()));
+                        found.push((entity.clone(), record.clone(), title.clone()));
                     }
                 }
             });
@@ -1036,21 +1041,21 @@ impl Session {
     /// A dialog of another screen's render: it opens at once, and its body comes when the server answers.
     pub(super) fn open_extra(&mut self, id: &str, title: &str, url: &str) {
         self.set_extra(id, title, Vec::new());
-        self.lanes.push(
-            Purpose::Fragment(id.to_string()),
-            LinkCall::Fragment {
-                url: terminal_url(url),
-                parameters: BTreeMap::new(),
-            },
-        );
+        let url = terminal_url(url);
+        if let Some(extra) = self.extras.last_mut() {
+            extra.url.clone_from(&url);
+        }
+        self.request_fragment(id, &url);
         self.show_extra(id);
     }
 
     pub(super) fn set_extra(&mut self, id: &str, title: &str, c: Vec<Node>) {
-        self.extras.retain(|extra| extra.id != id);
+        let shown = self.extras.iter().position(|extra| extra.id == id);
+        let url = shown.map(|at| self.extras.remove(at).url).unwrap_or_default();
         self.extras.push(Extra {
             id: id.to_string(),
             title: title.to_string(),
+            url,
             c,
         });
         self.reindex(true);
@@ -1163,10 +1168,17 @@ impl Session {
     }
 
     /// A notification came: the counters are read now, and its title goes on the message line unless an error holds it.
-    /// A room's frame goes to the component that joined its topic instead, and reads no counter.
+    /// A room's frame goes to the component that joined its topic instead, and one of Entity Watch to the watch; neither
+    /// reads a counter.
     pub fn on_push(&mut self, push: &crate::link::Push) {
         if push.frame {
-            self.component_push(push);
+            if push.message.get("form").is_some() {
+                self.together_push(&push.message);
+            } else if push.topic == crate::link::WATCH_TOPIC {
+                self.watch_push(&push.message);
+            } else {
+                self.component_push(push);
+            }
             return;
         }
         self.read_counts();

@@ -22,8 +22,8 @@
 //! `paragraph`, `heading`, `blockquote`, `bulletList`, `orderedList`, `listItem`, `codeBlock`, `horizontalRule`,
 //! `hardBreak`, `image`, `table`, `tableRow`, `tableHeader`, `tableCell`; the marks: `bold`, `italic`, `strike`,
 //! `underline`, `code`, `link`. HTML in the markdown stays as its text, which is written back as it is, as is a wiki
-//! link (`[[Page]]`); the markdown written is normalized (`-` bullets, `**` and `*`, fenced code), so a page that is opened
-//! and saved without a change keeps its own text (the save compares).
+//! link (`[[Page]]`); the markdown written is normalized (`-` bullets, `**` and `*`, fenced code), and a page is saved with what
+//! nobody changed as its file has it ([`as_written`]).
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -33,6 +33,13 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use yrs::types::text::Diff;
 use yrs::types::xml::{XmlElementPrelim, XmlFragment, XmlOut, XmlTextPrelim};
 use yrs::{Any, Doc, GetString, Out, ReadTxn, Text, Transact, TransactionMut, Xml, XmlElementRef};
+
+#[path = "markdown_keep.rs"]
+mod keep;
+pub use keep::as_written;
+#[path = "markdown_rewrite.rs"]
+mod rewrite;
+pub use rewrite::{merge, merge_both, normal, rewrite, Merged};
 
 /// The fragment the editor binds (Tiptap Collaboration's default `field`).
 pub const FRAGMENT: &str = "default";
@@ -64,6 +71,8 @@ struct Marks {
 enum Inline {
     Text(String, Marks),
     HardBreak,
+    /// In a table's cell; anywhere else an image is a block.
+    Image(Block),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,11 +130,22 @@ fn heading_level(level: HeadingLevel) -> u8 {
 /// become: one deeper is not opened, so what it holds is in the one around it, and the blocks are written and dropped in
 /// bounded stack.
 fn parse(markdown: &str) -> Vec<Block> {
+    blocks_of(Parser::new_ext(markdown, options()))
+}
+
+fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH
+}
+
+/// The blocks of the events of a markdown text, or of whole blocks of one.
+fn blocks_of<'a>(events: impl IntoIterator<Item = Event<'a>>) -> Vec<Block> {
     let mut stack: Vec<Open> = vec![Open::Blocks(Vec::new())];
     let mut marks = Marks::default();
     // each quote, list and item started and not yet ended: whether it was opened
     let mut nest: Vec<bool> = Vec::new();
     let mut depth = 0_usize;
+    // the text so far of a block of HTML
+    let mut html = String::new();
     // inline content a list item or a cell gets without a paragraph event (a tight list)
     let ensure_inlines = |stack: &mut Vec<Open>| {
         if !matches!(stack.last(), Some(Open::Inlines(..))) {
@@ -146,8 +166,7 @@ fn parse(markdown: &str) -> Vec<Block> {
             }
         }
     };
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
-    for event in Parser::new_ext(markdown, options) {
+    for event in events {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
@@ -157,6 +176,9 @@ fn parse(markdown: &str) -> Vec<Block> {
                     stack.push(Open::Inlines(InlineKind::Paragraph, Vec::new()));
                 }
                 Tag::Heading { level, .. } => {
+                    if matches!(stack.last(), Some(Open::Inlines(..))) {
+                        close_inlines(&mut stack);
+                    }
                     stack.push(Open::Inlines(InlineKind::Heading(heading_level(level)), Vec::new()))
                 }
                 // past the cap a quote, or a list with no room for its items, is not opened
@@ -228,7 +250,13 @@ fn parse(markdown: &str) -> Vec<Block> {
                         String::new(),
                     ));
                 }
-                Tag::HtmlBlock => stack.push(Open::Inlines(InlineKind::Paragraph, Vec::new())),
+                Tag::HtmlBlock => {
+                    if matches!(stack.last(), Some(Open::Inlines(..))) {
+                        close_inlines(&mut stack);
+                    }
+                    html.clear();
+                    stack.push(Open::Inlines(InlineKind::Paragraph, Vec::new()));
+                }
                 _ => {}
             },
             Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) if nest.last() == Some(&false) => {
@@ -238,7 +266,24 @@ fn parse(markdown: &str) -> Vec<Block> {
                 }
             }
             Event::End(end) => match end {
-                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::HtmlBlock => close_inlines(&mut stack),
+                TagEnd::HtmlBlock => {
+                    // HTML stays as its text, its lines parted by hard breaks, which `html_block` writes as the line breaks
+                    // they were. The empty lines after it are not its own, nor is an indent before it, by which it would be a
+                    // part of a list that it follows
+                    for (at, line) in html
+                        .trim_end_matches(['\n', '\r'])
+                        .trim_start_matches(' ')
+                        .split('\n')
+                        .enumerate()
+                    {
+                        if let Some(Open::Inlines(_, inlines)) = stack.last_mut().filter(|_| at > 0) {
+                            inlines.push(Inline::HardBreak);
+                        }
+                        push_text(&mut stack, line.trim_end_matches('\r'), &Marks::default());
+                    }
+                    close_inlines(&mut stack);
+                }
+                TagEnd::Paragraph | TagEnd::Heading(_) => close_inlines(&mut stack),
                 TagEnd::BlockQuote(_) => {
                     nest.pop();
                     depth = depth.saturating_sub(1);
@@ -291,7 +336,9 @@ fn parse(markdown: &str) -> Vec<Block> {
                         let title = parts.next().unwrap_or_default().to_string();
                         // an image is a block of the editor: the text before it in its paragraph is a paragraph of its own
                         let image = Block::Image { src, alt, title };
-                        if let Some(Open::Inlines(kind, inlines)) = stack.last_mut() {
+                        if let Some(Open::Inlines(InlineKind::Cell, inlines)) = stack.last_mut() {
+                            inlines.push(Inline::Image(image));
+                        } else if let Some(Open::Inlines(kind, inlines)) = stack.last_mut() {
                             let before = std::mem::take(inlines);
                             let kind = *kind;
                             if let Some(Open::Inlines(..)) = stack.pop() {}
@@ -343,24 +390,14 @@ fn parse(markdown: &str) -> Vec<Block> {
                 code.code = true;
                 push_text(&mut stack, &text, &code);
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                // HTML stays as its text; a block of it ends with the newline the markdown had
-                let html = html.to_string();
-                if let Some(Open::Code(_, code)) = stack.last_mut() {
-                    code.push_str(&html);
-                    continue;
+            Event::Html(text) => html.push_str(&text),
+            Event::InlineHtml(tag) => match stack.last_mut() {
+                Some(Open::Code(_, code)) => code.push_str(&tag),
+                _ => {
+                    ensure_inlines(&mut stack);
+                    push_text(&mut stack, &tag.replace("\r\n", " ").replace('\n', " "), &marks);
                 }
-                ensure_inlines(&mut stack);
-                let mut lines = html.trim_end_matches('\n').split('\n').peekable();
-                while let Some(line) = lines.next() {
-                    push_text(&mut stack, line, &Marks::default());
-                    if lines.peek().is_some() {
-                        if let Some(Open::Inlines(_, inlines)) = stack.last_mut() {
-                            inlines.push(Inline::HardBreak);
-                        }
-                    }
-                }
-            }
+            },
             Event::SoftBreak => {
                 ensure_inlines(&mut stack);
                 push_text(&mut stack, " ", &marks);
@@ -481,6 +518,8 @@ fn write_inlines<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, inlines: 
                 text = None;
                 parent.push_back(txn, XmlElementPrelim::empty("hardBreak"));
             }
+            // a block, which is not written in a paragraph
+            Inline::Image(_) => {}
         }
     }
 }
@@ -565,8 +604,23 @@ fn write_blocks(txn: &mut TransactionMut, parent: &impl XmlFragment, blocks: &[B
                         );
                         cell_node.insert_attribute(txn, "colspan", Any::Number(yrs::Number::Float(1.0)));
                         cell_node.insert_attribute(txn, "rowspan", Any::Number(yrs::Number::Float(1.0)));
-                        let paragraph = element(txn, &cell_node, "paragraph");
-                        write_inlines(txn, &paragraph, cell);
+                        // the images are blocks of the cell, with a paragraph for what is before, between and after them
+                        for part in cell.split_inclusive(|inline| matches!(inline, Inline::Image(_))) {
+                            let (image, words) = match part.split_last() {
+                                Some((Inline::Image(image), words)) => (Some(image), words),
+                                _ => (None, part),
+                            };
+                            if !words.is_empty() {
+                                let paragraph = element(txn, &cell_node, "paragraph");
+                                write_inlines(txn, &paragraph, words);
+                            }
+                            if let Some(image) = image {
+                                write_blocks(txn, &cell_node, std::slice::from_ref(image));
+                            }
+                        }
+                        if cell.is_empty() {
+                            element(txn, &cell_node, "paragraph");
+                        }
                     }
                 }
             }
@@ -576,8 +630,11 @@ fn write_blocks(txn: &mut TransactionMut, parent: &impl XmlFragment, blocks: &[B
 
 /// Fill the empty document's fragment with a markdown text.
 pub fn seed(doc: &Doc, markdown: &str) {
+    seed_blocks(doc, &parse(markdown));
+}
+
+fn seed_blocks(doc: &Doc, blocks: &[Block]) {
     let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
-    let blocks = parse(markdown);
     let mut txn = doc.transact_mut();
     if fragment.len(&txn) > 0 {
         return;
@@ -586,7 +643,7 @@ pub fn seed(doc: &Doc, markdown: &str) {
         element(&mut txn, &fragment, "paragraph");
         return;
     }
-    write_blocks(&mut txn, &fragment, &blocks);
+    write_blocks(&mut txn, &fragment, blocks);
 }
 
 /// Add a markdown text after the document's content (a capture appended to an open page, plans/archive/Autofill-Tools.md
@@ -695,7 +752,11 @@ fn render_blocks_in<T: ReadTxn>(
 ) {
     let mut first = true;
     let mut previous: Option<String> = None;
+    // as `previous`, past empty paragraphs, which markdown does not see
+    let mut before: Option<String> = None;
     let mut alternated = false;
+    // nothing but empty paragraphs so far
+    let mut empty = true;
     for child in children(page.txn, parent) {
         if page.is_over() {
             return;
@@ -712,20 +773,24 @@ fn render_blocks_in<T: ReadTxn>(
         };
         let tag = node.tag().to_string();
         // a list right after a list of its kind takes the other marker, or markdown would read the two as one
-        let alternate = previous.as_deref() == Some(tag.as_str())
+        let alternate = before.as_deref() == Some(tag.as_str())
             && matches!(tag.as_str(), "bulletList" | "orderedList")
             && !alternated;
-        alternated = alternate;
         let block = if depth >= MAX_DEPTH {
             Some(escape_text(&flat_text(page.txn, &node)))
         } else {
             render_block(page, &node, &tag, alternate, depth + 1)
         };
         if let Some(block) = block {
-            // in a list item a nested list follows its paragraph on the next line, so the list stays tight
+            if in_item && empty && previous.is_some() && block.trim().is_empty() {
+                continue;
+            }
+            // in a list item a nested list follows its paragraph on the next line, so the list stays tight; and after an empty
+            // paragraph anything does, or it would be no part of the item
             let tight = in_item
                 && previous.as_deref() == Some("paragraph")
-                && matches!(tag.as_str(), "bulletList" | "orderedList" | "taskList");
+                && (empty || matches!(tag.as_str(), "bulletList" | "orderedList" | "taskList"));
+            empty &= block.trim().is_empty();
             if tight {
                 if !page.repeat(repeated(prefix, &block)) {
                     return;
@@ -744,6 +809,10 @@ fn render_blocks_in<T: ReadTxn>(
                 first = false;
             } else {
                 push_block_text(page, out, prefix, &mut first, &block);
+            }
+            if !block.trim().is_empty() {
+                alternated = alternate;
+                before = Some(tag.clone());
             }
             previous = Some(tag);
         }
@@ -795,7 +864,7 @@ fn render_block<T: ReadTxn>(
     depth: usize,
 ) -> Option<String> {
     Some(match tag {
-        "paragraph" => render_inlines(page, node, depth),
+        "paragraph" => html_block(page, node).unwrap_or_else(|| render_inlines(page, node, depth)),
         "heading" => {
             let level = number_attribute(page.txn, node, "level").unwrap_or(1.0).clamp(1.0, 6.0) as usize;
             format!("{} {}", "#".repeat(level), render_inlines(page, node, depth))
@@ -875,13 +944,21 @@ fn render_table<T: ReadTxn>(page: &Page<'_, T>, node: &XmlElementRef, depth: usi
             let XmlOut::Element(cell) = cell else { continue };
             header &= cell.tag().as_ref() == "tableHeader";
             let mut text = String::new();
+            let mut after_image = true;
             for part in children(page.txn, &cell) {
                 if let XmlOut::Element(part) = part {
-                    if !text.is_empty() {
+                    let image = part.tag().as_ref() == "image";
+                    if !text.is_empty() && !image && !after_image {
                         text.push_str("<br>");
                     }
+                    after_image = image;
                     // a cell's part is three below the table: its row, its cell, then the part
-                    text.push_str(&render_inlines(page, &part, depth + 3).replace('\n', " "));
+                    let words = if image {
+                        render_block(page, &part, "image", false, depth + 3).unwrap_or_default()
+                    } else {
+                        render_inlines(page, &part, depth + 3)
+                    };
+                    text.push_str(&words.replace('\n', " "));
                 }
             }
             cells.push(text.replace('|', "\\|"));
@@ -984,6 +1061,51 @@ fn render_inlines<T: ReadTxn>(page: &Page<'_, T>, node: &XmlElementRef, depth: u
     out
 }
 
+/// The text of a paragraph that is HTML (the way [`parse`] reads a block of it): as it stands, where that reads back as the
+/// paragraph.
+fn html_block<T: ReadTxn>(page: &Page<'_, T>, node: &XmlElementRef) -> Option<String> {
+    let children = children(page.txn, node);
+    match children.first()? {
+        XmlOut::Text(text) if text.get_string(page.txn).trim_start_matches(' ').starts_with('<') => {}
+        _ => return None,
+    }
+    let mut stack = [Open::Inlines(InlineKind::Paragraph, Vec::new())];
+    let mut text = String::new();
+    for child in children {
+        match child {
+            XmlOut::Text(run) => {
+                for Diff { insert, attributes, .. } in run.diff(page.txn, |_| ()) {
+                    let Out::Any(Any::String(chunk)) = insert else {
+                        return None;
+                    };
+                    if marks_of(attributes.as_deref()) != Marks::default() {
+                        return None;
+                    }
+                    // a document from before may have the indent that the file had
+                    let chunk = if text.is_empty() {
+                        chunk.trim_start_matches(' ')
+                    } else {
+                        &chunk
+                    };
+                    push_text(&mut stack, chunk, &Marks::default());
+                    text.push_str(chunk);
+                }
+            }
+            XmlOut::Element(element) if element.tag().as_ref() == "hardBreak" => {
+                if let [Open::Inlines(_, inlines)] = &mut stack {
+                    inlines.push(Inline::HardBreak);
+                }
+                text.push('\n');
+            }
+            _ => return None,
+        }
+    }
+    let [Open::Inlines(_, inlines)] = stack else {
+        return None;
+    };
+    (parse(&text) == [Block::Paragraph(inlines)]).then_some(text)
+}
+
 /// The text of an element and of everything in it, in document order, read with a stack of its own and not by
 /// recursion, so an element nested to any depth is read in bounded stack.
 fn flat_text<T: ReadTxn>(txn: &T, node: &XmlElementRef) -> String {
@@ -1010,10 +1132,31 @@ fn flat_text<T: ReadTxn>(txn: &T, node: &XmlElementRef) -> String {
     out
 }
 
-/// Runs of text as markdown: the marks opened and closed in a stable order (link outside, then bold, italic, strike,
-/// underline), so a run that keeps a mark of the one before it does not close and open it again.
+/// A piece of a line of text as it is written.
+enum Token {
+    /// Plain text, escaped.
+    Text(String),
+    /// What begins or ends a mark.
+    Mark { of: Mark, begins: bool },
+    /// Code, and what is around a link's words.
+    Other(String),
+}
+
+impl Token {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Text(text) | Self::Other(text) => text,
+            Self::Mark { of, begins: true } => of.begins(),
+            Self::Mark { of, begins: false } => of.ends(),
+        }
+    }
+}
+
+/// Runs of text as markdown: the marks opened and closed in a stable order (link outside, then underline, bold, italic,
+/// strike), so a run that keeps a mark of the one before it does not close and open it again.
 fn render_runs<T>(page: &Page<'_, T>, runs: &[(Arc<str>, Marks)]) -> String {
-    let mut out = String::new();
+    let mut out: Vec<Token> = Vec::new();
+    let mut open = Vec::new();
     let mut index = 0;
     while index < runs.len() {
         // a link spans the runs that share its address
@@ -1022,19 +1165,100 @@ fn render_runs<T>(page: &Page<'_, T>, runs: &[(Arc<str>, Marks)]) -> String {
             .iter()
             .position(|(_, marks)| !same_link(marks.link.as_ref(), link.as_ref()))
             .map_or(runs.len(), |offset| index + offset);
-        let inner = render_unlinked(&runs[index..end]);
         match link {
             Some(href) => {
                 if !page.repeat(href.len()) {
                     break;
                 }
-                out.push_str(&format!("[{inner}]({})", link_destination(&href)));
+                // a mark that goes on before or after the link is around it: beside its brackets it could not end or begin
+                let of_all = |mark: &Mark| runs[index..end].iter().all(|(_, marks)| mark.of(marks));
+                let after = |mark: &Mark| runs.get(end).is_some_and(|(_, marks)| mark.of(marks));
+                let around = |mark: &Mark| of_all(mark) && (open.contains(mark) || after(mark));
+                let around: Vec<Mark> = Mark::ALL.into_iter().filter(around).collect();
+                close_but(&mut out, &mut open, |mark| around.contains(mark));
+                for mark in &around {
+                    if !open.contains(mark) {
+                        out.push(Token::Mark {
+                            of: *mark,
+                            begins: true,
+                        });
+                        open.push(*mark);
+                    }
+                }
+                out.push(Token::Other("[".to_string()));
+                let mut within = Vec::new();
+                for (text, marks) in &runs[index..end] {
+                    render_run(&mut out, &mut within, text, marks, &around);
+                }
+                close_but(&mut out, &mut within, |_| false);
+                out.push(Token::Other(format!("]({})", link_destination(&href))));
             }
-            None => out.push_str(&inner),
+            None => {
+                for (text, marks) in &runs[index..end] {
+                    render_run(&mut out, &mut open, text, marks, &[]);
+                }
+            }
         }
         index = end;
     }
-    out
+    close_but(&mut out, &mut open, |_| false);
+    joined(out)
+}
+
+/// The pieces as one text. Stars between a letter and a sign begin, or end, nothing, nor do the marks of a strike end there: the
+/// letter is then written by its number, whose `&` and `;` are signs too.
+fn joined(mut tokens: Vec<Token>) -> String {
+    let sort = |token: &Token| match token {
+        Token::Mark {
+            of: Mark::Bold | Mark::Italic,
+            ..
+        } => Some('*'),
+        Token::Mark { of: Mark::Strike, .. } => Some('~'),
+        _ => None,
+    };
+    let by_number = |ch: char| format!("&#{};", u32::from(ch));
+    let letter = |ch: char| ch.is_alphanumeric();
+    // of the others only these are signs for certain
+    let sign = |ch: char| ch.is_ascii_punctuation();
+    let mut from = 0;
+    while let Some(start) = tokens[from..]
+        .iter()
+        .position(|token| sort(token).is_some())
+        .map(|at| from + at)
+    {
+        let of = sort(&tokens[start]);
+        let end = tokens[start..]
+            .iter()
+            .position(|token| sort(token) != of)
+            .map_or(tokens.len(), |at| start + at);
+        let has = |wanted: bool| {
+            tokens[start..end]
+                .iter()
+                .any(|token| matches!(token, Token::Mark { begins, .. } if *begins == wanted))
+        };
+        let (begins, ends) = (has(true) && of == Some('*'), has(false));
+        let before = start
+            .checked_sub(1)
+            .and_then(|at| tokens[at].as_str().chars().next_back());
+        let after = tokens.get(end).and_then(|token| token.as_str().chars().next());
+        if let (Some(before), Some(after)) = (before, after) {
+            if !before.is_whitespace() && !after.is_whitespace() {
+                if begins && !letter(after) && !sign(before) {
+                    if let Some(Token::Text(text)) = tokens.get_mut(start - 1) {
+                        text.truncate(text.len() - before.len_utf8());
+                        text.push_str(&by_number(before));
+                    }
+                }
+                if ends && !letter(before) && !sign(after) {
+                    if let Some(Token::Text(text)) = tokens.get_mut(end) {
+                        text.replace_range(..after.len_utf8(), &by_number(after));
+                    }
+                }
+            }
+        }
+        from = end;
+    }
+    tokens.iter().map(Token::as_str).collect()
 }
 
 /// Whether two runs have one address; the runs of a stretch of text share theirs, so it is not read for each.
@@ -1054,67 +1278,131 @@ fn link_destination(href: &str) -> String {
     }
 }
 
-fn render_unlinked(runs: &[(Arc<str>, Marks)]) -> String {
-    const ORDER: [(&str, &str); 4] = [("bold", "**"), ("italic", "*"), ("strike", "~~"), ("underline", "<u>")];
-    let has = |marks: &Marks, name: &str| match name {
-        "bold" => marks.bold,
-        "italic" => marks.italic,
-        "strike" => marks.strike,
-        _ => marks.underline,
-    };
-    let close_of = |name: &str| {
-        if name == "underline" {
-            "</u>".to_string()
-        } else {
-            ORDER
-                .iter()
-                .find(|(known, _)| *known == name)
-                .map_or(String::new(), |(_, token)| token.to_string())
-        }
-    };
-    let mut out = String::new();
-    let mut open: Vec<&str> = Vec::new();
-    for (text, marks) in runs {
-        // close what this run does not have, and what was opened after it
-        if let Some(depth) = open.iter().position(|name| !has(marks, name)) {
-            while open.len() > depth {
-                let name = open.pop().unwrap_or_default();
-                out.push_str(&close_of(name));
-            }
-        }
-        for (name, token) in ORDER {
-            if has(marks, name) && !open.contains(&name) {
-                out.push_str(token);
-                open.push(name);
-            }
-        }
-        if marks.code {
-            let fence = if text.contains('`') { "`` " } else { "`" };
-            let end = if text.contains('`') { " ``" } else { "`" };
-            out.push_str(&format!("{fence}{text}{end}"));
-        } else {
-            out.push_str(&escape_text(text));
+/// A mark that is written as what begins and ends it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Bold,
+    Italic,
+    Strike,
+    Underline,
+}
+
+impl Mark {
+    /// The tag of an underline is outside: a star beside it is one between a letter and a sign.
+    const ALL: [Self; 4] = [Self::Underline, Self::Bold, Self::Italic, Self::Strike];
+
+    fn of(self, marks: &Marks) -> bool {
+        match self {
+            Self::Bold => marks.bold,
+            Self::Italic => marks.italic,
+            Self::Strike => marks.strike,
+            Self::Underline => marks.underline,
         }
     }
-    while let Some(name) = open.pop() {
-        out.push_str(&close_of(name));
+
+    fn begins(self) -> &'static str {
+        match self {
+            Self::Bold => "**",
+            Self::Italic => "*",
+            Self::Strike => "~~",
+            Self::Underline => "<u>",
+        }
     }
-    out
+
+    fn ends(self) -> &'static str {
+        match self {
+            Self::Underline => "</u>",
+            _ => self.begins(),
+        }
+    }
+}
+
+/// End the open marks but those to `keep`, and with one what was opened after it. The spaces before come after: a mark does not
+/// end beside one.
+fn close_but(out: &mut Vec<Token>, open: &mut Vec<Mark>, keep: impl Fn(&Mark) -> bool) {
+    let Some(depth) = open.iter().position(|mark| !keep(mark)) else {
+        return;
+    };
+    let mut spaces = String::new();
+    while let Some(Token::Text(text)) = out.last_mut() {
+        spaces.insert_str(0, &text.split_off(text.trim_end().len()));
+        if !text.is_empty() {
+            break;
+        }
+        out.pop();
+    }
+    while open.len() > depth {
+        if let Some(of) = open.pop() {
+            out.push(Token::Mark { of, begins: false });
+        }
+    }
+    if !spaces.is_empty() {
+        out.push(Token::Text(spaces));
+    }
+}
+
+/// Write a run after the others, in whose marks `open` it is; those `around` them all are not its own.
+fn render_run(out: &mut Vec<Token>, open: &mut Vec<Mark>, text: &str, marks: &Marks, around: &[Mark]) {
+    let has = |mark: &Mark| mark.of(marks) && !around.contains(mark);
+    // close what this run does not have, and what was opened after it
+    close_but(out, open, has);
+    let words = text.trim_start();
+    let mut text = text;
+    // spaces alone begin no mark, and those before the words come before it
+    if marks.code || !words.is_empty() {
+        let opens: Vec<Mark> = Mark::ALL
+            .into_iter()
+            .filter(|mark| has(mark) && !open.contains(mark))
+            .collect();
+        if !opens.is_empty() && !marks.code && words.len() < text.len() {
+            out.push(Token::Text(text[..text.len() - words.len()].to_string()));
+            text = words;
+        }
+        for mark in opens {
+            out.push(Token::Mark { of: mark, begins: true });
+            open.push(mark);
+        }
+    }
+    if marks.code {
+        let fence = if text.contains('`') { "`` " } else { "`" };
+        let end = if text.contains('`') { " ``" } else { "`" };
+        out.push(Token::Other(format!("{fence}{text}{end}")));
+    } else if !text.is_empty() {
+        out.push(Token::Text(escape_text(text)));
+    }
 }
 
 /// Text escaped only where markdown would read it as formatting: `\`, `*`, `` ` ``, `~~`, `_` at a word's edge, a
 /// bracket pair followed by `(` (a link), and what would start a block at the start of a line. HTML and wiki links stay.
 fn escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let ends = HtmlEnds::of(text);
+    // up to here it is the tag that was written
+    let mut tag_end = 0;
     let mut before = None;
     // the first `]` from here on, looked for again only once it is behind: the text is read once for all its brackets
     let mut close = text.find(']');
     let mut chars = text.char_indices().peekable();
     while let Some((index, ch)) = chars.next() {
+        if index < tag_end {
+            before = Some(ch);
+            continue;
+        }
+        if let Some(end) = ends
+            .as_ref()
+            .filter(|_| ch == '<')
+            .and_then(|ends| html_tag(text, index, ends))
+        {
+            out.push_str(&text[index..end]);
+            tag_end = end;
+            continue;
+        }
         let after = chars.peek().map(|(_, ch)| *ch);
         let at_line_start = index == 0 || before == Some('\n');
         match ch {
             '\\' | '*' | '`' => out.push('\\'),
+            // what would be read as the character it names
+            '&' if names_character(&text[index + 1..]) => out.push('\\'),
             '~' if after == Some('~') || before == Some('~') => out.push('\\'),
             '_' if !(before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)) => {
                 out.push('\\')
@@ -1122,6 +1410,13 @@ fn escape_text(text: &str) -> String {
             '[' => {
                 if close.is_some_and(|at| at < index) {
                     close = text[index..].find(']').map(|at| index + at);
+                }
+                // at the start of a line `[text]:` would be the address of a link
+                if at_line_start && close.is_some_and(|at| text[at + 1..].starts_with(':')) {
+                    out.push('\\');
+                    out.push(ch);
+                    before = Some(ch);
+                    continue;
                 }
                 // `[text](` starts here
                 if close.is_some_and(|at| text[at + 1..].starts_with('(')) {
@@ -1143,6 +1438,82 @@ fn escape_text(text: &str) -> String {
         before = Some(ch);
     }
     out
+}
+
+/// Whether what follows a `&` makes it the name or number of a character.
+fn names_character(rest: &str) -> bool {
+    let name = rest.strip_prefix('#').unwrap_or(rest);
+    let length = name.bytes().take(32).take_while(u8::is_ascii_alphanumeric).count();
+    length > 0 && name.as_bytes().get(length) == Some(&b';')
+}
+
+/// Where the last of each thing that ends a part of a tag is in a text, so that it is looked for only where there is one.
+struct HtmlEnds {
+    double: Option<usize>,
+    single: Option<usize>,
+    comment: Option<usize>,
+}
+
+impl HtmlEnds {
+    /// None for a text with no tag in it.
+    fn of(text: &str) -> Option<Self> {
+        text.contains('<').then(|| Self {
+            double: text.rfind('"'),
+            single: text.rfind('\''),
+            comment: text.rfind("-->"),
+        })
+    }
+}
+
+/// The end of the tag or comment that begins at `start` of `text`, when it is one as markdown knows them: a backslash in it is no
+/// escape.
+fn html_tag(text: &str, start: usize, ends: &HtmlEnds) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if text[start..].starts_with("<!--") {
+        let from = start + 4;
+        ends.comment.filter(|last| *last >= from)?;
+        return text[from..].find("-->").map(|at| from + at + 3);
+    }
+    let past = |mut at: usize, wanted: fn(&u8) -> bool| {
+        while bytes.get(at).is_some_and(wanted) {
+            at += 1;
+        }
+        at
+    };
+    let closing = bytes.get(start + 1) == Some(&b'/');
+    let name = start + 1 + usize::from(closing);
+    bytes.get(name).filter(|first| first.is_ascii_alphabetic())?;
+    let mut at = past(name, |byte| byte.is_ascii_alphanumeric() || *byte == b'-');
+    loop {
+        let next = past(at, u8::is_ascii_whitespace);
+        match *bytes.get(next)? {
+            b'>' => return Some(next + 1),
+            b'/' if !closing && bytes.get(next + 1) == Some(&b'>') => return Some(next + 2),
+            first if !closing && next > at && (first.is_ascii_alphabetic() || matches!(first, b'_' | b':')) => {}
+            _ => return None,
+        }
+        at = past(next, |byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'-')
+        });
+        let equals = past(at, u8::is_ascii_whitespace);
+        if bytes.get(equals) != Some(&b'=') {
+            continue;
+        }
+        let value = past(equals + 1, u8::is_ascii_whitespace);
+        at = match *bytes.get(value)? {
+            quote @ (b'"' | b'\'') => {
+                let last = if quote == b'"' { ends.double } else { ends.single };
+                last.filter(|last| *last > value)?;
+                value + 2 + bytes[value + 1..].iter().position(|byte| *byte == quote)?
+            }
+            _ => {
+                let end = past(value, |byte| {
+                    !byte.is_ascii_whitespace() && !matches!(byte, b'"' | b'\'' | b'=' | b'<' | b'>' | b'`')
+                });
+                (end > value).then_some(end)?
+            }
+        };
+    }
 }
 
 #[cfg(test)]

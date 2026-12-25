@@ -153,6 +153,17 @@ impl Remote {
     ///
     /// Returns the server's error, or why the answer did not come.
     pub fn call(&self, tool: &str, arguments: Json) -> Result<Json, Error> {
+        let result = self.result(tool, arguments)?;
+        let content = result["content"][0]["text"].as_str().unwrap_or_default();
+        Ok(serde_json::from_str(content).unwrap_or_else(|_| json!({ "text": content })))
+    }
+
+    /// A tool's whole result (`content`, `structuredContent`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the server's error, or why the answer did not come.
+    pub fn result(&self, tool: &str, arguments: Json) -> Result<Json, Error> {
         // a stateless call: each names the protocol and the client, as the MCP server asks
         let meta = json!({"io.modelcontextprotocol/protocolVersion": PROTOCOL, "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {"name": "moqui-devtools", "version": env!("CARGO_PKG_VERSION")}});
@@ -193,7 +204,7 @@ impl Remote {
                 .rfind(|data| data.starts_with('{'))
                 .unwrap_or(text.as_str())
         };
-        let answer: Json = serde_json::from_str(body).map_err(|err| Error::new(format!("{}: {err}", self.base)))?;
+        let mut answer: Json = serde_json::from_str(body).map_err(|err| Error::new(format!("{}: {err}", self.base)))?;
         if let Some(error) = answer.get("error") {
             return Err(Error::new(format!(
                 "{tool}: {}",
@@ -204,7 +215,7 @@ impl Remote {
         if answer["result"]["isError"].as_bool() == Some(true) {
             return Err(Error::new(format!("{tool}: {content}")));
         }
-        Ok(serde_json::from_str(content).unwrap_or_else(|_| json!({ "text": content })))
+        Ok(answer["result"].take())
     }
 
     /// The problems of `text` as the file at `path`.

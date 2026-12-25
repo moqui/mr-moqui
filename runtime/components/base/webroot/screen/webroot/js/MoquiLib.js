@@ -69,6 +69,15 @@
         if (values === undefined || values === null) return localized;
         return String(localized).replace(/\{(\w+)\}/g, (match, key) => (!Object.prototype.hasOwnProperty.call(values, key) || values[key] == null ? "" : String(values[key])));
     };
+    // An agent and whom it works for, as the user here is told: by name (null for one they may not see), or themself (own).
+    // agentParts has the agent's own name, which it gave itself, apart from what the server says around it.
+    moqui.agentParts = (agent, name, own) => {
+        const mark = "\u0000";
+        const text = own ? moqui.t("{agent} for you", { agent: mark }) : name ? moqui.t("{agent} for {name}", { agent: mark, name }) : mark;
+        const at = text.indexOf(mark);
+        return at < 0 ? ["", agent, " " + text] : [text.slice(0, at), agent, text.slice(at + 1)];
+    };
+    moqui.agentLabel = (agent, name, own) => moqui.agentParts(agent, name, own).join("");
 
     // A quick range's name in the viewer's language ("Last 7 days"), or null for a range that is not one; a missing
     // thru is now.

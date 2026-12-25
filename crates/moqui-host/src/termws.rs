@@ -764,6 +764,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         via_edge: false,
         admission: crate::term::Admission::Take,
         redraw: None,
+        window: None,
         listener: crate::term::Origin::of(listener),
     };
     let session = tokio::spawn(async move { crate::term::serve(&mut theirs, &mut start).await });

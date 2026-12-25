@@ -573,9 +573,10 @@ pub(super) fn taken(ctx: &TurnContext<'_>, approval_id: &str, args: &Json) -> Re
         match result {
             Ok(commit) => made.push(json!({"root": one.pair.into.id, "commit": commit, "files": one.files.len()})),
             Err(not) => {
+                let next = crate::identity::next(&not.why, "Look at git status in your worktree before anything else.");
                 return Ok(
                     json!({"taken": made, "failed": format!("{} was not merged: {}", one.pair.into.label, not.why),
-                    "next": "Look at git status in your worktree before anything else."}),
+                    "next": next}),
                 );
             }
         }

@@ -87,7 +87,9 @@ fn the_remote_link_logs_in_with_a_key_and_reads_screens() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let pushed = loop {
         send_note(gate.server.factory(), "EX_JOHN_DOE", "TuiRemote", "For the terminal");
-        if let Ok(push) = rx.recv_timeout(std::time::Duration::from_millis(500)) {
+        // what is no notification is the session's own (that the channel is there)
+        let pushed = rx.recv_timeout(std::time::Duration::from_millis(500));
+        if let Some(push) = pushed.ok().filter(|push| !push.frame) {
             break push;
         }
         assert!(std::time::Instant::now() < deadline, "no push came");

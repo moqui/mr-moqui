@@ -28,6 +28,8 @@ own `/qapps`), never both:
   Current WebViews use AndroidX site-data deletion. Older WebViews use a native-served document to clear Local
   Storage, IndexedDB, Cache Storage and service worker registrations. The app records the storage owner after cleanup
   so it can retry an interrupted switch at startup.
+- **The shell's header** is the desktop's, with its counts: Chat, one button for mail and messages, and Notifications
+  ([Desktop-Client](Desktop-Client.md#bundled-screens-and-app-windows)).
 - **The bundled comms screens** (Chat, Mail, Compose, Calls, My devices) are the shell's, as on the desktop; an encrypted
   room in a server page offers Open in Chat, which shows it in the shell (`open_in_shell`). The app's crypto device is
   made when Chat opens; on a new phone an encrypted room says Set up this device until the key backup is restored with

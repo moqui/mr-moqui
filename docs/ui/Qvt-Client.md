@@ -46,7 +46,7 @@ inline script and no inline event handler, and the settings are a data block:
 | `basePath`, `linkBasePath` | `/apps` and `/qapps`: screens are fetched under the first and the address of the page is under the second. `getLinkPath` converts. |
 | `userId`, `username`, `userFullName` | the signed-in user |
 | `locale`, `timeZone`, `quasarLang` | `en-US` style tag, zone name, and the key of the language pack in `Quasar.Lang` (`enUS`, `ptBR`, `zhCN`, `de`, ...) |
-| `darkMode`, `leftOpen`, `leftMini`, `leftWidth` | the preferences `QUASAR_DARK` (`true`, `false` or `"auto"`, which follows the system), `QUASAR_LEFT_OPEN`, `QUASAR_LEFT_MINI` (the drawer as a rail of icons) and `QUASAR_LEFT_WIDTH` (the drawer's width in px; `0` for the default) |
+| `darkMode`, `leftOpen`, `leftMini`, `leftWidth`, `trayWidth` | the preferences `QUASAR_DARK` (`true`, `false` or `"auto"`, which follows the system), `QUASAR_LEFT_OPEN`, `QUASAR_LEFT_MINI` (the drawer as a rail of icons), `QUASAR_LEFT_WIDTH` and `QUASAR_TRAY_WIDTH` (the widths of the drawer and of the tray in px; `0` for the default) |
 | `appearance` | what `org.moqui.ui.ShellServices.get#Appearance` builds (see Appearance): the theme's color schemes (`{id, description, light, dark, custom, version, fonts}`), the fonts (`{id, description, kind, family, stylesheet}`), the themes the user may choose (`themes`, `{id, description}`; see Themes), `screenThemeId` (the theme shown), `defaultSchemeId`, `schemeId` (the scheme shown), `policy`, the user's `THEME_*` values the policy allows, `keys`, `tokens` and the style sheets the page links (`links`) |
 | `density`, `startApp` | `SHELL_DENSITY` (`comfortable` or `compact`) and `SHELL_START_APP`, the app the user may open that `/qapps` with no path opens (empty for the app list) |
 | `notificationEndpoint` | the path of the notification WebSocket, from `webapp_notification_endpoint`. Empty means no socket is opened. |
@@ -333,7 +333,7 @@ list under the name of the form and `Count`, `PageIndex`, `PageSize`, `PageMaxIn
 macros write the rows themselves; this component is for the screens that fetch.
 
 The shell is a `q-layout` with a `q-header` (menu button, the launcher, the current app's title, which in an app opens the menu of the app root's subscreens, the screen path as `q-breadcrumbs`, Search,
-the `+` menu, the Today, Chat, Inbox and Notifications buttons, the documentation, the notify history when there is no Notifications tab, and
+the `+` menu, the Today, Alerts, Chat, Call and Mail buttons, the documentation, the notify history when there is no Alerts tab, and
 the account menu: see Shell data and providers), a `q-drawer` with the screen menu (`m-menu-drawer`, below; `QUASAR_LEFT_OPEN`; an overlay below 1024px), and the page.
 The account menu ends with Logout and a small, centered Built on MR Moqui link showing the version.
 A full-height screen marks its wrapper `m-page-fill` to remove the page's bottom padding.
@@ -433,9 +433,9 @@ once per page load:
   service, a job), from the apps the current user may open.
 - `shell` are theme values of the user's theme for `STT_INTERNAL_QUASAR`, found as a render finds a theme (the user's `UserScreenTheme`, a
   group's, the type's `enumCode`, a `DEFAULT` theme of the type) and `DEFAULT_QUASAR` when there is none. They are sent here and not in
-  `moqui-config`. `STRT_TRAY_TODAY`, `STRT_TRAY_CHAT`, `STRT_TRAY_NOTIFICATIONS`, `STRT_TRAY_DIALER` (a tray tab with no count), `STRT_QUICK_CREATE`, `STRT_MAIL_SCREEN` and
-  `STRT_MESSAGES_SCREEN` (the screens the header's Mail and Messages counts link to) and `STRT_CALLS_SCREEN` (the missed calls
-  count, `calls`, shown below 600 px only while there are some) are screen paths under the apps root; `STRT_CHATTER_SCREEN` and `STRT_RECORD_FILES_SCREEN` are subscreen
+  `moqui-config`. `STRT_TRAY_TODAY`, `STRT_TRAY_CHAT`, `STRT_TRAY_NOTIFICATIONS`, `STRT_TRAY_DIALER` (the tray's Call tab, which counts the missed calls), `STRT_QUICK_CREATE`, `STRT_MAIL_SCREEN` and
+  `STRT_MESSAGES_SCREEN` (the header has one button for mail and messages: it opens the Mail screen, and the Messages screen only when no Mail
+  screen is set) and `STRT_CALLS_SCREEN` (the missed calls, whose count is `calls`) are screen paths under the apps root; `STRT_CHATTER_SCREEN` and `STRT_RECORD_FILES_SCREEN` are subscreen
   names that every app root mounts (`Chatter`, `RecordFiles`), loaded as `<current app root>/<name>?recordEntity=&recordId=` so the app's
   authorization applies (R5).
 - `recordScreens` are, for `chatterScreen` and `recordFilesScreen` of the theme, that subscreen of the app root (`/qapps/<app>/<name>`)
@@ -553,33 +553,46 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
   message info may carry a `link` and `linkText`: `{messageInfos: [{message, type, link, linkText}]}` notifies with a button (`linkText`, "Open"
   by default) that follows it (`moqui.openLink`: an app link through `$root.setUrl`, an external one in a new window), so a quick create can
   offer the record it made and stay. A transition's `<message>` has no link; `moqui.notifyMessages` takes texts and maps alike.
-- **Today, Chat, Mail, Messages, Notifications**: each only when its theme value is set (R27). Today, Chat and Notifications open the tray on
-  their tab; Mail (`m-counter-email`) links to `shell.mailScreen` and Messages (`m-counter-messages`) to `shell.messagesScreen`. Below 800 px
-  Mail and Messages are one button (`m-counter-mail`) to the mail screen whose badge is their sum, the tray tabs one tray button
-  (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch).
-  Below 600 px the app title gives way to the launcher. Badges are `shellCounts.today`, `chat`,
-  `email`, `messages` and `notifications` (a number, or a map's `total`); `updates` has no badge. Without a Notifications tab the
-  notify-history menu stays. The screen history is the palette's Recent while the server lists no recent record.
+- **Today, Alerts, a divider, Chat, Call, Mail** (`headerCounters`): each only when its theme value is set (R27). Today, Alerts
+  (`m-counter-notifications`), Chat and Call (`m-counter-dialer`) open the tray on their tab; the tray's tabs have the same order, names and icons.
+  - *Mail and messages* are one button (`m-counter-mail`) to `shell.mailScreen`, the unified inbox. Its badge is the sum of `email` and
+    `messages`, and its tooltip and `aria-label` give each ("Mail: 3, Messages: 2"). A user who may open only one of the two screens gets that
+    one's button and count: `m-counter-email` to `shell.mailScreen`, or `m-counter-messages` to `shell.messagesScreen`.
+  - *Call* counts the missed calls (`calls`) when `shell.callsScreen` is set. While there are some, the Call tab starts with a Missed calls
+    link to that screen. Without a Call tab the button is a link to the screen (`m-counter-calls`).
+  - *Narrow windows.* Below 800 px Today, Alerts and Chat are one tray button (`m-counter-tray`, the Alerts icon) whose badge is their sum and
+    that opens the tray on its last tab (its tabs switch). Below 600 px Call is there only while there are missed calls, or
+    where Call is the tray's only tab, and the app title gives way to the launcher.
+  - Badges are `shellCounts.today`, `notifications`, `chat`, `calls`, `email` and `messages` (a number, or a map's `total`); `updates` has no
+    badge. Without an Alerts tab the notify-history menu stays. The screen history is the palette's Recent while the server lists no recent
+    record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
   name, then the `accountMenuItems` of every app, Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
 
-**Tray** (`m-shell-tray`, id `m-tray`): a `q-page-sticky` at the right of the canvas, inside the `q-page-container`, 400 px from 600 px and the
-full width below, over the screen. A tab per tray screen of the theme; each is an `m-dynamic-container` of its link (as `/apps/...`) mounted on
+**Tray** (`m-shell-tray`, id `m-tray`): the drawer at the right, a `q-page-sticky` at the right of the canvas, inside the
+`q-page-container`, over the screen; the full width below 600 px. From 600 px its left border is dragged for its width as the left drawer's
+right border is (`moqui.traySizes`: 360 to 720 px, 400 by default), kept as `QUASAR_TRAY_WIDTH` once it is
+let go. It is at most two thirds of the page's space between the docked drawers (the menu's, Assist's), which `m-shell-tray` measures
+(`trayRoom`), but not under 360 px for that: in a space narrower than 360 px it lies over the menu's drawer too, and where the window has not
+even that beside Assist it is narrower, so that its border stays in reach. The width kept is the user's own, and comes back with the room.
+The border is a focusable separator: the arrow keys move it 16 px a press. A handheld screen, and the tray undocked as a window, have no
+border to drag. A tab per tray screen of the theme; each is an `m-dynamic-container` of its link (as `/apps/...`) mounted on
 its first opening and then kept, so its state lasts across navigation. The root keeps the open state, the tab and each tab's scroll (also in
 `sessionStorage`, for a reload). Esc and the close button close it. On the notification socket, `shellCounts` sets the badges and reloads the
-open tab; `todayItems` reloads Today, a `chatRoom:` topic Chat, and `notifications` or an app's `notification-topic` Notifications. A reload keeps
+open tab; `todayItems` reloads Today, a `chatRoom:` topic Chat, and `notifications` or an app's `notification-topic` Alerts. A reload keeps
 the tab's content until the new one is there (`m-dynamic-container.reload`). While the socket is down the counts are fetched every five
 minutes (`/shellCounts`) and the open tab reloaded. **A tab's screen that refreshes itself**: when the component the tab loaded has a
 `shellRefresh()` method, the tray calls it instead of mounting the screen again (`m-dynamic-container.shellRefresh`), so what it shows stays (an
-open chat room, a half-typed text); a `.qvue` tray screen that listens to the chat store refreshes its lists there. A tab's screen loads in its
+open chat room, a half-typed text or number, the focus); a `.qvue` tray screen that listens to the chat store refreshes its lists there, and
+the Dialer reads its recent numbers again, and whether and from which numbers the user can call. A tab's screen loads in its
 best client mode, so a `STRT_TRAY_*` value names a `.qvue` screen without the extension. **Undock this tab** (`#m-tray-undock`, in
 the strip; not below 600 px nor on a handheld screen) makes the current tab a float of kind `tray` (400 by 560, its label
 and count badge) and takes it out of the strip; each tab floats on its own, and the root's `trayFloating` and
 `trayDockedTabs` say which. The tab's body is held in a teleport, so its screen is the same instance (a chat's draft stays)
 and its scroll is put back. Dock, or dragging the float to the right edge (the tray panel's place, outlined Dock before
 the drop), puts it back and opens the tray on it; Close puts it back in the strip and leaves the tray
-as it was. The header's Today, Chat and Notifications buttons show, raise or hide a floated tab's window in place of the
+as it was. The header's Today, Alerts, Chat and Call buttons show, raise or hide a floated tab's window in place of the
 tray; with every tab floated the tray has nothing to open. A floated tab reloads as a docked one (`shellCounts`, its
 topics, `reloadTrayTab`); Esc still closes the tray and never a float; its links still open in the page. Which tabs float
 is kept with the float places and comes back at a load. The tray's open state stays in `sessionStorage`.
@@ -736,7 +749,7 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   close(key, float)})`. `close` is asked on Close: answering true keeps the window, minimized, instead of ending it (a call
   goes on).
   `home` answers where the content docks, measured when a drag starts: `{rect: {x, y, w, h}, edge}` with an edge of the
-  area (`left`, `right`, `top`, `bottom`: a drag to that edge, outside the corners, docks in place of its snap) or none (a
+  area (`left`, `right`, `top`, `bottom`: a drag to that edge, outside the corners and an open reserved area, docks in place of its snap) or none (a
   drag over the rect docks), or null for no home now. `actions`
   (a list, or a function of the key) are buttons of the kind's own on the title bar before Minimize: `{id, icon, label,
   run(key, float)}` (a terminal's Pop out and End session). `title`, `icon`,
@@ -757,8 +770,14 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   the line to release it. Moving a window or resizing with the keyboard stays independent of these guides.
 - **Reserved space.** Drag the center handle under the header or at the bottom of the window to leave room
   above or below the page. A focused handle responds to the up and down arrows. Double-click it or press
-  Enter or Space to collapse or restore the area. Drag a window's title bar to the open edge for full width
-  or to a corner for half. The outline appears when the window fits.
+  Enter or Space to collapse or restore the area.
+- **Tiling in an open area** (`stripZone`). Drag a window by its title bar and drop it with the pointer around the
+  middle of the area's left or right half to give it that half, or around the area's center for the full width. Each
+  landing zone is an eighth of the area's width and starts 48 pixels from its outer edge and from the page. The outline
+  shows what a drop does, when the window fits. Anywhere else, out to the edge and into the corners, the window keeps
+  its size and stays where it is dropped, and so does one that rests on the outer edge (within 16 pixels). The area at
+  the top and the one at the bottom work alike. While an area is open, the window's left and right edges snap and dock
+  beside the page only; a closed area keeps the snap to a half at its edge and to a quarter in its corners.
 - **Resizing a row.** When you start dragging a handle, it picks up snapped windows and free windows
   whose facing edge is within 16 CSS pixels of the boundary. Their widths and outer edges stay put.
   Move a free window's edge farther away to leave it out of the next drag. The handle holds at the
@@ -826,7 +845,7 @@ command palette actions (`moqui.shellPalette.registerActions`, rows with `run()`
 
 The user's preferences in the page are `config.preferences` (the keys the user has set, read through `ec.user.getPreference`),
 `config.density` and `config.startApp`. **`moqui.applyPreference(key, value)`** keeps a new value there and applies at once one
-the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_LEFT_OPEN` (the drawer), `QUASAR_LEFT_MINI` (the drawer's rail), `QUASAR_LEFT_WIDTH` (its width), `KEYMAP` (`moqui.keymap.setOverrides`) and
+the shell reads: `QUASAR_DARK` (`$q.dark`; `auto` follows the system), `QUASAR_LEFT_OPEN` (the drawer), `QUASAR_LEFT_MINI` (the drawer's rail), `QUASAR_LEFT_WIDTH` (its width), `QUASAR_TRAY_WIDTH` (the tray's width), `KEYMAP` (`moqui.keymap.setOverrides`) and
 `SHELL_DENSITY` (`moqui.applyDensity`: `compact` puts `m-density-compact` on the body, whose rules in `../css/WebrootVue.qvt.css`
 tighten the page, boxes, list rows, fields and menu items; anything else is the comfortable default) and the `THEME_*` keys of the
 Appearance below. Another key is only kept.
@@ -961,7 +980,7 @@ type with `DEFAULT` in its id (`crates/moqui-core/src/screen/sri/theme.rs`).
 
 **A theme builds on a parent** (`ScreenTheme.parentScreenThemeId`), so a theme sets only what it changes and keeps what the apps seed
 on `DEFAULT_QUASAR` (BOSS's tray screens, counts service, record and contact hooks, logo; without BOSS, basic-comms seeds the Chat
-and Dialer tray tabs, the Mail and Missed calls buttons and `org.moqui.comms.CommsHomeServices.get#ShellCounts` for mail, chat and
+and Call tray tabs, the Mail button, the missed calls' screen and `org.moqui.comms.CommsHomeServices.get#ShellCounts` for mail, chat and
 missed calls, which BOSS's rows replace by their sequence numbers):
 - A resource type the theme has any row of is its own: its rows replace the parent's. So a theme's `STRT_STYLESHEET` list replaces the
   parent's style sheets (list the parent's it keeps), and one empty row hides a parent's value, such as a tray screen.
@@ -2171,7 +2190,7 @@ types (`src/model.rs`) are the schema. It is always standalone: `<path>?renderMo
 level at the path itself (no walk down the default subscreens), which is how the client asks for the parents above the leaf.
 
 - **The envelope.** `{v: 1, screen: {path, pathList, pathTitles, title, renderModes, standalone}, parameters, messages: {info, errors,
-  validationErrors: [{form, field, message}]}, focus, c}`. `pathTitles` is each name's menu title (the name itself where there is none); `parameters` are the request's, credential names stripped; `messages` the flash of
+  validationErrors: [{form, field, message}]}, focus, c}`, and for a session that watches the screen for changes `ago`, the words for a time ago where they are not the English ones. `pathTitles` is each name's menu title (the name itself where there is none); `parameters` are the request's, credential names stripped; `messages` the flash of
   the last transition; `focus` the first `focus-field` as `form.field`; `c` the level's nodes. A client refuses a `v` it does not know.
 - **Nodes** carry `t` and an `id`. Ids are stable across renders and unique in the document: an element's own id or name, else its element
   path, with `~2`, `~3` for a repeat (an iterated section, a section included twice). Structure: `section`, `container` (`row` when its style has the `row` class: the widgets of its sections flow on its line), `box` (`title`, `type`,
@@ -2182,7 +2201,8 @@ level at the path itself (no walk down the default subscreens), which is how the
   ids prefixed with the node's id and `/`; `dashboard`, `subscreens` (`kind` tab, popup, wizard or stack; `items` of `{title, url, active}`;
   a wizard's `finishText`; the active level in `c`), `active`. Content: `text` (`style` h1 to h6, pre...; `tone`, a color name the client draws it in, a `status-chip`'s: a
   `btn-type` color in its role, grey muted, another plain), `image` (`alt`, `url`, opened in
-  the browser), `markdown` (`text`: the client draws it as `html` blocks), `html` (`blocks` of `{kind, text, depth, marker}` and `links` of
+  the browser), `markdown` (`text`: the client draws it as `html` blocks; `live`: others may be writing it, so the container it is in is
+  shown anew by itself when it changed), `html` (`blocks` of `{kind, text, depth, marker}` and `links` of
   `{text, url}`, the n-th link written `[n]` in the text; the client lists them as References to follow), `numberCard` (`title`, `value`,
   `url`), `statusBar` (`text`, `stages` `[{statusId, label, state: done | current | todo}]`, its transitions as links in `c`; the status-bar's `labels` title the stages, `text` and the links), `tree`
   (`url`, `openPath`, `parameters`: the roots are asked for with `treeNodeId=#`, a node's children with its id and `treeNodeName`, and the
@@ -2193,7 +2213,8 @@ level at the path itself (no walk down the default subscreens), which is how the
 - **Actions.** `link`: `text`, `url` with its parameters, `kind` (the `link-type`), `method`, `confirm`, `btnType`, `icon` (a Material Symbols
   name), `badge`, `tooltip`, `disabled`, and `label`, the title of the form-single field it is the widget of. A hidden-form link posts.
 - **Forms.** `form`: `name`, `kind`, `transitionUrl` (empty for a find form, which asks for the screen again with its fields), `method` (`post` to a transition; `get` when the form goes to a screen, which the client opens with the fields as parameters), `hidden`
-  `[{name, value}]` (credential names left out), `submitMessage`, `backgroundReloadId`, `backgroundHideId`, its fields and layout rows in `c`.
+  `[{name, value}]` (credential names left out), `submitMessage`, `backgroundReloadId`, `backgroundHideId`, `coEdit` (its key, entity and record id, when others may
+  [fill it in too](../logic/Entity-Watch.md#editing-a-form-together)), its fields and layout rows in `c`.
   A form with a file field has `multipart`.
   `formList`: `columns` `[{title, orderBy, printWidth, printWidthType, align}]`, `rows` `[{id, selectId, cells, hidden}]` (a cell is text, one
   node, or an array of the parts of a column that stacks several fields), `paging` `{index, size, count, maxIndex, rangeLow, rangeHigh}`,
@@ -2209,7 +2230,8 @@ level at the path itself (no walk down the default subscreens), which is how the
   maxEq, message}`, from `sri.getFieldValidationRules`; a JavaScript pattern a client cannot read is the server's to check), `tooltip`,
   `visibleWhen` and `requireWhen` `{field, value, operator}`, and one widget `w` by `kind`: `textLine` (`inputType`, `mask`, `size`, `prefix`, `disabled`, and a
   `default-transition`'s `defaultUrl`, `defaultParameters` and `dependsOn`), `textArea` (`rows`, `editorType`,
-  `readOnly` for html and rich: never posted; a `default-transition` as `textLine`'s), `password` (no value, ever), `dropDown` (`options` `[{value, label}]`, or `optionsUrl` with
+  `readOnly` for html and rich: never posted; `merge`: the text it came with is posted too, as the field's name and `_base`; a
+  `default-transition` as `textLine`'s), `password` (no value, ever), `dropDown` (`options` `[{value, label}]`, or `optionsUrl` with
   `optionsParameters` (fixed) and `dependsOn` `{parameter: field}`, the transition answering a list or `{options: [...]}`; `multiple`, `combo`,
   `allowEmpty`, `submitOnSelect`, `showNot`, `serverSearch` with `minLength` and `dependsOptional`; an `ac-transition` text line is such a
   drop-down, as in qvt), `dateTime` (`type`, `format`, a Java pattern), `dateFind`, `datePeriod` and

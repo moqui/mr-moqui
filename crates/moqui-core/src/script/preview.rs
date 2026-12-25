@@ -328,6 +328,7 @@ const SRI_READS: &[&str] = &[
     "checkCondition",
     "doBoundaryComments",
     "formListColumnCharWidths",
+    "formListKeyFields",
     "formListSubRowCount",
     "nodeLit",
     "nodeLitParent",

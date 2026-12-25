@@ -493,7 +493,10 @@ is the page.
 The git commands are the developer's own `git` (`dev-aide@git-command`), with its config, hooks, signing and
 credential helpers. A read (status, a diff, a file at a commit, the log, blame) runs nothing a repository names: no
 lazy fetch from a partial clone's remote, no `core.fsmonitor`, no hooks, and no filter, textconv, external diff or merge driver (Git LFS works as ever). In a repository with a clean filter of its own, a file that the filter applies to and that nobody wrote since git did shows no change; of one that was touched it is not known (`M?` in Changes), its diff is of the file as it lies there, and it is staged or discarded whole, not by hunk; writes and network commands keep the
-repository's config. The tabs of a git root:
+repository's config. Where git has no name and email set (`user.name`, `user.email`), it refuses a commit, a merge, a
+cherry-pick and a revert, yours or an agent's: the answer says what became of the work and gives the `git config` commands
+that set them, for the account the server runs as or for that repository alone. Dev AIDE makes none up and sets none. The
+tabs of a git root:
 
 - **Changes**: the staged and unstaged files with their diffs; Stage, Unstage and Discard by file or by hunk (the hunks
   as chips over the merge view); the commit form with the current task's trailer, Amend, Skip hooks, and Commit and
@@ -959,7 +962,8 @@ go on in a new conversation.
 Dev Assist makes one itself with `vcs` action `worktree`, always on a new branch (`agent/<conversation>`, with a number when that is
 there): free in Auto-approve, where it offers one for work of any size, asked for in Manual, refused in Plan. A conversation may have
 one of each of several roots. `merge_main` merges the main tree's branch into the worktree, where a conflict stays until the agent
-has solved and committed it.
+has solved and committed it. Where git has no name and email for a commit, a merge or a landing, the work stays in the
+worktree and the agent passes on to you [how to set them](#the-workspace-with-git).
 
 **Landing** (`land`, full tier) merges the branches of all the conversation's worktrees into the branch their main trees are on,
 each with a merge commit, and never pushes. You are asked each time, in Auto-approve too, and Plan refuses it. Every repository is

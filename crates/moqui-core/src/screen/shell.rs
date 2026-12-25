@@ -1274,7 +1274,25 @@ fn tui_values(theme: &str) -> Value {
     out.insert("drawerOpen".to_string(), flag_preference("TUI_DRAWER_OPEN"));
     out.insert("mouse".to_string(), flag_preference("TUI_MOUSE"));
     out.insert("keyScheme".to_string(), key_scheme(theme, &rows("STRT_TUI_KEY_SCHEME")));
+    out.insert("entityWatch".to_string(), Value::Bool(entity_watch()));
+    // how the user's numbers and times are written, for a form filled in with others
+    out.insert("locale".to_string(), Value::string(l10n::locale()));
+    let zone = l10n::time_zone();
+    let zone = zone.iana_name().map(str::to_string);
+    out.insert(
+        "timeZone".to_string(),
+        Value::string(zone.unwrap_or_else(l10n::server_time_zone_name)),
+    );
     Value::Map(out)
+}
+
+/// Whether the user is told of changes to what a screen shows: the server has it on, and the user (or a group of theirs)
+/// left it on, as for the browser (`QvtConfig.js`).
+fn entity_watch() -> bool {
+    let on = ExecutionContext::with_current(|ec| ec.factory().entity())
+        .flatten()
+        .is_some_and(|facade| facade.watches().enabled());
+    on && flag_preference("ENTITY_WATCH") != Value::Bool(false)
 }
 
 /// The key schemes of the terminal client (`moqui_tui::KeyScheme`'s names).

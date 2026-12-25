@@ -1195,6 +1195,7 @@ impl Connection {
                 via_edge: self.via_edge,
                 admission: crate::term::Admission::Take,
                 redraw: None,
+                window: None,
                 listener: crate::term::Origin::of(Some(moqui_core::listeners::SSH_SWITCH.name)),
             })
         }

@@ -24,7 +24,7 @@ them edit one form together. The version checks some services already do stay as
 - **The shared draft holds only the record's own fields.** The task form also has a private note and the person's own hours; sharing those would show the note and log one person's time as another's.
 - **Not every form co-edits from the start.** It works by itself where a form's fields match its record, and is declared on the main edit forms. Most forms take script-built values.
 - **New rows:** a line added to an open order is noticed (its owner counts as changed). A new row that would match some list's filter is not.
-- **Later, not now:** the plain html client, drive text files. The terminal: P12 and P13.
+- **Later, not now:** the plain html client, drive text files.
 
 ## Design
 
@@ -200,12 +200,16 @@ A watch lasts 24 hours unless it says otherwise, 7 days at most. It ends with it
 
 ### 11. Outside agents (Claude Code, Codex and others)
 
-No one way reaches every harness, so three stand on the same rows, which belong to the OAuth grant or the login key and end with it:
+No one way reaches every harness, so three stand on the same rows, which belong to the OAuth grant, the login key or the app password and end with it:
 
 - **The tool over MCP**, as a read (a read-only grant may use it): `wait` answers within 50 seconds, "nothing yet" included, on a thread of its own and not a request worker. At most half of a user's 16 waits
   and a quarter of the server's are these. No `wake`.
-- **`moqui watch <what> --server URL [--since N] [--timeout S]`** ends when something changed (0), at its time (2) or on an error (1). A harness runs it in the background and goes on when it ends.
+- **`moqui watch <what> --server URL [--since POSITION] [--timeout S]`** ends when something changed (0), at its time (2) or on an error (1). A harness runs it in the background and goes on when it ends.
 - **MCP Events** (`io.modelcontextprotocol/events`, official since October 2026, in beta): `events/list` and `events/poll`, which fit a server that answers one JSON object. Streams later.
+
+**The client holds its place.** Several sessions of one harness share a connection, so nothing is marked as told, which would hide a change from the others: `start` answers a position (`100012.0`), a wait takes it as `since`
+and answers the next, and a poll's cursor is the same. An answer that was lost is asked for again. The row keeps the last 20 changes one by one, and of older ones their number. With `own` the changes made over the same connection are
+told too, for sessions that edit one document together.
 
 **A webhook for cloud agents comes after these.** The outbox there is reaches only a remote chat member within an open turn, which has no rights outside it. A person's own cloud agent needs an endpoint an administrator
 makes, bound to that person's grant, and a POST that has the watch's id and position alone.
@@ -213,8 +217,8 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 ### 12. Pages edited by agents
 
 - **On every server alike:** a document typed in without a pause is stored after 5 seconds, not only once it is quiet, and before a change of it is told; an edit is checked against the stored document under its row's lock.
-- **`page_read`** gives the live text of a page, open or not and on whichever server, with a position and its sections. **`page_edit`** replaces an exact text, inserts after a heading, or replaces a section,
-  against that position: all or nothing, only where the text differs, refused with the present text when it moved. Both as `board_read` and `board_change` do for boards, kept open for a minute so a group of edits is one version.
+- **`page_read`** gives the live text of a page, open or not and on whichever server, with a revision for each of its sections. **`page_edit`** replaces an exact text, inserts in a section, or replaces or deletes a section
+  by its revision: all or nothing, only where the text differs, refused with the present text when it moved. Both as `board_read` and `board_change` do for boards, kept open for a minute so a group of edits is one version.
 - **`update#WikiPage`** on a page that is open goes through the open document, or is refused; it is never written over in silence.
 - **Sections taken:** an agent may say which section it works on, for some minutes. It is shown and told, renewed by its edits, and stops nobody.
 - **Agents among the people:** "Also here" and the editors of a document name an agent and who it works for.
@@ -222,8 +226,26 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 ### 13. The terminal
 
 - **Notices and people:** the terminal sends a tab id and its parts, checks quietly as the browser does, and shows "Changed by Ana, F5 reads it" and who else is here on its title line, with no dialog,
-  as every one takes the keys. A typed field whose value changed underneath asks first: today a reload keeps the text and the next save overwrites the other's.
+  as every one takes the keys. A typed field whose value changed underneath asks first: before, a reload kept the text and the next save overwrote the other's.
+- **What stands for a session:** over HTTP the login key, as for any client. A terminal in the server's process (SSH, the browser terminal) has neither a session nor a key: its link does, and what it watches ends with it.
+- **What a terminal compares** is the document of a part without what no one sees: hidden values, messages, parameters. A look asks with the size the part was loaded with, and the document has
+  the words for a time ago in the user's language (`ago`) when a tab loads it. So a stamp alone that others changed is not told, and a save is refused until F5. The browser renews it without a word.
 - **Forms together** with the browser's room and messages, and a Knowledge page read live, then edited, through the services of section 12.
+- **Knowledge pages, as built.** No message was added to the socket: the screen reads `get#CollabPage` with `onlyEdited`, one find by key more for a page nobody edits, and notes the page's `CollabDocument` record, which is stored 1 to 5 s after an edit; so the news of P12 tell it. A `markdown-view` with `live` has its container's quiet check answer the body too, which is shown in place, no sooner than 2 s after the last. The editor is a `text-area` with `merge`: the text it was made of is posted beside it, and `edit#CollabPage` (`rewrite`) merges both with the document as it is then. `update#WikiPage` cannot do that, as it takes a base for the file's text, which lacks the words others have in no version yet.
+- **Changes of a text** are three codes for a reason. `text_edit.rs` (moqui-lib): plain text by words, for a form, never refused. `form/long.rs` (moqui-collab): the order of those edits in one field on a server and between servers, made with `text_edit.rs`. `markdown_rewrite.rs` (moqui-collab): a page's document changed node by node, and a merge by lines that is refused where both changed the same.
+- **In a form together** the terminal has the browser's part (`together.rs`, `session/together.rs`): `ScreenTui.js` names the same forms and the same kinds of values as `ScreenQvt.js`, which a test holds
+  them to. Alt+E begins, joins and stops. What another typed is no edit of the user's: leaving the screen asks about their own alone. A formatted text is left out, as the terminal does not edit it.
+- **What is whose** (after a review of P12 and P13): each client keeps of every field the value its text was made of, and sends only the difference from that, over leaving, joining again, reading the screen again, a save
+  and a lost connection. `together.rs` says it in full, `WebrootTogether.js` does the same. The server says with `joined` which fields it knows to be saved: a field in neither list is of a draft that is gone, and
+  only the user's own edits go out again. A save waits up to 1.5 seconds until the others' draft has all of it; when it does not, the server is told of the rest as soon as that arrives.
+- **By chance:** a random test (`notws/form_chance.rs`) has two to four people fill one form in, at the real terminal session and with the page's real scripts, against the real room, with every message, answer, lost connection,
+  restart, save and reading of the screen in an order of its own. Each word typed is one nobody else types, so it can be told afterwards that nothing was lost, doubled or undone. The suite runs a small range of
+  it; `CHANCE_WHO` (`t`, `b`, `m`), `CHANCE_FROM`, `CHANCE_SEEDS` and `CHANCE_SHOW` run and show others.
+- **What it brought to the messages:** a client numbers its joins, so an answer to one from before it left is not heard. It names the load of the page (`load`) its values are of, and the server knows whether the
+  record was changed since (`old`): only a page that is current is believed. `record` says what the record has of a field: what somebody saved who is not in the room goes in the draft once for all, by the server and
+  not by each. With `own` it is a text the user's changes are made in, which bring it with them. The server confirms what is saved, to the one who saved too. `saved` names with `of` which value of a short field went over which version.
+  A change sent before the last was answered, by one who leaves, says so (`next`).
+- **Kinds `date` and `masked`** are new names, so a page from before the update shares such a field with no newer one until it is read again: it would send half a date.
 
 ## Phases
 
@@ -241,10 +263,11 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P7 Documents and text areas | Knowledge live, names in documents for each who reads them (`watch/names.rs`), sheets and boards in the window of section 6, merged text areas (`form/long.rs`) | Done 2026-12-24 |
 | P8 Finish | `docs/logic/Entity-Watch.md`, `Qvt-Client.md`, `Run-Deploy.md`, the attack surface pages, the JS API reference and typegen; the acceptance walk `EntityWatchWalk` (mr-boss) with two browsers; what is left is in [Remaining-Work](Remaining-Work.md#entity-watch) | Done 2026-12-24 |
 | P9 Agents watch | the agent in a change's origin, standing watches, `AgentWatch`, the `watch` tool, `PauseKind::Watch`, the note, `wake` and its limits, a list where a person ends one | Done 2026-12-24 |
-| P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll`; then the endpoint of a person's cloud agent | Planned |
-| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people | Planned |
-| P12 Terminal notices | the tab id and parts of the terminal client, the check, the title line, the question for a typed field | Planned |
-| P13 Terminal together | forms edited together, Knowledge pages live | Planned |
+| P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll` ([MCP](../docs/ai/MCP.md#watching-for-changes)) | Done 2026-12-24 |
+| P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
+| P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
+| P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24, with the fixes of a review |
+| P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Done 2026-12-25: forms, with the fixes of a review and of a random test; Knowledge pages and notes read live and edited as Markdown |
 
 ## Measured
 
@@ -325,6 +348,24 @@ P9, agents of this server. Tested in memory with a scripted model (`agent_watch/
 - **Two reviews before the commit** found what the tests had not: a change made while the agent's own was looked into went into the mark untold (each change has the time of its commit now, and a mark
   moved later holds it), a failed look at one watch kept back the news of all, a wait went on when what it waited for was stopped, five watches could take all of the user's runs, and a record that a
   screen reads without showing could be watched.
+
+P10, agents of other programs. Tested over HTTP (`moqui-llm` `mcp/watch_tests.rs`, `moqui-host` `tests/it/mcp.rs`), and by hand with `moqui watch` on two servers of one cluster: a change on the other server
+ends the wait, what changed between two runs is told, one's own only with `--own`, and Stop in the drawer ends the command. No other program's agent was connected. Found on the way:
+
+- **A server of the cluster that does not serve MCP** ended every such watch, as its keeper took "off here" for "the connection is gone". It asks for the credential and the account now, and not for that.
+- **Changes just before the end of a watch** (stopped, or its time ran out) were dropped. They are told before the end.
+- **Far behind:** a client more than 20 changes behind was told everything since the watch began. It is told how many came before those that are kept.
+- **An app password** was not known as a connection's own, so its agent was told of its own edits. A change names the credential it was made with, whichever it is.
+- **The role group** of the server's MCP agent bounds the watches of pages and sheets as it does reading them, and the words of others are only in the marked text of an answer.
+
+P11, pages for agents. Tested in memory (`moqui-collab` `page_tests.rs`, `markdown_rewrite_tests.rs` with random edits), with specs (`WikiPageTools`, `WatchPeople`), over HTTP (`tests/it/mcp.rs`) and with a page that is watched
+(`tests/it/agent_watch.rs`). No model worked with the tools yet. Found on the way:
+
+- **A revision for each section** and not one position for the page: with one, any edit elsewhere on the page would refuse the call.
+- **A page written by a service** while it is open is merged line by line with what is in no version yet, and refused only where both changed the same lines.
+- **A page changed outside** co-editing got a new document, and a server that still had the old one open said every line twice. The old document becomes the new text now.
+- **A remote chat member** read a wiki page of its user with `page_read` over MCP, which its page resources do not give it. Both tools keep to the rule of the resources.
+- **A room's page** saved within the same millisecond as an edit was not read again by the server that had it open.
 
 ## Verification
 

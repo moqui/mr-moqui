@@ -999,7 +999,8 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     let _frames = push_request_values(job.parameters, &info, info.transition(Some(job.method)))?;
 
     // the records this request reads, for the tab it is of (watch.rs); a render within it is not what the tab shows
-    let (reading, _paused) = if job.enforce_request_checks {
+    let own = || crate::watch::link_request() && job.request.header(crate::watch::TAB_HEADER).is_some();
+    let (reading, _paused) = if job.enforce_request_checks || own() {
         (crate::watch::reading(job.request, factory.entity()), None)
     } else if job.options.noted {
         (None, None)
@@ -1516,13 +1517,16 @@ fn wrap_json_envelope(state: &RenderState) {
     }
     let raw = web::with_body(<[u8]>::to_vec);
     let nodes = json_root_array(&raw, &state.url_info);
-    let envelope = json_envelope(
+    let mut envelope = json_envelope(
         &state.url_info,
         nodes,
         envelope_parameters(),
         &state.focus.borrow(),
         envelope_messages(),
     );
+    if let Some(ago) = crate::watch::ago_words() {
+        envelope["ago"] = ago;
+    }
     web::replace_body(envelope.to_string().into_bytes());
 }
 

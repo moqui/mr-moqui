@@ -2189,6 +2189,8 @@ interface MoquiScreenRenderer {
     openFormList(name: string): MoquiFormListInfo;
     startFormListRow(info: MoquiFormListInfo, index: number): void;
     endFormListRow(): void;
+    /** The key fields of the entity whose values the rows are; empty for rows a script made. */
+    formListKeyFields(info: MoquiFormListInfo): string[];
     safeCloseList(info: MoquiFormListInfo): void;
     formListColumnCharWidths(...args: unknown[]): unknown;
     buildUrl(target: string): MoquiScreenUrl;

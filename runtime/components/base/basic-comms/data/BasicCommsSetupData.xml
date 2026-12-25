@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
             errorHistoryOnly="Y"/>
 
     <!-- The suite shell's Comms values on the Quasar theme when BasicComms is the Comms app (docs/ui/Qvt-Client.md, "Shell data
-        and providers"): the tray's Chat and Dialer tabs, the header's Mail and Missed calls buttons and the counts of their
+        and providers"): the tray's Chat and Call tabs, the header's Mail button, the missed calls' screen and the counts of the
         badges (CommsHomeServices.get#ShellCounts: mail, chat and missed calls). Each is a path under the apps root, sent only
         to a user who may open it. An app suite that mounts these screens under its own root (IronStone BOSS's Comms) seeds
         the same sequence numbers, so its values replace these. -->

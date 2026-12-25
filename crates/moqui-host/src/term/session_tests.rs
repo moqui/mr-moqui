@@ -15,6 +15,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use moqui_tui::Window;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 use super::{spawn, Account, Attached, Joining, Kind, Out, Program, Spec, HIGH_WATER};
@@ -26,6 +27,7 @@ struct Fake {
     program: DuplexStream,
     sizes: Arc<Mutex<Vec<(u16, u16)>>>,
     redraws: Arc<Mutex<usize>>,
+    windows: Arc<Mutex<Vec<Window>>>,
     /// Dropped, the program has ended.
     _done: tokio::sync::oneshot::Sender<()>,
 }
@@ -36,6 +38,8 @@ fn session(kind: Kind, replay: usize, detached_for: Duration) -> (Arc<Registry>,
     let (output, input) = tokio::io::split(ours);
     let sizes = Arc::new(Mutex::new(Vec::new()));
     let redraws = Arc::new(Mutex::new(0));
+    let windows = Arc::new(Mutex::new(Vec::new()));
+    let seen_windows = Arc::clone(&windows);
     let (seen_sizes, seen_redraws) = (Arc::clone(&sizes), Arc::clone(&redraws));
     let (done, ended) = tokio::sync::oneshot::channel::<()>();
     let program_value = Program {
@@ -44,6 +48,7 @@ fn session(kind: Kind, replay: usize, detached_for: Duration) -> (Arc<Registry>,
         resize: Box::new(move |cols, rows| seen_sizes.lock().unwrap().push((cols, rows))),
         redraw: (kind == Kind::Apps)
             .then(|| -> Box<dyn FnMut() + Send> { Box::new(move || *seen_redraws.lock().unwrap() += 1) }),
+        window: Some(Box::new(move |window| seen_windows.lock().unwrap().push(window))),
         hang_up: None,
         kill: None,
         ended: Box::pin(async move {
@@ -80,6 +85,7 @@ fn session(kind: Kind, replay: usize, detached_for: Duration) -> (Arc<Registry>,
             program,
             sizes,
             redraws,
+            windows,
             _done: done,
         },
     )
@@ -151,6 +157,36 @@ async fn a_second_attach_takes_the_session_and_an_apps_session_draws_again() {
         "each attach asks an apps session to draw again"
     );
     assert!(session.info().attached);
+}
+
+/// A session, and the `apps` in it, knows whether its user can see it: with no window they are not at the record it shows.
+#[tokio::test]
+async fn a_session_is_told_whether_its_user_sees_it() {
+    let (_registry, session, fake) = session(Kind::Command, 1 << 16, Duration::from_secs(60));
+    // what it was told until it was told `last`
+    let told = |last: Window| {
+        let told = Arc::clone(&fake.windows);
+        async move {
+            for _ in 0..500 {
+                if told.lock().unwrap().last() == Some(&last) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            std::mem::take(&mut *told.lock().unwrap())
+        }
+    };
+    let first = session.attach(None, 80, 24).await.unwrap();
+    session.view(first.client, false).await;
+    assert!(told(Window::Hidden).await.ends_with(&[Window::Shown, Window::Hidden]));
+    session.view(first.client, true).await;
+    session.detach(first.client).await;
+    assert_eq!(told(Window::Gone).await, [Window::Shown, Window::Gone]);
+    // someone the session is shared with who only watches is not its user
+    session.share(&account("bob"), false);
+    let _bob = session.attach_as(None, 80, 24, joining("bob", true)).await.unwrap();
+    let _again = session.attach(None, 80, 24).await.unwrap();
+    assert_eq!(told(Window::Shown).await, [Window::Shown]);
 }
 
 #[tokio::test]

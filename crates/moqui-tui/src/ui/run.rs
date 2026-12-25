@@ -265,7 +265,7 @@ where
         let link = Arc::clone(link);
         let done = done.clone();
         std::thread::spawn(move || {
-            let reply = link.call(&request.call);
+            let reply = link.answer(&request);
             done(request.id, reply);
         });
     }

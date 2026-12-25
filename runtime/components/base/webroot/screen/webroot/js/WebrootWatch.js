@@ -315,13 +315,15 @@
                     watch.peopleTimer = setTimeout(() => { watch.peopleDue = true; watch.askPeople(); }, 15 * SECOND);
             }
         },
-        // Someone new at a record opens the window, unless the user closed it for that record since the page was loaded.
+        // Someone new at a record opens the window, unless the user closed it for that record since the page was loaded. An agent
+        // that works for the user is no news.
         setPeople(list) {
             const state = watch.state;
             const keyOf = (record) => record.entity + " " + record.id;
-            const before = new Set(state.people.map(keyOf));
+            const others = (records) => records.filter((record) => record.people.some((person) => !person.own));
+            const before = new Set(others(state.people).map(keyOf));
             const now = list.filter((record) => record.people.length);
-            const came = now.some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
+            const came = others(now).some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
             state.people = now;
             if (came && watch.floating()) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
             // the fields others are in show their names
@@ -351,8 +353,14 @@
             if (state.peopleOpen && !watch.shownRecords().length) state.peopleOpen = false;
             watch.draw(PEOPLE, state.peopleOpen);
         },
+        // How many people a record has, at least one but where only agents are at work on it, and how many agents.
+        countOf(record) {
+            const agents = record.people.filter((person) => person.agent).length;
+            const people = record.people.length - agents + (record.more || 0);
+            return { agents, people: people || agents ? people : 1 };
+        },
         // How a person is called: by a name this user may see, or not at all.
-        personName: (person) => person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
+        personName: (person) => person.agent ? moqui.agentLabel(person.agent, person.name, person.own) : person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
         // The record as the page calls it (m-screen-context, or titles by "entity id"), else by its id.
         titleOf(record) {
             const shown = ((moqui.webrootVue && moqui.webrootVue.screenContexts) || []).map((one) => one.value).find((one) => one.recordEntity === record.entity && String(one.recordId) === record.id);
@@ -459,7 +467,12 @@
             } catch (err) { failed = err || {}; }
             watch.flying.delete(load);
             // loaded again or gone meanwhile
-            if (watch.parts.get(part.id) !== part || part.load !== shown) { watch.say(); return; }
+            if (watch.parts.get(part.id) !== part || part.load !== shown) {
+                // the server knows the later request of the two: once more
+                if (watch.parts.get(part.id) === part && load > part.load) watch.tell(part, told, SECOND);
+                watch.say();
+                return;
+            }
             // no answer now (no network, a busy server): what was told is still to be looked at. Another refusal is the page's
             // own (signed out, no access any more), which the next use of it says.
             if (failed && !failed.aborted && (!failed.status || failed.status === 429 || failed.status >= 500)) {
@@ -483,17 +496,29 @@
             const html = part.kind === "screen" || /^\s*</.test(result.text || "");
             const was = html ? watch.read(base) : null;
             const now = html ? watch.read(result.text) : null;
-            const what = html ? (alike(was.all, now.all) ? "" : part.kind === "list" || alike(was.page, now.page) ? "list" : "page")
+            let what = html ? (alike(was.all, now.all) ? "" : part.kind === "list" || alike(was.page, now.page) ? "list" : "page")
                 : alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page";
+            const { passed } = part;
+            part.passed = false;
+            if (!what && (passed || (told.changed && watch.undone(part)))) what = "page";
             if (!what) {
                 if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
-                else { if (now) watch.takeHidden(part, was, now); Object.assign(part, { text: result.text, textAt: madeAt }); }
+                else {
+                    if (now) watch.takeHidden(part, was, now);
+                    Object.assign(part, { text: result.text, textAt: madeAt });
+                    if (moqui.together) moqui.together.looked(part);
+                }
                 // a dialog of a card is made of the rows as it opens, and would send the stamp they had
                 if (part.vm.watchRows && JSON.stringify(was.hidden) !== JSON.stringify(now.hidden)) part.vm.watchTake();
                 return;
             }
             // the user's own save in this tab: what it answered with is what they saw
-            if (told.own && !told.changed && !part.pending) { Object.assign(part, { text: result.text, textAt: madeAt }); return; }
+            if (told.own && !told.changed && !part.pending && !passed) {
+                Object.assign(part, { text: result.text, textAt: madeAt });
+                watch.has(part);
+                if (moqui.together) moqui.together.looked(part);
+                return;
+            }
             const before = part.pending;
             const change = { told: before ? { records: before.told.records.concat(told.records) } : told, what: before && before.what === "page" ? "page" : what, text: result.text, textAt: madeAt, result };
             // what one of those who edit the form together saved: they all saw it as it was typed
@@ -504,6 +529,15 @@
             }
             watch.pend(part, change);
         },
+
+        // A form of the part stays with what the user saved, which is not what the page came with: with another's save since the
+        // record may have that again.
+        undone: (part) => watch.formsIn(part).some((form) => Object.keys(form.watchSaved_ || {}).some((name) => {
+            const has = form.watchHas_ || {};
+            return !same(form.watchSaved_[name], own(has, name) ? has[name] : form.fieldsOriginal[name]);
+        })),
+        // The text of the part has by now what was saved in its forms.
+        has(part) { watch.formsIn(part).forEach((form) => { form.watchHas_ = Object.assign({}, form.watchSaved_); }); },
 
         // ---- what a page says ----
 
@@ -758,6 +792,11 @@
         // m-form: these values were saved and the form stays
         saved(form, values) {
             if (!watch.on) return;
+            // it took another's changes meanwhile: what is there now is not what was saved
+            const now = watch.forms().includes(form) || !(form.coEdit || nameOf(form)) ? null
+                : watch.forms().find((one) => nameOf(one) === nameOf(form) && one.coEdit === form.coEdit);
+            const part = now ? watch.partOf(now) : null;
+            if (part) part.passed = true;
             form.watchSaved_ = Object.assign({}, form.watchSaved_);
             Object.keys(values).forEach((name) => { form.watchSaved_[name] = copy(values[name]); });
         },
@@ -800,19 +839,37 @@
         // What the user typed in the forms of a part, to be put in the forms made in their place.
         keepOf(part) {
             const out = [];
-            watch.formsIn(part).forEach((form) => {
-                const names = watch.typedNames(form);
-                if (!names.length) return;
+            watch.formsIn(part).forEach((form) => out.push(...watch.typedIn(form)));
+            return out;
+        },
+        typedIn(form) {
+            const out = [];
+            const saved = form.watchSaved_ || {};
+            const names = watch.typedNames(form);
+            if (names.length) {
                 const multi = form.fields._isMulti === "true";
                 const row = !multi && /_\d+$/.test(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
                     out.push({ form, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
-                        inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(form.fieldsOriginal[name]), mine: copy(form.fields[name]),
+                        inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
-            });
+            }
             return out;
+        },
+        // m-form: it was saved with these values and comes again on this screen, where it goes on for those who edit it together:
+        // what was typed since is put in the form made anew.
+        goesOn(form, sent) {
+            // the one that is there now, which was made since when they saved twice
+            const now = watch.on && moqui.together ? moqui.together.formOf(form.coEdit) : null;
+            if (!now) return;
+            // what another put in that is not what the user typed
+            const typed = now === form ? null : watch.typedNames(now);
+            watch.saved(now, typed ? Object.fromEntries(Object.entries(sent).filter(([name]) => typed.includes(name))) : sent);
+            watch.kept = [];
+            // until the next is made
+            watch.went = raw({ vm: now, until: watch.now() + 2 * MINUTE });
         },
         // What Apply cannot keep: text outside the forms, and what was typed in a row that cannot be told from another.
         cannotKeep(parts, kept) {
@@ -851,6 +908,8 @@
                 return false;
             }
             const place = watch.place();
+            // what is made now is not yet what a save answered with
+            if (watch.went) watch.went.again = true;
             watch.kept = kept.filter((item) => !(item.row || item.inRow) || item.key);
             watch.keptUntil = watch.now() + KEPT_FOR;
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
@@ -880,6 +939,12 @@
         reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(vm.id); },
         // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
         carry(form, now) {
+            const went = watch.went && watch.now() <= watch.went.until ? watch.went : null;
+            if (went && went.vm !== form && went.vm.coEdit === form.coEdit && nameOf(went.vm) === nameOf(form)) {
+                watch.kept = watch.kept.filter((item) => item.form !== went.vm).concat(watch.typedIn(went.vm));
+                watch.keptUntil = watch.now() + KEPT_FOR;
+                watch.went = went.again ? raw({ vm: form, until: went.until }) : null;
+            }
             if (!watch.on || !watch.kept.length || watch.now() > watch.keptUntil) return;
             const name = nameOf(form);
             const values = form.fieldsOriginal;
@@ -899,7 +964,7 @@
                 if (!own(form.fields, at) && !own(values, at) && item.inRow) return true;
                 form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
                 const theirs = copy(values[at]);
-                if (same(theirs, item.base) || same(theirs, item.mine)) form.fields[at] = item.mine;
+                if (same(theirs, item.base) || same(theirs, item.mine) || (moqui.together && moqui.together.settled(form, at))) form.fields[at] = item.mine;
                 else watch.conflict(form, at, { value: item.mine, text: item.mineText, label: item.label, typed: item.text });
                 return false;
             });
@@ -926,9 +991,13 @@
             typed.forEach((name) => { if (own(now || {}, name)) form.fields[name] = copy(now[name]); });
             form.watchSaved_ = null;
             watch.carry(form, true);
+            if (moqui.together) moqui.together.anew(form);
         },
         // a server-static screen is about to take other data in place
-        merging() { watch.mergeUntil = watch.now() + SECOND; },
+        merging(vm) {
+            watch.mergeUntil = watch.now() + SECOND;
+            setTimeout(() => { if (moqui.together) moqui.together.stays(vm.watchPart_); }, 0);
+        },
         // The fields both changed show the others' values now: ask.
         ask() {
             watch.state.conflicts.forEach((item) => { if (!item.theirsText) item.theirsText = watch.textOf(item.form.vm, item.name); });
@@ -940,10 +1009,14 @@
         resolve() {
             watch.asking = false;
             watch.state.conflicts.forEach((item) => {
-                const fields = item.form.vm.fields;
+                // the form may have been made again since
+                const { vm } = item.form;
+                const form = watch.forms().includes(vm) ? vm : watch.forms().find((one) => nameOf(one) === nameOf(vm) && one.coEdit === vm.coEdit) || vm;
+                const { fields } = form;
+                if (item.choice === "theirs" && moqui.together) moqui.together.chose(form, item.name);
                 if (item.choice === "edit") fields[item.name] = item.edited;
                 else if (item.choice !== "theirs") fields[item.name] = item.mine.value;
-                watch.touch(item.form.vm);
+                watch.touch(form);
             });
             watch.state.conflicts = [];
             watch.state.lost = [];
@@ -1037,7 +1110,7 @@
                 '<div v-for="record in records" :key="record.entity + record.id" :data-record="record.id">' +
                     '<div role="status" v-text="headline(record)"></div>' +
                     '<div v-for="person in record.people" :key="person.key" class="row items-center no-wrap q-gutter-x-sm m-watch-person">' +
-                        '<q-icon name="sym_o_person" size="sm" aria-hidden="true"></q-icon>' +
+                        '<q-icon :name="person.agent ? \'sym_o_smart_toy\' : \'sym_o_person\'" size="sm" aria-hidden="true"></q-icon>' +
                         '<div class="col ellipsis"><span v-text="nameOf(person)"></span>' +
                             '<span v-if="person.name && person.username && person.username !== person.name" class="text-caption m-muted q-ml-xs" v-text="person.username"></span></div>' +
                         '<span v-if="doing(record, person)" class="text-caption m-muted ellipsis" v-text="doing(record, person)"></span>' +
@@ -1063,6 +1136,7 @@
             roomOf(record) { return (moqui.together && moqui.together.state.rooms[record.entity + " " + record.id]) || { can: false, on: false, peers: [], offers: [], saving: "" }; },
             together(record, on) { const key = record.entity + " " + record.id; if (on) moqui.together.begin(key); else moqui.together.end(key); },
             doing(record, person) {
+                if (person.agent && person.section) return this.t("in ${field}").replace("${field}", () => person.section);
                 const peer = this.roomOf(record).on && this.roomOf(record).peers.find((one) => one.mark === person.mark);
                 return peer ? (peer.label ? this.t("in ${field}").replace("${field}", () => peer.label) : this.t("editing with you")) : person.editing ? this.t("editing") : "";
             },
@@ -1075,9 +1149,10 @@
                 return this.t("Editing together: ${names}").replace("${names}", () => names);
             },
             headline(record) {
-                const count = Math.max(1, record.people.length + (record.more || 0));
-                const text = count === 1 ? this.t("Someone else has \"${name}\" open") : this.t("${n} others have \"${name}\" open");
-                return text.replace("${n}", String(count)).replace("${name}", () => watch.titleOf(record));
+                const { people, agents } = watch.countOf(record);
+                const text = people === 1 ? this.t("Someone else has \"${name}\" open") : people ? this.t("${n} others have \"${name}\" open")
+                    : agents === 1 ? this.t("An agent works on \"${name}\"") : this.t("${n} agents work on \"${name}\"");
+                return text.replace("${n}", String(people || agents)).replace("${name}", () => watch.titleOf(record));
             },
             chatLabel(person) { return this.t("Chat with ${name}").replace("${name}", () => this.nameOf(person)); },
             chat(record, person) {
@@ -1099,7 +1174,14 @@
             bar() { return !watch.floating(); },
             peopleTarget() { return moqui.floats && moqui.floats.target ? moqui.floats.target(PEOPLE, "") : null; },
             peopleShown() { return this.s.peopleOpen && watch.shownRecords().length > 0 && (!!this.peopleTarget || this.bar); },
-            peopleCount() { return watch.shownRecords().reduce((most, record) => Math.max(most, 1, record.people.length + (record.more || 0)), 0); },
+            // of the record with the most people, or where there is none of the one with the most agents
+            peopleChip() {
+                const most = (of) => Math.max(0, ...watch.shownRecords().map((record) => watch.countOf(record)[of]));
+                const people = most("people");
+                const agents = most("agents");
+                const text = people === 1 ? this.t("1 other here") : people ? this.t("${n} others here") : agents === 1 ? this.t("1 agent here") : agents ? this.t("${n} agents here") : "";
+                return text.replace("${n}", String(people || agents));
+            },
             shown() { return !!this.s.notice && !this.s.postponed && (!!this.target || this.bar); },
             decided() { return this.s.conflicts.every((item) => item.choice); }
         },
@@ -1107,8 +1189,8 @@
             '<div class="m-watch-layer">' +
                 '<teleport :to="target || \'body\'" :disabled="!target"><m-watch-notice v-if="shown" :class="{ \'m-watch-bar\': !target, \'m-watch-bar--over\': s.overDialog }"></m-watch-notice></teleport>' +
                 '<teleport :to="peopleTarget || \'body\'" :disabled="!peopleTarget"><m-watch-people v-if="peopleShown" :bar="!peopleTarget" :class="{ \'m-watch-bar\': !peopleTarget }"></m-watch-people></teleport>' +
-                '<div v-if="s.lists || (s.notice && s.postponed) || (peopleCount && !s.peopleOpen)" class="m-watch-chips" role="status">' +
-                    '<q-btn v-if="peopleCount && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleCount === 1 ? t(\'1 other here\') : t(\'${n} others here\').replace(\'${n}\', peopleCount)" @click="people"></q-btn>' +
+                '<div v-if="s.lists || (s.notice && s.postponed) || (peopleChip && !s.peopleOpen)" class="m-watch-chips" role="status">' +
+                    '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'List changed: refresh\')" @click="refresh"></q-btn></div>' +
                 '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="t(\'Changed by you and someone else\')" width="720" @on-hide="closed">' +

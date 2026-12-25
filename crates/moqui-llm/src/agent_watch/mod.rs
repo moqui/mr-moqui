@@ -20,8 +20,11 @@
 //! - [`keeper`] waits on every server for the changes Entity Watch finds, bundles them and records them on the rows.
 //! - [`tell`] tells the agent: at its next step, or as what ends its wait.
 //! - [`wake`] starts a turn of a conversation that has none, where the watch asked for it.
+//! - [`outside`] is all of it for an agent of another program, which calls the MCP server: its watches belong to its
+//!   connection, and it asks for the changes, as nothing here can start it.
 
 pub mod keeper;
+pub(crate) mod outside;
 pub(crate) mod target;
 pub(crate) mod tell;
 pub(crate) mod wake;
@@ -37,9 +40,10 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde::{Deserialize, Serialize};
 
-use crate::run::{in_tx, load_run, narrow, now_millis, quietly, stamp, RunRow};
+use crate::run::{in_tx, load_run, narrow, now_millis, quietly, stamp};
 use crate::tools::{Classification, ToolPolicy};
 use crate::{int_of, millis_of, text_of};
+use outside::Connection;
 use target::{Mark, Target};
 
 pub(crate) const WATCH: &str = "moqui.agent.AgentWatch";
@@ -48,7 +52,7 @@ pub(crate) const TOOL: &str = "watch";
 /// The permission to watch any record, with no screen that shows it.
 pub(crate) const WATCH_ALL: &str = "AgentWatchAll";
 /// The most changes kept until they are told; past it the last one takes in what comes.
-const CHANGES: usize = 10;
+const CHANGES: usize = 20;
 /// The most people and agents named of one change.
 const PEOPLE: usize = 10;
 
@@ -104,6 +108,11 @@ pub(crate) struct Who {
 /// A change that was not told yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Told {
+    /// Its place among the changes of its watch (`changeSeq` as it was kept), and that of the first it was joined of.
+    #[serde(default)]
+    pub seq: i64,
+    #[serde(default)]
+    pub from: i64,
     /// Epoch milliseconds of the last of it.
     pub at: i64,
     pub who: Vec<Who>,
@@ -111,6 +120,9 @@ pub(crate) struct Told {
     /// The headings' hashes of a page's sections that differ.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<String>,
+    /// The hashes of those who began to work on a section of it ([`target::Mark::taken`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<String>,
     /// Sections that are gone.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub removed: usize,
@@ -120,6 +132,9 @@ pub(crate) struct Told {
     /// What was watched is not there any more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// How many changes of it are too old to say more of than that they were ([`Self::after`]).
+    #[serde(skip)]
+    pub old: usize,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde calls it so
@@ -130,19 +145,45 @@ fn is_zero(count: &usize) -> bool {
 impl Told {
     /// Take in `more`, which came after.
     fn join(&mut self, more: Told) {
+        self.seq = self.seq.max(more.seq);
         self.at = self.at.max(more.at);
         self.times += more.times;
+        self.old += more.old;
         (self.removed, self.gone) = (self.removed + more.removed, more.gone);
         fn into<T: PartialEq>(all: &mut Vec<T>, more: Vec<T>, most: usize) {
             for one in more {
-                if all.len() < most && !all.contains(&one) {
+                if !all.contains(&one) {
                     all.push(one);
                 }
             }
+            // the last are of more use than the first
+            all.drain(..all.len().saturating_sub(most));
         }
         into(&mut self.who, more.who, PEOPLE);
         into(&mut self.sections, more.sections, 100);
+        into(&mut self.taken, more.taken, PEOPLE);
         into(&mut self.fields, more.fields, 100);
+    }
+
+    /// What of it came after the change numbered `told`: none, all, or of one joined of changes before and after, their
+    /// number alone, as whose and what they were is not known apart.
+    pub(crate) fn after(&self, told: i64) -> Option<Self> {
+        if self.seq <= told {
+            return None;
+        }
+        if self.from == 0 || self.from > told {
+            return Some(self.clone());
+        }
+        let old = usize::try_from(self.seq - told).unwrap_or(1);
+        Some(Self {
+            seq: self.seq,
+            from: told + 1,
+            at: self.at,
+            times: old,
+            gone: self.gone,
+            old,
+            ..Self::default()
+        })
     }
 }
 
@@ -174,8 +215,14 @@ impl EndReason {
 pub(crate) struct WatchRow {
     pub watch_id: String,
     pub user_id: String,
+    /// Empty for one of an agent outside.
     pub conversation_id: String,
     pub run_id: String,
+    /// The connection of an agent outside ([`outside`]) whose watch it is, and the scope of its credential.
+    pub caller: Option<String>,
+    pub scope: Option<String>,
+    /// The changes made over that connection are told too, as several agents share it.
+    pub own: bool,
     pub target: Target,
     pub wake: bool,
     pub expires: i64,
@@ -199,6 +246,9 @@ impl WatchRow {
             user_id: text("userId"),
             conversation_id: text("conversationId"),
             run_id: text("agentRunId"),
+            caller: text_of(row, "callerId"),
+            scope: text_of(row, "narrowScope"),
+            own: text("tellOwn") == "Y",
             target: Target::of(row),
             wake: text("wake") == "Y",
             expires: at("expireDate"),
@@ -217,6 +267,35 @@ impl WatchRow {
     pub(crate) fn has_news(&self) -> bool {
         self.change_seq > self.told_seq
     }
+
+    /// Whose rights it has.
+    pub(crate) fn asker(&self) -> Asker {
+        match &self.caller {
+            Some(caller) => Asker::Outside(Connection {
+                user_id: self.user_id.clone(),
+                id: caller.clone(),
+                scope: self.scope.clone(),
+            }),
+            None => Asker::Run(self.run_id.clone()),
+        }
+    }
+}
+
+/// Who asked for a watch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Asker {
+    /// The agent of this server at work in this run.
+    Run(String),
+    /// An agent of another program.
+    Outside(Connection),
+}
+
+/// What a look is made with: the agent and its run, if any.
+pub(crate) struct As {
+    pub agent_id: String,
+    pub run_id: Option<String>,
+    /// The role groups that bound an agent outside, as they do its other calls; empty for no bound.
+    pub roles: Vec<String>,
 }
 
 /// Whether agents may watch at all now: it is on, and so is Entity Watch, which finds the changes.
@@ -294,13 +373,17 @@ pub(crate) fn on_row<T>(
 }
 
 /// Put `change` on a row that is locked, for the agent to be told of.
-fn add_change(row: &mut EntityValue, watch: &WatchRow, change: Told) -> Result<(), Error> {
+fn add_change(row: &mut EntityValue, watch: &WatchRow, mut change: Told) -> Result<(), Error> {
     let mut changes = watch.changes.clone();
+    change.seq = watch.change_seq + 1;
+    change.from = change.seq;
     row.set("changeDate", stamp(change.at));
-    let full = changes.len() >= CHANGES;
-    match changes.last_mut().filter(|_| full) {
-        Some(last) => last.join(change),
-        None => changes.push(change),
+    changes.push(change);
+    // the two oldest become one, so that one who was told of the last few hears of what came after those alone
+    if changes.len() > CHANGES {
+        let mut first = changes.remove(0);
+        first.join(changes.remove(0));
+        changes.insert(0, first);
     }
     let text = serde_json::to_string(&changes).map_err(|error| Error::new(error.to_string()))?;
     row.set("changesJson", Value::string(text));
@@ -319,7 +402,7 @@ pub(crate) fn end(facade: &EntityFacade, watch_id: &str, why: EndReason) -> Resu
         row.set("markText", Value::Null);
         if matches!(why, EndReason::Expired | EndReason::Refused) {
             row.set("changeSeq", Value::I64(watch.change_seq + 1));
-        } else {
+        } else if watch.caller.is_none() {
             row.set("toldSeq", Value::I64(watch.change_seq));
             row.set("changesJson", Value::Null);
         }
@@ -363,9 +446,10 @@ pub(crate) fn count_of(facade: &EntityFacade, user_id: &str) -> Result<i64, Erro
         .count()
 }
 
-/// Run `body` as the user of a watch, on this thread and in a context of its own: with the agent of the run `run_id`,
-/// which asked for the watch, and narrowed as that run is. None when it may not be: the run is gone, the user's account
-/// is closed, they may not use agents any more, or the agent may not watch: its policy or its user turned the tool off.
+/// Run `body` as the user of a watch, on this thread and in a context of its own: with the agent of the run that asked
+/// for the watch, and narrowed as that run is; for an agent outside, as its connection is. None when it may not be: the
+/// run is gone or the connection ended, the user's account is closed, they may not use agents any more, or the agent may
+/// not watch: its policy or its user turned the tool off.
 ///
 /// # Errors
 ///
@@ -373,47 +457,75 @@ pub(crate) fn count_of(facade: &EntityFacade, user_id: &str) -> Result<i64, Erro
 pub(crate) fn as_watcher<T>(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
-    run_id: &str,
-    body: impl FnOnce(&RunRow) -> T,
+    asker: &Asker,
+    body: impl FnOnce(&As) -> T,
 ) -> Result<Option<T>, Error> {
-    let Some(run) = quietly(|| load_run(facade, run_id))? else {
-        return Ok(None);
+    // the user, what is needed of them, the agent and what bounds it
+    let (user_id, needs, origin, roles) = match asker {
+        Asker::Run(run_id) => {
+            let Some(run) = quietly(|| load_run(facade, run_id))? else {
+                return Ok(None);
+            };
+            // an account of an agent's own needs no permission to be one, as at its steps
+            let needs: &[&str] = if run.run_as_user_id.is_none() {
+                &["AgentUse"]
+            } else {
+                &[]
+            };
+            let origin = AgentOrigin {
+                agent_id: run.agent_id.clone(),
+                run_id: Some(run.run_id.clone()),
+                withheld: narrow::for_run(&run)?,
+                floor_scope: run.narrow_scope.clone(),
+                mesh_session: quietly(|| moqui_core::service::mesh_admin::run_mark(facade, run_id)),
+            };
+            (run.acting_user().to_string(), needs, origin, Vec::new())
+        }
+        Asker::Outside(connection) => {
+            let Some((origin, roles)) = outside::origin(factory, facade, connection)? else {
+                return Ok(None);
+            };
+            (
+                connection.user_id.clone(),
+                &["AgentUse", "McpServerUse"][..],
+                origin,
+                roles,
+            )
+        }
     };
-    let withheld = narrow::for_run(&run)?;
-    let off = withheld.as_ref().is_some_and(|held| held.tools.contains(TOOL));
-    if off
-        || !quietly(|| ToolPolicy::load(facade, &run.agent_id))?
-            .rule_as(TOOL, Classification::Read)
-            .offered
-    {
+    let off = origin.withheld.as_ref().is_some_and(|held| held.tools.contains(TOOL));
+    let policy = quietly(|| ToolPolicy::load(facade, &origin.agent_id))?;
+    if off || !policy.rule_as(TOOL, Classification::Read).offered {
         return Ok(None);
     }
     // read here, where a failure is one: entering the user says no more than that it was not possible
-    if quietly(|| moqui_core::user::user_account_closed(run.acting_user()))? {
+    if quietly(|| moqui_core::user::user_account_closed(&user_id))? {
         return Ok(None);
     }
-    let mesh_session = quietly(|| moqui_core::service::mesh_admin::run_mark(facade, run_id));
-    let origin = AgentOrigin {
-        agent_id: run.agent_id.clone(),
-        run_id: Some(run.run_id.clone()),
-        withheld,
-        floor_scope: run.narrow_scope.clone(),
-        mesh_session,
+    let who = As {
+        agent_id: origin.agent_id.clone(),
+        run_id: origin.run_id.clone(),
+        roles,
     };
     // one with no context at all (the keeper's thread) has one now
     let context = ExecutionContext::with_current(|_| ())
         .is_none()
         .then(|| factory.new_context());
     let _entered = context.as_ref().map(ExecutionContext::enter);
-    let out = moqui_core::user::as_user(run.acting_user(), || {
+    let out = moqui_core::user::as_user(&user_id, || {
         ExecutionContext::with_current(|ec| ec.set_agent_origin(Some(origin)));
-        // an account of an agent's own needs no permission to be one, as at its steps
-        if run.run_as_user_id.is_none() && !moqui_core::user::has_permission("AgentUse")? {
-            return Ok(None);
+        for permission in needs {
+            if !moqui_core::user::has_permission(permission)? {
+                return Ok(None);
+            }
         }
-        Ok(Some(body(&run)))
+        Ok(Some(body(&who)))
     });
-    out.unwrap_or_else(|| Err(Error::new(format!("the user of run {run_id} could not be entered"))))
+    out.unwrap_or_else(|| {
+        Err(Error::new(format!(
+            "the user {user_id} of a watch could not be entered"
+        )))
+    })
 }
 
 #[cfg(test)]

@@ -125,7 +125,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "popContext", "setInContext", "pushSingleFormMapContext", "getSingleFormMap", "holdNodeLits",
         "getFieldValueString", "getFieldValue", "getFieldValuePlainString", "getFieldValueClass", "getFieldValueTexts",
         "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "hasCustomFields", "getFieldOptions", "openFormList", "startFormListRow",
-        "endFormListRow", "formListSubRowCount", "startFormListSubRow", "endFormListSubRow", "safeCloseList",
+        "endFormListRow", "formListKeyFields", "formListSubRowCount", "startFormListSubRow", "endFormListSubRow", "safeCloseList",
         "formListColumnCharWidths", "getFormNode", "getFormInstance", "getFormHiddenParameters",
         "getSavedFindFullLocation", "getUserFormListFinds", "getUserDefaultFormListFindId",
         "getFormListFindScreenScheduled", "appendToAfterScreenWriter", "appendToScriptWriter", "once",
@@ -258,6 +258,7 @@ static SRI: &[Method] = &[
     method!("sri", "openFormList", [Text, OptBool], Release, open_form_list),
     method!("sri", "startFormListRow", [Value, Int], Release, start_form_list_row),
     method!("sri", "endFormListRow", [], Release, leaf, pop_context),
+    method!("sri", "formListKeyFields", [Value], Keep, form_list_key_fields),
     method!(
         "sri",
         "formListSubRowCount",
@@ -929,6 +930,12 @@ fn start_form_list_row(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(in_render(|state| {
         logic::start_form_list_row(state, id, index)
     })?))
+}
+
+fn form_list_key_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let id = list_id(call)?;
+    let names = read_render(|state| logic::form_list_key_fields(state, id))?;
+    Ok(Ret::Value(Value::List(names.into_iter().map(Value::string).collect())))
 }
 
 fn form_list_sub_row_count(call: &mut Call<'_>) -> Result<Ret, HostError> {

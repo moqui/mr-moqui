@@ -32,8 +32,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    $openChildren({t:"form",id:$uid("Find"),name:"Find",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("Find" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""});
-    $emit((() => {
+    // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("Find", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("Find"),name:"Find",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("Find" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:"",...($shared ? {coEdit:$shared} : {})});
+    {
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"Country"},"parent":{"name":"field","attrs":{"name":"countryGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}});
@@ -58,8 +62,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             
             
             return $field;
-        })());
-$emit((() => {
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["countryGeoId", "choice"]);
+}
+{
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}});
@@ -87,8 +95,13 @@ $emit((() => {
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["stateGeoId", "choice"]);
+}
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }

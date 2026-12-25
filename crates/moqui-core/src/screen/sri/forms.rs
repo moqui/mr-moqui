@@ -283,26 +283,27 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
         let stream = RowStream::open(form)?;
         let mut lists = state.form_lists.borrow_mut();
         lists.push(Some(FormRows {
-            rows: Vec::new(),
             stream: Some(stream),
+            ..FormRows::default()
         }));
         return Ok((lists.len() - 1, None));
     }
-    let rows = form_rows(&form)?;
+    let (rows, entity) = form_rows(&form)?;
     let count = rows.len();
     warn_unpaged_rows(state, &form, count);
     let mut lists = state.form_lists.borrow_mut();
-    lists.push(Some(FormRows { rows, stream: None }));
+    lists.push(Some(FormRows {
+        rows,
+        entity,
+        stream: None,
+    }));
     Ok((lists.len() - 1, Some(count)))
 }
 
 /// The handle and the count of a list opened with no rows.
 fn no_rows(state: &RenderState) -> (usize, Option<usize>) {
     let mut lists = state.form_lists.borrow_mut();
-    lists.push(Some(FormRows {
-        rows: Vec::new(),
-        stream: None,
-    }));
+    lists.push(Some(FormRows::default()));
     (lists.len() - 1, Some(0))
 }
 
@@ -478,10 +479,12 @@ fn form_row(
     Ok(row)
 }
 
-/// The rows of a form-list, each made by [`form_row`], aggregated when the form says so.
-fn form_rows(form: &FormInstance) -> Result<Vec<moqui_lib::object::ValueMap>, Error> {
+/// The rows of a form-list, each made by [`form_row`], aggregated when the form says so, and the entity they are values of.
+fn form_rows(form: &FormInstance) -> Result<(Vec<moqui_lib::object::ValueMap>, Option<String>), Error> {
     let list_value = list_value(form, false)?;
     let items = script::value_items(&list_value).unwrap_or_default();
+    let of_groups = form.aggregation.is_some();
+    let entity = items.first().filter(|_| !of_groups).and_then(script::value_entity_name);
     let count = items.len();
     let names = RowNames::of(form);
     let mut rows = Vec::with_capacity(count);
@@ -504,7 +507,19 @@ fn form_rows(form: &FormInstance) -> Result<Vec<moqui_lib::object::ValueMap>, Er
     // After aggregation, so a scheduled screen can abort on the rows that were shown. A bare name does not see this
     // map; ScreenServices reads `ec.context.sharedMap`.
     note_form_list_rows(rows.len());
-    Ok(rows)
+    Ok((rows, entity))
+}
+
+/// `sri.formListKeyFields(info)`: the key fields of the entity whose values the rows of the list are, by which a client
+/// knows a row's record again; none for rows of a script's own.
+pub fn form_list_key_fields(state: &RenderState, handle: usize) -> Vec<String> {
+    let entity = {
+        let lists = state.form_lists.borrow();
+        let list = lists.get(handle).and_then(Option::as_ref);
+        list.and_then(|list| list.entity.clone())
+    };
+    let shape = entity.and_then(|entity| form::entity_shape(&entity).ok());
+    shape.map(|shape| shape.pk_fields.clone()).unwrap_or_default()
 }
 
 /// Whether `text` is a JavaScript identifier, a name a script reads from the context.

@@ -251,6 +251,14 @@ test("peers come and go, the others' awareness applies and their carets go with 
         assert.deepEqual(ed.last().peers.map((peer) => peer.name), ["Ann", "Bob"]);
         client.deliver({ topic, type: "peer", client: "c-ann", userId: "EX_ANN", name: "Ann", awareness: other.clientID, joined: false });
         assert.deepEqual(ed.last().peers.map((peer) => peer.name), ["Bob"]);
+        // an agent is named with whom it works for and its section, also when that is one who is here
+        client.deliver({ topic, type: "peer", client: "agent:k", userId: "EX_BOB", name: "Bob", agent: "Dev", section: "Tasks", awareness: null, canEdit: true, joined: true });
+        assert.deepEqual(ed.last().peers.map((peer) => [peer.name, peer.edits, peer.agent]), [["Bob", true, undefined], ["Bob", true, "Dev"]]);
+        assert.equal(moqui.agentLabel("Dev", "Bob", false) + "|" + moqui.agentLabel("Dev", "Bob", true) + "|" + moqui.agentLabel("Dev", null, false), "Dev for Bob|Dev for you|Dev");
+        // whom it works for stands apart from the name that it gave itself, however long that is
+        assert.deepEqual(moqui.agentParts("Bob, please wait", "Bob", false), ["", "Bob, please wait", " for Bob"]);
+        client.deliver({ topic, type: "peer", client: "agent:k", userId: "EX_BOB", name: "Bob", awareness: null, joined: false });
+        assert.equal(ed.last().peers.length, 1);
         assert.equal(ed.awareness.getStates().has(other.clientID), false, "Ann's caret is gone");
         // a local caret change goes as an awareness frame of our state only
         const before = client.ofKind("awareness").length;

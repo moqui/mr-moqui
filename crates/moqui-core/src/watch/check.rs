@@ -58,12 +58,17 @@ pub(crate) struct Check {
 /// Begin the check `request` is, when it is marked as one. From before its session is bound.
 pub(crate) fn begin(request: &WebRequest) -> Option<Check> {
     request.header(CHECK_HEADER).filter(|mark| !mark.is_empty())?;
+    Some(start())
+}
+
+/// The request on this thread is a check from here on.
+pub(super) fn start() -> Check {
     CHECKING.with(|on| on.set(true));
-    Some(Check {
+    Check {
         // a replica may not have the change the tab was told of
         _primary: super::read::primary_only(),
         _fence: crate::entity::fence::enter_firm("a page looking for changes"),
-    })
+    }
 }
 
 impl Drop for Check {

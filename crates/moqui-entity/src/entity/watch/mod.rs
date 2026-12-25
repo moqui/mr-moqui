@@ -590,6 +590,11 @@ impl Watches {
         self.clear_where(|credential, _| matches!(credential, Credential::LoginKey(held) if &**held == hash))
     }
 
+    /// Drop the tabs of a terminal client's link that is let go.
+    pub fn clear_link(&self, link: &str) -> usize {
+        self.clear_where(|credential, _| matches!(credential, Credential::Link(id) if &**id == link))
+    }
+
     pub fn clear_user(&self, user: &str) -> usize {
         self.clear_where(|_, key| &*key.user == user)
     }
@@ -656,12 +661,20 @@ impl Watches {
 /// Leave the change of the record `key` (none: of some record of an entity it holds) for the tab of `set`. False when the
 /// set does not hold the record: its place was given to another set meanwhile.
 fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bool {
-    let Some(held) = tabs.sets.get(set) else {
+    let Some(held) = tabs.sets.get_mut(set) else {
         return false;
     };
     if key.is_some_and(|key| held.keys.binary_search(&key).is_err()) {
         return false;
     }
+    if held.forms.iter().any(|form| key.is_none_or(|key| key == form.record)) {
+        let key = tabs.tabs.get(held.tab).map(|tab| &tab.key);
+        let own = |key: &TabKey| {
+            change.origin.tab.as_ref() == Some(&key.tab) && change.origin.user.as_ref() == Some(&key.user)
+        };
+        held.old = !key.is_some_and(own);
+    }
+    let held = &*held;
     let focus = key.and_then(|key| held.focus.iter().find(|focus| focus.key == key));
     let focused = focus.map(|focus| focus.key);
     let Some(tab) = tabs.tabs.get_mut(held.tab) else {

@@ -25,6 +25,9 @@
 //! asks the others for theirs, and each server says again now and then whom it has. An editor who only came to follow what
 //! others write (`follows` in the join) is one like the others from their first change on. A frame's `name` is the one
 //! anyone may see; each socket is given the name its own user is told ([`names`]).
+//!
+//! An agent that works on a page (`moqui_collab::agents`) has no socket: its rows are read now and then, and it is told to
+//! the editors as a peer with `agent`, what it is called, beside whom it works for ([`Agents`]).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -127,6 +130,74 @@ fn edited_elsewhere() -> BTreeSet<String> {
     asked.retain(|_, at| at.elapsed() < ANSWERED_IN);
     edited.extend(asked.keys().cloned());
     edited
+}
+
+/// The agents at the documents open here, by the document, as their editors were told of them last.
+type Agents = HashMap<String, Vec<Json>>;
+
+fn agents() -> &'static Mutex<Agents> {
+    static AGENTS: OnceLock<Mutex<Agents>> = OnceLock::new();
+    AGENTS.get_or_init(Mutex::default)
+}
+
+/// How often the agents at the open documents are looked for: each server reads the rows itself.
+const AGENTS_EVERY: Duration = Duration::from_secs(3);
+
+fn agent_peer(one: &moqui_collab::agents::AgentHere) -> Json {
+    json!({"client": format!("agent:{}", one.agent_key), "userId": one.user_id, "name": names::public(&one.user_id),
+        "agent": one.agent, "section": one.section, "taken": one.taken, "awareness": null, "canEdit": true,
+        // one that only said which section it works on writes nothing: who reads the page goes on reading it
+        "follows": !one.edits, "legId": null})
+}
+
+/// Tell the editors here of the agents that came to their pages, went on to another section or are done. On a request
+/// worker.
+fn look_for_agents() {
+    let open: Vec<String> = lock(members()).keys().cloned().collect();
+    let found = match moqui_collab::agents::at(open.iter().map(String::as_str)) {
+        Ok(found) => found,
+        Err(err) => {
+            return tracing::warn!(
+                "co-editing: the agents at the open pages were not read: {}",
+                err.message()
+            )
+        }
+    };
+    let now: Agents = found
+        .into_iter()
+        .map(|(doc, list)| {
+            for viewer in users_of(&doc) {
+                names::ask(&viewer, list.iter().map(|one| one.user_id.as_str()));
+            }
+            (doc, list.iter().map(agent_peer).collect())
+        })
+        .collect();
+    let was = std::mem::replace(&mut *lock(agents()), now.clone());
+    for frame in agent_news(&was, &now) {
+        let doc = frame["topic"].as_str().unwrap_or_default();
+        broadcast(doc.trim_start_matches("collab:"), None, &frame);
+    }
+}
+
+/// The frames that tell what is another between two looks.
+fn agent_news(was: &Agents, now: &Agents) -> Vec<Json> {
+    let mut frames = Vec::new();
+    for (doc, list) in now {
+        let known = was.get(doc).map_or(&[][..], Vec::as_slice);
+        for peer in list.iter().filter(|peer| !known.contains(peer)) {
+            let mut frame = peer.clone();
+            frame["topic"] = json!(topic(doc));
+            frame["type"] = json!("peer");
+            frame["joined"] = json!(true);
+            frames.push(frame);
+        }
+    }
+    for (doc, list) in was {
+        let there = now.get(doc).map_or(&[][..], Vec::as_slice);
+        let left = |peer: &&Json| !there.iter().any(|one| one["client"] == peer["client"]);
+        frames.extend(list.iter().filter(left).map(|peer| gone_frame(doc, peer)));
+    }
+    frames
 }
 
 /// How often a server says whom it has, and how long one it says nothing more of is taken to be there.
@@ -432,10 +503,12 @@ fn server_update(doc: &str, update: &[u8]) -> Json {
 /// Ask what `user_id` is told those in `doc` are called, and they of `user_id`.
 fn ask_names(doc: &str, user_id: &str) {
     let here = users_of(doc);
-    let there: Vec<String> = lock(remote())
+    let mut there: Vec<String> = lock(remote())
         .get(doc)
         .map(|list| list.iter().map(|one| user_of(&one.peer)).collect())
         .unwrap_or_default();
+    // and those whom the agents there work for, who need not be there
+    there.extend(lock(agents()).get(doc).into_iter().flatten().map(user_of));
     names::ask(user_id, here.iter().chain(&there).map(String::as_str));
     for viewer in &here {
         names::ask(viewer, [user_id]);
@@ -472,6 +545,7 @@ fn admit(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, member: Memb
         if let Some(elsewhere) = lock(remote()).get(doc) {
             peers.extend(elsewhere.iter().map(|one| one.peer.clone()));
         }
+        peers.extend(lock(agents()).get(doc).into_iter().flatten().cloned());
         if member.follows {
             moqui_collab::follows(doc, true);
         }
@@ -624,9 +698,6 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
         Ok(taken) => taken,
         Err(refusal) => return refused(factory, slot, doc, client, &refusal),
     };
-    if let Some(facade) = factory.entity() {
-        moqui_core::watch::document_changed(&facade, doc, &member.actor_key());
-    }
     lock(refused_in_a_row()).remove(&(slot.id, doc.to_string()));
     if let Some(id) = message.get("id") {
         send(
@@ -635,11 +706,16 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
         );
     }
     // the update as the room took it, not the sender's bytes: every page then holds what the server's document does
-    if !taken.is_empty() {
-        let frame = frame_of(&b64().encode(&taken));
-        broadcast(doc, Some(client), &frame);
-        publish_remote(factory, json!({"doc": doc, "frame": frame}));
+    if taken.is_empty() {
+        // as when a page comes back and sends what it has: no change of anyone's
+        return;
     }
+    if let Some(facade) = factory.entity() {
+        moqui_core::watch::document_changed(&facade, doc, &member.actor_key());
+    }
+    let frame = frame_of(&b64().encode(&taken));
+    broadcast(doc, Some(client), &frame);
+    publish_remote(factory, json!({"doc": doc, "frame": frame}));
     if member.follows {
         moqui_collab::follows(doc, false);
         change(factory, slot.id, doc, client, |member| member.follows = false);
@@ -977,6 +1053,7 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>, mut shutdown: toki
     tokio::spawn(async move {
         let mut every = tokio::time::interval(Duration::from_secs(1));
         let mut said = Instant::now();
+        let mut looked: Option<Instant> = None;
         loop {
             tokio::select! {
                 _ = every.tick() => {}
@@ -990,15 +1067,23 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>, mut shutdown: toki
                 // nobody here edits anything
                 lock(heard()).clear();
                 lock(remote()).clear();
+                lock(agents()).clear();
                 continue;
             }
             let say = said.elapsed() >= SAY_EVERY;
             if say {
                 said = Instant::now();
             }
+            let look = looked.is_none_or(|at| at.elapsed() >= AGENTS_EVERY);
+            if look {
+                looked = Some(Instant::now());
+            }
             let job_factory = Arc::clone(&factory);
             match super::on_pool(&factory, move || {
                 take_heard(&job_factory, say);
+                if look {
+                    look_for_agents();
+                }
                 moqui_collab::tick_beside(&edited_elsewhere());
                 Ok(moqui_collab::take_events())
             })
@@ -1014,6 +1099,36 @@ pub(crate) fn install(factory: &Arc<ExecutionContextFactory>, mut shutdown: toki
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_editors_of_a_page_are_told_of_agents_that_come_go_on_and_leave() {
+        let one = |section: &str, edits: bool| moqui_collab::agents::AgentHere {
+            document_key: "WikiPage:1".into(),
+            agent_key: "k".into(),
+            user_id: String::new(),
+            agent: "Dev".into(),
+            section: section.into(),
+            taken: true,
+            edits,
+            until: 0,
+        };
+        let at = |section: &str| Agents::from([("WikiPage:1".to_string(), vec![agent_peer(&one(section, true))])]);
+        let none = Agents::new();
+        let told = |was: &Agents, now: &Agents| {
+            let frames = agent_news(was, now);
+            let said = |frame: &Json| (frame["joined"] == true, frame["section"].as_str().map(str::to_string));
+            assert!(frames
+                .iter()
+                .all(|frame| frame["client"] == "agent:k" && frame["topic"] == "collab:WikiPage:1"));
+            frames.iter().map(said).collect::<Vec<_>>()
+        };
+        assert_eq!(told(&none, &at("Tasks")), [(true, Some("Tasks".to_string()))]);
+        assert_eq!(told(&at("Tasks"), &at("Tasks")), []);
+        assert_eq!(told(&at("Tasks"), &at("Notes")), [(true, Some("Notes".to_string()))]);
+        assert_eq!(told(&at("Notes"), &none), [(false, None)]);
+        assert_eq!(agent_peer(&one("Notes", true))["follows"], false);
+        assert_eq!(agent_peer(&one("Notes", false))["follows"], true, "it writes nothing");
+    }
 
     #[test]
     fn an_editor_on_another_server_is_known_here_and_named_as_each_may_see_them() {

@@ -1382,7 +1382,8 @@ fn string_resource(xml: &str, name: &str) -> Option<String> {
 
 /// SEC-CLI-89 and SEC-CLI-110: a camera capture from a page's file input, photo or video, stays in the app: the
 /// FileProvider's paths (`res/xml/file_paths.xml`, and any other of a source set a release build merges) have no
-/// `external-*` or `root-path` entry and none of a whole folder (`path="."`), only the cache's `captures/`; wry's
+/// `root-path` entry, none of shared storage (`external-*`) but the app's own `Download/` folder, where Android 8 and 9
+/// keep what the person downloaded, and none of a whole folder (`path="."`); of the cache only `captures/`; wry's
 /// `RustWebChromeClient` writes no external files folder (`getExternalFilesDir`), its photo and its video capture
 /// each give the camera app an `EXTRA_OUTPUT` made by `createCaptureFile` in the cache's `captures/`, delete it when
 /// nothing was taken, and the video's no longer fails (`!!`) on a camera app that returns no data; the folder is
@@ -1403,7 +1404,18 @@ fn a_camera_capture_from_a_page_stays_in_the_apps_cache() {
     let main = android().join("app/src/main/res/xml/file_paths.xml");
     assert!(paths.contains(&main), "the FileProvider's paths were found: {paths:?}");
     for path in &paths {
-        let xml = without_xml_comments(&read(path));
+        let mut xml = without_xml_comments(&read(path));
+        if *path == main {
+            // Downloads.kt's, which no page writes a capture to: `getExternalFilesDir` is refused in wry's client below
+            let downloads = "<external-files-path name=\"downloads\" path=\"Download/\" />";
+            assert_eq!(
+                xml.matches(downloads).count(),
+                1,
+                "{}: the Download folder",
+                path.display()
+            );
+            xml = xml.replace(downloads, "");
+        }
         for refused in ["<root-path", "<external-"] {
             assert!(!xml.contains(refused), "{}: a {refused} entry", path.display());
         }
@@ -1537,8 +1549,13 @@ fn a_pages_dialogs_name_who_asks_and_a_prompt_is_refused_on_the_apps_origins() {
     let told = open_remote
         .find("tell_page_server(server")
         .expect("open_remote tells the server");
-    let shown = open_remote.find("self.navigate(").expect("open_remote shows the page");
-    assert!(told < shown, "open_remote shows the page before it tells its server");
+    for shows in ["self.navigate_fresh(", "self.show("] {
+        let shown = open_remote.find(shows).expect("open_remote shows the page");
+        assert!(
+            told < shown,
+            "open_remote shows the page ({shows}) before it tells its server"
+        );
+    }
     assert!(
         body_of(&host, "fn close_remotes(").is_some_and(|body| body.contains("tell_page_server(None)")),
         "close_remotes does not clear the pages' server"

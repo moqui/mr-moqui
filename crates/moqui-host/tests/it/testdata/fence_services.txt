@@ -20,7 +20,7 @@ org.moqui.mail.EmailClientServices: complete#OAuthSignIn discover#EmailServer ex
 org.moqui.mail.EmailServices: deliver#EdgeMail deliver#EdgeOutboundMail fail#EdgeMail fail#EdgeOutboundMail note#EdgeMailStatus poll#EmailServer roll#DkimKey send#Email send#EmailMessage send#EmailTemplate test#EmailServer
 org.moqui.media.MediaServices: make#Thumbnail probe#Media
 org.moqui.report.ReportServices: audit#Export copy#Definition create#Annotation create#BusinessDataset create#Schedule delete#Definition evaluate#Alerts export#Definitions import#Definitions index#BusinessDataset pause#OwnedAlertRules pause#OwnedSchedules pause#Schedule query#Documents reconcile#ReportRecipient restore#Definition retry#ReportRecipients run#Query run#ScheduledReport save#Definition send#Report store#BusinessDataset store#BusinessDatasetConditions store#BusinessDatasetFields store#DefinitionGitSync store#Schedule transfer#AlertRuleOwner transfer#DefinitionOwner versions#Definition
-org.moqui.resource.CollabServices: append#CollabMarkdown edit#CollabBoard recheck#MeetingBoards save#CollabDocument save#MeetingBoard
+org.moqui.resource.CollabServices: append#CollabMarkdown edit#CollabBoard edit#CollabPage recheck#MeetingBoards save#CollabDocument save#MeetingBoard
 org.moqui.resource.DavServices: serve#DavRequest
 org.moqui.resource.ElFinderServices: run#Command
 org.moqui.resource.MalwareServices: scan#File
@@ -76,6 +76,7 @@ org.moqui.maps.GeoDataServices: cancel#GeoDataImport normalize#PostalCode remove
 org.moqui.maps.MapSourceServices: convert#Overlay generalize#Overlay
 org.moqui.monitor.MonitorServices: add#IncidentNote approve#RecoveryDecision cancel#RecoveryAction create#Incident create#IngestKey detect#Regressions receive#BrowserReplay receive#BrowserTelemetry refuse#RecoveryDecision revoke#IngestKey set#RecoveryStop store#RecoveryAdapter store#RecoveryPolicy update#Incident update#Regression
 org.moqui.monitor.TelemetryServices: clean#TelemetryData partition#TelemetryTables rollup#Metrics run#Checks
+org.moqui.resource.CollabServices: merge#CollabPageText store#CollabPageText
 org.moqui.resource.ResourceServices: gc#ContentBlobs migrate#DbResourceBlobs upload#RichTextImage
 org.moqui.resource.SpreadsheetServices: calculate#Spreadsheet load#SpreadsheetEntity
 org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#VaultLease ask#VaultLease ask#VaultMachineAccess cancel#VaultRecovery complete#VaultRecovery create#Vault create#VaultItem create#VaultRecoveryKey delete#Vault delete#VaultItem deliver#VaultRecoveryShare file#VaultDelivery forget#VaultDeviceMemory leave#Vault record#VaultItemUse remember#VaultDeviceMemory remove#VaultMember replace#PersonalKey reveal#VaultItem revoke#VaultLease revoke#VaultMachineAccess rewrap#PersonalKey send#VaultDelivery set#VaultDepositKey set#VaultItemRotation setup#PersonalKey start#VaultRecovery store#KeyCheck take#VaultDeposit tell#VaultManagers update#VaultHeader update#VaultItem update#VaultSecretWrap

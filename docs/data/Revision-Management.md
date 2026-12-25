@@ -472,34 +472,59 @@ Several people edit a wiki page at once in `m-coedit` (Tiptap over Yjs in the br
 and the server keeps the document with `yrs`, the Rust Yjs (`crates/moqui-core/src/collab/`, the socket side
 `crates/moqui-host/src/notws/collab.rs`). A document is named by its record, `WikiPage:<wikiPageId>`, and stored as
 `moqui.resource.CollabDocument`: the Yjs state, the markdown it renders to, the hash of the page text it was made from or
-last saved as, and the users whose changes are in no version yet.
+last saved as, that text itself, and the users whose changes are in no version yet.
 
 - **Join.** A client sends `{"collab":"join"}` with its state vector on the notification socket; the server checks the
   user's view access (`get#WikiPageAccess`; update access to change it), loads the document (from its row, or seeded from
-  the page's markdown when there is none or the page was changed outside co-editing with no changes open) and answers the
-  update the client lacks. Updates are applied in memory, acknowledged, sent to the other editors and, in a cluster,
+  the page's markdown when there is none, with a change made outside co-editing taken in) and answers the update the
+  client lacks. Updates are applied in memory, acknowledged, sent to the other editors and, in a cluster,
   published on the topic `collab-update` for the editors on the other servers; presence (Yjs awareness) goes the same way
   and is not kept.
 - **Markdown.** The document is the editor's structure: the `default` XML fragment in y-prosemirror's encoding, with
   Tiptap's node and mark names (`collab/markdown.rs`). The server writes it from the markdown and the markdown from it, so
-  nothing depends on a browser being open; HTML and wiki links stay as written, and the markdown is normalized once (`-`
-  bullets, `**` and `*`, fenced code).
-- **A write from outside.** A change made while the page is open with edits not saved yet is written over by the next
-  save, so a service that adds to an open page goes through its document: `CollabServices.append#CollabMarkdown`
+  nothing depends on a browser being open. HTML and wiki links stay as written. A document has one way to write its markdown
+  (`-` bullets, `**` and `*`, fenced code) and does not hold all of it (the alignment of a table's columns, the title of a
+  link, front matter as such), so a version keeps each block that nobody changed byte for byte as the file has it, and
+  in a list, a table or a quote each item, row and paragraph (`markdown_keep.rs`). Only a changed one is written as the
+  document writes it, such as a wrapped paragraph in one line, after the mark or number that the file's list has. When what stood
+  between two lists goes, the second gets the other mark (`*` after `-`), or they would be read as one.
+- **Adding to an open page.** `CollabServices.append#CollabMarkdown`
   appends a markdown text to the page open on this server (the user's right to change it checked), gives its update to
-  the editors and keeps it for the next save; `appended` false tells the caller to write the page itself. A capture
+  the editors and keeps it for the next save, with no version of its own; `appended` false tells the caller to write the page itself
+  (**Outside changes**, below, has what becomes of the others' edits then). A capture
   from the desktop app does this (`WikiServices.capture#WikiPage`, [Autofill-Tools §3.10](../../plans/archive/Autofill-Tools.md#310-capture-and-the-commons-tools)).
 - **Versions.** The page's text is written only as a version (`update#WikiPage`, as an editor): on Save with a note
   (`org.moqui.resource.CollabServices.save#CollabDocument`), after two minutes without an edit on database files, and when the
   last who edits leaves, though others still look on (a note names the editors). The state is written a second and a half after an edit, merged with what
-  another server wrote. A save tells the editors (`saved`).
+  another server wrote, and at the latest five seconds after the first edit while typing goes on. A save tells the editors (`saved`).
+  What is written is the document as it is once `update#WikiPage` holds the page, with what others wrote until then, and the
+  document's row is stored in the same transaction. The page keeps the name and place it has then.
 - **Lost updates.** An update relayed to another server once can be lost on the way. Every second each server reads the
   stamps of its open documents' rows in one query, merges the state another server stored since it last read or wrote
   it, and sends its editors what their room lacked (an `update` from `server`); a version is saved with the stored state
   merged first, so it has every edit that reached any server's row.
-- **Outside changes.** A page saved with the markdown text area, restored or moved while no co-edited changes are open is
-  read again at the next join; with changes open, the co-edited text is kept (logged) and the next save writes over the
-  change, which stays in the page's history.
+- **Outside changes.** A page written by anything but its document (the markdown text area, a restore, a service of an app) goes
+  into the document too: `update#WikiPage` merges what it writes with the changes that are in no version yet, line by line, and the
+  editors see it. When both changed the same lines the write is refused, with the names of those who edit.
+  What a text has of theirs already, as one made from the page as an agent reads it, is not put in again.
+- **Who writes a page twice.** When `update#WikiPage` wrote more than it was given it answers that text as `mergedText`. A caller that
+  writes the page again from its own copy, as a text area that saves while its user types, goes on from that text, or gives as `baseText`
+  the text its own was made from: what the page has beyond that stays. A text without either takes the others' words out, as
+  one who saw them and deleted them. BOSS' `KnowledgeServices.save#Page` passes both on, and to an editor that does not know of
+  them it answers the former version, so its next save is told of a conflict.
+- **Conflicts.** With `baseVersionName`, the version a text was made from, `update#WikiPage` refuses the text once another version was
+  written, also when that was while it waited for the page. This, and a change of lines that others changed, is an error with
+  `conflict` true. Any other error is one a caller may try again after, with the same `baseText`.
+- **A file changed past the services** (a git pull, a file copied) is merged into the document by the next agent that reads or edits
+  the page, by the next to open it when nobody has it open, and at the latest by the next version. Those who have it open see it
+  then. No one can be asked there, so where both changed the same lines both are in the page, one after the other, a block of code or HTML
+  with all its lines. A folder on disk and a git repository keep what a save wrote though its transaction fails after that; the
+  document then takes that text for its own. Only when the server itself ends just there does it find the text as someone
+  else's change, and a line changed again since is in the page twice, as it was and as it is.
+- **Agents.** `CollabServices.get#CollabPage` reads the text as it is now with a revision for each section, and `edit#CollabPage`
+  changes it, open or not, all of a call or nothing ([Assist](../ai/Assist.md#pages-edited-together)). An edit is stored in the row
+  at once, under the row's lock. The agents at a page are rows of `moqui.resource.CollabDocumentAgent`, which each server looks
+  at every three seconds for the documents open there.
 
 IronStone's Knowledge and Notes use it when the page exists and the page has its notification socket, and the markdown
 text area otherwise or when the editor cannot start (`fallback`).

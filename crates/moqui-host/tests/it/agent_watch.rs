@@ -326,4 +326,32 @@ fn a_page_others_type_in(bed: &mut Bed) {
     );
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(seq(bed), before);
+
+    // another agent says which section it goes on with, and changes nothing yet
+    let parameters = [
+        ("documentKey", Value::string(key.as_str())),
+        ("changeList", Value::List(Vec::new())),
+        ("workingOn", Value::string("Steps")),
+    ];
+    let parameters = parameters.map(|(name, value)| (name.to_string(), value)).into();
+    let taken = bed.as_other(|| {
+        let origin = moqui_core::context::AgentOrigin {
+            agent_id: "dev".to_string(),
+            run_id: None,
+            withheld: None,
+            floor_scope: None,
+            mesh_session: None,
+        };
+        moqui_core::context::ExecutionContext::with_current(|ec| ec.set_agent_origin(Some(origin)));
+        crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+            moqui_core::service::sync("org.moqui.resource.CollabServices.edit#CollabPage", &parameters).unwrap()
+        })
+    });
+    assert!(taken.contains_key("changedSectionList"), "{taken:?}");
+    until("the taken section is kept", || seq(bed) != before);
+    let told = bed.told();
+    assert!(
+        told.contains("At work on a section now") && told.contains("Steps"),
+        "{told}"
+    );
 }

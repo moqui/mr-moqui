@@ -134,6 +134,13 @@ test("a start screen the shell does not bundle opens as the server's page, as /q
         // the shell itself showing (offline, the server down, before the page loads): Back leaves the app, and opens nothing
         assert.equal(moqui.back.pop(), false, "Back with the shell showing and no view leaves the app");
         assert.deepEqual(host.remotes, ["/qapps/feed"], "no server page opened again");
+        // the inbox opened for a count beside a web tab, then the whole window again: the shell as it was, the page not opened again
+        const beside = (column) => root.onBrowse({ detail: column ? { column, tab: "mail" } : { column } });
+        beside(true);
+        assert.equal(root.view, "mail");
+        beside(false);
+        assert.equal(root.view, null);
+        assert.deepEqual(host.remotes, ["/qapps/feed"]);
         // offline: the server's start page waits on the shell, which says so, and opens once the server answers
         host.remotes.length = 0;
         moqui.connection.offline = true;
@@ -145,6 +152,17 @@ test("a start screen the shell does not bundle opens as the server's page, as /q
         moqui.connection.offline = false;
         await until(() => host.remotes.length, "the start page once the server answers");
         assert.deepEqual(host.remotes, ["/qapps/feed"]);
+        // the server answers while the inbox shows beside a web tab: the page that waited opens as the shell comes back
+        host.remotes.length = 0;
+        moqui.connection.offline = true;
+        await Vue.nextTick();
+        root.goHome();
+        beside(true);
+        moqui.connection.offline = false;
+        await Vue.nextTick();
+        assert.deepEqual(host.remotes, []);
+        beside(false);
+        assert.deepEqual([host.remotes, root.view], [["/qapps/feed"], null]);
         // an offline start (the shell's start answered from the store) with no socket yet: the shell's own request
         // answered by the server opens it, and the socket opening after that opens nothing more (and reloads nothing)
         host.remotes.length = 0;

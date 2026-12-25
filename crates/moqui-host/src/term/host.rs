@@ -637,6 +637,7 @@ impl Launch {
             input: Box::pin(writer),
             resize: Box::new(move |cols, rows| exec::resize(&master, cols, rows)),
             redraw: None,
+            window: None,
             hang_up: Some(Box::new(move || exec::signal(pid, Signal::HUP))),
             kill: Some(Box::new(move || exec::signal(pid, Signal::KILL))),
             ended: Box::pin(async move {

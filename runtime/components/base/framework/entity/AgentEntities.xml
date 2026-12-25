@@ -543,6 +543,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What an agent watches for changes (the watch tool, crates/moqui-llm/src/agent_watch): a wiki page (targetId), a
             sheet (targetId, its definition), a record (targetEntity, targetId) or a screen (targetPath, with a record the one of
             those it reads). Access is asked again before each telling, as userId narrowed as agentRunId is, the run that asked.
+            One of an agent outside has callerId in the place of a conversation and a run: its connection to the MCP server (an
+            OAuth grant, a login key's hash or an app password, with events/ before it for one that polls), whose
+            credential's scope is narrowScope; it ends with that. With tellOwn the changes made over the connection are told too.
             markText is what the target was when last looked at: hashes and a number, never a value or a text. A change adds to
             changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
             last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
@@ -552,6 +555,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="conversationId" type="id"/>
         <field name="agentRunId" type="id"/>
         <field name="agentId" type="id"/>
+        <field name="callerId" type="text-medium"/>
+        <field name="narrowScope" type="text-short"/>
+        <field name="tellOwn" type="text-indicator"/>
         <field name="targetType" type="text-short"><description>page, sheet, record or screen</description></field>
         <field name="targetEntity" type="text-medium"/>
         <field name="targetId" type="text-medium"/>
@@ -573,6 +579,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_WATCH_CONV"><index-field name="conversationId"/></index>
+        <index name="AGENT_WATCH_CALLER"><index-field name="callerId"/></index>
         <index name="AGENT_WATCH_USER"><index-field name="userId"/><index-field name="endedDate"/></index>
         <index name="AGENT_WATCH_ENDED"><index-field name="endedDate"/></index>
     </entity>

@@ -256,7 +256,9 @@ pub(crate) async fn browser_go(app: AppHandle, webview: Webview, id: u32, action
     done.map_err(|err| err.to_string())
 }
 
-/// The side panel beside the tab in front, or not; with `tab`, the shell's tray opens on that tab (a count's badge).
+/// The side panel beside the tab in front, or not; with `tab` (a count's badge) the shell opens what that counts: its
+/// tray's tab, or its screen. Where the window has no room for the panel a badge brings the app in front as it is: its page
+/// is told of a tab only as a column, as it is told when that ends and goes back to where it was.
 #[tauri::command]
 pub(crate) async fn browser_panel(
     app: AppHandle,
@@ -268,12 +270,14 @@ pub(crate) async fn browser_panel(
     if on && front(&app).is_none() {
         return Ok(());
     }
-    super::set_panel(&app, on);
+    let column = super::set_panel(&app, on);
     if let (true, Some(tab)) = (
         on,
         tab.filter(|tab| tab.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
     ) {
-        if let Some(main) = app.get_webview("main") {
+        if !column {
+            super::select(&app, None);
+        } else if let Some(main) = app.get_webview("main") {
             let _ = main.eval(super::tray_script(&tab));
         }
     }

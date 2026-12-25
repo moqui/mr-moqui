@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::sync::lock;
+use moqui_tui::Window;
 use tokio::sync::{watch, Notify};
 
 use super::session::{self, Account, Kind, Program, Session, Spec};
@@ -246,6 +247,7 @@ impl Registry {
         let id = new_id()?;
         let (size, size_in) = watch::channel((cols, rows));
         let redraw = Arc::new(Notify::new());
+        let (window, window_in) = watch::channel(Window::default());
         // set again by each page that attaches to it
         let origin = super::Origin::default();
         let start = Start {
@@ -260,9 +262,10 @@ impl Registry {
             // the client holds the place it was opened with, and gives it back when it ends
             admission: Admission::Held(slot),
             redraw: Some(Arc::clone(&redraw)),
+            window: Some(window_in),
             listener: origin.clone(),
         };
-        let program = apps_program(start, size, redraw);
+        let program = apps_program(start, size, redraw, window);
         let spec = Spec {
             id,
             user: user.clone(),
@@ -330,6 +333,7 @@ impl Registry {
         let slot = sessions.take(&spec.user.name)?;
         let (size, size_in) = watch::channel((spec.cols, spec.rows));
         let redraw = Arc::new(Notify::new());
+        let (window, window_in) = watch::channel(Window::default());
         // `apps` at this prompt runs in the place the command line holds, and says the listener the page attached to it
         // came over
         let origin = super::Origin::default();
@@ -344,6 +348,7 @@ impl Registry {
             via_edge: false,
             admission: Admission::Counted,
             redraw: Some(Arc::clone(&redraw)),
+            window: Some(window_in),
             listener: origin.clone(),
         };
         let user = crate::command::PromptUser::of(&spec.user);
@@ -372,6 +377,9 @@ impl Registry {
             }),
             // the ring replays the prompt; `apps` running at it draws itself again
             redraw: Some(Box::new(move || redraw.notify_one())),
+            window: Some(Box::new(move |now| {
+                window.send_replace(now);
+            })),
             hang_up: None,
             kill: None,
             ended: Box::pin(async move {
@@ -595,7 +603,12 @@ pub(crate) fn new_id() -> Result<String, String> {
 }
 
 /// The apps client on a pipe, as a session's program. Its input closing ends it, as a socket closing does.
-fn apps_program(mut start: Start, size: watch::Sender<(u16, u16)>, redraw: Arc<Notify>) -> Program {
+fn apps_program(
+    mut start: Start,
+    size: watch::Sender<(u16, u16)>,
+    redraw: Arc<Notify>,
+    window: watch::Sender<Window>,
+) -> Program {
     let (ours, mut theirs) = tokio::io::duplex(PIPE);
     let (output, input) = tokio::io::split(ours);
     let running = crate::edge::handle().spawn(async move { super::serve(&mut theirs, &mut start).await });
@@ -606,6 +619,9 @@ fn apps_program(mut start: Start, size: watch::Sender<(u16, u16)>, redraw: Arc<N
             size.send_replace((cols, rows));
         }),
         redraw: Some(Box::new(move || redraw.notify_one())),
+        window: Some(Box::new(move |now| {
+            window.send_replace(now);
+        })),
         hang_up: None,
         kill: None,
         ended: Box::pin(async move {

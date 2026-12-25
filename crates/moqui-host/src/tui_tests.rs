@@ -431,3 +431,129 @@ fn the_first_administrator_is_posted_with_the_token_initial_admin_needed_hands_o
         "nothing is posted"
     );
 }
+
+/// A call made for a session names its tab with each of its requests and brings what the server says of the answer; a look
+/// at a part asks the same way as its load did, follows its redirect, and brings no model.
+#[test]
+fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
+    type Seen = Vec<(String, String, Option<TabAsk>)>;
+    struct Watching(Arc<Mutex<Seen>>);
+    impl Transport for Watching {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let path = ask.path.trim_end_matches(".tui").to_string();
+            lock(&self.0).push((path.clone(), ask.page, tab_ask()));
+            let (status, mark) = match path.rsplit('/').next() {
+                Some("Moved") => (302, None),
+                Some("Writes") => (200, Some("refused")),
+                Some("Once") => (200, Some("once")),
+                _ => (200, Some("1")),
+            };
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            headers.extend(mark.map(|mark| (moqui_core::watch::WATCHED_HEADER.to_string(), mark.to_string())));
+            if status == 302 {
+                headers.push(("Location".to_string(), "/apps/x/List".to_string()));
+            }
+            let body = serde_json::json!({ "v": 1, "screen": { "path": path, "pathList": [] },
+                "c": [{ "t": "text", "id": "a", "text": "Fence" }] });
+            Ok(RenderOutput {
+                status,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Watching(Arc::clone(&seen)));
+    let tab = |check: bool| TabAsk {
+        live: false,
+        header: "tab1;;s1;1".to_string(),
+        check,
+    };
+    let level = |path: &str| LinkCall::Level {
+        path: path.to_string(),
+        parameters: BTreeMap::new(),
+    };
+    let Reply::Level(Ok(model)) = link.call_at(&level("/apps/x/List"), &tab(false)) else {
+        panic!("a level");
+    };
+    let shown = model.watched.expect("what the server says of it");
+    assert_eq!(shown.mark, Mark::Watched);
+    let look = |call: &LinkCall| match link.call_at(call, &tab(true)) {
+        Reply::Looked(Ok(watched)) => watched,
+        other => panic!("{other:?}"),
+    };
+    let again = look(&level("/apps/x/Moved"));
+    assert!(
+        again.look.unwrap().alike(shown.look.as_ref().unwrap()),
+        "the same screen"
+    );
+    let parent = LinkCall::Parent {
+        path: "/apps/x".to_string(),
+        page: "/apps/x/List".to_string(),
+        parameters: BTreeMap::new(),
+    };
+    assert_eq!(look(&parent).mark, Mark::Watched);
+    assert_eq!(look(&level("/apps/x/Writes")).mark, Mark::Refused);
+    let once = look(&level("/apps/x/Once"));
+    assert!(once.mark == Mark::Once && once.look.is_none());
+    let asked = lock(&seen).drain(..).collect::<Seen>();
+    let paths: Vec<&str> = asked.iter().map(|(path, _, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/apps/x/List",
+            "/apps/x/Moved",
+            "/apps/x/List",
+            "/apps/x",
+            "/apps/x/Writes",
+            "/apps/x/Once"
+        ]
+    );
+    assert_eq!(asked[3].1, "/apps/x/List");
+    assert!(asked
+        .iter()
+        .all(|(_, _, tab)| tab.as_ref().is_some_and(|tab| tab.header == "tab1;;s1;1")));
+    // of a body whose text others write it brings the body too, but of one that cannot be looked at
+    let body = |path: &str| {
+        let (url, parameters) = (path.to_string(), BTreeMap::new());
+        let live = TabAsk {
+            live: true,
+            ..tab(true)
+        };
+        match link.call_at(&LinkCall::Fragment { url, parameters }, &live) {
+            Reply::Fragment(Ok(model)) => (model.c.len(), model.watched.map(|watched| watched.mark)),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(body("/apps/x/Moved"), (1, Some(Mark::Watched)));
+    assert_eq!(body("/apps/x/Writes"), (0, Some(Mark::Refused)));
+    lock(&seen).clear();
+    // a call of no session says nothing, and asks for nothing
+    let Reply::Level(Ok(model)) = link.call(&level("/apps/x/List")) else {
+        panic!("a level");
+    };
+    assert!(model.watched.is_none() && lock(&seen)[0].2.is_none());
+}
+
+/// What comes on a socket: a message of Entity Watch is the session's own, never a notification.
+#[test]
+fn a_word_of_entity_watch_is_no_notification() {
+    let push = socket_push(&serde_json::json!({ "watch": "news", "tab": "t", "scopes": [] }));
+    assert_eq!((push.topic.as_str(), push.frame), (WATCH_TOPIC, true));
+    let push = socket_push(&serde_json::json!({ "form": "set", "tab": "t", "key": "k", "field": "topic" }));
+    assert_eq!((push.topic.as_str(), push.frame), (WATCH_TOPIC, true));
+    let note = socket_push(&serde_json::json!({ "topic": "Note", "watch": "x", "message": {}, "title": "Hello" }));
+    assert_eq!(
+        (note.topic.as_str(), note.title.as_str(), note.frame),
+        ("Note", "Hello", false)
+    );
+}

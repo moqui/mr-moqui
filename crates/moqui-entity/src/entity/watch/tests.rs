@@ -808,6 +808,41 @@ fn people_on_another_member_are_seen() {
     assert_eq!(watches.take_people().share, [here(&[])], "the last one left");
 }
 
+/// An agent at a page is among its people, also for one who is there alone and on another member, until its time is over.
+#[test]
+fn an_agent_at_a_page_is_among_its_people() {
+    let facade = open();
+    let watches = facade.watches();
+    let ada = tab("ada", "a1");
+    at_record(watches, &ada, 1, true, false);
+    watches.announce_people(true);
+    assert!(told(watches).is_empty());
+    let at = |part: &str, millis, edits| watches.agent_at(7, ("agent:k", part), millis, edits);
+    let edits = || {
+        let agent = |one: &super::Watcher| one.key.user.starts_with("agent:").then_some(one.editing);
+        watches.watchers_of(7).iter().find_map(agent)
+    };
+    at("tasks", 60_000, 60_000);
+    let news = watches.take_people();
+    assert_eq!((news.tabs.len(), news.share.len()), (1, 1), "{news:?}");
+    assert!(watches
+        .watchers_of(7)
+        .iter()
+        .any(|one| &*one.key.user == "agent:k:tasks" && one.editing));
+    at("tasks", 60_000, 60_000);
+    assert!(told(watches).is_empty(), "still there is no news");
+    at("notes", 60_000, 20);
+    assert_eq!(told(watches).len(), 1, "it went on to another part");
+    assert_eq!((watches.watchers_of(7).len(), edits()), (2, Some(true)));
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    assert_eq!(told(watches).len(), 1, "it is there, and edited nothing for a while");
+    assert_eq!(edits(), Some(false));
+    assert!(told(watches).is_empty());
+    at("notes", 0, 0);
+    assert_eq!(told(watches).len(), 1, "it is done");
+    assert_eq!(watches.watchers_of(7).len(), 1);
+}
+
 /// Who made the last change is known for as long as someone has the record open.
 #[test]
 fn the_last_change_has_its_user() {

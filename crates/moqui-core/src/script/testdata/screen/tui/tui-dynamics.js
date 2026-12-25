@@ -32,8 +32,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    $openChildren({t:"form",id:$uid("Edit"),name:"Edit",kind:"single",excludeEmptyFields:false,multipart:true,transitionUrl:$transitionUrl,domId:(String("Edit" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""});
-    $emit((() => {
+    // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("Edit", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("Edit"),name:"Edit",kind:"single",excludeEmptyFields:false,multipart:true,transitionUrl:$transitionUrl,domId:(String("Edit" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:"",...($shared ? {coEdit:$shared} : {})});
+    {
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"partyId"},"parent":{"name":"form-single","attrs":{"name":"Edit","transition":"save"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}});
@@ -61,8 +65,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             
             
             return $field;
-        })());
-$emit((() => {
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["partyId", "choice"]);
+}
+{
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"city"},"parent":{"name":"form-single","attrs":{"name":"Edit","transition":"save"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}});
@@ -80,7 +88,10 @@ $emit((() => {
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["city", "text"]);
+}
 {
     const $node = (() => {
             const $w = (() => {
@@ -138,6 +149,8 @@ $emit((() => {
             return $field;
         })());
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }
@@ -288,6 +301,9 @@ if ($rowHidden.length) $row.hidden = $rowHidden;
             if ($listWrites) $list.writes = true;
             $list.multi = true;
             if ($listHidden.length) $list.hidden = $listHidden;
+            // what is typed in a row stays with its record, which the client knows by them
+            const $keyFields = Array.from(sri.formListKeyFields($info));
+            if ($keyFields.length) $list.keyFields = $keyFields;
             if ($info.count > 0) {
                 const $buttons = [];
                 $buttons.push((() => {
@@ -386,8 +402,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    $openChildren({t:"form",id:$uid("Bulk"),name:"Bulk",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("Bulk" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""});
-    $emit((() => {
+    // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("Bulk", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("Bulk"),name:"Bulk",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("Bulk" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:"",...($shared ? {coEdit:$shared} : {})});
+    {
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"status"},"parent":{"name":"form-single","attrs":{"name":"Bulk","transition":"bulk"},"parent":{"name":"action","attrs":{},"parent":{"name":"row-selection","attrs":{"id-field":"id"},"parent":{"name":"form-list","attrs":{"name":"Rows","list":"rows","transition":"saveRows","multi":"true","saved-finds":"true","select-columns":"true","show-csv-button":"true","show-all-button":"true"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}}}}});
@@ -405,8 +425,13 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["status", "text"]);
+}
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }

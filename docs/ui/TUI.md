@@ -374,6 +374,7 @@ The keys both schemes share:
 | `o` | Open the screen or the focused link in the browser (its address on the message line) |
 | Alt+L | The log pane (in local mode; over SSH for a user who may view the System app) |
 | Alt+M | The last 25 messages |
+| Alt+E | Edit the form of a record together with the others who have it open, or stop |
 | Alt+T | The tray: Today, Chat and Notifications; Left and Right change the tab |
 | Alt+P | The mouse off (the terminal's own selection and menu back) or on again, kept for the user (`TUI_MOUSE`) |
 | F2, Alt+A | The Assist pane: show and focus it; again, close it ("Assist" below) |
@@ -535,6 +536,11 @@ no `btn-type` is drawn as a plain one and a `primary` one bold, so a row of link
 (`disable-condition` and `disable-message` on a link or a container-dialog) is drawn `[ text ]` dimmed and takes focus:
 the hint line gives its text and the reason, and Enter gives the reason as the message and does nothing. A link disabled
 with no reason (its transition out of the user's reach) is left out, as before.
+
+**Changes made elsewhere.** When others change what the screen shows, the title line says so and by whom ("Changed by Ana, F5
+reads it"), and it says who else has the record open ("Also here: Ben (editing)"). F5, or a click on the notice, reads the
+changes and keeps what was typed; a field typed in that others changed too is asked about. With others at the record Alt+E
+fills in its form together with them, and again Alt+E stops. What they typed there is not the user's to discard. See [Entity Watch](../logic/Entity-Watch.md#the-terminal).
 
 A successful write and F5 refresh the current screen and its cached parent screens, so a record's header and actions
 reflect child-screen changes. Moving between child tabs, or resizing the terminal, reuses those parents. Each parent

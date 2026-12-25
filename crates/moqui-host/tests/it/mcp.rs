@@ -306,6 +306,17 @@ fn the_mcp_resources_over_http() {
         query["_meta"]["ui"]["resourceUri"], "ui://moqui/report-chart",
         "{query}"
     );
+    a_page_is_watched(&factory, &ann);
+    a_page_is_edited(&factory, &ann);
+    let watch_is_listed = || {
+        let (_, tools) = ann.rpc("tools/list", json!({"_meta": meta(json!({}))}));
+        tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "watch")
+    };
+    assert!(watch_is_listed());
     // ann made a remote chat member's user: an outside agent's, it reads no drive and no wiki space but its turns' rooms'
     {
         let context = factory.new_context();
@@ -349,6 +360,10 @@ fn the_mcp_resources_over_http() {
             "a remote member reads no {refused}"
         );
     }
+    let page = ann.call("page_read", json!({"page": "MCPOPEN/Guide"}), json!({}));
+    assert!(!page.to_string().contains("Read the guide."), "nor by its tool: {page}");
+    let watched = ann.call("watch", json!({"action": "list"}), json!({}));
+    assert_eq!(watched["isError"], json!(true), "nor watches a thing: {watched}");
 }
 
 /// An open wiki space with a page, and a space whose view is restricted (ann has no WikiSpaceUser row), by bob.
@@ -386,6 +401,123 @@ fn wiki_pages(factory: &Arc<ExecutionContextFactory>) {
             json!({"wikiSpaceId": "MCPSECRT", "pageName": "Plans", "pageText": "# Plans\n\nSecret.\n"}),
         );
     })
+}
+
+/// The tool `watch` over HTTP (docs/ai/MCP.md "Watching for changes"): a wait of ann's ends as bob changes the page, and a page
+/// she may not read is refused as one that is not there.
+fn a_page_is_watched(factory: &Arc<ExecutionContextFactory>, ann: &Caller) {
+    let start = |page: &str| ann.call("watch", json!({"action": "start", "page": page}), json!({}));
+    let (secret, nothing) = (start("MCPSECRT/Plans"), start("MCPOPEN/Nothing"));
+    assert_eq!((&secret["isError"], text(&secret)), (&json!(true), text(&nothing)));
+    let begun = start("MCPOPEN/Guide");
+    let since = begun["structuredContent"]["position"].as_str().unwrap_or_default();
+    assert!(!since.is_empty(), "{begun}");
+    let began = std::time::Instant::now();
+    let changed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            guide_changes(factory);
+        });
+        ann.call(
+            "watch",
+            json!({"action": "wait", "since": since, "seconds": 25}),
+            json!({}),
+        )
+    });
+    assert_eq!(changed["structuredContent"]["changed"], json!(true), "{changed}");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(20),
+        "it ended with the change"
+    );
+    let told = text(&changed);
+    assert!(
+        told.contains("Sections: \"More\"") && !told.contains("Something new"),
+        "{told}"
+    );
+    // the role group of the server's agent bounds it as it does the other calls
+    let role = |group: moqui_lib::object::Value| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut agent = facade.make_value("moqui.agent.AgentDefinition").unwrap();
+        agent.set("agentId", moqui_lib::object::Value::string("mcp"));
+        agent.set("roleGroupId", group);
+        agent.update(&facade).unwrap();
+    };
+    role(moqui_lib::object::Value::string("MCP_DASH"));
+    let bounded = start("MCPOPEN/Guide");
+    role(moqui_lib::object::Value::Null);
+    assert_eq!(text(&bounded), text(&nothing));
+}
+
+/// `page_read` and `page_edit` over HTTP (docs/ai/MCP.md "Pages edited together"): a page as it is now, an edit that asks unless
+/// its exposure's approval mode is the policy's, the client known at the page by its name, and no page of a space not hers.
+fn a_page_is_edited(factory: &Arc<ExecutionContextFactory>, ann: &Caller) {
+    let secret = ann.call("page_read", json!({"page": "MCPSECRT/Plans"}), json!({}));
+    assert!(text(&secret).contains("There is no such page"), "{secret}");
+    let page = ann.call("page_read", json!({"page": "MCPOPEN/Guide"}), json!({}));
+    assert!(text(&page).contains("Read the guide."), "{page}");
+    let addressed = ann.call("page_read", json!({"page": "moqui://wiki/MCPOPEN/Guide"}), json!({}));
+    assert_eq!(text(&addressed), text(&page), "by its address among the resources");
+    let edit = json!({"page": "MCPOPEN/Guide", "changes": [{"insert": "By ann's client.", "section": "Guide"}], "working_on": "Guide"});
+    let asked = ann.call("page_edit", edit.clone(), json!({}));
+    assert_eq!(asked["resultType"], "input_required", "{asked}");
+    assert!(
+        asked.to_string().contains("Guide (MCPOPEN/Guide)"),
+        "who approves is told the page: {asked}"
+    );
+    let rows = |entity: &str, field: &str| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let rows = factory.entity().unwrap().find(entity).unwrap().list().unwrap();
+        let text = |row: &moqui_core::entity::EntityValue| row.get(field).map(moqui_lib::object::to_plain_string);
+        rows.values().iter().filter_map(text).collect::<Vec<_>>()
+    };
+    assert!(rows("moqui.resource.CollabDocumentAgent", "agentName").is_empty());
+    let mode = |value: moqui_lib::object::Value| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut exposure = facade.make_value("moqui.agent.AgentToolExposure").unwrap();
+        exposure.set("toolName", moqui_lib::object::Value::string("page_edit"));
+        exposure.set("mcpApprovalModeEnumId", value);
+        exposure.update(&facade).unwrap();
+    };
+    mode(moqui_lib::object::Value::string("AgamPolicy"));
+    let made = ann.call("page_edit", edit, json!({}));
+    mode(moqui_lib::object::Value::Null);
+    let said = text(&made);
+    assert!(said.contains("written") && !said.contains("inverse"), "{made}");
+    assert!(rows("moqui.resource.CollabDocument", "snapshotText")
+        .iter()
+        .any(|content| content.contains("By ann's client.")));
+    assert_eq!(rows("moqui.resource.CollabDocumentAgent", "agentName"), ["it-client"]);
+}
+
+/// bob adds a section to the page ann reads.
+fn guide_changes(factory: &Arc<ExecutionContextFactory>) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("bob.mcp").unwrap();
+    crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        let parameters = [
+            ("wikiSpaceId", "MCPOPEN"),
+            ("pageName", "Guide"),
+            ("pageText", "# Guide\n\nRead the guide.\n\n## More\n\nSomething new.\n"),
+        ];
+        let parameters = parameters
+            .map(|(name, value)| (name.to_string(), moqui_lib::object::Value::string(value)))
+            .into();
+        moqui_core::service::call::sync_checked(
+            "org.moqui.resource.WikiServices.update#WikiPage",
+            &parameters,
+            &moqui_core::service::call::CallOptions::default(),
+        )
+        .unwrap_or_else(|error| panic!("the guide is changed: {error}"));
+    });
 }
 
 /// A text file of `username`'s personal drive at `path`: its drive id.

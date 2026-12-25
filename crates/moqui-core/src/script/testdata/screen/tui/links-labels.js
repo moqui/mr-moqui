@@ -12,7 +12,10 @@ try {
     }
     let $transitionUrl = "";
     let $formWrites = false;
-    $openChildren({t:"form",id:$uid("LinkForm"),name:"LinkForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("LinkForm" ?? "") + $sec()),writes:$formWrites,method:"",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""});
+    // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = "" === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("LinkForm", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("LinkForm"),name:"LinkForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("LinkForm" ?? "") + $sec()),writes:$formWrites,method:"",hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:"",...($shared ? {coEdit:$shared} : {})});
     {
     const $l = (() => {
             let $text = ec.resource.expand("Go ${a}");
@@ -143,6 +146,8 @@ if (b != null) {
     if ($l.text || $l.icon || $l.tooltip) $emit($l);
 }
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }

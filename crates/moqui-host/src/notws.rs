@@ -49,6 +49,7 @@ pub(crate) mod calc;
 pub(crate) mod calc;
 pub(crate) mod collab;
 mod form;
+pub(crate) mod link;
 #[cfg(feature = "rtc")]
 pub(crate) mod rtc;
 #[cfg(not(feature = "rtc"))]
@@ -832,11 +833,11 @@ fn offline_when_gone(factory: &Arc<ExecutionContextFactory>, user_id: &str) {
 }
 
 #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
-/// Sends `text` to the socket `slot_id` of this server, when it is open; false when it is not, or its queue is full
-/// (a call frame is dropped then, and the client renegotiates).
+/// Sends `text` to the socket `slot_id` of this server, or to the terminal in this process with that id ([`link`]), when it
+/// is open; false when it is not, or its queue is full (a call frame is dropped then, and the client renegotiates).
 pub(crate) fn push_to_socket(slot_id: u64, text: String) -> bool {
     let Some(slot) = lock(sockets()).by_id.get(&slot_id).cloned() else {
-        return false;
+        return link::push(slot_id, &text);
     };
     slot.tx
         .try_send(Push {

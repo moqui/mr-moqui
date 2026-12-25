@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- The ScreenTui spec's screen (test only, never mounted): what the tui render mode writes for a list link whose text is a
-    localized template, a skip-header list, a section-iterate in a list cell, a show-total row, encode="false" text, an
+    localized template, a skip-header list, lists that post, a section-iterate in a list cell, a show-total row, encode="false" text, an
     html-view with both text and HTML, and a board whose column-order is an expression. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-title="Screen TUI">
+    <transition name="updateMessage"><default-response url="."/></transition>
     <actions>
+        <entity-find entity-name="moqui.basic.LocalizedMessage" list="messageList">
+            <econdition field-name="original" value="TuiSpecRowTemplate"/>
+        </entity-find>
         <set field="itemList" from="[{itemId: 'I1', itemName: 'Alpha', amount: 2, stage: 'Won', tags: ['red', 'blue']},
                 {itemId: 'I2', itemName: 'Beta', amount: 3, stage: 'Open', tags: ['green']}]"/>
         <set field="boardColumns" value="Open,Won,Lost"/>
@@ -20,6 +24,16 @@
         </form-list>
         <form-list name="BareList" list="itemList" skip-form="true" skip-header="true">
             <field name="itemName"><default-field title="Name Text"><display/></default-field></field>
+        </form-list>
+        <form-list name="MessageList" list="messageList" transition="updateMessage" skip-header="true">
+            <field name="original"><default-field><hidden/></default-field></field>
+            <field name="localized"><default-field title="Localized"><text-line/></default-field></field>
+            <field name="update"><default-field title="Update"><submit/></default-field></field>
+        </form-list>
+        <form-list name="OwnList" list="itemList" transition="updateMessage" skip-header="true">
+            <field name="itemId"><default-field><hidden/></default-field></field>
+            <field name="itemName"><default-field title="Name"><text-line/></default-field></field>
+            <field name="update"><default-field title="Update"><submit/></default-field></field>
         </form-list>
         <label text="Sales &lt;strong&gt;Orders&lt;/strong&gt; &amp;amp; Quotes" encode="false" type="h3"/>
         <label text="&amp;nbsp;" encode="false" type="div"/>

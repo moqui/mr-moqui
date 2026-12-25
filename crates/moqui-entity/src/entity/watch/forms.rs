@@ -59,6 +59,16 @@ pub struct Shown {
     pub form: Arc<Form>,
     /// How long ago it was drawn, in milliseconds.
     pub age: u64,
+    /// The loads of the parts it is in whose record nobody else changed since: what such a part shows is what that has.
+    pub current: Vec<u64>,
+}
+
+impl Shown {
+    /// Whether what the tab shows as of its load `load`, when it says which, may be older than the record.
+    #[must_use]
+    pub fn is_old(&self, load: Option<u64>) -> bool {
+        load.map_or_else(|| self.current.is_empty(), |load| !self.current.contains(&load))
+    }
 }
 
 /// The forms by their keys, and those that came since they were last asked for.
@@ -111,13 +121,16 @@ impl Tabs {
     fn form_at(&self, place: u32, key: u64) -> Option<Shown> {
         let sets = || self.tabs.get(place).into_iter().flat_map(|tab| tab.sets.iter());
         let sets = || sets().filter_map(|set| self.sets.get(*set));
-        let (form, made) = sets()
-            .filter_map(|set| Some((set.forms.iter().find(|form| form.key == key)?, set.made)))
+        let with_form = || sets().filter_map(|set| Some((set.forms.iter().find(|form| form.key == key)?, set)));
+        let (form, made) = with_form()
+            .map(|(form, set)| (form, set.made))
             .max_by_key(|(_, made)| *made)?;
+        let current = with_form().filter(|(_, set)| !set.old).map(|(_, set)| set.load);
         let hidden = sets().any(|set| set.focus.iter().any(|focus| focus.key == form.record && !focus.viewers));
         (!hidden).then(|| Shown {
             form: Arc::clone(form),
             age: now().saturating_sub(made),
+            current: current.collect(),
         })
     }
 }

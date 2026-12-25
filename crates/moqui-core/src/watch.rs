@@ -17,6 +17,7 @@
 //! ([`moqui_entity::entity::watch`]).
 
 pub(crate) mod check;
+pub use check::CHECK_HEADER;
 pub mod cluster;
 pub mod names;
 
@@ -112,10 +113,64 @@ pub(crate) fn share_hash_key(facade: &EntityFacade) {
 /// What signed the request on this thread in, which its tab's watches end with. None for one with neither a session
 /// that is kept nor a login key.
 fn credential() -> Option<Credential> {
+    if let Some(link) = LINK.with(|link| link.borrow().clone()) {
+        return Some(Credential::Link(link));
+    }
     if let Some(key) = user::login_key_id() {
         return Some(Credential::LoginKey(Arc::from(key)));
     }
     user::session::bound_session_id().map(|id| Credential::Session(Arc::from(id)))
+}
+
+thread_local! {
+    /// The link of the terminal client the request on this thread is of ([`of_link`]).
+    static LINK: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+/// The request on this thread is one of a terminal client in this process, until this is dropped ([`of_link`]).
+#[must_use = "the request is the link's only while this lives"]
+pub struct LinkRequest(Option<check::Check>);
+
+/// The render on this thread from here on is a request of the terminal client with the link `link`: what it reads is noted
+/// for the tab its header names, as a browser's request is, though it has no web session and no login key. `checks`: it only
+/// looks whether something changed (`watch/check.rs`), so it leaves nothing behind. Its user is signed in already.
+pub fn of_link(link: &Arc<str>, checks: bool) -> LinkRequest {
+    LINK.with(|held| *held.borrow_mut() = Some(Arc::clone(link)));
+    LinkRequest(checks.then(check::start))
+}
+
+impl LinkRequest {
+    /// Whether it asked for something a check may not do, so what it answers is not the screen.
+    #[must_use]
+    pub fn refused(&self) -> bool {
+        self.0.is_some() && check::refused()
+    }
+}
+
+impl Drop for LinkRequest {
+    fn drop(&mut self) {
+        LINK.with(|held| *held.borrow_mut() = None);
+    }
+}
+
+/// Whether the request on this thread is of such a link.
+pub(crate) fn link_request() -> bool {
+    LINK.with(|link| link.borrow().is_some())
+}
+
+/// Whether what `origin` renders is a page of the tab its request names: a browser's, or that of a terminal client.
+fn of_a_tab(origin: &RenderOrigin) -> bool {
+    match origin {
+        RenderOrigin::Browser => true,
+        RenderOrigin::Terminal => link_request(),
+        _ => false,
+    }
+}
+
+/// The credential the work on this thread signed in with, that is not a session's ([`Origin::login_key`]).
+pub fn signed_in_by() -> Option<Arc<str>> {
+    let app_password = || user::app_password_id().map(|id| format!("app:{id}"));
+    user::login_key_id().or_else(app_password).map(Arc::from)
 }
 
 /// Who writes on this thread, for the change a commit leaves for the tabs that show the record.
@@ -127,13 +182,13 @@ pub(crate) fn origin() -> Origin {
             Tab::parse(header).map(|tab| Arc::from(tab.tab))
         })
         // an agent's or a job's own work inside a request is not the tab's
-        .filter(|_| screen::current_origin().is_none_or(|origin| origin == RenderOrigin::Browser));
+        .filter(|_| screen::current_origin().is_none_or(|origin| of_a_tab(&origin)));
     Origin {
         user,
         tab,
         document: SAVED.with(|saved| saved.borrow().clone()),
         run: agent_run(),
-        login_key: user::login_key_id().map(Arc::from),
+        login_key: signed_in_by(),
     }
 }
 
@@ -145,6 +200,9 @@ pub fn noted<T>(facade: &EntityFacade, work: impl FnOnce() -> T) -> (T, Option<r
     let out = work();
     (out, reader.map(read::Reader::finish))
 }
+
+/// How the `triggerRef` of the run of a call from an agent of another program begins; the rest is what that calls itself.
+pub const OUTSIDE_CLIENT: &str = "client:";
 
 /// The entity of the pages that are edited together, and its key field.
 const PAGE: (&str, &str) = ("moqui.resource.wiki.WikiPage", "wikiPageId");
@@ -167,7 +225,7 @@ pub fn document_changed(facade: &EntityFacade, key: &str, editor: &str) {
                 origin: Origin {
                     user: Some(Arc::from(user)),
                     run: agent_run(),
-                    login_key: user::login_key_id().map(Arc::from),
+                    login_key: signed_in_by(),
                     ..Origin::default()
                 },
                 fields: Vec::new(),
@@ -176,6 +234,30 @@ pub fn document_changed(facade: &EntityFacade, key: &str, editor: &str) {
         }
         Ok(None) => {}
         Err(err) => tracing::warn!("The watches of {key} were not told of an edit: {err}"),
+    }
+}
+
+/// How what stands for an agent among the users at a record begins ([`agent_at`]); its key there follows, and after another
+/// colon the part it works on.
+pub const AGENT_AT: &str = "agent:";
+
+/// The agent with the key `agent` of `moqui_collab::agents` works on the document `key` for `millis` milliseconds more, on the
+/// part known as `part`, and edits it for `edits` of them: those who have its page open are told that it is there, and when it
+/// goes on to another part.
+pub fn agent_at(facade: &EntityFacade, key: &str, (agent, part): (&str, &str), (millis, edits): (i64, i64)) {
+    let watches = facade.watches();
+    let Some(page_id) = key.strip_prefix("WikiPage:").filter(|_| watches.settings().enabled) else {
+        return;
+    };
+    let values = FieldMap::from([(Arc::from(PAGE.1), Value::string(page_id))]);
+    match record_key(facade, PAGE.0, &values) {
+        Ok(Some(record)) => {
+            let span = |millis: i64| u64::try_from(millis).unwrap_or(0);
+            let agent = format!("{AGENT_AT}{agent}");
+            watches.agent_at(record, (&agent, part), span(millis), span(edits));
+        }
+        Ok(None) => {}
+        Err(err) => tracing::warn!("Those at {key} were not told of an agent there: {err}"),
     }
 }
 
@@ -195,6 +277,12 @@ thread_local! {
 /// What this thread writes until it is dropped is the save of a document edited together: who has that open sees it already.
 #[must_use = "the writes are the document's only while this lives"]
 pub struct DocumentSave(Option<Arc<str>>);
+
+/// Whether this thread saves the document `key` now ([`saves_document`]).
+#[must_use]
+pub fn saving_document(key: &str) -> bool {
+    SAVED.with(|saved| saved.borrow().as_deref() == Some(key))
+}
 
 /// Begin the save of the document `key`, as its editors name it (`WikiPage:100023`).
 pub fn saves_document(key: &str) -> DocumentSave {
@@ -217,13 +305,44 @@ pub(crate) struct Reading {
     reader: read::Reader,
 }
 
+/// The words that say how long ago something was, as screens write them; `WebrootWatch.js` has the same.
+const AGO: [&str; 12] = [
+    "min ago",
+    "h ago",
+    "d ago",
+    "minutes ago",
+    "minute ago",
+    "hours ago",
+    "hour ago",
+    "days ago",
+    "day ago",
+    "seconds ago",
+    "s ago",
+    "just now",
+];
+
+/// For a terminal client that watches what this request loads, the words of a time ago in the user's language: they are
+/// others at each look, and no change. None where they are the English ones, which the client knows.
+pub(crate) fn ago_words() -> Option<serde_json::Value> {
+    let request = web::current_request()?;
+    Tab::parse(request.header(TAB_HEADER)?)?.part?;
+    let mut words = Vec::new();
+    for word in AGO {
+        let localized = crate::l10n::localize(word).ok()?;
+        if localized != word {
+            words.push(serde_json::Value::from(localized));
+        }
+    }
+    (!words.is_empty()).then(|| words.into())
+}
+
 /// Note what the request on this thread reads from now on, when it loads a part of a tab's page for a signed-in user at
-/// a browser: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
+/// a browser or a terminal client: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
 pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -> Option<Reading> {
     let tab = Tab::parse(request.header(TAB_HEADER)?)?;
     let (scope, load) = tab.part?;
     let facade = facade.filter(|facade| facade.watches().enabled())?;
-    if screen::current_origin() != Some(RenderOrigin::Browser)
+    if !screen::current_origin().is_some_and(|origin| of_a_tab(&origin))
         || crate::entity::cache::sim_entered()
         || user::session::presenter_mark().is_some()
     {

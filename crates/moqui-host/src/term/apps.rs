@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_lib::sync::lock;
 use moqui_tui::{
-    AdminAccount, AdminSetup, Choice, LinkError, PushSink, RawBody, Reply, ScreenLink, ScreenModel, SessionEvent,
-    SessionOptions, ShellInfo, Subscription, TransitionOutcome,
+    AdminAccount, AdminSetup, Choice, LinkCall, LinkError, PushSink, RawBody, Reply, ScreenLink, ScreenModel,
+    SessionEvent, SessionOptions, ShellInfo, Subscription, TabAsk, TransitionOutcome,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
@@ -216,6 +216,15 @@ impl ScreenLink for GatedLink {
 
     fn navigation(&self, path: &str, parameters: &BTreeMap<String, String>) -> Reply {
         self.link.navigation(path, parameters)
+    }
+
+    /// Through the gate's own calls, a sign-in among them, whatever a call says it is of; a look only reads a screen.
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        if tab.check {
+            return self.link.call_at(call, tab);
+        }
+        let _tab = crate::tui::OfTab::set(tab);
+        self.call(call)
     }
 
     fn parent(&self, path: &str, page: &str, parameters: &BTreeMap<String, String>) -> Reply {
@@ -479,6 +488,11 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
     // off once a write failed or stalled: later frames are dropped while the session ends
     let mut writing = true;
     let redraw = start.redraw.clone();
+    let mut window = start.window.clone();
+    if let Some(window) = &mut window {
+        // `apps` typed at a kept command line starts in the window that is there
+        let _ = events.send(SessionEvent::Window(*window.borrow_and_update()));
+    }
     loop {
         tokio::select! {
             read = stream.read(&mut buffer), if reading && queued.load(Ordering::Acquire) < INPUT_QUEUED => match read {
@@ -529,6 +543,18 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
             }, if reading => {
                 let _ = events.send(SessionEvent::Reattach);
             }
+            now = async {
+                match &mut window {
+                    Some(window) => window.changed().await.map(|()| *window.borrow_and_update()),
+                    None => std::future::pending().await,
+                }
+            } => match now {
+                Ok(now) => {
+                    let _ = events.send(SessionEvent::Window(now));
+                }
+                // the session let go of it
+                Err(_) => window = None,
+            },
             changed = start.size.changed(), if sizing => {
                 if changed.is_ok() {
                     let (columns, rows) = *start.size.borrow_and_update();

@@ -5436,11 +5436,13 @@ dependencies = [
 name = "moqui-collab"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "moqui-core",
  "moqui-lib",
  "pulldown-cmark",
  "serde_json",
  "sha2 0.11.3",
+ "similar",
  "tracing",
  "yrs",
 ]
@@ -5838,6 +5840,7 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
+ "similar",
  "tar",
  "tokio",
  "tracing",

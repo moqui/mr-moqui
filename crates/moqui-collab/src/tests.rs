@@ -28,6 +28,13 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::watch::{record_key, Credential, Live, Part, TabKey};
 
+#[path = "page_tests.rs"]
+mod page;
+#[path = "page_save_tests.rs"]
+mod page_save;
+#[path = "random_tests.rs"]
+mod random;
+
 fn setup() -> (ExecutionContext, EntityFacade) {
     setup_with_conf("")
 }
@@ -241,14 +248,11 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         super::markdown::render(&client(&again)).unwrap(),
         "# Plan\n\nRewritten in the text editor.\n"
     );
-    // the client's state vector gets only what it lacks
+    // the client's state vector gets only what it lacks: no block (the first byte counts them), though what is deleted is
+    // told each time
     let caught_up = client(&again).transact().state_vector().encode_v1();
     let nothing = super::join(&key, "bob", &caught_up).unwrap();
-    assert!(
-        Update::decode_v1(&nothing.update).unwrap().is_empty() || nothing.update.len() <= 2,
-        "{:?}",
-        nothing.update
-    );
+    assert_eq!(nothing.update[0], 0, "{:?}", nothing.update);
     let _ = StateVector::decode_v1(&nothing.state_vector).unwrap();
     super::leave(&key);
     super::leave(&key);
@@ -1215,7 +1219,7 @@ fn board_updates_that_wait_for_another_count_against_the_documents_limit() {
     let room = super::room_of(&key).unwrap();
     {
         let room = super::lock(&room);
-        assert!(room.dirty && room.unsaved.contains("waiter"));
+        assert!(room.dirty.is_some() && room.unsaved.contains("waiter"));
     }
     super::leave_as(&key, Some("waiter"));
     super::tick();
@@ -1243,16 +1247,16 @@ fn an_update_the_board_holds_already_counts_for_nothing() {
     let counted = {
         let mut room = super::lock(&room);
         room.unsaved.clear();
-        room.dirty = false;
+        room.dirty = None;
         room.state_bytes
     };
     let whole = document.transact().encode_state_as_update_v1(&StateVector::default());
     assert!(super::apply(&key, "again", &whole).unwrap().is_empty());
     {
         let mut room = super::lock(&room);
-        assert!(room.unsaved.is_empty() && !room.dirty);
+        assert!(room.unsaved.is_empty() && room.dirty.is_none());
         assert_eq!(room.state_bytes, counted);
-        room.dirty = true;
+        room.touched();
     }
     super::leave_as(&key, Some("again"));
     super::tick();

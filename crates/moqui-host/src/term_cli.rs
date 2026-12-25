@@ -131,14 +131,14 @@ impl Client {
 }
 
 /// The value of `--name value` in `args`, and `args` without both.
-fn take(args: &mut Vec<String>, name: &str) -> Option<String> {
+pub(crate) fn take(args: &mut Vec<String>, name: &str) -> Option<String> {
     let at = args.iter().position(|arg| arg == name)?;
     args.remove(at);
     (at < args.len()).then(|| args.remove(at))
 }
 
 /// Whether `--name` is in `args`, taken out.
-fn flag(args: &mut Vec<String>, name: &str) -> bool {
+pub(crate) fn flag(args: &mut Vec<String>, name: &str) -> bool {
     let found = args.iter().position(|arg| arg == name);
     if let Some(at) = found {
         args.remove(at);

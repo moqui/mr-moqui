@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::link::LinkCall;
+use crate::watch::TabAsk;
 
 /// Why a request was sent. Each purpose has its own lane (section 3.6).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,6 +67,12 @@ pub enum Purpose {
     Menu,
     /// An Assist call, by its lane: one per call kind, a turn and a decision each their own.
     Assist(String),
+    /// A quiet look whether a part of the screen changed (`session/watch.rs`).
+    Watch,
+    /// Who else has the screen's records open.
+    WatchPeople,
+    /// Who made the change the title line tells of.
+    WatchName,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +80,8 @@ pub struct Request {
     pub id: u64,
     pub purpose: Purpose,
     pub call: LinkCall,
+    /// The tab the request is of, while the session watches for changes ([`crate::ScreenLink::call_at`]).
+    pub tab: Option<TabAsk>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -112,6 +121,7 @@ impl Lanes {
             id: self.next,
             purpose: purpose.clone(),
             call,
+            tab: None,
         };
         let single = matches!(purpose, Purpose::Transition | Purpose::Login);
         let lane = self.lanes.entry(purpose).or_default();
@@ -236,6 +246,21 @@ impl Edits {
         self.originals.get(key).map(String::as_str).unwrap_or("")
     }
 
+    /// The keys typed in whose value is another in `fresh`, what the server sends now, than the one they were typed over:
+    /// someone changed it meanwhile. Not one where the same was typed.
+    pub fn changed_under(&self, fresh: &BTreeMap<String, String>) -> Vec<String> {
+        let was = |key: &str| {
+            let chosen = self.starts.get(key).map(|(replaced, _)| replaced);
+            chosen.or_else(|| self.originals.get(key))
+        };
+        let changed = |key: &&String| {
+            fresh
+                .get(*key)
+                .is_some_and(|now| was(key).is_some_and(|was| was != now) && self.get(key) != now)
+        };
+        self.dirty.iter().filter(changed).cloned().collect()
+    }
+
     pub fn any_dirty(&self) -> bool {
         !self.dirty.is_empty()
     }
@@ -244,13 +269,23 @@ impl Edits {
         self.dirty.iter()
     }
 
+    /// The keys of `merged` that are typed in go on from the text they were typed over: in `fresh` they have that, whatever
+    /// the server sends now, as what they are saved with is told by it.
+    pub fn go_on_from(&self, merged: impl IntoIterator<Item = String>, fresh: &mut BTreeMap<String, String>) {
+        for key in merged {
+            if let (true, Some(was)) = (self.dirty.contains(&key), self.originals.get(&key)) {
+                fresh.insert(key, was.clone());
+            }
+        }
+    }
+
     /// The values a new model sends. With `keep`, keys still dirty keep the user's text; every other key takes the
     /// model's value, which a reload may have changed.
     pub fn load(&mut self, fresh: BTreeMap<String, String>, keep: bool) {
         let old = std::mem::take(&mut self.buffers);
         let old_dirty = std::mem::take(&mut self.dirty);
         self.buffers.clone_from(&fresh);
-        self.originals = fresh;
+        let was = std::mem::replace(&mut self.originals, fresh);
         if keep {
             // a start the client chose stays while the server still sends the value it replaced
             self.starts
@@ -264,6 +299,10 @@ impl Edits {
         }
         if keep {
             for key in old_dirty {
+                // one that is not shown now may be shown again
+                if let (false, Some(was)) = (self.originals.contains_key(&key), was.get(&key)) {
+                    self.originals.insert(key.clone(), was.clone());
+                }
                 if let Some(value) = old.get(&key) {
                     if self.originals.get(&key) != Some(value) {
                         self.buffers.insert(key.clone(), value.clone());
@@ -273,6 +312,15 @@ impl Edits {
             }
         } else {
             self.marks.clear();
+        }
+    }
+
+    /// What a field shows is saved: it is what the field came with, and no edit.
+    pub fn stands(&mut self, key: &str) {
+        self.dirty.remove(key);
+        self.starts.remove(key);
+        if let Some(value) = self.buffers.get(key) {
+            self.originals.insert(key.to_string(), value.clone());
         }
     }
 
@@ -286,10 +334,46 @@ impl Edits {
         }
     }
 
-    pub fn reset(&mut self) {
-        self.buffers.clone_from(&self.originals);
-        self.dirty.clear();
+    /// The edits of these fields are of others now, by the fields' ids.
+    pub fn rename(&mut self, ids: &BTreeMap<String, String>) {
+        let new = |key: &str| {
+            let (id, part) = key.split_at(key.find('#').unwrap_or(key.len()));
+            ids.get(id).map(|to| format!("{to}{part}"))
+        };
+        fn renamed<T>(values: &mut BTreeMap<String, T>, new: impl Fn(&str) -> Option<String>) {
+            let (moved, mut rest): (Vec<_>, BTreeMap<_, _>) = {
+                let all = std::mem::take(values).into_iter();
+                let (moved, rest): (Vec<_>, Vec<_>) = all.partition(|(key, _)| new(key).is_some());
+                (moved, rest.into_iter().collect())
+            };
+            // one that was there is of a field that shows what the screen came with
+            rest.extend(moved.into_iter().filter_map(|(key, value)| Some((new(&key)?, value))));
+            *values = rest;
+        }
+        renamed(&mut self.buffers, new);
+        renamed(&mut self.originals, new);
+        renamed(&mut self.marks, new);
+        renamed(&mut self.starts, new);
+        let dirty = std::mem::take(&mut self.dirty).into_iter();
+        self.dirty = dirty.map(|key| new(&key).unwrap_or(key)).collect();
+    }
+
+    /// Give up all edits but those of `kept`.
+    pub fn reset_but(&mut self, kept: &BTreeSet<String>) {
+        let given_up: Vec<String> = self.dirty.iter().filter(|key| !kept.contains(*key)).cloned().collect();
+        self.drop_keys(&given_up);
         self.marks.clear();
+    }
+
+    /// What a field came with is this now, as it was saved; the user typed on, which stays an edit.
+    pub fn came_with(&mut self, key: &str, value: String) {
+        self.starts.remove(key);
+        if self.buffers.get(key) == Some(&value) {
+            self.dirty.remove(key);
+        } else {
+            self.dirty.insert(key.to_string());
+        }
+        self.originals.insert(key.to_string(), value);
     }
 
     pub fn mark(&self, key: &str) -> Option<&str> {
@@ -329,8 +413,31 @@ pub enum Then {
     AssistBack(String),
     /// End the leave to change documents without asking.
     AssistGrants,
+    /// Submit a form though the screen changed since it was read.
+    Save(Box<Save>),
     /// Only close: an Esc that leaves the form's edits.
     Nothing,
+}
+
+/// A submit held back by a question: the form's id, what comes after it and the button that was pressed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Save {
+    pub form: String,
+    pub then: Option<Then>,
+    pub pressed: Option<String>,
+}
+
+/// A field that was typed in and whose value another changed meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedOver {
+    pub key: String,
+    /// Its title.
+    pub label: String,
+    /// The value typed and the one the server has now, as the field shows them.
+    pub mine: String,
+    pub theirs: String,
+    /// In a form filled in together the field shows the other's value until this one, as it was typed, is kept.
+    pub draft: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,6 +449,11 @@ pub enum ConfirmKind {
     /// An Assist approval: its summary and "Field: current → proposed" lines; Approve, Edit in screen (when offered)
     /// or Reject.
     Approval(AssistApproval),
+    /// A field typed in that another changed: Keep mine or Take theirs, starting at Keep mine.
+    Changed(TypedOver),
+    /// A save of a form on a screen that changed since it was read: Cancel, Read it first or Save anyway, starting at Read
+    /// it first.
+    Stale,
     /// The answer of a worker, whole, and what its manager gets of it ([`crate::assist::workers::CHOICES`]).
     Answer(crate::assist::workers::Answer),
 }
@@ -388,10 +500,37 @@ impl Confirm {
         }
     }
 
+    pub fn changed(field: TypedOver) -> Self {
+        Self {
+            kind: ConfirmKind::Changed(field),
+            then: Then::Nothing,
+            at: 0,
+            from: 0,
+            seen: 0,
+        }
+    }
+
+    /// Whether it asks about what was typed in the field `key`.
+    pub fn is_about(&self, key: &str) -> bool {
+        matches!(&self.kind, ConfirmKind::Changed(field) if field.key == key)
+    }
+
+    pub fn stale(save: Save) -> Self {
+        Self {
+            kind: ConfirmKind::Stale,
+            then: Then::Save(Box::new(save)),
+            at: 1,
+            from: 0,
+            seen: 0,
+        }
+    }
+
     pub fn choices(&self) -> &'static [&'static str] {
         match &self.kind {
             ConfirmKind::Leave => &["Stay", "Discard", "Save"],
             ConfirmKind::Ask(_) => &["No", "Yes"],
+            ConfirmKind::Changed(_) => &["Keep mine", "Take theirs"],
+            ConfirmKind::Stale => &["Cancel", "Read it first", "Save anyway"],
             ConfirmKind::Approval(card) if card.plan.is_some() => card.plan.unwrap_or_default(),
             ConfirmKind::Approval(card) => match (card.can_edit, card.details.is_empty()) {
                 (true, true) => &["Approve", "Edit in screen", "Reject"],
@@ -455,6 +594,30 @@ mod tests {
         assert!(lanes.push(Purpose::Transition, options(2)).is_none());
         assert_eq!(lanes.take().len(), 1);
         assert!(lanes.any_busy());
+    }
+
+    /// Only what was typed over a value that is another now is asked about.
+    #[test]
+    fn a_field_typed_in_whose_value_changed_is_found() {
+        let values = |one: &[(&str, &str)]| -> BTreeMap<String, String> {
+            one.iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        };
+        let mut edits = Edits::default();
+        edits.load(
+            values(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4"), ("e", "")]),
+            false,
+        );
+        // a first choice the client made is typed over the server's value
+        edits.set_start("e", "first".to_string());
+        for key in ["a", "b", "c", "e"] {
+            edits.set(key, "typed".to_string());
+        }
+        let fresh = values(&[("a", "9"), ("b", "2"), ("c", "typed"), ("d", "9"), ("e", "")]);
+        assert_eq!(edits.changed_under(&fresh), vec!["a".to_string()]);
+        // gone from the screen: nothing to ask
+        assert!(edits.changed_under(&BTreeMap::new()).is_empty());
     }
 
     #[test]

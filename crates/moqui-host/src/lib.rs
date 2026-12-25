@@ -195,8 +195,11 @@ pub mod tui_remote;
 // `moqui term`: read and drive terminal sessions on a running server (plans/archive/Terminal-Fancy2.md §4.3)
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod term_cli;
+// `moqui watch`: wait until a page, a sheet, a screen or a record of a running server changes
 pub mod types;
 pub mod usage;
+#[cfg(all(feature = "devtools", feature = "tui"))]
+mod watch_cli;
 // The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine,
 // the notification socket and the terminal.
 #[cfg(any(feature = "axum", feature = "ssh", feature = "xmpp", feature = "edge"))]
@@ -1215,6 +1218,24 @@ where
                 let _ = rest;
                 Err(moqui_lib::error::Error::new(
                     "moqui term is not built into this host: it is in the Maximal (default) and Debug packages (the \
+                     devtools feature)",
+                ))
+            }
+        }
+        [command, rest @ ..] if command == "watch" => {
+            #[cfg(all(feature = "devtools", feature = "tui"))]
+            {
+                let code = watch_cli::dispatch(rest)?;
+                if code != 0 {
+                    std::process::exit(code);
+                }
+                Ok(None)
+            }
+            #[cfg(not(all(feature = "devtools", feature = "tui")))]
+            {
+                let _ = rest;
+                Err(moqui_lib::error::Error::new(
+                    "moqui watch is not built into this host: it is in the Maximal (default) and Debug packages (the \
                      devtools feature)",
                 ))
             }

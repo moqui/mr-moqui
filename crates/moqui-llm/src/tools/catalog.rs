@@ -396,7 +396,9 @@ impl Catalog {
         }
         for tool in registered() {
             let spec = tool.spec();
+            // an agent outside has a `watch` of its own (`mcp/watch.rs`), as this one tells a conversation
             if !spec.lazy
+                || (mcp && spec.name == crate::agent_watch::TOOL)
                 || policy.pins(&spec.name)
                 || !spec.needs.iter().all(|need| caps.has(need))
                 || !(spec.needs_any.is_empty() || spec.needs_any.iter().any(|need| caps.has(need)))

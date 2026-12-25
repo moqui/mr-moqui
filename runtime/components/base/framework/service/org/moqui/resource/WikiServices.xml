@@ -942,7 +942,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="parentWikiPageId"><description>The parent page by its id, instead of parentPath (a page tree drop);
                 in the same space</description></parameter>
             <parameter name="pageName" required="true">
-                <description>This is required for better usability. If pageName == wikiSpaceId is treated as the root page.
+                <description>This is required for better usability. If pageName == wikiSpaceId is treated as the root page, and
+                    with a wikiPageId the page keeps the name and place it has.
                     Letters, digits and combining marks (never first) of any script, spaces and . , ' - _ : ( ) ! ? only;
                     never . or .., and at most 240 bytes in UTF-8 (a file name on disk is 255 at most, with the extension).
                     Saved in NFC.</description>
@@ -954,6 +955,11 @@ along with this software (see the LICENSE.md file). If not, see
                 otherwise an html page is filtered like parameter.allow-html=safe and an md page's raw HTML the same way
                 (StringUtilities.cleanMarkdown). A txt page, and a page of a type of no renderer, is stored as it is:
                 render#WikiPage shows it as text.</description></parameter>
+            <parameter name="baseText" allow-html="any"><description>Of a Markdown page: the text that pageText was made from.
+                What the page has beyond that stays in it, and a change of the same lines is refused. For who writes the page
+                again from their own copy, without a mergedText they were answered.</description></parameter>
+            <parameter name="baseVersionName"><description>The version that pageText was made from: once another was written the
+                save is refused, also when that was while this one waited for the page</description></parameter>
             <parameter name="sequenceNum" type="Integer"/>
             <parameter name="versionNote"><description>The note of the version this save makes (a named version)</description></parameter>
             <parameter name="historyUserId"><description>The user a save made as the system is for (a service that checked
@@ -965,6 +971,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pagePath"/>
             <parameter name="encodedPagePath"/>
             <parameter name="versionName"><description>The version this save made; empty when the text was unchanged</description></parameter>
+            <parameter name="mergedText"><description>The page's text as it is now, given when it has what others wrote besides
+                pageText. A caller that writes the page again goes on from this text, or gives its own as baseText: a text
+                without what they wrote takes that out.</description></parameter>
+            <parameter name="conflict" type="Boolean"><description>True beside the error of a save that is refused for what others
+                wrote (baseVersionName, baseText, or their changes of the same lines in no version yet), and not with any
+                other error</description></parameter>
             <parameter name="createdRecord" type="Boolean"/>
         </out-parameters>
         <actions>
@@ -1123,6 +1135,31 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError()"><return/></if>
             <set field="wikiType" from="fileType.wikiType"/>
 
+            <!-- a page people or agents edit together: what they wrote that is in no version yet goes into this text, and one who
+                changed the same lines is not written over. Its document's own save comes here too, and is given the document as
+                it is now that the page is held -->
+            <set field="coEdited" from="null"/>
+            <set field="mergedText" from="null"/>
+            <if condition="!createdRecord &amp;&amp; (wikiType == 'md' || wikiType == 'markdown') &amp;&amp; (baseText != null || ec.entity.find('moqui.resource.CollabDocument')
+                    .condition('documentKey', 'WikiPage:' + wikiPageId).selectField('documentKey').disableAuthz().one() != null)">
+                <!-- called from a script, as a service-call returns at once on an error, and conflict goes with it -->
+                <script><![CDATA[
+                    coEdited = ec.service.sync().name('org.moqui.resource.CollabServices.merge#CollabPageText').disableAuthz()
+                        .parameters({documentKey: 'WikiPage:' + wikiPageId, pageLocation: pageReference.location, baseText, pageText}).call()
+                    if (ec.message.hasError()) conflict = !!coEdited?.conflict
+                ]]></script>
+                <if condition="ec.message.hasError()"><return/></if>
+                <if condition="coEdited?.mergedText != null"><set field="pageText" from="coEdited.mergedText"/></if>
+            </if>
+            <!-- the version is compared now that the page is held: a caller that did so before may have waited for another save -->
+            <if condition="!createdRecord &amp;&amp; baseVersionName &amp;&amp; pageReference.supportsVersion()">
+                <set field="presentVersionName" from="pageReference.getCurrentVersion()?.versionName"/>
+                <if condition="presentVersionName &amp;&amp; presentVersionName != baseVersionName">
+                    <set field="conflict" from="true"/>
+                    <return error="true" message="This page was saved by someone else since you opened it"/>
+                </if>
+            </if>
+
             <!-- unless WikiSpace.allowAnyHtml = Y filter the HTML: an html page's, and the raw HTML of an md page; a txt
                 page is escaped when it is rendered (render#WikiPage), not cleaned here -->
             <if condition="wikiSpace.allowAnyHtml != 'Y' &amp;&amp; wikiType == 'html'">
@@ -1131,6 +1168,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiSpace.allowAnyHtml != 'Y' &amp;&amp; pageText != null &amp;&amp; (wikiType == 'md' || wikiType == 'markdown')">
                 <script>pageText = StringUtilities.cleanMarkdown(pageText)</script>
             </if>
+            <if condition="coEdited?.mergedText != null"><set field="mergedText" from="pageText"/></if>
 
             <if condition="wikiType == 'excalidraw'"><script><![CDATA[
                 try {
@@ -1150,6 +1188,11 @@ along with this software (see the LICENSE.md file). If not, see
                     updatedPage = true
                 }
             </script>
+            <if condition="(updatedPage || coEdited?.documentSave) &amp;&amp; coEdited?.documentState != null">
+                <service-call name="org.moqui.resource.CollabServices.store#CollabPageText" disable-authz="true"
+                    in-map="{documentKey:'WikiPage:' + wikiPageId, pageText:pageText, versionName:versionName, documentState:coEdited.documentState}"/>
+                <if condition="ec.message.hasError()"><return/></if>
+            </if>
             <if condition="updatedPage">
                 <if condition="editorSave"><then>
                     <service-call disable-authz="true" name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
@@ -2147,6 +2190,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // a board's co-editing and meetings: an open room of it closes at its server's next tick (the row gone)
             find('moqui.resource.CollabDocumentEditor', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
+            find('moqui.resource.CollabDocumentAgent', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.resource.CollabDocument', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.call.CallBoard', {wikiPageId}).deleteAll()
             find('moqui.call.CallLink', {wikiPageId}).updateAll({wikiPageId:null})

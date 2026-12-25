@@ -5029,7 +5029,7 @@
                     : _createCommentVNode("", true)
             }
         } },
-        "m-assist-tasks": { hash: "a4fc13c3", make: function (Vue) {
+        "m-assist-tasks": { hash: "5e786ed1", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -5086,7 +5086,7 @@
                                     lines: "1"
                                   }, {
                                     default: _withCtx(() => [
-                                      _createTextVNode(_toDisplayString(item.conversationTitle) + _toDisplayString(item.surface ? ' · ' + item.surface : '') + _toDisplayString(item.errorText ? ' · ' + item.errorText : ''), 1)
+                                      _createTextVNode(_toDisplayString(item.outside ? _ctx.labels.outsideAgent : item.conversationTitle) + _toDisplayString(item.surface ? ' · ' + item.surface : '') + _toDisplayString(item.errorText ? ' · ' + item.errorText : ''), 1)
                                     ]),
                                     _: 2
                                   }, 1024)
@@ -5099,18 +5099,21 @@
                               }, {
                                 default: _withCtx(() => [
                                   _createElementVNode("div", { class: "row no-wrap" }, [
-                                    _createVNode(_component_q_btn, {
-                                      flat: "",
-                                      dense: "",
-                                      "no-caps": "",
-                                      size: "sm",
-                                      color: "primary",
-                                      label: _ctx.labels.open,
-                                      onClick: $event => (_ctx.openOne(item))
-                                    }, null, 8, ["label", "onClick"]),
-                                    (group.key === 'running' || group.key === 'watching')
+                                    (!item.outside)
                                       ? (_openBlock(), _createBlock(_component_q_btn, {
                                           key: 0,
+                                          flat: "",
+                                          dense: "",
+                                          "no-caps": "",
+                                          size: "sm",
+                                          color: "primary",
+                                          label: _ctx.labels.open,
+                                          onClick: $event => (_ctx.openOne(item))
+                                        }, null, 8, ["label", "onClick"]))
+                                      : _createCommentVNode("", true),
+                                    (group.key === 'running' || group.key === 'watching')
+                                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 1,
                                           flat: "",
                                           dense: "",
                                           "no-caps": "",
@@ -8516,12 +8519,12 @@
               ], 10, ["id"]))
             }
         } },
-        "m-coedit": { hash: "a5ab9562", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, createBlock: _createBlock, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, mergeProps: _mergeProps, createCommentVNode: _createCommentVNode } = Vue
+        "m-coedit": { hash: "241321a5", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, createBlock: _createBlock, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
-              const _component_m_avatar = _resolveComponent("m-avatar")
               const _component_q_icon = _resolveComponent("q-icon")
+              const _component_m_avatar = _resolveComponent("m-avatar")
               const _component_m_rich_text = _resolveComponent("m-rich-text")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -8533,14 +8536,39 @@
                   role: "status"
                 }, [
                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.people, (person) => {
-                    return (_openBlock(), _createBlock(_component_m_avatar, {
-                      key: person.key,
-                      class: _normalizeClass(["m-coedit-peer", { 'm-coedit-looks-on': !person.edits }]),
-                      name: person.name,
-                      "user-id": person.userId,
-                      size: "22px",
-                      tooltip: ""
-                    }, null, 8, ["class", "name", "user-id"]))
+                    return (_openBlock(), _createElementBlock(_Fragment, {
+                      key: person.key
+                    }, [
+                      (person.agent)
+                        ? (_openBlock(), _createElementBlock("span", {
+                            key: 0,
+                            class: "m-coedit-peer m-coedit-agent text-caption",
+                            title: person.label
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_smart_toy",
+                              size: "16px",
+                              "aria-hidden": "true"
+                            }),
+                            _createElementVNode("span", { class: "m-coedit-agent-for" }, _toDisplayString(person.parts[0]), 1),
+                            _createElementVNode("span", { class: "m-coedit-agent-name" }, _toDisplayString(person.parts[1]), 1),
+                            _createElementVNode("span", { class: "m-coedit-agent-for" }, _toDisplayString(person.parts[2]), 1),
+                            (person.section)
+                              ? (_openBlock(), _createElementBlock("span", {
+                                  key: 0,
+                                  class: "m-coedit-agent-section"
+                                }, _toDisplayString(person.section), 1))
+                              : _createCommentVNode("", true)
+                          ], 8, ["title"]))
+                        : (_openBlock(), _createBlock(_component_m_avatar, {
+                            key: 1,
+                            class: _normalizeClass(["m-coedit-peer", { 'm-coedit-looks-on': !person.edits }]),
+                            name: person.name,
+                            "user-id": person.userId,
+                            size: "22px",
+                            tooltip: ""
+                          }, null, 8, ["class", "name", "user-id"]))
+                    ], 64))
                   }), 128)),
                   _createVNode(_component_q_icon, {
                     name: _ctx.stateIcon,
@@ -15753,8 +15781,8 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "4db1884c", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport } = Vue
+        "m-shell-tray": { hash: "785abc82", make: function (Vue) {
+            const { normalizeClass: _normalizeClass, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_badge = _resolveComponent("q-badge")
@@ -15763,6 +15791,9 @@
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_separator = _resolveComponent("q-separator")
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
               const _component_m_dynamic_container = _resolveComponent("m-dynamic-container")
               const _component_q_card = _resolveComponent("q-card")
               const _component_q_page_sticky = _resolveComponent("q-page-sticky")
@@ -15784,9 +15815,26 @@
                           flat: "",
                           bordered: "",
                           square: "",
-                          class: "m-tray column no-wrap"
+                          class: "m-tray column no-wrap",
+                          style: _normalizeStyle(_ctx.ownWidth ? {width: _ctx.$root.trayWidthShown + 'px'} : undefined)
                         }, {
                           default: _withCtx(() => [
+                            (_ctx.canResize)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  class: _normalizeClass(["m-drawer-resize m-tray-resize", {'m-drawer-resize-active': _ctx.$root.trayResizing}]),
+                                  role: "separator",
+                                  "aria-orientation": "vertical",
+                                  tabindex: "0",
+                                  "aria-label": _ctx.$root.labels.resizeTray,
+                                  "aria-valuenow": _ctx.$root.trayWidthShown,
+                                  "aria-valuemin": Math.min(_ctx.moqui.traySizes.min, _ctx.$root.trayWidthMax),
+                                  "aria-valuemax": _ctx.$root.trayWidthMax,
+                                  title: _ctx.$root.labels.resizeTray,
+                                  onPointerdown: _ctx.$root.trayResizeStart,
+                                  onKeydown: _ctx.$root.trayResizeKey
+                                }, null, 42, ["aria-label", "aria-valuenow", "aria-valuemin", "aria-valuemax", "title", "onPointerdown", "onKeydown"]))
+                              : _createCommentVNode("", true),
                             _createElementVNode("div", { class: "row items-center no-wrap q-pl-xs" }, [
                               _createVNode(_component_q_tabs, {
                                 "model-value": _ctx.$root.trayTab,
@@ -15909,9 +15957,52 @@
                                   "data-tray-tab": tab.key,
                                   onScroll: $event => (_ctx.onScroll(tab.key, $event))
                                 }, [
+                                  (tab.key === 'dialer' && _ctx.$root.missedCalls)
+                                    ? (_openBlock(), _createBlock(_component_q_item, {
+                                        key: 0,
+                                        id: "m-tray-missed-calls",
+                                        clickable: "",
+                                        dense: "",
+                                        class: "rounded-borders",
+                                        onClick: $event => (_ctx.$root.openMissedCalls())
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_phone_missed",
+                                                color: "negative"
+                                              })
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.$root.labels.missedCalls), 1)
+                                            ]),
+                                            _: 1
+                                          }),
+                                          _createVNode(_component_q_item_section, { side: "" }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_badge, {
+                                                color: "negative",
+                                                rounded: ""
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.$root.missedCalls.count), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["onClick"]))
+                                    : _createCommentVNode("", true),
                                   (_ctx.$root.trayLoaded[tab.key])
                                     ? (_openBlock(), _createBlock(_component_m_dynamic_container, {
-                                        key: 0,
+                                        key: 1,
                                         ref_for: true,
                                         ref: (vm) => { _ctx.containers[tab.key] = vm; },
                                         id: 'm-tray-' + tab.key,
@@ -15925,7 +16016,7 @@
                             }), 128))
                           ]),
                           _: 1
-                        })
+                        }, 8, ["style"])
                       ], 8, ["to", "disabled"]))
                     ]),
                     _: 1
@@ -18413,7 +18504,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "ff7a8e01", make: function (Vue) {
+        "m-watch-layer": { hash: "b7d29d82", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -18448,13 +18539,13 @@
                       }, null, 8, ["bar", "class"]))
                     : _createCommentVNode("", true)
                 ], 8, ["to", "disabled"])),
-                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed) || (_ctx.peopleCount && !_ctx.s.peopleOpen))
+                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed) || (_ctx.peopleChip && !_ctx.s.peopleOpen))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 0,
                       class: "m-watch-chips",
                       role: "status"
                     }, [
-                      (_ctx.peopleCount && !_ctx.s.peopleOpen)
+                      (_ctx.peopleChip && !_ctx.s.peopleOpen)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 0,
                             dense: "",
@@ -18465,7 +18556,7 @@
                             icon: "sym_o_group",
                             class: "q-px-sm",
                             "data-watch": "people",
-                            label: _ctx.peopleCount === 1 ? _ctx.t('1 other here') : _ctx.t('${n} others here').replace('${n}', _ctx.peopleCount),
+                            label: _ctx.peopleChip,
                             onClick: _ctx.people
                           }, null, 8, ["label", "onClick"]))
                         : _createCommentVNode("", true),
@@ -18706,7 +18797,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-watch-people": { hash: "440a82ce", make: function (Vue) {
+        "m-watch-people": { hash: "f53680af", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, createCommentVNode: _createCommentVNode, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -18729,10 +18820,10 @@
                         class: "row items-center no-wrap q-gutter-x-sm m-watch-person"
                       }, [
                         _createVNode(_component_q_icon, {
-                          name: "sym_o_person",
+                          name: person.agent ? 'sym_o_smart_toy' : 'sym_o_person',
                           size: "sm",
                           "aria-hidden": "true"
-                        }),
+                        }, null, 8, ["name"]),
                         _createElementVNode("div", { class: "col ellipsis" }, [
                           _createElementVNode("span", {
                             textContent: _toDisplayString(_ctx.nameOf(person))

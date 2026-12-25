@@ -42,6 +42,9 @@
     // a drag whose pointer is this close to an edge snaps to that half, and this close to a corner along an edge to its quarter
     const EDGE = 16;
     const CORNER = 96;
+    // an open strip above or below the page has landing zones of its own (stripZone): each an eighth of its width, this far from
+    // the strip's outer edge and from the page, so a title bar resting at either is outside them
+    const STRIP_MARGIN = 48;
     // CSS pixels from the bottom for following a taller viewport, or from a line for a resize grip.
     const MAGNET = 16;
     // what an arrow key moves or resizes a window by, the gap arranging leaves, and the offset of a cascade
@@ -117,8 +120,8 @@
         //   focus(key, bodyEl): give the content the keys (the first focusable element of the body otherwise);
         //   gatherLabel: an Arrange item that docks every window of the kind (§10.4's Gather);
         //   home(key, float): where the content docks, measured when a drag starts: {rect, edge}, or null for nowhere now. A
-        //     window dragged to that edge of the area (left, right, top or bottom; outside the corners), or with no edge onto
-        //     the rect, shows the rect as a Dock outline and docks at the drop, in place of that edge's snap (§15);
+        //     window dragged to that edge of the area (left, right, top or bottom; outside the corners and the open strips), or
+        //     with no edge onto the rect, shows the rect as a Dock outline and docks at the drop, in place of that edge's snap (§15);
         //   overModal(): true while the kind's window is to be used over a modal dialog (Assist beside a page's dialog): the layer
         //     goes over the dialogs and the other windows are hidden until it answers false (overKind);
         //   close(key, float): Close asked; true keeps the window, minimized, instead of ending it (a call goes on, Terminal-Fancy2
@@ -494,7 +497,7 @@
                 }
             });
         },
-        // Full width at the center or half at a corner. Closed edges retain their half/quarter zones.
+        // What a window tiled in an open strip takes: its full width (top, bottom) or a half. Null for a closed strip.
         edgeRect(zone) {
             const side = edgeOf(zone), {area, reserved} = floats.state;
             const h = reserved[side];
@@ -583,6 +586,21 @@
             if (bottom) return "bottom";
             return null;
         },
+        // The zone of a pointer over an open strip, which has its own in place of the edges' and corners': undefined outside the
+        // strips; the strip's half around the middle of its left or right half, its full width around its center; null elsewhere,
+        // out to the edges and into the corners, where the window stays as it is dragged. rect is the window under the pointer,
+        // before it is kept inside the area: one that just rests on the outer edge stays free too, wherever its bar is.
+        stripZone(px, py, area, reserved, rect) {
+            const bottom = area.y + area.h;
+            const side = reserved.top && py < area.y + reserved.top ? "top" : reserved.bottom && py >= bottom - reserved.bottom ? "bottom" : null;
+            if (!side) return undefined;
+            const depth = side === "top" ? py - area.y : bottom - py;
+            if (depth < STRIP_MARGIN || depth > reserved[side] - STRIP_MARGIN) return null;
+            const gap = side === "top" ? rect.y - area.y : bottom - rect.y - rect.h;
+            if (Math.abs(gap) <= MAGNET) return null;
+            const near = (part) => Math.abs(px - area.x - area.w * part) <= area.w / 16;
+            return near(1 / 4) ? side + "-left" : near(1 / 2) ? side : near(3 / 4) ? side + "-right" : null;
+        },
         snapRect(zone, area) {
             const halfW = Math.round(area.w / 2), halfH = Math.round(area.h / 2);
             const x = zone.indexOf("right") >= 0 ? area.x + area.w - halfW : area.x;
@@ -650,12 +668,15 @@
                         f.h = own.h;
                     }
                 }
-                const rect = floats.clampRect({ x: start.x + x - cx, y: start.y + y - cy, w: start.w, h: start.h }, s.area, min);
+                const dragged = { x: start.x + x - cx, y: start.y + y - cy, w: start.w, h: start.h };
+                const rect = floats.clampRect(dragged, s.area, min);
                 f.x = rect.x;
                 f.y = rect.y;
                 if (home === undefined) home = floats.homeOf(f);
-                const zone = floats.snapZone(x, y, s.area);
-                if (floats.atHome(home, zone, x, y)) {
+                const strip = floats.stripZone(x, y, s.area, s.reserved, dragged);
+                const zone = strip === undefined ? floats.snapZone(x, y, s.area) : strip;
+                // a home at an edge is at the window's edge zones, never over an open strip, whose zones have the same names
+                if (floats.atHome(home, strip === undefined ? zone : null, x, y)) {
                     gesture.zone = "home";
                     s.snap = { id, zone: "home", rect: rectOf(home.rect) };
                 } else {
@@ -671,7 +692,7 @@
                     // its place before the drag is the one kept for the next time it floats
                     Object.assign(f, floats.clampRect(start, s.area, min));
                     floats.dock(id);
-                } else if (gesture.moved && gesture.zone) floats.snapTo(id, gesture.zone, start);
+                } else if (gesture.moved && gesture.zone) floats.snapTo(id, gesture.zone, floats.clampRect(start, s.area, min));
                 else floats.save();
                 return gesture;
             };

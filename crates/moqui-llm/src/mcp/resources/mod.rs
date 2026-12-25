@@ -300,7 +300,11 @@ impl Kind {
 /// Whether the MCP agent's role groups let it run `service` (an agent with none is bounded by the caller alone), as
 /// an exposed service's tool is (`tools::catalog`); a check that cannot be read refuses.
 pub(super) fn role_permits(ctx: &Ctx<'_>, service: &str) -> bool {
-    let groups = ctx.agent.role_groups();
+    groups_permit(&ctx.agent.role_groups(), service)
+}
+
+/// Whether the role groups of an agent let it run `service` ([`role_permits`]); none bound nothing.
+pub(crate) fn groups_permit(groups: &[String], service: &str) -> bool {
     if groups.is_empty() {
         return true;
     }
@@ -312,7 +316,7 @@ pub(super) fn role_permits(ctx: &Ctx<'_>, service: &str) -> bool {
             return false;
         }
     };
-    match moqui_core::user::group_permits(&groups, "AT_SERVICE", service, &action) {
+    match moqui_core::user::group_permits(groups, "AT_SERVICE", service, &action) {
         Ok(permits) => permits,
         Err(error) => {
             tracing::error!(

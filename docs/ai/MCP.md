@@ -174,17 +174,17 @@ only). Before the request is used:
 | `Content-Type: application/json` | 415 |
 | `Accept`, when sent, takes `application/json` | 406 |
 | one request object (no batch, no response); a notification is 202 with no body | 400 `-32700`/`-32600` |
-| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call` and `prompts/get` the name, for `resources/read` the uri) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
+| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`, `prompts/get` and `events/poll` the name, for `resources/read` the uri) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
 | `_meta` names `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` | 400 `-32602` |
 | a version the server takes (`protocol-version`) | 400 `-32022` with `{supported, requested}` |
-| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/templates/list`, `resources/read`) | 404 `-32601` |
+| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/templates/list`, `resources/read`, `events/list`, `events/poll`) | 404 `-32601` |
 
 Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`. The CORS preflight allows the
 `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers; robots.txt disallows `/mcp`.
 
 ## Discovery and the tools
 
-`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}, "resources": {}}`) and the connect-time instructions
+`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}, "resources": {}}`, with the extension `io.modelcontextprotocol/events` while agents may watch) and the connect-time instructions
 (`framework/prompt/mcp.md`: the order to discover in, an absent field is null, paging, dates, writes), with `ttlMs` and
 `cacheScope: "public"`.
 
@@ -195,6 +195,8 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
 - `run_tool`, wherever `screen` is: it runs the [tools a screen defines](Assist.md#screen-tools) on the page its `screen`
   names (`/apps/...?id=1`), a read at once, while each write waits for approval, since an MCP call has no conversation to
   allow a document in;
+- `watch`, while agents may watch (`llm-facade/agent-watch`) and the MCP agent's policy offers it, but not to a remote chat member:
+  [Watching for changes](#watching-for-changes);
 - on a dev instance with the dev-aide loaded, for a caller with a Dev AIDE permission (`DEV_AIDE_VIEW`,
   `DEV_AIDE_EXTEND` or `DEV_AIDE`), the dev tools a component registers for MCP (`ToolSpec.mcp`, the `dev.aide`
   capability): `artifact` (find, describe, refs of one reference type or prefix with `refType`, at, and `trace`: the
@@ -246,6 +248,67 @@ faked) and `crates/moqui-host/src/presenter/control_tests.rs` (who starts, direc
 `screen` takes a `session`: leave it out and the call opens a new screen session, whose id the result names (in its
 text and as `_meta["org.moqui/session"]`); pass it to go on from that screen. A session is the caller's alone, and one
 waiting for an approval is busy until it is decided.
+
+## Pages edited together
+
+Two exposed services let agents of other programs work on one wiki page with people and with each other, as Assist does
+([Assist](Assist.md#pages-edited-together)): `page_read` and `page_edit`. `page` is the page's id, its space and path (`SPACE/Parent/Page`),
+or its address among the [resources](#resources) (`moqui://wiki/SPACE/Parent/Page`).
+
+- A plan that several agents work on goes like this: each has a connection of its own (a login key each), watches the page
+  ([below](#watching-for-changes)), reads it, takes a section with `working_on`, makes small changes, and gives the section back
+  with an empty `working_on`.
+- `page_edit` is a write, so each call waits for the user's approval. An administrator may let the user's agents edit pages with
+  no question each time by the exposure's [approval mode](#calls-and-approvals) `AgamPolicy`: that holds for every page the user may change.
+  The approval names the page by its title and place.
+- An agent is known to the others by the name its client gives and the user it works for. Two sessions of one program over one connection
+  are one agent to them, and hold one section between them: the second to take one gives up the first's, and neither is warned of the
+  other. They can still work on one page, in small changes, and watch it with `own`.
+
+## Watching for changes
+
+An agent that works with others on one document, or follows a record, need not read it again and again: it is told when it changes, what
+and by whom, and never the content. Three ways stand on the same rows (`moqui.agent.AgentWatch`), as no one way reaches every
+program. All are reads, so a read-only grant has them too. What may be watched, and what is told of it, is as
+[Assist](Assist.md#watching-for-changes) has it for the server's own agents: a wiki `page` or board, a `sheet`, a screen `path`,
+one record of a screen (`path` with `entity` and `id`), or a record by itself with the permission `AgentWatchAll`.
+
+**The tool `watch`**:
+
+| `action` | |
+|---|---|
+| `start` | Watches a target for `hours` (24) and answers a **position**, such as `100012.0`. The same target again answers the watch there is |
+| `wait` | With the position as `since`: answers when something came after it, or that nothing did in `seconds` (45, and 50 at most, as clients end a call after a minute). It names what changed and the next position. Several positions with a space between wait for any of them |
+| `list`, `stop` | What the connection watches; end one (`watch`) |
+
+- **The client holds its place.** The server marks nothing as told, so an answer that was lost is asked for again with the same `since`,
+  and each of several agents that share a connection hears of everything. The last 20 changes of a watch are kept one by one; who
+  is further behind is told how many came before those.
+- **A watch belongs to the connection**: the OAuth grant, the login key or the app password. Another connection of the same user has none
+  of it. It ends with its time, with the connection, or when the user may not see its target any more; a wait answers that too, after
+  what changed before it. The user (the drawer's Tasks) and an administrator can end it.
+- **Bounds** are those of the other calls: the MCP agent's tool policy, and its role group for a page (`render#WikiPage`) and a sheet
+  (`get#Definition`).
+- **Titles, headings and names** are the words of others: they are in the text of an answer, marked as untrusted, and not in its
+  `structuredContent`, which has the watch, the position, the number and time of the changes and the names of fields.
+- **Changes over the same connection** are not told, as they are one's own. With `own` they are: several sessions of one coding agent on a
+  machine share its connection, so agents that edit one document together start their watches with it.
+- A wait holds no request worker. A user's agents may have 8 open at once and the server 64.
+
+**The command** `moqui watch --server URL --page ID` (or `--sheet`, `--path`, `--entity` with `--id`; `moqui help watch`) waits and ends: 0
+when something changed, 2 when its `--timeout` passed, 1 on an error. It prints what changed and the position, which goes in as
+`--since` the next time. A coding agent starts it in the background and goes on when it ends, so it needs no open call of its own.
+
+**Events**, for a client that asks by itself: the poll part of the MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415,
+in beta). `events/list` has the one event `moqui.changed`, whose arguments are the target and `own`. The first `events/poll`,
+with no cursor, begins the watch and answers a cursor; the next ones answer what came after theirs, each change an event with
+`watch`, `what`, `text`, `by`, `at`, `times`, `sections`, `removedSections`, `working`, `fields` and `gone`. `maxEvents` and `maxAgeMs` are taken. A cursor
+whose watch is gone begins another and says so with `truncated`, as does an answer to one that is further behind than what is kept.
+A watch that a poll began goes an hour after its last poll; one that was stopped is `-32024` until a poll with no cursor. An unknown event is
+`-32023`, what may not be watched `-32024`, one watch too many `-32025`. There is no `events/stream` and no webhook.
+
+The code is `crates/moqui-llm/src/mcp/watch.rs` and `crates/moqui-llm/src/agent_watch/outside.rs`, the command
+`crates/moqui-host/src/watch_cli.rs`; tested in `mcp/watch_tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
 
 ## Calls and approvals
 
@@ -411,8 +474,8 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and th
   disabled or removed has none.
 
 - **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
-  `chat_find_rooms` shows no message text of its other rooms. Its resources keep to the same rule: a wiki space only
-  of a room of its open turns, no drive and no report; its other reads follow its own grants.
+  `chat_find_rooms` shows no message text of its other rooms. Its resources, `page_read` and `page_edit` keep to the same rule:
+  a wiki space only of a room of its open turns, no drive and no report; its other reads follow its own grants.
 - **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
   caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
   text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).
