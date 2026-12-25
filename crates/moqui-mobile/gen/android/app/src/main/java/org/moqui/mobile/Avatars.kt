@@ -82,6 +82,8 @@ object Avatars {
                     failed[url] = System.currentTimeMillis() + ChatRules.AVATAR_RETRY_MS
                     return@execute
                 }
+                // signed out while the picture came: nothing of its chats is kept
+                if (account !in Native.accounts(app)) return@execute
                 val target = file(app, account, url)
                 target.parentFile?.mkdirs()
                 val out = ByteArrayOutputStream()
@@ -89,6 +91,10 @@ object Avatars {
                 val partial = File(target.parentFile, target.name + ".part")
                 partial.writeBytes(out.toByteArray())
                 if (!partial.renameTo(target)) partial.delete()
+                if (account !in Native.accounts(app)) {
+                    forget(app, account)
+                    return@execute
+                }
                 main.post(done)
             } catch (err: Exception) {
                 failed[url] = System.currentTimeMillis() + ChatRules.AVATAR_RETRY_MS
