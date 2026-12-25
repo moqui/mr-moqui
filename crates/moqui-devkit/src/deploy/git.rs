@@ -1896,6 +1896,9 @@ fn network_allowed(
         // the address that was checked; one of theirs for this very address, as long, still does (ASVS 1.3.6)
         config.push((format!("url.{}.insteadOf", source.url), source.url.clone()));
     }
+    if let Ok(remote) = remote_of(&source.url) {
+        config = ends_when_silent(&remote, config);
+    }
     Ok((source, config))
 }
 
@@ -1992,6 +1995,25 @@ fn address_pins(remote: &RemoteUrl, clone: Option<&Path>) -> Result<Vec<(String,
         Some(address) if remote.host().parse::<std::net::IpAddr>().is_err() => pins_to(remote, address.ip(), clone),
         _ => Ok(Vec::new()),
     }
+}
+
+/// How long the other side of a fetch may say nothing, in seconds: a git server at work on a large pack says so every few.
+const SILENT_SECONDS: u32 = 120;
+
+/// `config` for a fetch that a server which stops answering does not hold for good; one that goes on slowly is not
+/// ended.
+fn ends_when_silent(remote: &RemoteUrl, mut config: Vec<(String, String)>) -> Vec<(String, String)> {
+    if remote.is_web() {
+        config.push(("http.lowSpeedLimit".to_string(), "1".to_string()));
+        config.push(("http.lowSpeedTime".to_string(), SILENT_SECONDS.to_string()));
+    }
+    for (_, command) in config.iter_mut().filter(|(key, _)| key == "core.sshCommand") {
+        let every = SILENT_SECONDS / 4;
+        command.push_str(&format!(
+            " -o ConnectTimeout={every} -o ServerAliveInterval={every} -o ServerAliveCountMax=3"
+        ));
+    }
+    config
 }
 
 /// The pins of [`address_pins`] at `address`.

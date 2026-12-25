@@ -1304,3 +1304,23 @@ fn an_update_of_no_row_is_not_deployed_and_a_database_error_stays_a_fault() {
     );
     assert_eq!(failed.message(), "the database did not answer");
 }
+
+/// A fetch by the git command ends when the other side says nothing for a while, over https and over ssh.
+#[test]
+fn a_fetch_ends_when_the_other_side_is_silent() {
+    let config = |url: &str, given: Vec<(String, String)>| {
+        super::ends_when_silent(&moqui_lib::remote_url::RemoteUrl::parse(url).unwrap(), given)
+    };
+    let web = config("https://git.example.com/site.git", Vec::new());
+    assert!(
+        web.contains(&("http.lowSpeedTime".to_string(), "120".to_string())),
+        "{web:?}"
+    );
+    let pinned = vec![("core.sshCommand".to_string(), "ssh -o HostName=192.0.2.7".to_string())];
+    let ssh = config("ssh://git@git.example.com/site.git", pinned);
+    assert_eq!(ssh.len(), 1);
+    assert!(
+        ssh[0].1.starts_with("ssh -o HostName=192.0.2.7 -o ConnectTimeout=30 "),
+        "{ssh:?}"
+    );
+}
