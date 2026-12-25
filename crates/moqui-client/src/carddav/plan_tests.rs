@@ -243,7 +243,11 @@ fn synced(fake: &Fake) -> LocalState {
             ..LocalContact::default()
         })
         .collect();
-    LocalState { groups, contacts }
+    LocalState {
+        groups,
+        contacts,
+        ..LocalState::default()
+    }
 }
 
 fn contact_mut<'a>(local: &'a mut LocalState, href: &str) -> &'a mut LocalContact {
@@ -825,4 +829,100 @@ fn hrefs_uids_and_the_plan_json() {
         assert!(plan_json.get(key).is_some(), "{key} in {plan_json}");
     }
     assert!(plan_json["groupsAdd"][0].get("sourceId").is_some());
+}
+
+/// A few deletions go to the server at once. Many of one book wait: nothing of them is sent and the phone gets their
+/// ids to ask about, while other changes go on; what the person then said is done, the deletions sent or the cards
+/// brought back.
+#[test]
+fn many_deletions_at_once_wait_for_the_persons_word() {
+    let fake = Fake::new();
+    for n in 0..20 {
+        fake.card(&format!("{MINE}c{n:02}.vcf"), "\"1\"", &format!("Name {n}"));
+    }
+    let mut local = synced(&fake);
+    for n in 0..4 {
+        contact_mut(&mut local, &format!("{MINE}c{n:02}.vcf")).deleted = true;
+    }
+    let few = super::plan(&fake, &local).unwrap();
+    assert_eq!((few.stats.deleted_on_server, few.held.len()), (4, 0));
+
+    let mut local = synced(&fake);
+    let ids: Vec<i64> = (4..12)
+        .map(|n| {
+            let contact = contact_mut(&mut local, &format!("{MINE}c{n:02}.vcf"));
+            contact.deleted = true;
+            contact.id
+        })
+        .collect();
+    let edited = contact_mut(&mut local, &format!("{MINE}c15.vcf"));
+    edited.dirty = true;
+    edited.rows = name_rows("Edited");
+    fake.bump(MINE);
+    let before = fake.cards.borrow().len();
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.held, ids);
+    assert_eq!((plan.stats.deleted_on_server, plan.stats.uploaded), (0, 1));
+    assert!(
+        plan.deletes.is_empty(),
+        "they stay deleted on the phone meanwhile: {plan:#?}"
+    );
+    assert!(plan
+        .cards
+        .iter()
+        .all(|card| card.id.is_none_or(|id| !ids.contains(&id))));
+    assert_eq!(fake.cards.borrow().len(), before);
+
+    // two brought back, the others deleted on the server too
+    local.deletes_undone = ids[..2].to_vec();
+    local.deletes_approved = ids[2..].to_vec();
+    let plan = super::plan(&fake, &local).unwrap();
+    assert!(plan.held.is_empty());
+    assert_eq!(plan.stats.deleted_on_server, 6);
+    assert_eq!(fake.cards.borrow().len(), before - 6);
+    for n in 4..6 {
+        assert_eq!(written(&plan, &format!("{MINE}c{n:02}.vcf")).id, None, "written anew");
+    }
+}
+
+#[test]
+fn how_many_deletions_are_asked_about() {
+    for (deletes, cards, asked) in [
+        (1, 1, false),
+        (5, 5, false),
+        (6, 6, true),
+        (6, 30, false),
+        (7, 30, true),
+        (50, 1_000, false),
+        (51, 1_000, true),
+    ] {
+        assert_eq!(too_many(deletes, cards), asked, "{deletes} of {cards}");
+    }
+}
+
+/// A raw contact goes only to a card right in its own book.
+#[test]
+fn a_raw_contact_is_sent_only_to_a_card_of_its_book() {
+    assert!(in_book(&format!("{MINE}a.vcf"), MINE));
+    assert!(in_book(&format!("{MINE}a%20b.c.vcf"), MINE));
+    for href in [
+        format!("{SHARED}a.vcf"),
+        format!("{MINE}x/a.vcf"),
+        format!("{MINE}%2E%2e"),
+        format!("{MINE}..%2fa.vcf"),
+        MINE.to_string(),
+    ] {
+        assert!(!in_book(&href, MINE), "{href}");
+    }
+    let fake = Fake::new();
+    fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
+    fake.add_book("/dav/addressbooks/joe/OTHER/", "Other", "o1", false);
+    fake.card("/dav/addressbooks/joe/OTHER/b.vcf", "\"1\"", "Bob");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{MINE}a.vcf"));
+    ann.source_id = Some("/dav/addressbooks/joe/OTHER/b.vcf".to_string());
+    ann.deleted = true;
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!((plan.stats.deleted_on_server, plan.stats.failed), (0, 1));
+    assert_eq!(fake.cards.borrow().len(), 2);
 }

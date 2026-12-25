@@ -74,6 +74,14 @@ class ContactsRulesTest {
     }
 
     @Test
+    fun idsAreKeptAsTextAndReadBack() {
+        assertEquals("3,14", ContactsRules.idsText(listOf(3L, 14L)))
+        assertEquals(listOf(3L, 14L), ContactsRules.idsOf("3,14"))
+        assertEquals(emptyList<Long>(), ContactsRules.idsOf(null))
+        assertEquals(listOf(7L), ContactsRules.idsOf(",x, 7"))
+    }
+
+    @Test
     fun aRefusedPasswordIsToldApartFromAFailure() {
         assertEquals("unauthorized", ContactsRules.errorOf("unauthorized"))
         assertEquals("off", ContactsRules.errorOf("off"))

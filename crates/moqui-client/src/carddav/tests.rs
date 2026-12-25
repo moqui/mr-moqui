@@ -320,6 +320,7 @@ fn the_client_reads_the_books_and_cards_and_writes_back() {
                 ..LocalContact::default()
             })
             .collect(),
+        ..LocalState::default()
     };
     // Ann changed on the server since: the phone's edit loses
     state

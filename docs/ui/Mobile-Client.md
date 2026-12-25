@@ -701,6 +701,11 @@ and `contact_names`.
   `DELETED`; rows and photo of the dirty ones) go to Rust (`Native.contactsSync`), which answers a plan applied as the
   sync adapter in batches of 100: clean where `VERSION` is unchanged, groups, deletes, cards, photos last through
   `RawContacts.DisplayPhoto`. Read-only books' raw contacts are `RAW_CONTACT_IS_READ_ONLY`; the server wins a conflict.
+- **Many deletions** of one book in a sync (more than 5 and over a fifth of its cards, or more than 50: `plan::too_many`)
+  are not sent by themselves, as any app the person let write the contacts can delete them. The rest of the sync goes
+  on, the phone check counts them as not synced, and the next time the app is in front it asks (`ContactsSync.askHeld`):
+  Delete on the server, or Bring them back. Left unanswered it asks again; turning the sync off and on brings them back
+  too.
   No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
 - **Changes:** a `contactsChanged` push (FCM in `Push.onMessage` before the chat's hand-off, UnifiedPush in
   `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.

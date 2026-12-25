@@ -211,6 +211,7 @@ class MainActivity : TauriActivity() {
     PhoneBook.check(this)
     // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/archive/Comms-Messaging2.md §4)
     ContactsSync.onFront(this)
+    ContactsSync.askHeld(this)
     askForCallsOnce()
     tellForceStopOnce()
   }

@@ -93,6 +93,10 @@ object ContactsRules {
      */
     fun clearDirtyAfterPhoto(wasDirty: Boolean, landed: Boolean, dirtyNow: Boolean): Boolean = !wasDirty && landed && dirtyNow
 
+    /** Row ids as the sync's record keeps them (`1,2,3`), and back; anything that is not an id is left out. */
+    fun idsText(ids: Collection<Long>): String = ids.joinToString(",")
+    fun idsOf(text: String?): List<Long> = text.orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }
+
     /** What the phone check says of a sync that failed, by the error of Rust's answer (`unauthorized`, `off`, other). */
     fun errorOf(error: String): String = when (error) {
         "unauthorized" -> "unauthorized"

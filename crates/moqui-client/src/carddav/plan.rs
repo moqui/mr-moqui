@@ -22,7 +22,9 @@
 //!    book is PUT with `If-Match` its etag; a new one (no source id) at `<book><uuid>.vcf` with `If-None-Match: *`, in
 //!    its group's book or else the default book (the first writable one the home lists); a deleted one is DELETEd with
 //!    `If-Match`. A 412 or 404 is a conflict the server wins: the card is fetched again (a deleted one comes back). A
-//!    403, or a dirty or deleted raw contact of a read-only book, is put back the same way. A PUT answered with no
+//!    403, or a dirty or deleted raw contact of a read-only book, is put back the same way. Many deletions of one book
+//!    at once ([`too_many`]) are not sent: they are [`Plan::held`] until the person said to send them or to bring the
+//!    cards back, which the next sync's state has. A raw contact whose href is not in its book is not sent. A PUT answered with no
 //!    `ETag` (the server stored the card otherwise than sent) keeps [`NO_ETAG`], which no server's tag matches, and the
 //!    card is fetched back in this sync over its raw contact, guarded by its `VERSION`; when that fetch fails or an edit
 //!    made during the sync wins, the next PUT is refused (412) and the server's card wins.
@@ -46,6 +48,19 @@ use super::rows::{self, Row};
 
 /// The most hrefs one multiget names.
 pub const MULTIGET: usize = 100;
+
+/// So many deletions of one book in a sync are sent without a question, whatever the book's size.
+pub const FEW_DELETES: usize = 5;
+
+/// More deletions of one book than this in a sync are asked about, however large the book.
+pub const MANY_DELETES: usize = 50;
+
+/// Whether `deletes` of a book of `cards` cards (the deleted ones among them) are asked about before they are sent:
+/// more than [`FEW_DELETES`] and over a fifth of the book, or more than [`MANY_DELETES`].
+#[must_use]
+pub fn too_many(deletes: usize, cards: usize) -> bool {
+    deletes > MANY_DELETES || (deletes > FEW_DELETES && deletes * 5 > cards)
+}
 
 /// The etag kept for a card whose PUT was answered with no `ETag`: a server's tag is never this, so a later PUT of the
 /// raw contact before the card is fetched again is refused (412) and the server's card wins.
@@ -142,6 +157,10 @@ pub trait Dav {
 pub struct LocalState {
     pub groups: Vec<LocalGroup>,
     pub contacts: Vec<LocalContact>,
+    /// The deleted raw contacts (`_ID`) the person said to delete on the server too, of those a sync held.
+    pub deletes_approved: Vec<i64>,
+    /// Those the person said to bring back: the server's cards are written again.
+    pub deletes_undone: Vec<i64>,
 }
 
 /// A group of the account: a book.
@@ -207,6 +226,8 @@ pub struct Plan {
     pub groups_remove: Vec<i64>,
     /// Raw contacts (`_ID`) to delete (as the sync adapter, so they go for good).
     pub deletes: Vec<i64>,
+    /// Raw contacts (`_ID`) deleted on the phone whose deletion was not sent, as there are many: the phone asks.
+    pub held: Vec<i64>,
     /// Cards to write.
     pub cards: Vec<CardWrite>,
     pub stats: Stats,
@@ -367,6 +388,19 @@ pub fn parent_of(href: &str) -> String {
         Some(at) => href[..=at].to_string(),
         None => String::new(),
     }
+}
+
+/// Whether `href` is a card right in `book`: its name one plain path segment.
+fn in_book(href: &str, book: &str) -> bool {
+    let Some(name) = href.strip_prefix(book).filter(|_| book.ends_with('/')) else {
+        return false;
+    };
+    let read = name.to_ascii_lowercase().replace("%2e", ".");
+    !matches!(read.as_str(), "" | "." | "..")
+        && !read.contains(['/', '\\', '?', '#'])
+        && !read.contains("%2f")
+        && !read.contains("%5c")
+        && !read.contains(|ch: char| ch.is_ascii_control() || ch == ' ')
 }
 
 /// The UID a card made on the phone was given: its name (`<book><uid>.vcf`).
@@ -552,6 +586,32 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
         }
     }
 
+    // the deletions of each book that would be sent: many at once wait for the person's word
+    let undone: HashSet<i64> = local.deletes_undone.iter().copied().collect();
+    let approved: HashSet<i64> = local.deletes_approved.iter().copied().collect();
+    let mut held: HashSet<i64> = HashSet::new();
+    for book in books.iter().filter(|book| !book.read_only) {
+        let cards: Vec<&LocalContact> = local
+            .contacts
+            .iter()
+            .filter(|contact| contact.source_id.as_ref().is_some_and(|href| !href.is_empty()))
+            .filter(|contact| contact_book(contact).as_deref() == Some(book.href.as_str()))
+            .collect();
+        let deletes: Vec<i64> = cards
+            .iter()
+            .filter(|contact| contact.deleted && !undone.contains(&contact.id) && !approved.contains(&contact.id))
+            .map(|contact| contact.id)
+            .collect();
+        if too_many(deletes.len(), cards.len()) {
+            tracing::warn!(
+                "contacts sync: {} of {} cards of a book were deleted on the phone: not sent before the person said so",
+                deletes.len(),
+                cards.len()
+            );
+            held.extend(deletes);
+        }
+    }
+
     // 2. uploads
     let mut uploaded_books: HashSet<String> = HashSet::new();
     let mut etag_now: HashMap<i64, String> = HashMap::new();
@@ -637,7 +697,21 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
             // not listed, and not known to be gone: the edit stays for the next sync
             continue;
         };
-        if known.read_only {
+        if !in_book(&href, &book) {
+            fail(
+                &mut out,
+                format!(
+                    "raw contact {} names a card that is not in its address book: not sent",
+                    contact.id
+                ),
+            );
+            continue;
+        }
+        if held.contains(&contact.id) {
+            out.held.push(contact.id);
+            continue;
+        }
+        if known.read_only || (contact.deleted && undone.contains(&contact.id)) {
             work.put_back(&mut out, contact, &book, &href, false);
             continue;
         }
@@ -739,7 +813,7 @@ pub fn plan<D: Dav + ?Sized>(dav: &D, local: &LocalState) -> Result<Plan, DavErr
                                     out.stats.removed += 1;
                                 }
                             }
-                            Some(_) if gone_here => {}
+                            Some(_) if gone_here || held.contains(&contact.id) => {}
                             Some(etag) => {
                                 let known = etag_now
                                     .get(&contact.id)
