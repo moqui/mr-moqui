@@ -1226,10 +1226,14 @@ feature("other accounts take nothing from an owner whose address nobody proved: 
         const isTagged = mail => mail.to.startsWith(address.split("@")[0] + "+")
         // the same mailbox to the limit, by the accounts of others
         const others = tag => {
+            // each told before the next: changes that wait together are told in one mail
             TEN.slice(0, 3).forEach((userId, n) => {
                 update(ACCOUNT, {userId}, {emailAddress: address.replace("@", "+" + tag + n + "@")})
+                settled()
                 keyAdded(tag + "KEY" + n, "from " + n, userId)
+                settled()
                 update(ACCOUNT, {userId}, {username: userId.toLowerCase() + "." + tag})
+                settled()
             })
             return mailed().filter(isTagged).length
         }

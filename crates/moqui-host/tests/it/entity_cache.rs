@@ -414,6 +414,8 @@ fn a_find_of_stored_rows_is_sealed_in_a_sim() {
         SECRET,
         keyring::ENTITY,
         keyring::ACK_ENTITY,
+        // the seal asks it which root key the database names
+        "moqui.security.SecretValue",
         "moqui.entity.EntityAuditLog",
         "moqui.entity.SequenceValueItem",
     ];

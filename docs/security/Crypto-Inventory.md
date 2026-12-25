@@ -178,6 +178,7 @@ tokens, nonces), by directory.
 - `crates/moqui-core/src/screen/statics`: `report.rs` random
 - `crates/moqui-core/src/script/host`: `globals.rs` hash; `sqlite.rs` random
 - `crates/moqui-core/src/script/theme`: `compose.rs` random
+- `crates/moqui-core/src/seal`: `origin.rs` hash
 - `crates/moqui-core/src/seal/methods`: `kms.rs` hash
 - `crates/moqui-core/src/search/postgres`: `mod.rs` random
 - `crates/moqui-core/src/service`: `chat_bridge.rs` hash; `chat_bridge_relay.rs` hash; `chat_link.rs` hash; `images.rs` random; `replay_store.rs` hash; `semaphore.rs` hash; `sip_credential.rs` hash, random; `speech.rs` hash; `sso_app.rs` hash; `user_keys.rs` hash, random; `web_push.rs` hash
@@ -252,6 +253,7 @@ tokens, nonces), by directory.
 - `crates/moqui-vault/src`: `fingerprint.rs` hash; `keyversion.rs` hash; `rng.rs` hash, random; `shamir.rs` hash
 - `crates/moqui-xmpp/src/s2s`: `mod.rs` random; `resolve.rs` random
 - `crates/moqui-xmpp/src/session`: `auth.rs` random; `xml.rs` random
+- `crates/tauri-plugin-sim-dialer/android/src/main/java/org/moqui/simdialer`: `SimInCallService.kt` random
 - `crates/tauri-plugin-sim-sms/android/src/main/java/org/moqui/simsms`: `SimNotifications.kt` random
 - `crates/tauri-plugin-sim-sms/src`: `entry.rs` random; `keys.rs` hash; `share.rs` random; `state.rs` random
 - `runtime/components/base/basic-comms/service/org/moqui/comms`: `ChatScreenServices.xml` hash

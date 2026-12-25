@@ -131,6 +131,7 @@ fn table() -> Vec<(&'static str, Does)> {
         ("task_send", Does::None(WORKERS)),
         ("task_status", reads()),
         ("task_wait", reads()),
+        ("watch", reads()),
         ("save_skill", Does::None(IN_RULES)),
         (
             "set_field",
