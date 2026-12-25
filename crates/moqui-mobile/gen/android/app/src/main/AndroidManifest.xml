@@ -149,7 +149,9 @@
             content by the IME insets; below Android 11 the window gets those insets only with adjustResize. -->
         <!-- Every configuration change the activity handles itself: one it did not would make it again, and the app's
             one webview and the client go with the activity's end (src/lib.rs; the process ends only when it finishes). -->
+        <!-- taskAffinity empty: its task is the app's own, which no other app's activity joins or starts by naming it. -->
         <activity
+            android:taskAffinity=""
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection|colorMode|fontWeightAdjustment|navigation|touchscreen|mcc|mnc"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"

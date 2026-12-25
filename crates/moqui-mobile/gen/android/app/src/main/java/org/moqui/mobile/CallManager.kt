@@ -705,6 +705,14 @@ object CallManager {
     /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
     fun appActivity(): MainActivity? = appScreen?.get()
 
+    /** Open a screen of the app's own over its activity, in its task (so a switch to another app and back finds it), or in
+     *  a task of its own when there is none. */
+    fun openOver(context: Context, intent: Intent) {
+        val activity = appActivity()
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) activity.startActivity(intent)
+        else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     /**
      * An account signed in (src/android.rs ask_for_calls): what calls need is asked now, in the app's activity, not
      * only at its next resume, which a first sign-in does not bring (the app stays in front), so a ring before it
