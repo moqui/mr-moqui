@@ -252,9 +252,10 @@ function busy(userId) {
   return inCall(userId) && settingOf(userId).callWaiting !== 'Y'
 }
 
+/** Whether calls still go to the user: their account is not disabled for good or past its end date. */
 function enabledUser(userId) {
   const account = userId ? one(ACCOUNT, { userId }) : null
-  return !!account && account.disabled !== 'Y'
+  return !!account && !!ec.user.accountOpen(account.username)
 }
 
 /** How long a user's ring step rings: their box's rings (6 seconds each), else calls@ring-seconds, as voicemail does. */
