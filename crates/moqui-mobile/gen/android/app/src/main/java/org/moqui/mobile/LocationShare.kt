@@ -709,6 +709,11 @@ object LocationShare {
         // on a thread of its own, which waits for the person's answer: never the location thread the reports use
         confirming {
             synchronized(this) { confirmWaits = false }
+            // the first use of the native code when the app was started by a tap on the paused notice
+            if (!Native.ensure(app)) {
+                Log.w(TAG, "The paused shares were not read: the native code did not start")
+                return@confirming
+            }
             val dir = Native.dataDir(app)
             val keys = synchronized(this) { paused(app).keys + shares.values.filter { asksAhead(it) }.map { it.key } }
             for (key in keys) {
