@@ -1343,3 +1343,36 @@ fn what_is_staged_of_a_component_is_one_deploys_at_a_time() {
     assert!(refused.contains("another deploy of site is under way"), "{refused}");
     drop(held);
 }
+
+/// A discard of what a preview staged deletes the access token kept for the component's fetches with it.
+#[test]
+fn a_discard_deletes_the_token_kept_for_the_fetches() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let factory = context.factory();
+    deployed(
+        &entity,
+        &[
+            ("statusId", "DcpStaged"),
+            ("accessToken", "mqcd_0123"),
+            ("gitRepositoryId", "component-site"),
+            ("location", "/srv/runtime/components/addon/site"),
+        ],
+    );
+    let equals = |key: &str, id: &str| moqui_core::entity::Condition::equals(key, moqui_lib::object::Value::string(id));
+    let mut repository = entity.make_value("moqui.resource.GitRepository").unwrap();
+    repository.set("repositoryId", moqui_lib::object::Value::string("component-site"));
+    repository.set("accessToken", moqui_lib::object::Value::string("mqcd_0123"));
+    repository.create_or_update(&entity).unwrap();
+    let _scope = super::AttestedScope::enter(super::Attested {
+        component: "another".to_string(),
+        commit: "c".to_string(),
+        managed: true,
+    });
+    super::discard(factory, "site").unwrap();
+    let find = |name: &str, key: &str, id: &str| entity.find(name).unwrap().condition(equals(key, id)).one().unwrap();
+    assert!(find("moqui.server.DeployedComponent", "componentName", "site").is_none());
+    let repository = find("moqui.resource.GitRepository", "repositoryId", "component-site").unwrap();
+    assert_eq!(super::text(&repository, "accessToken"), "");
+}

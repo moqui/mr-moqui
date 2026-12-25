@@ -542,7 +542,8 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
     report
 }
 
-/// Drop what a preview staged for `name`: its files, and the repository it kept when nothing deployed it.
+/// Drop what a preview staged for `name`: its files, its row and the access token kept for its fetches. The repository it
+/// fetched into stays, as after a remove, and the next preview uses it.
 ///
 /// # Errors
 ///
@@ -558,13 +559,9 @@ pub fn discard(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<(),
     if let Some(staged) = staged_of(&row, name, &location) {
         let _ = std::fs::remove_dir_all(staged);
     }
-    in_context(factory, || -> Result<(), moqui_lib::error::Error> {
-        let facade = factory
-            .entity()
-            .ok_or_else(|| moqui_lib::error::Error::new("no entity facade"))?;
-        row.delete(&facade)
-    })
-    .map_err(caught)
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    load::forget_token(factory, &facade, name, &text(&row, "gitRepositoryId"));
+    in_context(factory, || row.delete(&facade)).map_err(caught)
 }
 
 /// Fetch the branch of a deployed component again and answer what updating it would do; the new commit is staged.
