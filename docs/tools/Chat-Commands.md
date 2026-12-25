@@ -306,8 +306,8 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
   where there is one.
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
   whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept. From a bridge it
-  gives only what was asked from the same radio, and of the command line's commands only inside an unlocked admin
-  session; a local session gets the rest of any, of the command line's commands with `SSH_SHELL`.
+  gives only what was asked from the same radio. Of the command line's commands it gives the rest only where one would
+  run now: over a bridge inside an unlocked admin session, in a local session where the command line is open to the user.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
 - **An answer goes where its line came from.** A command sent from the web or an app is answered in the room alone, and
   neither the line nor the answer goes to a radio that follows the room; one that came over a radio is answered on
