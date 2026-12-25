@@ -373,6 +373,18 @@ fn post_recent(remote: &mut Remote, user: &str, path: &str, body: &Value) -> Res
     }
 }
 
+/// As [`post_recent`], for the session of a recovery: once the shares are in, its wrap needs a recent sign-in.
+fn get_recent(remote: &mut Remote, user: &str, path: &str) -> Result<Value, Error> {
+    match remote.get(path, &[]) {
+        Err(err) if err.to_string().contains("reauthRequired") => {
+            eprintln!("The shares are in, and your sign-in is no longer recent: sign in again.");
+            sign_in(remote, user)?;
+            remote.get(path, &[])
+        }
+        other => other,
+    }
+}
+
 /// `start`: as a holder, recover the vault to the member's current personal key, which this user has checked.
 fn start(
     remote: &mut Remote,
@@ -419,7 +431,7 @@ fn start(
     let path = format!("/recoveries/{}", segment(&session_id));
     let began = Instant::now();
     let open = loop {
-        let open = remote.get(&path, &[])?;
+        let open = get_recent(remote, user, &path)?;
         let count = open["deliveries"].as_array().map_or(0, Vec::len) as u64;
         if count >= needed {
             break open;

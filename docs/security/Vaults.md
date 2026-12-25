@@ -305,7 +305,9 @@ list), so a person asked to join sees it.
   nothing first: the recovery key's wrap must then open the same key (another is refused), and the version stays open
   after the rekey as it was before. The server takes the end only with k − 1 other holders' shares from holders who still hold
   `VAULT_RECOVERY`, and the new key still the member's active one. A session takes shares for a day; the recovering
-  holder, the member, or any other person in the vault's member list can cancel it.
+  holder, the member, or any other person in the vault's member list can cancel it. The server gives the starter the
+  recovery key's wrap (`get#VaultRecoverySession`) only while the session is open, once those shares are delivered, and
+  with a recent sign-in: whoever kept a whole recovery key opens no vault without the other holders.
 - **Replacing a used recovery key.** Shamir rebuilds the recovery key in the recovering holder's client, so after a
   recovery that client has held the whole key and could have kept it. The key is marked used (`usedDate`;
   `list#VaultRecoveryKeys` answers `used`, and a screen shows it as "used, replace"), the managers of every vault that

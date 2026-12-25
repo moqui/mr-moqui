@@ -689,10 +689,11 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="recoverySessionId"/></out-parameters>
     </service>
     <service verb="get" noun="VaultRecoverySession" type="rust" location="moqui_vault_server::recovery::sessions::get_vault_recovery_session">
-        <description>To the holder who started it: what their client needs to finish the recovery: the session, the
+        <description>To the holder who started it, while it is open: what their client needs to finish the recovery: the session, the
             recovery key's record and maker's public halves, their own sealed share (held), the delivered shares (each with
-            its holder's row and public halves), the vault's member-list chain (entries), the recovery member's wrap of the
-            current key version (recoveryWrap), and the vault's revision.</description>
+            its holder's row and public halves), the vault's member-list chain (entries), the vault's
+            revision, and, once the other holders' shares it needs are delivered and after a recent sign-in, the recovery
+            member's wrap of the current key version (recoveryWrap).</description>
         <in-parameters><parameter name="recoverySessionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="session" type="Map"/>

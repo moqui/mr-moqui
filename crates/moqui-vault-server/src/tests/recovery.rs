@@ -252,6 +252,8 @@ fn k_holders_recover_a_vault_to_a_members_new_key_and_every_member_is_told() {
         )
     };
     assert!(combine(&mut h1, &open).unwrap_err().contains("fewer shares"));
+    // and it answers no wrap of the vault key to the recovery key yet
+    assert_eq!(open["recoveryWrap"], Json::Null);
     let early = recent(
         "h1",
         "complete#VaultRecovery",
@@ -288,7 +290,11 @@ fn k_holders_recover_a_vault_to_a_members_new_key_and_every_member_is_told() {
         .unwrap_err()
         .contains("already"));
 
-    // h1 combines, opens the vault key through the recovery key's wrap, and gives Alice her new key
+    // h1 combines, opens the vault key through the recovery key's wrap, which takes a recent sign-in now, and gives
+    // Alice her new key
+    stale_login("h1");
+    let stale = call("get#VaultRecoverySession", json!({ "recoverySessionId": session_id })).unwrap_err();
+    assert!(stale.contains("reauthRequired"), "{stale}");
     let open = recent(
         "h1",
         "get#VaultRecoverySession",
@@ -312,6 +318,15 @@ fn k_holders_recover_a_vault_to_a_members_new_key_and_every_member_is_told() {
                 "wrap": rekeyed["wrap"], "rewraps": rekeyed["rewraps"] }),
     )
     .unwrap();
+
+    // the ended session answers nothing more
+    let ended = recent(
+        "h1",
+        "get#VaultRecoverySession",
+        json!({ "recoverySessionId": session_id }),
+    )
+    .unwrap_err();
+    assert!(ended.contains("has ended"), "{ended}");
 
     // Alice's new client checks the recovery key's maker, opens the vault through the chain and reads the item
     let vault = super::call_as("alice", "get#Vault", json!({ "vaultId": vault_id })).unwrap();
