@@ -123,7 +123,9 @@ function generate(m, messages, opts, onToken) {
         generate: while (r.generated.length < room) {
             const batch = ec.ml.scope(() => {
                 if (ctx.position >= ids.length && !o.schema) {
-                    const count = Math.min(drafts, room - r.generated.length - 1)
+                    const most = Math.min(drafts, room - r.generated.length - 1)
+                    // a helper from before the count followed what is kept has no `drafts`
+                    const count = ctx.drafts ? ctx.drafts(most) : most
                     const out = ctx.step(anchor, r.generated, Object.assign({drafts: count}, sampling))
                     proposed += count
                     accepted += out.length - 1

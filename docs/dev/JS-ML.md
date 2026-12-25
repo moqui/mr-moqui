@@ -310,7 +310,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   `tokenizer()`. On a `context(seed)`, `prefill(ids, poll)` returns the last logits. Returning
   `false` from the poll interrupts prefill and returns `null`. Dispose of the interrupted context.
   Sample the first token separately, then call `step(anchor, history, options)`. It returns one
-  token unless `options.drafts` requests proposals, capped at the loaded count. Consume every
+  token unless `options.drafts` requests proposals, capped at the loaded count. `drafts(most)` gives the count
+  that pays by how many of the reply's proposals were accepted so far. Consume every
   returned token in order and pass the last one as the next anchor. Only the main model samples.
   Schema-constrained replies use single-token masked logits. `snapshot()` returns a parked copy that shares storage
   until a write. `park()` reports the bytes retained on the original devices. Use `resume(seed?)`
@@ -371,7 +372,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
   model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it
   (a grammar's). A step's last token is decided, not yet run: `pending`, after `tokens` (the tokens run); `length`
-  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)`.
+  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)` (a new reply).
+  `drafts(most)` is the count of drafts that pays for the next step, by how many of the reply's so far were kept.
   `snapshot()` is a context as this one stands, sharing its caches: of a context and its snapshots only one goes on
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
   sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'

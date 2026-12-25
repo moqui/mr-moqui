@@ -746,6 +746,12 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         this_sequence(s, "drop_pending")?.context.borrow_mut().drop_pending();
         Ok(Value::Undefined)
     })?;
+    func(context, ml, &sequence_proto, "drafts", 1, |s, _| {
+        let q = this_sequence(s, "drafts")?;
+        let most = arg_usize(s, 0, "Qwen4Context.drafts most")?;
+        let count = q.context.borrow().drafts(most);
+        Ok(Value::from(count as f64))
+    })?;
     func(context, ml, &sequence_proto, "reseed", 1, |s, _| {
         let q = this_sequence(s, "reseed")?;
         let seed = arg_usize(s, 0, "Qwen4Context.reseed seed")?;

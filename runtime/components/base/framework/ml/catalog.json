@@ -1654,7 +1654,7 @@
       "working_memory_mb": 4096,
       "settings_offered": [
         {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 512, "description": "Maximum prompt tokens per step. Defaults to 512."},
-        {"name": "mtp_drafts", "title": "MTP proposals per step", "type": "integer", "min": 0, "max": 3, "description": "Zero skips the prediction block. Each step can propose up to three tokens for the main model to verify. Loading the block uses about 1.9 GiB extra at 65,536 tokens."},
+        {"name": "mtp_drafts", "title": "MTP proposals per step", "type": "integer", "min": 0, "max": 3, "description": "Zero skips the prediction block. Otherwise the most a step proposes for the main model to verify: fewer while it accepts few. Loading the block uses about 1.9 GiB extra at 65,536 tokens."},
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["none", "vulkan:1"], "description": "With Vulkan 0 as primary, also place experts on Vulkan 1. Disabled by default."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "Host and device memory for saved conversations. Zero disables reuse."},
         {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "high", "max"], "description": "High by default. Low reduces time spent thinking."},
@@ -1738,7 +1738,7 @@
       "working_memory_mb": 4096,
       "settings_offered": [
         {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 512, "description": "Maximum prompt tokens per step. Defaults to 512."},
-        {"name": "mtp_drafts", "title": "MTP proposals per step", "type": "integer", "min": 0, "max": 3, "description": "Zero skips the prediction block. Each step can propose up to three tokens for the main model to verify. Loading the block uses about 1.6 GiB extra at 65,536 tokens."},
+        {"name": "mtp_drafts", "title": "MTP proposals per step", "type": "integer", "min": 0, "max": 3, "description": "Zero skips the prediction block. Otherwise the most a step proposes for the main model to verify: fewer while it accepts few. Loading the block uses about 1.6 GiB extra at 65,536 tokens."},
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["none", "vulkan:1"], "description": "With Vulkan 0 as primary, also place experts on Vulkan 1. Disabled by default."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "Host and device memory for saved conversations. Zero disables reuse."},
         {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "high", "max"], "description": "High by default. Low reduces time spent thinking."},
@@ -1782,7 +1782,7 @@
         "max_tokens": 131072,
         "kv_cache": "auto",
         "second_device": "auto",
-        "mtp_drafts": 2,
+        "mtp_drafts": 3,
         "top_k": 20,
         "batches": true
       },
@@ -1842,7 +1842,7 @@
         {"name": "contexts", "title": "Contexts on the GPUs", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPUs hold beside the weights, 1 to 8", "description": "Conversations held on the GPUs at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on a GPU and f32 on the CPU; fp8 takes half of f16's memory, for 262144 tokens of context on two GPUs."},
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto tries another CUDA or discrete Vulkan GPU for the first layers when the primary GPU lacks room. Choose none to keep their experts in RAM."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "unset": "the server's ml@parked-mb (8192)", "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
@@ -1947,7 +1947,7 @@
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
@@ -2051,7 +2051,7 @@
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
@@ -2157,7 +2157,7 @@
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB or a GPU of 16 GB."},
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto tries another CUDA or discrete Vulkan GPU for the first layers when the primary GPU lacks room. Choose none to keep their experts in RAM."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},

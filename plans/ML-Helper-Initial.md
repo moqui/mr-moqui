@@ -33,7 +33,7 @@ Status 2026-12-25: approved, under way. The one list of what is in and out of 0.
 | Candle: Metal's conv2d in blocks (needs the Mac) | open; until then the docs say `vae_tile` 512 |
 | NemoChonk without IQ1_M, labelled as a preview | done |
 | The i-quants' expert kernels for a CPU prompt, x86 and arm64 | done, IQ1_M's too: Qwen4 IQ3_S's 512-token prompt on the CPU went from 60 to 150 tok/s, and one of 5,251 tokens on one Vulkan card, 5 layers' experts in RAM, from 9.0 to 2.4 s (2026-12-25). The arm64 form is compiled, not run ([Testing-Needed](Testing-Needed.md)) |
-| The draft count that follows acceptance | open |
+| The draft count that follows acceptance | done, on in UD-Q4_K_XL. Tokens a second on two Vulkan cards with no drafts, two always, and up to three as they pay: prose 102, 93, 110; code 103, 143, 144; a list 104, 162, 169; reasoning 103, 140, 141. GSQ-RCO IQ3_S keeps none by default: prose 104 to 101 on two cards, and 94 to 81 on one, where the block moves three layers' experts to RAM. Nano keeps none, as its block takes 1.6 to 1.9 GiB (2026-12-25) |
 | One round each: Glimmer IQ3's 512-token prompt and Nano Q3_K's decode, on Vulkan | open |
 | The local helper in a container, from the Built-in page | open |
 | Assist's checks corrected, screens described in search, new baselines, a chat model guide | open |

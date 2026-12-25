@@ -25,6 +25,7 @@ mod tests;
 mod weights;
 
 use crate::error::{Error, Result};
+use crate::ops::draft_count::DraftCount;
 use candle_core::{
     quantized::{gguf_file::Value, QMatMul},
     Device, Module, Result as CandleResult, Tensor,
@@ -190,6 +191,8 @@ pub(crate) struct Context {
     pub position: usize,
     states: Vec<Memory>,
     draft: mtp::State,
+    /// How this reply's drafts fare.
+    pub draft_count: DraftCount,
 }
 
 impl Context {
@@ -271,6 +274,7 @@ impl NemoChonk {
         Context {
             position: 0,
             draft: Default::default(),
+            draft_count: Default::default(),
             states: self
                 .layers
                 .iter()

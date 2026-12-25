@@ -106,7 +106,7 @@ a revision and names the files its script reads.
 | `fastwan2.2-5b-q8_0` | `video` | `wan_video.js` | the same at 8 bits, for a GPU of 16 GB: up to 1280 by 704 |
 | `muse-glimmer-1.5-30b-int4` | `chat` | `glimmer.js` | [Meta INT4](#muse-glimmer-15-30b) with `max_tokens` 131072, `contexts` 1, `kv_cache` auto and `drafts` 15 |
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
-| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
+| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (3), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
 | `qwen4-35b-a3b-gsq-rco-iq3_s` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's, with `engram` naming its n-gram table's file: ISTA-DASLab's GGUF at about 3.5 bits (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`'s IQ3_S, a body of 16.6 GB, and its Q8_0 engram of 21.8 GB, on disk), in 5 GB less memory than UD-IQ4_NL and a little slower, for the same Macs beside other programs; and for a CUDA or Vulkan GPU of 16 GB (`keeps_up_on` `["metal", "cuda", "vulkan"]`, tested on NVIDIA cards), where its plan keeps only a few layers' experts in RAM (7 at 65536 tokens with the drafting block on CUDA, 5 on Vulkan) against UD-Q4_K_XL's 20 or so (plans/Qwen4-Local.md §7) |
@@ -176,7 +176,12 @@ a revision and names the files its script reads.
   fit, or `cpu_expert_layers` is set, it uses the single-card plan. Set `none` to disable the second GPU or name it
   explicitly (`cuda:N` or `vulkan:N`) to require a fitting split.
   The attention cache is allocated at load for the whole context, so a context the GPUs cannot
-  hold refuses the load with the plan's numbers. Its multi-token prediction block drafts `mtp_drafts` tokens a step,
+  hold refuses the load with the plan's numbers. Its multi-token prediction block drafts up to `mtp_drafts` tokens a step,
+  as many as pay by how many of the reply's drafts the model kept so far (none while it keeps few),
+  so prose is no slower than without drafts and code, lists and reasoning are 40 to 65% faster (UD-Q4_K_XL on two Vulkan
+  GPUs of 16 GB). The block takes about 0.6 GB: where that moves experts to RAM it costs more than it gives on prose, so
+  the entries for a Mac draft none, and `mtp_drafts` 3 is worth setting for GSQ-RCO IQ3_S on two GPUs (code 35% faster),
+  not on one of 16 GB. Drafts are
   kept by speculative sampling, so a sampled reply follows the model's own distribution. Sampling defaults are the
   model card's: thinking `temperature` 1.0, `top_p` 0.95, `presence_penalty` 0; without thinking 0.7, 0.8 and 1.5;
   `top_k` 20, `min_p` 0, `repetition_penalty` 1 for both; a setting or a call's option replaces them. It keeps each
