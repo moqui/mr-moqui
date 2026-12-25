@@ -445,7 +445,9 @@ both times. klein takes less than half the time and is the only one of the two t
 
   The first image after the model loads takes 1 to 6 seconds more. On Vulkan the memory shown in use is higher, as freed
   memory is kept until something asks for it; both cards made the images of the two `q4_k_m` models with 7.9 GB free. No CPU is meant for it.
-  Z-Image is decoded in tiles of 512 pixels (the setting `vae_tile`): whole (0) it takes 0.6 s less and 3 GB more. A
+  Z-Image is decoded in tiles of 512 pixels (the setting `vae_tile`): whole (0) it takes 0.6 s less and 3 GB more. On a Mac set
+  `vae_tile` to 512 for FLUX.2 too: Metal unfolds a convolution's whole input at once, which at 1024 may take some 9 GB
+  for one. A
   higher `max_side` takes more than admission counts: 2048 by 2048 takes about 2 GB more than 1536 by 1536.
 - **Beside speech and chat.** On one card of 16 GB the Q8_0 model, the 0.6B text to speech and the 4B chat model fit
   together. An image waits between its steps while speech runs, so speech starts within half a second on CUDA (0.9 s on

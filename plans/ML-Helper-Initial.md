@@ -25,12 +25,12 @@ Status 2026-12-25: approved, under way. The one list of what is in and out of 0.
 | The CPU's repacked weights counted when a model is admitted | done |
 | What the server holds of a helper's answers bounded | done |
 | Free memory read on Android and Windows | done; compiled for both, and to be read once on Windows ([Testing-Needed](Testing-Needed.md)) |
-| Qwen4 on one Vulkan card with four contexts or 32k: a context that does not fit refused, not out of memory | open |
-| The tests recorded as failing on Vulkan fixed or explained | open |
+| Qwen4 on one Vulkan card with four contexts or 32k: a context that does not fit refused, not out of memory | done: the plan counts every context's caches since; four contexts of 16k and two of 32k ran on the 5070 Ti alone with 10 GB of experts in RAM, and 16 of 256k are refused with the numbers (2026-12-25) |
+| The tests recorded as failing on Vulkan fixed or explained | done: two pass now, one is of a CPU's time limit, and the logits differ by 0.0022 where NVIDIA's cooperative matrices multiply f32 at f16 |
 | The kernel cache kept where the models' folder cannot be written | done |
 | A video canceled from Assist | done |
 | Candle: `half_matmul.rs` without slices of unwritten memory; conv2d's kernel widened once | done |
-| Candle: Metal's conv2d in blocks (needs the Mac) | open |
+| Candle: Metal's conv2d in blocks (needs the Mac) | open; until then the docs say `vae_tile` 512 |
 | NemoChonk without IQ1_M, labelled as a preview | open |
 | The i-quants' expert kernels for a CPU prompt, x86 and arm64 | open |
 | The draft count that follows acceptance | open |
