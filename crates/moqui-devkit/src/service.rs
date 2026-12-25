@@ -359,18 +359,15 @@ fn places_shown() -> bool {
     moqui_core::devtools::is_dev_instance() && dev_permitted()
 }
 
-/// The text of `value` with the directories of a project on this machine as `places` names them
-/// ([`ProjectIndex::places`]), whatever field holds one: a file's path is its `component://` location, also within a
-/// problem's words.
-fn locate_paths(value: &mut Value, places: &[(String, String)]) {
+/// The text of `value` with the directories of a project on this machine as `places` names them, whatever field holds one:
+/// a file's path is its `component://` location, also within a problem's words.
+fn locate_paths(value: &mut Value, places: &crate::project::cache::Places) {
     match value {
         Value::List(items) => items.iter_mut().for_each(|item| locate_paths(item, places)),
         Value::Map(fields) => fields.values_mut().for_each(|field| locate_paths(field, places)),
         Value::String(text) => {
-            for (directory, shown) in places {
-                if text.contains(directory.as_str()) {
-                    *text = text.replace(directory.as_str(), shown);
-                }
+            if let Some(shown) = places.shown_in(text) {
+                *text = shown;
             }
         }
         _ => {}
