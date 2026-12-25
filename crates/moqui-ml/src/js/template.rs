@@ -146,8 +146,7 @@ fn render(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
 /// template over a long conversation uses a small fraction of it.
 const FUEL: u64 = 2_000_000;
 
-/// The longest template read. The published ones have at most some tens of thousands of bytes; how deep an expression nests
-/// (`a.b.b`, `1+1+1`) is bounded by it alone.
+/// The longest template read. The published ones have at most some tens of thousands of bytes.
 const MAX_TEMPLATE: usize = 128 * 1024;
 
 /// How deep macros, includes and nested expressions may go.
@@ -164,7 +163,7 @@ pub(super) const TEXT_PASSES: &str = "the rendered text passes";
 /// compares and drops in it (at most 1,300 bytes a level in a debug build, 670 in a release). The deepest one a template can
 /// make is some ten thousand levels: what it keeps has at most 128, an expression adds at most the parser's 150, and
 /// macros and loops call themselves at most [`RECURSION_LIMIT`] deep, with as many statements in each other. A chain of
-/// operators or attributes is read and dropped by a call for each, at most [`MAX_TEMPLATE`] / 2.
+/// operators or attributes is as long as one tag may be.
 const STACK: usize = 512 * 1024 * 1024;
 
 /// The stack where the system has no room for that one: for any template that is not made to nest.

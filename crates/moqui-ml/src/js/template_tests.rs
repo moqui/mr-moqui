@@ -58,14 +58,20 @@ fn strftime_formats_utc() {
 }
 
 #[test]
-fn a_long_chain_in_a_template_is_read_and_a_longer_template_is_not() {
+fn a_long_chain_in_a_template_is_read_and_a_longer_tag_or_template_is_not() {
     let start = std::time::Instant::now();
-    let chain = |links: usize| format!("{{{{ 1{} }}}}", "+1".repeat(links));
-    assert_eq!(super::chat_template(&chain(60_000), Vec::new()).unwrap(), "60001");
-    let refused = super::chat_template(&chain(70_000), Vec::new())
-        .unwrap_err()
-        .to_string();
+    let chain = |first: &str, links: usize| format!("{{{{ {first}{} }}}}", "+1".repeat(links));
+    let vars = || vec![("x".to_string(), minijinja::Value::from(1))];
+    let render = |template: String| super::chat_template(&template, vars()).map_err(|e| e.to_string());
+    for first in ["1", "x"] {
+        assert_eq!(render(chain(first, 1_900)).unwrap(), "1901");
+        let refused = render(chain(first, 2_100)).unwrap_err();
+        assert!(refused.contains("more than 4000 names"), "{refused}");
+    }
+    let refused = render(" ".repeat(140_000)).unwrap_err();
     assert!(refused.contains("at most 131072 are read"), "{refused}");
+    // as many of the longest tags as fit
+    render(chain("x", 1_900).repeat(34)).unwrap();
     assert!(
         start.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",

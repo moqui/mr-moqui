@@ -35,6 +35,10 @@ const MAX_NEST: usize = 128;
 /// The values that may be looked through in a render: a list of 4,000 made an item at a time.
 const MAX_LOOKS: usize = 10_000_000;
 
+/// The most tokens of one tag. A published template has some tens in one, a hundred or two in the longest; the parser and the
+/// compiler go down a chain (`a.b.b`, `1+1+1`) again for each link of it.
+const MAX_TAG: usize = 4_000;
+
 /// The names of the two lookups, for an attribute and for another variable.
 const ATTRIBUTE: &str = "moqui_kept_";
 const VARIABLE: &str = "moqui_set_";
@@ -42,11 +46,21 @@ const VARIABLE: &str = "moqui_set_";
 /// `template` with the value of each `set` this module looks through put in its lookup.
 pub(super) fn marked(template: &str, syntax: SyntaxConfig) -> Result<String, Error> {
     let mut tokens = Vec::new();
+    let mut in_tag = 0;
     for token in tokenize(template, false, syntax) {
         // the parser says what is wrong with it
         let Ok((token, span)) = token else { break };
         if matches!(token, Token::Ident(ATTRIBUTE | VARIABLE)) {
             return Err(refused("its names moqui_kept_ and moqui_set_ are the server's"));
+        }
+        in_tag = match token {
+            Token::BlockStart | Token::VariableStart | Token::TemplateData(_) => 0,
+            _ => in_tag + 1,
+        };
+        if in_tag > MAX_TAG {
+            return Err(refused(&format!(
+                "a tag of it has more than {MAX_TAG} names, values and signs"
+            )));
         }
         tokens.push((token, span.start_offset as usize, span.end_offset as usize));
     }
