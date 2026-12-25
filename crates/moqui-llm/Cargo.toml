@@ -36,6 +36,8 @@ moqui-ml-meta = { workspace = true }
 moqui-devkit = { workspace = true }
 moqui-db = { workspace = true }
 moqui-lib = { workspace = true, features = ["http"] }
+# The signatures of the MCP OAuth clients' keys (src/mcp/oauth/proof.rs): the crypto provider rustls already links.
+aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
 getrandom = { workspace = true }

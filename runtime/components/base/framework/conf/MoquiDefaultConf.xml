@@ -1433,7 +1433,10 @@
             oauth-access-minutes, a grant's refresh tokens oauth-refresh-days from its consent, a code oauth-code-seconds;
             oauth-registration is open (registration and metadata document clients), cimd-only (metadata documents only)
             or off (no new clients); oauth-redirect-hosts, comma separated, are the hosts a client's https redirect URI may
-            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken. OAuth
+            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken;
+            oauth-require-dpop takes only clients that bind their tokens to a key (DPoP, RFC 9449), and
+            oauth-require-client-key only those that sign their token requests (private_key_jwt, RFC 7523): both are
+            offered to any client, and false here since not every client can. OAuth
             needs public-url in production (its issuer and resource), and is off when public-url has a path.
             turn-minutes and turn-replies bound a remote chat member's turn (docs/ai/Assist.md "Remote members"): how long
             after the message that woke it the member may reply and ask for approvals in its room, and how many replies
@@ -1442,8 +1445,8 @@
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
                 trust-forwarded-headers="false" request-state-key="" approval-wait-seconds="20"
                 max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
-                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai" turn-minutes="30"
-                turn-replies="3"/>
+                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"
+                oauth-require-dpop="false" oauth-require-client-key="false" turn-minutes="30" turn-replies="3"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
         <gateway enabled="true" require-client="true" timeout-seconds="300">

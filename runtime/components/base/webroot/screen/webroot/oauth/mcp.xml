@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="authorize" method="get" read-only="true" require-session-token="false">
         <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
         <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
-        <parameter name="resource"/><parameter name="scope"/>
+        <parameter name="resource"/><parameter name="scope"/><parameter name="dpop_jkt"/>
         <actions>
             <service-call name="org.moqui.agent.McpOAuthServices.show#Authorize" in-map="context"/>
         </actions>
@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="authorizeConfirm" method="post">
         <parameter name="response_type"/><parameter name="client_id"/><parameter name="redirect_uri"/>
         <parameter name="code_challenge"/><parameter name="code_challenge_method"/><parameter name="state"/>
-        <parameter name="resource"/><parameter name="scope"/><parameter name="decision"/><parameter name="access"/>
+        <parameter name="resource"/><parameter name="scope"/><parameter name="dpop_jkt"/><parameter name="decision"/><parameter name="access"/>
         <!-- a sign-in that is not recent is confirmed here, as /ReAuth/password does: the password and the code -->
         <parameter name="password"/><parameter name="code"/><parameter name="sendFactor"/>
         <actions>

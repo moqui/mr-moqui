@@ -63,17 +63,17 @@ const codeOf = (s, clientId, access) => {
     assert((back.location ?? "").startsWith(REDIRECT), `not sent back to the client: ${back.location}`)
     return back.urlParam("code")
 }
-const tokenRequest = (form) => session().post("/oauth/mcp/token", { form, csrf: false, expect: [200, 400, 401] })
+const tokenRequest = (form, headers = {}) => session().post("/oauth/mcp/token", { form, headers, csrf: false, expect: [200, 400, 401] })
 const exchange = (clientId, code, verifier = VERIFIER) => tokenRequest({
     grant_type: "authorization_code", client_id: clientId, code, redirect_uri: REDIRECT, code_verifier: verifier,
 })
 const refresh = (clientId, refreshToken) => tokenRequest({ grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken })
 // tools/list at /mcp with a Bearer token: its status.
-const toolsList = (accessToken) => session().post("/mcp", {
+const toolsList = (accessToken, authorization = {}) => session().post("/mcp", {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: {
         "io.modelcontextprotocol/protocolVersion": PROTOCOL, "io.modelcontextprotocol/clientCapabilities": {} } } }),
     headers: { "Content-Type": "application/json", Accept: "application/json", "MCP-Protocol-Version": PROTOCOL,
-        "Mcp-Method": "tools/list", Authorization: `Bearer ${accessToken}` },
+        "Mcp-Method": "tools/list", Authorization: `Bearer ${accessToken}`, ...authorization },
     csrf: false, expect: [200, 401, 403],
 })
 // A connected client: its id, and the tokens of a consent at `access`.
@@ -160,7 +160,7 @@ feature("v5.0.0-10.4.4: the authorization server takes only the code flow with P
     },
 })
 
-// Does not prove: sender-constrained refresh tokens (they are not: a public client's refresh token rotates instead).
+// Does not prove: a refresh token bound to a key (v5.0.0-10.3.5, below): one that is not rotates instead.
 feature("v5.0.0-10.4.5: a refresh token rotates, and a replayed one revokes the grant", {
     given() { needsOAuth() },
     when() {
@@ -328,5 +328,108 @@ feature("v5.0.0-10.7.2: the consent page names the client, where it goes back to
         page.text.includes("days")
         String(page.header("Content-Security-Policy")).includes("frame-ancestors 'none'")
         page.header("X-Frame-Options") == "DENY"
+    },
+})
+
+// Two P-256 keys of a client ("own" and "other") in a browser page, which signs with them: `jwk(which)` is the public key
+// and `sign(which, header, claims, token)` a compact JWS with a jti and an iat of its own, and the ath of `token`.
+const signer = () => {
+    const page = browser.newPage()
+    page.goto("/Login")
+    page.evaluate(async () => {
+        const make = () => crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])
+        window.proofKeys = { own: await make(), other: await make() }
+        return true
+    })
+    const jwk = (which) => page.evaluate(async (which) => {
+        const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", window.proofKeys[which].publicKey)
+        return { kty, crv, x, y }
+    }, which)
+    const sign = (which, header, claims, token = null) => page.evaluate(async ({ which, header, claims, token }) => {
+        const bytes = (text) => new TextEncoder().encode(text)
+        const base64url = (data) => btoa(String.fromCharCode(...new Uint8Array(data))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "")
+        const ath = token ? { ath: base64url(await crypto.subtle.digest("SHA-256", bytes(token))) } : {}
+        const full = { jti: crypto.randomUUID(), iat: Math.floor(Date.now() / 1000), ...ath, ...claims }
+        const input = [header, full].map((part) => base64url(bytes(JSON.stringify(part)))).join(".")
+        const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, window.proofKeys[which].privateKey, bytes(input))
+        return `${input}.${base64url(signature)}`
+    }, { which, header, claims, token })
+    return { jwk, sign }
+}
+const serverUrl = (path) => server.url.replace(/\/$/, "") + path
+
+// Does not prove: that every token is bound (llm-facade/mcp@oauth-require-dpop, in-process:
+// the_settings_refuse_clients_with_no_key), nor that a used proof is refused on another member of a cluster.
+feature("v5.0.0-10.3.5: an access token bound to a client's key is refused without it", {
+    given() { needsOAuth() },
+    when() {
+        const { jwk, sign } = signer()
+        const proof = (which, path, token) =>
+            sign(which, { typ: "dpop+jwt", alg: "ES256", jwk: jwk(which) }, { htm: "POST", htu: serverUrl(path) }, token)
+        const clientId = newClient()
+        const code = codeOf(signedIn(), clientId)
+        const form = { grant_type: "authorization_code", client_id: clientId, code, redirect_uri: REDIRECT, code_verifier: VERIFIER }
+        const given = tokenRequest(form, { DPoP: proof("own", "/oauth/mcp/token") })
+        const tokens = given.status == 200 ? given.json() : {}
+        const withProof = (DPoP) => toolsList(tokens.access_token, { Authorization: `DPoP ${tokens.access_token}`, DPoP })
+        const used = proof("own", "/mcp", tokens.access_token)
+        const refreshed = (headers) => tokenRequest({ grant_type: "refresh_token", client_id: clientId, refresh_token: tokens.refresh_token }, headers)
+        return {
+            type: tokens.token_type,
+            own: withProof(used),
+            replayed: withProof(used),
+            bearer: toolsList(tokens.access_token),
+            thief: withProof(proof("other", "/mcp", tokens.access_token)),
+            otherToken: withProof(proof("own", "/mcp", "another-token")),
+            refreshPlain: refreshed({}),
+            refreshThief: refreshed({ DPoP: proof("other", "/oauth/mcp/token") }),
+            refreshOwn: refreshed({ DPoP: proof("own", "/oauth/mcp/token") }),
+        }
+    },
+    then({ type, own, replayed, bearer, thief, otherToken, refreshPlain, refreshThief, refreshOwn }) {
+        type == "DPoP"
+        // the control: the client's own proof
+        own.status == 200
+        replayed.status == 401
+        bearer.status == 401
+        thief.status == 401
+        otherToken.status == 401
+        String(bearer.header("WWW-Authenticate")).startsWith("DPoP ")
+        refreshPlain.json().error == "invalid_grant"
+        refreshThief.json().error == "invalid_grant"
+        refreshOwn.status == 200
+        refreshOwn.json().token_type == "DPoP"
+    },
+})
+
+// Does not prove: that every client has a key (llm-facade/mcp@oauth-require-client-key, in-process:
+// the_settings_refuse_clients_with_no_key), nor a key set at a jwks_uri, which must be at a public address.
+feature("v5.0.0-10.4.16: a client registered with a key gets tokens only for requests it signed", {
+    given() { needsOAuth() },
+    when() {
+        const { jwk, sign } = signer()
+        const registered = register({ redirect_uris: [REDIRECT], token_endpoint_auth_method: "private_key_jwt", jwks: { keys: [jwk("own")] } })
+        const clientId = registered.json().client_id
+        const code = codeOf(signedIn(), clientId)
+        const assertion = (which, claims = {}) => sign(which, { alg: "ES256" },
+            { iss: clientId, sub: clientId, aud: serverUrl(""), exp: Math.floor(Date.now() / 1000) + 60, ...claims })
+        const exchangeWith = (client_assertion) => tokenRequest({ grant_type: "authorization_code", client_id: clientId, code,
+            redirect_uri: REDIRECT, code_verifier: VERIFIER,
+            ...(client_assertion ? { client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", client_assertion } : {}) })
+        return {
+            registered,
+            none: exchangeWith(null),
+            other: exchangeWith(assertion("other")),
+            elsewhere: exchangeWith(assertion("own", { aud: "https://other.example.com" })),
+            own: exchangeWith(assertion("own")),
+        }
+    },
+    then({ registered, none, other, elsewhere, own }) {
+        registered.json().token_endpoint_auth_method == "private_key_jwt"
+        none.json().error == "invalid_client"
+        other.json().error == "invalid_client"
+        elsewhere.json().error == "invalid_client"
+        // the control: the client's own signature, for this server; the refusals did not use up the code
+        own.status == 200
     },
 })

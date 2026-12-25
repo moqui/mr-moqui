@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
         <form-list name="GrantList" list="grantList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthGrant" list="grantList">
                 <search-form-inputs default-order-by="-approvedDate"/>
-                <select-field field-name="mcpOAuthGrantId,mcpOAuthClientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate"/></entity-find>
+                <select-field field-name="mcpOAuthGrantId,mcpOAuthClientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate,dpopThumbprint"/></entity-find>
             <field name="mcpOAuthGrantId"><header-field title="Grant"/><default-field><display/></default-field></field>
             <field name="mcpOAuthClientId"><header-field title="Client"><text-find size="10" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.agent.AgentMcpOAuthClient" key-field-name="mcpOAuthClientId" text="${clientName || mcpOAuthClientId}"/></default-field></field>
@@ -38,6 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
             <field name="accessLevelEnumId"><header-field title="Access"/><default-field>
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
+            <field name="dpopThumbprint"><header-field title="Bound to a Key"/><default-field>
+                <display text="${dpopThumbprint ? ec.l10n.localize('Yes') : ec.l10n.localize('No')}"/></default-field></field>
             <field name="approvedDate"><header-field title="Approved" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="lastUsedDate"><header-field title="Last Used" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="refreshExpireDate"><header-field title="Ends"/><default-field><display/></default-field></field>

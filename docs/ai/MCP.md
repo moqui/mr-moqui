@@ -77,7 +77,8 @@ connects with that person's account and permissions. The code is `crates/moqui-l
 
 ```xml
 <mcp server-enabled="true" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
-        oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"/>
+        oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"
+        oauth-require-dpop="false" oauth-require-client-key="false"/>
 ```
 
 - `oauth-enabled` (`moqui_conf__llm_facade__mcp__oauth_enabled=true`) serves it, read on each request; off, or with the
@@ -90,6 +91,9 @@ connects with that person's account and permissions. The code is `crates/moqui-l
 - `oauth-redirect-hosts`: the hosts, comma separated, a client's https redirect URI may name, `claude.ai` by default;
   empty for none. A redirect URI to loopback (`127.0.0.1`, `[::1]`, `localhost`, http or https: Claude Code and other
   clients on the person's own computer) is always taken.
+- `oauth-require-dpop`: `true` gives and takes only tokens bound to a client's key; `oauth-require-client-key`: `true`
+  takes only clients that sign their token requests ([Keys of a client](#keys-of-a-client)). Both are off, since a client
+  that can do neither is then refused; any client may use them.
 - The base of every URL below is `public-url`, else the request's, as for the documents. **Set `public-url` in
   production**: without it the issuer and the resource come from each request's `Host` (the documents then answer
   `Vary: Host`), and an error is logged as the agent runtime starts. A `public-url` with a path
@@ -100,15 +104,15 @@ The routes:
 
 | Route | What |
 | --- | --- |
-| `GET /.well-known/oauth-protected-resource`, `.../mcp` | RFC 9728: `resource` `<base>/mcp`, `authorization_servers` `[<base>]`, `scopes_supported` `["mcp"]`, `bearer_methods_supported` `["header"]` |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414: the issuer `<base>`, the endpoints, `response_types_supported` `["code"]`, the code and refresh grants, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["none"]`, `client_id_metadata_document_supported` (not with registration off), `registration_endpoint` (with registration open), `authorization_response_iss_parameter_supported` |
-| `POST /oauth/mcp/register` | RFC 7591: a public client (`token_endpoint_auth_method` `none`) with up to 10 exact redirect URIs, each to loopback or https to an allowed host, no user info or fragment; `client_name` cut to 100 characters. 201 with the `client_id`. Counted against the client address's tarpit (`oauth:mcp/register`, 20 an hour; refused when it cannot be counted) |
+| `GET /.well-known/oauth-protected-resource`, `.../mcp` | RFC 9728: `resource` `<base>/mcp`, `authorization_servers` `[<base>]`, `scopes_supported` `["mcp"]`, `bearer_methods_supported` `["header"]`, `dpop_signing_alg_values_supported`, and `dpop_bound_access_tokens_required` with `oauth-require-dpop` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414: the issuer `<base>`, the endpoints, `response_types_supported` `["code"]`, the code and refresh grants, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["none", "private_key_jwt"]` (the second alone with `oauth-require-client-key`), `token_endpoint_auth_signing_alg_values_supported` and `dpop_signing_alg_values_supported` `["ES256", "EdDSA"]`, `client_id_metadata_document_supported` (not with registration off), `registration_endpoint` (with registration open), `authorization_response_iss_parameter_supported` |
+| `POST /oauth/mcp/register` | RFC 7591: a public client (`token_endpoint_auth_method` `none`), or one with a key (`private_key_jwt`, with `jwks` or `jwks_uri`), with up to 10 exact redirect URIs, each to loopback or https to an allowed host, no user info or fragment; `client_name` cut to 100 characters. 201 with the `client_id`. Counted against the client address's tarpit (`oauth:mcp/register`, 20 an hour; refused when it cannot be counted) |
 | `GET /oauth/mcp/authorize` | The consent page (the webroot screen `oauth/mcp`), below |
-| `POST /oauth/mcp/token` | Form encoded, over TLS or loopback: `authorization_code` (`client_id`, `code`, `redirect_uri`, `code_verifier`, `resource`) or `refresh_token` (`client_id`, `refresh_token`); answers `{access_token, token_type: "Bearer", expires_in, refresh_token, scope: "mcp"}`, `Cache-Control: no-store`, or an RFC 6749 error (`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_target`, `invalid_scope`) |
+| `POST /oauth/mcp/token` | Form encoded, over TLS or loopback: `authorization_code` (`client_id`, `code`, `redirect_uri`, `code_verifier`, `resource`) or `refresh_token` (`client_id`, `refresh_token`); answers `{access_token, token_type: "Bearer" or "DPoP", expires_in, refresh_token, scope: "mcp"}`, `Cache-Control: no-store`, or an RFC 6749 error (`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_target`, `invalid_scope`, `invalid_dpop_proof`) |
 
 A `client_id` that is an https URL with a path is a Client ID Metadata Document: fetched with no redirect, 64 KiB and
-5 seconds at most, to a public address only; its `client_id` must be its own URL, it must be a public client, and its
-redirect URIs follow the rules above. It is fetched only for a signed-in person's authorization request, each fetch
+5 seconds at most, to a public address only; its `client_id` must be its own URL, and its
+authentication method and redirect URIs follow the rules above. It is fetched only for a signed-in person's authorization request, each fetch
 counted against their tarpit (`oauth:mcp/metadata`, 20 an hour), and kept on one `AgentMcpOAuthClient` row, unique by
 the hash of its URL (`clientKeyHash`), fetched again after a day.
 
@@ -149,6 +153,28 @@ lost: the person then connects again. A refresh for an
 account disabled for good or past its end revokes the grant too. Only the MCP server's login takes a
 key of the `mcp` scope (A2A, the gateway, the REST API, the web and the sockets refuse it), and only while its grant is
 live and OAuth is on; then the grant's access level goes with each call.
+
+### Keys of a client
+
+By default a client is public, and whoever copies its access token can use it until it ends. A client that has a key can
+do better, in two ways that go together or alone. Signatures are ES256 (P-256) or EdDSA (Ed25519), no others.
+
+- **Tokens bound to the key** (DPoP, RFC 9449). A token request with a `DPoP` header, a proof signed for a POST to
+  `<base>/oauth/mcp/token`, gets `token_type` `DPoP`: the grant keeps the key's thumbprint (`dpopThumbprint`). `/mcp`
+  then takes the access token only as `Authorization: DPoP <token>` with a new proof for a POST to `<base>/mcp` that names
+  the token (`ath`), and a refresh needs a proof of the same key. Sent as a Bearer token, an `api_key` or a Basic
+  password it is refused: a 401 with `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. A proof's `iat` may be two
+  minutes from the server's clock. `dpop_jkt` in the authorization request binds the code too. A client that has a grant
+  with no key and sends a proof with a refresh has it bound from then on. No `DPoP-Nonce` is asked for.
+- **Signed token requests** (`private_key_jwt`, RFC 7523). A client registered, or described by its metadata document,
+  with `token_endpoint_auth_method` `private_key_jwt` and a `jwks` of public keys (10 at most) or the `jwks_uri` they are at
+  sends a `client_assertion` with each token request: `iss` and `sub` its `client_id`, `aud` `<base>` or the token endpoint
+  alone, a `jti`, and an `exp` at most ten minutes ahead. A set at a `jwks_uri` is fetched as a metadata document is, kept for
+  a day, and read again for an assertion none of its keys signed once it is five minutes old. A kept set older than a day
+  that cannot be read again is not used.
+
+A proof and an assertion are each good once, on every member of a cluster (`moqui.security.SignatureReplay`), so a client
+makes a new one for each request, a retry included. The grants and their keys are in System › LLM › MCP OAuth.
 
 **Revocation.** A person ends a connection in their account's devices (`revoke#UserDeviceKey`): the grant the listed
 key names (or the row's `grantId`) ends with every key of it, so the client cannot refresh, also when a refresh

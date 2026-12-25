@@ -390,6 +390,8 @@ pub static CATALOG: &[Unit] = &[
                 ("oauth-code-seconds", Class::Live),
                 ("oauth-registration", Class::Live),
                 ("oauth-redirect-hosts", Class::Live),
+                ("oauth-require-dpop", Class::Live),
+                ("oauth-require-client-key", Class::Live),
                 // a remote chat member's turn, read as each turn starts and each call checks it
                 ("turn-minutes", Class::Live),
                 ("turn-replies", Class::Live),
@@ -430,7 +432,10 @@ pub static CATALOG: &[Unit] = &[
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         // csv-formula-guard: read for each CSV that is given
-        .attrs(&[("csv-formula-guard", Class::Live), ("sync-account-identity", Class::Live)])
+        .attrs(&[
+            ("csv-formula-guard", Class::Live),
+            ("sync-account-identity", Class::Live),
+        ])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(

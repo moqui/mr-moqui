@@ -87,6 +87,7 @@ mod queued_authz;
 mod recent_auth;
 mod remote;
 mod replay_store;
+pub use replay_store::take_once;
 mod request_pool;
 mod rest;
 pub(crate) mod rule_actions;

@@ -148,6 +148,12 @@ pub fn www_authenticate(factory: &ExecutionContextFactory, base: &str, invalid_t
             oauth::resource_metadata_url(base)
         ));
     }
+    if oauth::enabled(factory) {
+        bearer.push_str(&format!(
+            ", DPoP realm=\"mcp\", algs=\"{}\"",
+            oauth::ALGORITHMS.join(" ")
+        ));
+    }
     format!("{bearer}, Basic realm=\"mcp\"")
 }
 

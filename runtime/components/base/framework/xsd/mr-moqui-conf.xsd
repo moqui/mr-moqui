@@ -2348,6 +2348,12 @@ along with this software (see the LICENSE.md file). If not, see
                     The hosts, comma separated, a client's https redirect URI may name; empty for none. A redirect URI to
                     loopback (127.0.0.1, [::1], localhost; Claude Code and other clients on the user's computer) is always
                     taken.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-require-dpop" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Give and take only tokens bound to a key of the client (DPoP, RFC 9449), which are of no use to whoever
+                    copies one. Any client may ask for them; true refuses the clients that do not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-require-client-key" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Take only clients that sign their token requests with a key (private_key_jwt, RFC 7523), registered with
+                    a jwks or a jwks_uri. Any client may register so; true refuses the public ones.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="gateway" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md), off by
