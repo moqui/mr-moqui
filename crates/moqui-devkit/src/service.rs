@@ -341,10 +341,43 @@ fn read_index(
         }),
     };
     body(project.as_deref(), &mut out);
+    if let Some(project) = project.as_deref().filter(|_| !places_shown()) {
+        for value in out.values_mut() {
+            locate_paths(value, project);
+        }
+    }
     if let Some(stamp) = stamp {
         out.insert("indexStamp".to_string(), json_value(&stamp));
     }
     out
+}
+
+/// Whether an answer may say where a project is on this machine: to who may open its files here, not to a reader of its index
+/// alone ([`AIDE_READ`]).
+fn places_shown() -> bool {
+    moqui_core::devtools::is_dev_instance() && dev_permitted()
+}
+
+/// Each `path` in `value`, a file of `project` on this machine, as its `component://` location.
+fn locate_paths(value: &mut Value, project: &ProjectIndex) {
+    match value {
+        Value::List(items) => items.iter_mut().for_each(|item| locate_paths(item, project)),
+        Value::Map(fields) => {
+            for (name, field) in fields.iter_mut() {
+                match field {
+                    Value::String(path) if *name == "path" && Path::new(path.as_str()).is_absolute() => {
+                        let file = Path::new(path.as_str());
+                        let location = project
+                            .location_of(file)
+                            .or_else(|| file.file_name().map(|name| name.to_string_lossy().into_owned()));
+                        *path = location.unwrap_or_default();
+                    }
+                    other => locate_paths(other, project),
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `find#Artifacts`: the artifacts whose names match a text (plans/archive/design-dev-aide.md 7.2). Out: `artifacts`,

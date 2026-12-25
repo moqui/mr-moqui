@@ -4239,6 +4239,12 @@ fn an_allowed_projects_index_is_read_off_dev_by_its_id_and_over_rest() {
     )
     .unwrap();
     assert_eq!(json(&one, "artifact")["name"], "proj.ProjThing", "{one:?}");
+    // a file is named by its location, not by where the project is on the server
+    assert_eq!(
+        json(&one, "artifact")["path"],
+        "component://proj-a/entity/ProjEntities.xml",
+        "{one:?}"
+    );
     for (verb, parameters) in [
         ("get#ArtifactRefs", vec![("artifactId", "entity:proj.ProjThing")]),
         ("get#ArtifactExtensions", vec![]),
