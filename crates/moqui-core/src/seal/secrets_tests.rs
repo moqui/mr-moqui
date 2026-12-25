@@ -544,6 +544,18 @@ fn a_generated_secret_is_made_again_above_the_generation_the_seal_names() {
     assert_eq!(row_or_create(&keeper, &first, name, || unreachable!()).unwrap(), made);
 }
 
+/// A key made after the rows were read into memory is there for the next reader, as a pairing's keys are.
+#[test]
+fn a_secret_made_after_the_rows_were_read_is_read_at_once() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "one").unwrap();
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("one"));
+    let made = row_or_create(&keeper, &facade, "helper-key", || random_secret().unwrap()).unwrap();
+    assert_eq!(value(&keeper, &facade, "helper-key").as_deref(), Some(made.as_str()));
+}
+
 /// A script's `System.getProperty` answers no name the store keeps (SEC-SCR-03 extended to SecretValue names).
 #[test]
 fn a_name_the_store_keeps_is_a_secret_name() {

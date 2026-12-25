@@ -991,10 +991,11 @@ pub fn row_or_create(
     // refused before a value is made
     writing_keys(keeper, facade)?;
     let value = make();
-    if matches!(
-        create_rows(keeper, facade, &[(name.clone(), value.clone())]),
-        Ok(Some(_))
-    ) {
+    if let Ok(Some(generations)) = create_rows(keeper, facade, &[(name.clone(), value.clone())]) {
+        if let Some(generation) = generations.first() {
+            // the rows in memory have it too, for a reader before they are read again
+            keep(keeper, facade, &name, *generation, Some(value.clone()));
+        }
         return Ok(value);
     }
     // a row another member made at the same time: its value, which is the one kept
