@@ -479,28 +479,29 @@ pub(crate) fn refresh_after_fetch(context: &Context, root: &Root) {
 }
 
 /// Ask the server of each merge request of which something is kept here whether it is done, and forget those that are
-/// ([`crate::agent::agents_file::forget_reviewed`]). After a fetch or a checkout, never in a read.
+/// ([`crate::agent::agents_file::forget_reviewed`]). After a fetch or a checkout, never in a read. A person waits for it, so
+/// it ends at the first request the server does not answer, and after a while in any case: the rest are asked next time.
 fn settle_reviewed(context: &Context, root: &Root) {
     use crate::agent::agents_file::{forget_reviewed, reviewed_numbers};
-    /// The most that are asked of at once, from another place among them each time.
+    /// The most that are asked of at once, and the time for all of them; the next time goes on where this one ended.
     const MOST: usize = 50;
+    const TIME: std::time::Duration = std::time::Duration::from_secs(10);
     static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     if context.tier == Tier::View || moqui_core::entity::fence::active() {
         return;
     }
     let git = context.git();
-    let numbers = reviewed_numbers(&git, main_tree(context, root));
+    let numbers: Vec<String> = reviewed_numbers(&git, main_tree(context, root)).into_iter().collect();
     let Some(hosted) = hosted(context, root).filter(|_| !numbers.is_empty()) else {
         return;
     };
     let default = hosted.repository["defaultBranch"].as_str().unwrap_or("");
-    let from = ASKED.fetch_add(MOST, std::sync::atomic::Ordering::Relaxed) % numbers.len();
-    for number in numbers.iter().cycle().skip(from).take(numbers.len().min(MOST)) {
-        let made = match merge_request_of(&hosted, number) {
-            Ok(made) => made,
-            Err(err) => {
+    let settle = |number: &String, left: std::time::Duration| {
+        let made = match hosted.server.get_within(&merge_request_at(&hosted, number), left) {
+            Ok(made) => client::result_of(&made).clone(),
+            Err((err, answered)) => {
                 tracing::warn!("Dev AIDE: whether merge request !{number} is done was not read: {err}");
-                continue;
+                return answered;
             }
         };
         let item = item_of(&made);
@@ -515,7 +516,40 @@ fn settle_reviewed(context: &Context, root: &Root) {
             Some("GmrMerged" | "GmrClosed") => forget_reviewed(&git, main_tree(context, root), number, None),
             _ => {}
         }
+        true
+    };
+    let from = ASKED.load(std::sync::atomic::Ordering::Relaxed);
+    let asked = ask_in_turn(&numbers, from, MOST, TIME, settle);
+    ASKED.fetch_add(asked, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Hands `ask` each of `items` once, from the one at `from` on, with the time left of `time`: at most `most` of them, to
+/// the first of which it says that none answered. How many it was handed.
+pub(super) fn ask_in_turn<T>(
+    items: &[T],
+    from: usize,
+    most: usize,
+    time: std::time::Duration,
+    mut ask: impl FnMut(&T, std::time::Duration) -> bool,
+) -> usize {
+    let until = std::time::Instant::now() + time;
+    let count = items.len().min(most);
+    for (asked, item) in items
+        .iter()
+        .cycle()
+        .skip(from % items.len().max(1))
+        .take(count)
+        .enumerate()
+    {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return asked;
+        }
+        if !ask(item, left) {
+            return asked + 1;
+        }
     }
+    count
 }
 
 /// `resolve#RootHosting`: the root's hosted repository, asked of the connected servers now.
@@ -587,13 +621,18 @@ fn get_merge_requests(
 
 /// What the server answers of merge request `number`: with its approvals and checks beside it from the framework's REST.
 fn merge_request_of(hosted: &Hosted, number: &str) -> Result<Json, LibError> {
-    let path = super::threads::merge_request_path(
+    let path = merge_request_at(hosted, number);
+    Ok(client::result_of(&hosted.server.get(&path, &[])?).clone())
+}
+
+/// Where the server has merge request `number`.
+fn merge_request_at(hosted: &Hosted, number: &str) -> String {
+    super::threads::merge_request_path(
         &hosted.via(),
         &hosted.server.rest_path("repositories"),
         &hosted.id(),
         number,
-    );
-    Ok(client::result_of(&hosted.server.get(&path, &[])?).clone())
+    )
 }
 
 /// The merge request in such an answer: beside the others, or an application's, which is the answer itself.
