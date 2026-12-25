@@ -91,6 +91,7 @@ pub(super) fn factory() -> Result<Arc<ExecutionContextFactory>, LibError> {
 
 /// The account id of `username` now, read with authorization off. The terminal's rows name a user by this id, never by
 /// the username, which an administrator may change and give to another account (plans/archive/Data-Model-Review.md, fault S1).
+#[cfg_attr(not(feature = "devtools"), allow(dead_code))]
 pub(crate) fn user_id_of(facade: &EntityFacade, username: &str) -> Option<String> {
     if username.is_empty() {
         return None;

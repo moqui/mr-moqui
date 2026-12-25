@@ -30,6 +30,14 @@ const DB_FILE: &str = "moqui.resource.DbResourceFile";
 const DB_HISTORY: &str = "moqui.resource.DbResourceFileHistory";
 const SEQUENCE: &str = "moqui.entity.SequenceValueItem";
 
+/// Have the next read of a `dbresource://` file read the database: a transaction with a cache answers a find by the whole
+/// key from the row it read before, which another may have written since. Its own writes stay.
+pub fn forget_resource_reads(facade: &EntityFacade) {
+    for entity in [DB_RESOURCE, DB_FILE] {
+        super::cache::forget_frame_reads(facade, entity);
+    }
+}
+
 /// Content over the conf's `resource-facade` `dbresource-blob-threshold` bytes (64 KiB) is a content blob (`crate::resource::blob`), not
 /// `fileData`: stored once, read a window at a time, and a past version of it keeps the blob rather than a copy.
 fn blob_threshold() -> u64 {

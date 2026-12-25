@@ -59,7 +59,7 @@ mod value;
 
 pub use cache::screen_config_generation;
 pub use data_writer::{DataFileType, EntityDataWriter};
-pub use dbresource::{DbResourceChild, DbResourceInfo, DbResourceStat, DbResourceVersion};
+pub use dbresource::{forget_resource_reads, DbResourceChild, DbResourceInfo, DbResourceStat, DbResourceVersion};
 pub use derived::{generation as definition_generation, ByDefinition};
 pub use etl::{EtlLoader, EtlTransactions, EtlWriter};
 // for the tests in moqui-core that run these with a context entered

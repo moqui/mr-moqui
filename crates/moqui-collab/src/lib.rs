@@ -429,13 +429,8 @@ fn access(page_id: &str, user_id: &str) -> Result<Access, Refusal> {
 /// whole key from the row it read before, which another may have written since; its own writes stay.
 fn forget_pages_read() -> Result<(), Error> {
     let facade = entity()?;
-    for entity in [
-        "moqui.resource.wiki.WikiPage",
-        "moqui.resource.DbResource",
-        "moqui.resource.DbResourceFile",
-    ] {
-        moqui_core::entity::cache::forget_frame_reads(&facade, entity);
-    }
+    moqui_core::entity::cache::forget_frame_reads(&facade, "moqui.resource.wiki.WikiPage");
+    moqui_core::entity::forget_resource_reads(&facade);
     Ok(())
 }
 
