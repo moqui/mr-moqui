@@ -440,7 +440,8 @@ pub fn author_emails(changes: &Json) -> Result<Vec<String>, String> {
 }
 
 /// Threads of a merge request whose diff an agent may not have: each without the code of the diff (its line's text,
-/// fenced code and quoted lines in the comments, a suggestion block among them).
+/// fenced code and quoted lines in the comments, a suggestion block among them; of a comment that came as HTML, what
+/// `pre`, `code` and `blockquote` hold).
 #[must_use]
 pub fn without_diff(threads: &Json) -> Json {
     let strip = |body: &str| -> String {
@@ -466,12 +467,76 @@ pub fn without_diff(threads: &Json) -> Json {
     for thread in threads.as_array_mut().into_iter().flatten() {
         thread["lineText"] = Json::Null;
         for comment in thread["comments"].as_array_mut().into_iter().flatten() {
+            let html = comment["bodyFormat"]
+                .as_str()
+                .is_some_and(|format| format.to_ascii_lowercase().contains("html"));
             if let Some(body) = comment["body"].as_str() {
-                comment["body"] = Json::String(strip(body));
+                comment["body"] = Json::String(if html { html_without_code(body) } else { strip(body) });
             }
         }
     }
     threads
+}
+
+/// `html` with no `pre`, `code` or `blockquote` in it: one that is not closed ends with the text, and an end tag of another
+/// of them closes nothing.
+fn html_without_code(html: &str) -> String {
+    let mut out = String::new();
+    // the elements open that hold code, the innermost last
+    let mut open: Vec<&str> = Vec::new();
+    let mut rest = html;
+    while let Some((before, tag)) = rest.split_once('<') {
+        if open.is_empty() {
+            out.push_str(before);
+        }
+        let comment = tag.strip_prefix("!--");
+        let (inside, after) = match comment {
+            Some(comment) => ("", comment.split_once("-->").map_or("", |(_, after)| after)),
+            None => split_tag(tag),
+        };
+        rest = after;
+        let closes = inside.starts_with('/');
+        let name = inside.trim_start_matches('/');
+        let name = name.split(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or("");
+        let holds = ["pre", "code", "blockquote"]
+            .into_iter()
+            .find(|one| name.eq_ignore_ascii_case(one));
+        match (holds, closes) {
+            (Some(one), true) => {
+                open.pop_if(|innermost| *innermost == one);
+            }
+            (Some(one), false) => {
+                if open.is_empty() {
+                    out.push_str("(code left out)");
+                }
+                open.push(one);
+            }
+            (None, _) if open.is_empty() && comment.is_none() => {
+                out.push('<');
+                out.push_str(inside);
+                out.push('>');
+            }
+            (None, _) => {}
+        }
+    }
+    if open.is_empty() {
+        out.push_str(rest);
+    }
+    out
+}
+
+/// What is in a tag and what is after it, a `>` in a quoted attribute being the tag's; one with no end is all the rest.
+fn split_tag(tag: &str) -> (&str, &str) {
+    let mut quote = None;
+    for (at, ch) in tag.char_indices() {
+        match (quote, ch) {
+            (None, '>') => return (&tag[..at], &tag[at + 1..]),
+            (None, '"' | '\'') => quote = Some(ch),
+            (Some(open), _) if open == ch => quote = None,
+            _ => {}
+        }
+    }
+    (tag, "")
 }
 
 fn json_text(first: &Json, second: &Json) -> Value {

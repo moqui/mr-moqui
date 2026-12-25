@@ -151,7 +151,10 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   from `runtime/cert` is presented, EXTERNAL tried and dialback after. With `s2s-require-valid-certs` neither way takes
   dialback, and no stream goes to a server whose certificate does not prove the domain dialed.
 - **Limits.** `s2s-rate` and `s2s-burst` a remote domain, 4 times them for the domains under one parent domain and for
-  those at one source address, 20 times for all: past any the stream is read no faster than that, so its server's stanzas
+  those at one source address (a trusted load balancer's own address is not counted as one: the streams through one with
+  no server authenticated yet have half of the places, and their dialback checks three quarters of those of all, and a
+  server with its subdomains has 20 authenticated streams through them at once), 20
+  times for all: past any the stream is read no faster than that, so its server's stanzas
   wait with it, and one whose turn is more than 10 seconds off is dropped. Stanza size and depth as the client streams',
   and on both a stanza has at most 8192 parts (elements, attributes and texts), and at most 16 KiB until its sender is
   authenticated. Stanzas of other servers use at most a quarter of the request workers (at least 2) at once: past that the
@@ -160,7 +163,7 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   longest closes for the new one and opens again when needed. A stream opened only to verify a dialback key closes 30
   seconds after its last answer; those have a quarter of the places, a source address or parent domain an eighth of
   that. An idle stream closes. What waits for a remote domain's stream is at most 2048 stanzas and about 16 MiB, about
-  128 MiB for all of them; past it a stanza is refused, and a chat message is tried again by its delivery. A stanza that
+  128 MiB for all of them, the last eighth of it only for a domain with little waiting; past it a stanza is refused, and a chat message is tried again by its delivery. A stanza that
   cannot go within 30 seconds comes back to its sender as `remote-server-timeout`, those of one server one after another
   with the other servers' stanzas. A user sends other servers at most 10 times `routed-burst` at once and `routed-rate` a
   second (a server with no stream yet counts for 8), past it refused `resource-constraint`; with every stream's place
@@ -196,7 +199,12 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   federation bridge by its own JID. They are an outside member of the room (a `ChatExternalUser`) from joining, before they
   write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
   and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
-  to, corrects, takes back or reacts to, its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  to, corrects, takes back or reacts to (its own messages only; so is a one to one message's), its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  a correction or a retraction once it was taken here. One whose message is not here yet waits for it ten minutes, and
+  longer while that message's files are still fetched, and is passed on to the occupants when it is applied. At most
+  5 of a person's, 20 of a server's people's (its subdomains' with them) and 100 in all wait, and one is refused past those (logged for a server every five
+  minutes at most); a correction is taken within `chat@edit-window-minutes` of its message, as a local one is, a
+  retraction at any time, and neither makes someone a member again who left;
   what the room's people write goes to each occupant from the
   writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
   outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are
@@ -234,7 +242,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 - **DNS.** `_xmpp-server._tcp.<domain>` names this server's host and `s2s-port`. Behind an edge node federation is to
   be the edge node's (J4); a local node behind one keeps `s2s-enabled` off.
 - **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
-  every node verifies the others' keys. Without it each process makes its own and warns.
+  every node verifies the others' keys. Without it each process makes its own and warns. Every node that runs the chat
+  bridges' worker has to federate (`s2s-enabled`): a correction or retraction that waited for its message is passed on
+  to a room's other servers by the node that applies it, and one with no streams of its own tells nobody.
 
 
 ### Federation behind an edge node
@@ -315,6 +325,10 @@ with a second factor signs in with an app password, which is made after it.
   app password the client signed in with when it asked: revoking that app password refuses the token.
 - **Revocation.** A session remembers its app password and checks every minute (`check#Credential`) that it is not
   revoked and the account may still sign in; when either fails the session ends (`not-authorized`).
+- **Scope.** Each service a session calls runs as the user with the scope of an app password for XMPP, and so does the
+  work it starts: a line to the node, a command, or an agent's run has no sealed permission
+  ([sealed permissions](../security/Attack-Surface-Admin.md#privileged-groups-and-sealed-permissions)), whatever the
+  user holds in the browser.
 - **Failures** count against the source address, as the SIP engine counts failed digests (moqui-lib
   `source_guard.rs`): 5 in 10 minutes block the address (an IPv6 /64) for an hour. The account is never locked.
   A sign-in started and never finished (the client starts another, or the connection ends in the middle) counts apart: 50

@@ -255,7 +255,7 @@ wrap_with_args! {
       browser: Option<&mut Browser>,
       frame: Option<&mut Frame>,
       request: Option<&mut Request>,
-      _user_gesture: ::std::os::raw::c_int,
+      user_gesture: ::std::os::raw::c_int,
       _is_redirect: ::std::os::raw::c_int,
     ) -> ::std::os::raw::c_int {
       let _ = (&self.context, self.window_id, self.webview_id);
@@ -279,8 +279,12 @@ wrap_with_args! {
 
       // Preserve the portable main-frame policy. Native observers receive only
       // admitted navigations, so a denied navigation cannot strand their barrier.
+      // MR Moqui patch: the handler can ask whether the user did it (by_user_gesture)
       if frame.is_main() != 0
-        && self.navigation_handler.as_ref().is_some_and(|handler| !handler(&url))
+        && self
+          .navigation_handler
+          .as_ref()
+          .is_some_and(|handler| !crate::web_hooks::deciding_by(user_gesture != 0, || handler(&url)))
       {
         return 1;
       }
@@ -364,6 +368,11 @@ wrap_with_args! {
   }
 }
 
+/// MR Moqui patch: the handler of a request that no browser makes, past `filter` alone.
+pub(crate) fn filtered(filter: Arc<crate::WebRequestFilter>) -> ResourceRequestHandler {
+  WebFilterResourceRequestHandler::build(WebFilterResourceRequestHandlerArgs { filter, next: None })
+}
+
 // MR Moqui patch: the first byte of the range a 206 response's Content-Range names (`bytes 297-408/409`).
 fn served_start(headers: &HeaderMap) -> Option<i64> {
   headers
@@ -432,7 +441,9 @@ wrap_with_args! {
         let response_store = ThreadSafe(self.response.clone());
         let initialization_scripts = self.initialization_scripts.clone();
         let is_main_frame = self.is_main_frame;
-        let responder = Box::new(move |response: http::Response<Cow<'static, [u8]>>| {
+        // MR Moqui patch: its type said, as `process_request` calls it itself for a request it does not hand on
+        type Responder = Box<dyn FnOnce(http::Response<Cow<'static, [u8]>>) + Send>;
+        let responder: Responder = Box::new(move |response: http::Response<Cow<'static, [u8]>>| {
           let is_html = response
             .headers()
             .get(CONTENT_TYPE)
@@ -507,11 +518,21 @@ wrap_with_args! {
         let method = http::Method::from_bytes(method_str.as_bytes()).unwrap_or(http::Method::GET);
 
         (self.main_thread)(Box::new(move || {
-          let mut http_request = http::Request::builder()
+          // MR Moqui patch: an address `http` does not take (one over its longest) is answered 414
+          let mut http_request = match http::Request::builder()
             .method(method)
             .uri(url.as_str())
             .body(data)
-            .unwrap();
+          {
+            Ok(http_request) => http_request,
+            Err(error) => {
+              log::warn!("a request of {label} was not taken: {error}");
+              let mut refused = http::Response::new(Cow::Borrowed(&[][..]));
+              *refused.status_mut() = http::StatusCode::URI_TOO_LONG;
+              responder(refused);
+              return;
+            }
+          };
           *http_request.headers_mut() = headers;
           // handler is Arc<Box<UriSchemeProtocol>>, so we need to dereference to call it
           (**handler)(&label, http_request, responder);
@@ -772,14 +793,44 @@ fn get_request_headers(request: &mut Request) -> HeaderMap {
   // Iterate through all entries
   for (name, value) in map {
     for v in value {
-      headers.append(
-        HeaderName::from_bytes(name.as_bytes()).unwrap(),
-        HeaderValue::from_str(&v).unwrap(),
-      );
+      append_header(&mut headers, &name, &v);
     }
   }
 
   headers
+}
+
+// MR Moqui patch: a header a page sent, as its bytes (`fetch` takes a value of any byte but a line's end and a NUL, as a
+// file's name has); one that is no header is left out, and the others go on.
+fn append_header(headers: &mut HeaderMap, name: &str, value: &str) {
+  match (
+    HeaderName::from_bytes(name.as_bytes()),
+    HeaderValue::from_bytes(value.as_bytes()),
+  ) {
+    (Ok(name), Ok(value)) => {
+      headers.append(name, value);
+    }
+    _ => log::debug!("a header of a page's request was left out"),
+  }
+}
+
+#[cfg(test)]
+mod header_tests {
+  use super::*;
+
+  #[test]
+  fn a_header_that_is_none_is_left_out_and_the_others_stay() {
+    let mut headers = HeaderMap::new();
+    append_header(&mut headers, "x-first", "1");
+    append_header(&mut headers, "x-file-name", "r\u{e9}sum\u{e9}.pdf");
+    append_header(&mut headers, "x-lines", "a\nb");
+    append_header(&mut headers, "no name", "2");
+    append_header(&mut headers, "x-first", "3");
+    let names: Vec<&str> = headers.keys().map(HeaderName::as_str).collect();
+    assert_eq!(names, ["x-first", "x-file-name"]);
+    assert_eq!(headers.get_all("x-first").iter().count(), 2);
+    assert_eq!(headers["x-file-name"].as_bytes(), "r\u{e9}sum\u{e9}.pdf".as_bytes());
+  }
 }
 
 // ==== Renderer termination boundary ====

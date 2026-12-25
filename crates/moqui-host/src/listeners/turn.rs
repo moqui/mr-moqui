@@ -173,6 +173,11 @@ impl Running<TurnLive> for TurnRun {
         bound.udp.or(bound.tcp).or(bound.tls).or(bound.tls443)
     }
 
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        let bound = self.node.bound();
+        [bound.tcp, bound.tls, bound.tls443].into_iter().flatten().collect()
+    }
+
     /// New permissions and allocations take the new peers and caps; the allocations open keep going.
     fn apply(&mut self, live: &TurnLive) {
         for problem in &live.problems {

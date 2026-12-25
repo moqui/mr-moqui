@@ -341,10 +341,37 @@ fn read_index(
         }),
     };
     body(project.as_deref(), &mut out);
+    if let Some(project) = project.as_deref().filter(|_| !places_shown()) {
+        let places = project.places();
+        for value in out.values_mut() {
+            locate_paths(value, &places);
+        }
+    }
     if let Some(stamp) = stamp {
         out.insert("indexStamp".to_string(), json_value(&stamp));
     }
     out
+}
+
+/// Whether an answer may say where a project is on this machine: to who may open its files here, not to a reader of its index
+/// alone ([`AIDE_READ`]).
+fn places_shown() -> bool {
+    moqui_core::devtools::is_dev_instance() && dev_permitted()
+}
+
+/// The text of `value` with the directories of a project on this machine as `places` names them, whatever field holds one:
+/// a file's path is its `component://` location, also within a problem's words.
+fn locate_paths(value: &mut Value, places: &crate::project::cache::Places) {
+    match value {
+        Value::List(items) => items.iter_mut().for_each(|item| locate_paths(item, places)),
+        Value::Map(fields) => fields.values_mut().for_each(|field| locate_paths(field, places)),
+        Value::String(text) => {
+            if let Some(shown) = places.shown_in(text) {
+                *text = shown;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `find#Artifacts`: the artifacts whose names match a text (plans/archive/design-dev-aide.md 7.2). Out: `artifacts`,

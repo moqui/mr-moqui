@@ -50,6 +50,7 @@ pub mod images;
 pub mod imagine;
 pub mod json_mode;
 pub mod local;
+mod marks;
 pub mod mcp;
 pub mod memory;
 pub mod name;

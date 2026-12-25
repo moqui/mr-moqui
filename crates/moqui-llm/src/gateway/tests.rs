@@ -1369,3 +1369,133 @@ fn managed_chat_gateway_retries_a_busy_member_and_attributes_each_call() {
         .collect();
     assert_eq!(helpers.len(), 2);
 }
+
+/// A loopback endpoint that reads one request, tells of it, and answers nothing until its connection closes.
+fn silent_endpoint() -> (String, std::sync::mpsc::Receiver<()>) {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let mut chunk = [0_u8; 8192];
+        while stream.read(&mut chunk).is_ok_and(|count| count > 0) {
+            let _ = tx.send(());
+        }
+    });
+    (url, rx)
+}
+
+/// A call that was sent and whose caller went away before an answer began counts its prompt, whole or streamed; one whose
+/// connection was refused counts nothing. An error a stream tells is the gateway's own words to the caller, with the
+/// server's in the log.
+#[test]
+fn a_call_that_was_sent_counts_its_prompt_and_a_streams_error_is_told_in_the_gateways_words() {
+    let _sender = moqui_core::user::session::cookie_property_lock();
+    moqui_core::outbound::clear_http_sender();
+    moqui_core::script::clear_context_stack();
+    let (whole, whole_seen) = silent_endpoint();
+    let (streamed, streamed_seen) = silent_endpoint();
+    let frames = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"error\":{\"message\":\"worker http://10.9.9.9 died\",\"type\":\"server_error\"}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (broken, _) = audio_endpoint(200, "text/event-stream", frames.as_bytes().to_vec());
+    // an error with a status of success, to a call that streams and to one that does not
+    let died = br#"{"error": {"message": "worker http://10.9.9.9 died", "type": "server_error"}}"#;
+    let (whole_error, _) = audio_endpoint(200, "application/json", died.to_vec());
+    let (stream_error, _) = audio_endpoint(200, "application/json", died.to_vec());
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_with_conf(&format!(
+        r#"<moqui-conf><llm-facade enabled="true">
+        <endpoint id="whole" protocol="chat-completions" url="{whole}"/>
+        <endpoint id="streamed" protocol="chat-completions" url="{streamed}"/>
+        <endpoint id="broken" protocol="chat-completions" url="{broken}"/>
+        <endpoint id="closed" protocol="chat-completions" url="http://127.0.0.1:9"/>
+        <endpoint id="whole-error" protocol="chat-completions" url="{whole_error}"/>
+        <endpoint id="stream-error" protocol="chat-completions" url="{stream_error}"/>
+        <model id="whole-error" endpoint="whole-error" name="m"/>
+        <model id="stream-error" endpoint="stream-error" name="m"/>
+        <model id="whole" endpoint="whole" name="m"/><model id="streamed" endpoint="streamed" name="m"/>
+        <model id="broken" endpoint="broken" name="m"/><model id="closed" endpoint="closed" name="m"/>
+        <gateway enabled="true" require-client="false">
+        <alias name="whole-error" model="whole-error"/><alias name="stream-error" model="stream-error"/>
+        <alias name="whole" model="whole"/><alias name="streamed" model="streamed"/>
+        <alias name="broken" model="broken"/><alias name="closed" model="closed"/></gateway></llm-facade></moqui-conf>"#
+    ));
+    let facade = moqui_core::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let mut user = facade.make_value("moqui.security.UserAccount").unwrap();
+    user.set("userId", Value::string("sent_user"));
+    user.set("username", Value::string("sent_user"));
+    user.create(&facade).unwrap();
+    let caller = Caller {
+        user_id: "sent_user".into(),
+        client: None,
+    };
+    let registry = crate::facade(ctx.factory()).registry(&facade);
+    let ask = |model: &str, stream: bool, seen: Option<std::sync::mpsc::Receiver<()>>| {
+        let body =
+            json!({"model": model, "stream": stream, "messages": [{"role": "user", "content": "word ".repeat(200)}]});
+        let request = HttpRequest {
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            body: body.to_string().into_bytes(),
+            ..HttpRequest::default()
+        };
+        let open = |_: &str| -> Result<Held, Reply> { Ok(Box::new(())) };
+        let answer = call(ctx.factory(), &facade, &registry, &caller, Kind::Chat, &request, &open);
+        let Ok(Answer::Later { held: _held, work }) = answer else {
+            panic!("the call to {model} was not admitted")
+        };
+        let mut kept = Kept::default();
+        if let Some(seen) = seen {
+            let gone = kept.gone.clone();
+            std::thread::spawn(move || {
+                let _ = seen.recv_timeout(Duration::from_secs(5));
+                gone.cancel();
+            });
+        }
+        work(&mut kept);
+        let row = facade
+            .find("moqui.llm.LlmCall")
+            .unwrap()
+            .eq("modelId", Value::string(model))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        (kept, row)
+    };
+    let tokens = |row: &moqui_core::entity::EntityValue| crate::int_of(row, "inputTokens").unwrap_or(0);
+    let estimated = |row: &moqui_core::entity::EntityValue| crate::flag_of(row, "usageEstimated") == Some(true);
+    for (model, stream, seen) in [("whole", false, whole_seen), ("streamed", true, streamed_seen)] {
+        let (_, row) = ask(model, stream, Some(seen));
+        assert_eq!(
+            crate::text_of(&row, "finishReason").as_deref(),
+            Some("canceled"),
+            "{row:?}"
+        );
+        assert!(tokens(&row) > 100 && estimated(&row), "{row:?}");
+    }
+    let (kept, row) = ask("closed", false, None);
+    assert_eq!(kept.reply.unwrap().status, 502);
+    assert_eq!((tokens(&row), estimated(&row)), (0, false), "{row:?}");
+
+    for (model, stream) in [("whole-error", false), ("stream-error", true)] {
+        let (kept, row) = ask(model, stream, None);
+        let reply = kept.reply.unwrap();
+        assert_eq!(reply.status, 502, "{model}");
+        assert!(!reply.body.to_string().contains("10.9.9.9"), "{model}");
+        assert!(crate::text_of(&row, "errorText").unwrap().contains("died"), "{row:?}");
+    }
+
+    let (kept, row) = ask("broken", true, None);
+    let told = String::from_utf8(kept.bytes).unwrap();
+    assert!(told.contains("Hel") && told.contains("upstream_error"), "{told}");
+    assert!(!told.contains("10.9.9.9") && !told.contains("[DONE]"), "{told}");
+    assert_eq!(crate::text_of(&row, "errorClass").as_deref(), Some("server"));
+    assert!(crate::text_of(&row, "errorText").unwrap().contains("died"), "{row:?}");
+    assert!(tokens(&row) > 100 && estimated(&row), "{row:?}");
+}

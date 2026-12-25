@@ -25,7 +25,8 @@
 //!   once IP returns;
 //! - an acknowledgement of a send, handed to the sender waiting on it ([`RadioLink::wait_ack`]).
 //!
-//! Anything from another key is left alone (logged).
+//! Anything from another key is left alone (logged), and so is a message whose sender the radio does not tell from
+//! another of its contacts ([`sender_of`]).
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +34,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_mesh::link::{Connector, Link, TcpConnector};
-use moqui_mesh::{ConnectOptions, MeshEvent, MeshNetwork, NodeKey};
+use moqui_mesh::{ConnectOptions, MeshEvent, MeshNetwork, NodeKey, SenderMatch};
 use serde_json::{json, Value};
 
 use super::line::{parse_server, ServerLine};
@@ -56,6 +57,10 @@ struct Heard {
     answers: VecDeque<(i64, String)>,
     /// When the server's radio was last heard, ms since the epoch.
     server_heard_ms: Option<i64>,
+    /// When a line was last left out, as its sender's prefix begins the keys of two of the radio's contacts.
+    shared_prefix_ms: Option<i64>,
+    /// Why the radio's contacts were not read, so who sends to it is not known; none once they were.
+    contacts_error: Option<String>,
     config: MeshConfig,
 }
 
@@ -270,6 +275,8 @@ impl RadioLink {
             "batteryMv": connection.battery_mv,
             "serverHeardMs": heard.server_heard_ms,
             "lastError": connection.last_error,
+            "sharedPrefixMs": heard.shared_prefix_ms,
+            "contactsError": heard.contacts_error,
             "poll": self.setting.poll,
             "directMax": config.direct_max,
             "follows": follows,
@@ -341,8 +348,12 @@ fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
                 fetch = true;
             }
             Some(MeshEvent::Direct {
-                from, sent_at, text, ..
-            }) => heard(client, host, link, &from, sent_at, &text),
+                from,
+                sender_key,
+                sent_at,
+                text,
+                ..
+            }) => heard(client, host, link, (&from, sender_key.as_ref()), sent_at, &text),
             Some(_) | None => {}
         }
         // the radio's own advert position, where the user turned it on (CM16)
@@ -356,10 +367,14 @@ fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
                 Ok(events) => {
                     for event in events {
                         if let MeshEvent::Direct {
-                            from, sent_at, text, ..
+                            from,
+                            sender_key,
+                            sent_at,
+                            text,
+                            ..
                         } = event
                         {
-                            heard(client, host, link, &from, sent_at, &text);
+                            heard(client, host, link, (&from, sender_key.as_ref()), sent_at, &text);
                         }
                     }
                 }
@@ -369,9 +384,58 @@ fn run(client: &Client, host: &dyn ClientHost, link: &RadioLink) {
     }
 }
 
-/// A direct message the radio heard, from the key whose prefix is `from`.
-fn heard(client: &Client, host: &dyn ClientHost, link: &RadioLink, from: &NodeKey, sent_at: u32, text: &str) {
-    let prefix = from.to_hex();
+/// The key (hex) of a direct message's sender, by which it is the server's radio's or a peer's: the one the network
+/// authenticated, else the one contact of the radio `from` is the prefix of, as the server resolves it. A prefix that
+/// is no contact's stands for itself; none when it is two contacts', or the radio does not say.
+fn sender_of(link: &RadioLink, from: &NodeKey, sender_key: Option<&NodeKey>) -> Option<String> {
+    if let Some(key) = sender_key {
+        return Some(key.to_hex());
+    }
+    let mut resolved = link.core.resolve_sender(from);
+    if resolved.is_err() {
+        resolved = link.core.resolve_sender(from);
+    }
+    let contacts_error = resolved.as_ref().err().map(ToString::to_string);
+    let is_shared = matches!(resolved, Ok(SenderMatch::Ambiguous));
+    link.note(|heard| {
+        heard.contacts_error = contacts_error;
+        if is_shared {
+            heard.shared_prefix_ms = Some(now_ms());
+        }
+    });
+    match resolved {
+        Ok(SenderMatch::One { key, .. }) => Some(key.to_hex()),
+        Ok(SenderMatch::None) => Some(from.to_hex()),
+        Ok(SenderMatch::Ambiguous) => {
+            tracing::warn!(
+                "Mesh radio of {}: a message from {}, which begins the keys of two of its contacts, is left out",
+                link.account,
+                from.to_hex()
+            );
+            None
+        }
+        Err(err) => {
+            tracing::warn!(
+                "Mesh radio of {}: a message is left out, as who sent it was not read: {err}",
+                link.account
+            );
+            None
+        }
+    }
+}
+
+/// A direct message the radio heard, from the key whose prefix is `from` (or `sender_key`, where the network gives it).
+fn heard(
+    client: &Client,
+    host: &dyn ClientHost,
+    link: &RadioLink,
+    (from, sender_key): (&NodeKey, Option<&NodeKey>),
+    sent_at: u32,
+    text: &str,
+) {
+    let Some(prefix) = sender_of(link, from, sender_key) else {
+        return;
+    };
     let config = link.config();
     let own = link.own_key().unwrap_or_default();
     let changed = if let Some((server_key, _)) = config.server_radio(&prefix) {

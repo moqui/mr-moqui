@@ -29,7 +29,8 @@ use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
-use crate::roots::{self, Root};
+use crate::confine::Resolved;
+use crate::roots::{self, Root, RootKind};
 use crate::site;
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
@@ -268,16 +269,94 @@ fn screen_refs(context: &Context, location: &str) -> Result<Vec<Json>, LibError>
     .collect())
 }
 
-/// Ask before `resolved` is moved or removed as a screen, or made by a move, with its directory: neither says that the file is a
-/// screen, so one of them may be conf ([`Context::confirm_conf`]).
-fn confirm_screen(context: &Context, root: &Root, resolved: &crate::confine::Resolved) -> Result<(), LibError> {
-    context.confirm_conf(root, resolved)?;
-    let directory = resolved.relative.strip_suffix(".xml").unwrap_or(&resolved.relative);
-    context.confirm_conf(root, &context.resolve(root, directory)?)
+/// A screen's file and the directory of its subscreens, which may not be there: each a path the user may write, checked by
+/// itself.
+struct ScreenFiles {
+    file: Resolved,
+    directory: Resolved,
 }
 
-/// `remove#Screen`: a screen's file and its directory of subscreens; with what references it answered first, and
-/// removed when `confirm` (11.1). Audited.
+impl ScreenFiles {
+    /// Those of the screen at `path`, to be moved or removed, or made by a move. It asks before one of them that is conf
+    /// ([`Context::confirm_conf`]), as nothing says yet that the file is a screen.
+    fn of(context: &Context, root: &Root, path: &str) -> Result<Self, LibError> {
+        let file = context.resolve(root, path)?;
+        let Some(directory) = file.relative.strip_suffix(".xml").filter(|name| !name.ends_with('/')) else {
+            return Err(LibError::new(format!(
+                "{} is no screen: its name ends in .xml",
+                file.relative
+            )));
+        };
+        let directory = context.resolve(root, directory)?;
+        context.may_write(root, &file.relative)?;
+        context.may_take(root, &directory)?;
+        context.confirm_conf(root, &file)?;
+        context.confirm_conf(root, &directory)?;
+        Ok(Self { file, directory })
+    }
+
+    /// The files of the two paths that no commit has as they are: changed, never added, or ignored, and every one of a root
+    /// that git does not keep. A link counts as the one file it is.
+    fn in_no_commit(&self, context: &Context, root: &Root) -> Result<Vec<String>, LibError> {
+        let own = |resolved: &Resolved| {
+            let entry = resolved.entry.strip_prefix(&root.path);
+            entry.map_or_else(
+                |_| resolved.relative.clone(),
+                |own| own.to_string_lossy().replace('\\', "/"),
+            )
+        };
+        if root.kind == RootKind::Git {
+            let (file, directory) = (own(&self.file), own(&self.directory));
+            let args = ["--untracked-files=all", "--ignored=matching", "--", &file, &directory];
+            let status = context.git().status(&root.path, &args)?;
+            return Ok(status.entries.into_iter().map(|entry| entry.path).collect());
+        }
+        let mut found = Vec::new();
+        let mut left = vec![self.file.entry.clone(), self.directory.entry.clone()];
+        while let Some(path) = left.pop() {
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {
+                    let entries = std::fs::read_dir(&path).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+                    let entries =
+                        entries.map_err(|err| LibError::new(format!("{}: {err}", self.directory.relative)))?;
+                    left.extend(entries.iter().map(std::fs::DirEntry::path));
+                }
+                Ok(_) => found.push(
+                    path.strip_prefix(&root.path)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                ),
+                Err(_) => {}
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    /// The directory of the subscreens, where there is one.
+    fn subscreens(&self) -> Option<&Resolved> {
+        Some(&self.directory).filter(|directory| directory.path.is_dir())
+    }
+
+    /// That the file is a screen's.
+    fn is_screen(&self) -> Result<(), LibError> {
+        let named = &self.file.relative;
+        let text = std::fs::read_to_string(&self.file.path).map_err(|err| LibError::new(format!("{named}: {err}")))?;
+        let screen = moqui_lib::node::MNode::parse_root_only(named, &text)
+            .is_ok_and(|root| root.has_name("screen") || root.has_name("screen-extend"));
+        if screen {
+            Ok(())
+        } else {
+            Err(LibError::new(format!(
+                "{named} is no screen: move or delete it in Files"
+            )))
+        }
+    }
+}
+
+/// `remove#Screen`: a screen's file and its directory of subscreens, which the answer and the audit row name; with what
+/// references it answered first, and removed when `confirm` (11.1).
 fn remove_screen(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -286,36 +365,52 @@ fn remove_screen(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let root = context.root(&text(parameters, "rootId"))?;
-    let resolved = context.resolve(root, &text(parameters, "path"))?;
-    context.may_write(root, &resolved.relative)?;
+    let files = ScreenFiles::of(&context, root, &text(parameters, "path"))?;
+    files.is_screen()?;
+    let (resolved, subscreens) = (&files.file, files.subscreens());
     let location = location_of(root, &resolved.relative).unwrap_or_default();
     let refs = screen_refs(&context, &location)?;
     let mut out = Parameters::new();
     out.insert("refs".into(), json_value(&refs));
-    if !refs.is_empty() && text(parameters, "confirm") != "true" {
-        let named: Vec<String> = refs
-            .iter()
-            .take(5)
-            .map(|entry| format!("{}:{}", entry["path"].as_str().unwrap_or_default(), entry["line"]))
-            .collect();
-        return Err(LibError::new(format!(
-            "{} is used by {} ({}{}): confirm to remove it anyway",
-            resolved.relative,
-            refs.len(),
-            named.join(", "),
-            if refs.len() > 5 { ", …" } else { "" }
-        )));
+    if text(parameters, "confirm") != "true" {
+        let some = |named: &mut dyn Iterator<Item = String>, count: usize| {
+            let named: Vec<String> = named.take(5).collect();
+            format!("{count} ({}{})", named.join(", "), if count > 5 { ", …" } else { "" })
+        };
+        let mut why = Vec::new();
+        if !refs.is_empty() {
+            let mut named = refs
+                .iter()
+                .map(|entry| format!("{}:{}", entry["path"].as_str().unwrap_or_default(), entry["line"]));
+            why.push(format!("is used by {}", some(&mut named, refs.len())));
+        }
+        let lost = files.in_no_commit(&context, root)?;
+        if !lost.is_empty() {
+            let count = lost.len();
+            why.push(format!(
+                "would go for good with files that no commit has as they are: {}",
+                some(&mut lost.into_iter(), count)
+            ));
+        }
+        if !why.is_empty() {
+            let with = subscreens.map_or(String::new(), |directory| format!(" (with {}/)", directory.relative));
+            return Err(LibError::new(format!(
+                "{}{with} {}: confirm to remove it anyway",
+                resolved.relative,
+                why.join(", and ")
+            )));
+        }
     }
-    confirm_screen(&context, root, &resolved)?;
-    let directory = resolved.path.with_extension("");
     let before = std::fs::read(&resolved.path)
         .ok()
         .map(|bytes| crate::workspace::sha256(&bytes));
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
-    std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
-    if directory.is_dir() {
-        let _ = std::fs::remove_dir_all(&directory);
-    }
+    crate::workspace::delete_entry(resolved).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
+    let left = subscreens.and_then(|directory| {
+        let gone = crate::workspace::delete_entry(directory);
+        gone.err()
+            .map(|err| format!("{}/ was not removed: {err}", directory.relative))
+    });
     crate::audit::record(
         &context.facade,
         &crate::audit::Write {
@@ -323,11 +418,21 @@ fn remove_screen(
             root: &root.id,
             path: &resolved.relative,
             hash_before: before.as_deref(),
+            detail: subscreens.map(|directory| json!({ "directory": directory.relative, "left": left })),
             ..Default::default()
         },
     );
-    let report = moqui_devkit::reload_paths(&context.factory, &[resolved.path.clone(), directory]);
+    let report = moqui_devkit::reload_paths(
+        &context.factory,
+        &[resolved.entry.clone(), files.directory.entry.clone()],
+    );
+    if let Some(why) = left {
+        return Err(LibError::new(format!("{} was removed, and {why}", resolved.relative)));
+    }
     out.insert("removed".into(), Value::Bool(true));
+    if let Some(directory) = subscreens {
+        out.insert("directory".into(), Value::string(&directory.relative));
+    }
     out.insert("reload".into(), json_value(&report));
     Ok(out)
 }
@@ -343,18 +448,23 @@ fn move_screen(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let root = context.root(&text(parameters, "rootId"))?;
-    let from = context.resolve(root, &text(parameters, "path"))?;
-    let to = context.resolve(root, &text(parameters, "to"))?;
-    context.may_write(root, &from.relative)?;
-    context.may_write(root, &to.relative)?;
+    let from_files = ScreenFiles::of(&context, root, &text(parameters, "path"))?;
+    let to_files = ScreenFiles::of(&context, root, &text(parameters, "to"))?;
+    from_files.is_screen()?;
+    let (from, to) = (&from_files.file, &to_files.file);
     if to.path.exists() {
         return Err(LibError::new(format!("{} is there already", to.relative)));
+    }
+    let subscreens = from_files.subscreens();
+    if subscreens.is_some() && to_files.directory.path.exists() {
+        return Err(LibError::new(format!(
+            "{} is there already",
+            to_files.directory.relative
+        )));
     }
     let old_location = location_of(root, &from.relative).unwrap_or_default();
     let new_location = location_of(root, &to.relative).unwrap_or_default();
     let refs = screen_refs(&context, &old_location)?;
-    confirm_screen(&context, root, &from)?;
-    confirm_screen(&context, root, &to)?;
     // a mount in a conf is asked about before anything moves
     if text(parameters, "updateRefs") == "true" {
         for entry in &refs {
@@ -373,10 +483,17 @@ fn move_screen(
     if let Some(parent) = to.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| LibError::new(err.to_string()))?;
     }
-    std::fs::rename(&from.path, &to.path).map_err(|err| LibError::new(format!("{}: {err}", from.relative)))?;
-    let (old_dir, new_dir) = (from.path.with_extension(""), to.path.with_extension(""));
-    if old_dir.is_dir() {
-        std::fs::rename(&old_dir, &new_dir).map_err(|err| LibError::new(format!("{}: {err}", old_dir.display())))?;
+    std::fs::rename(&from.entry, &to.entry).map_err(|err| LibError::new(format!("{}: {err}", from.relative)))?;
+    let (old_dir, new_dir) = (from_files.directory.entry.clone(), to_files.directory.entry.clone());
+    if let Some(directory) = subscreens {
+        if let Err(err) = std::fs::rename(&old_dir, &new_dir) {
+            // the screen stays with its subscreens
+            let back = match std::fs::rename(&to.entry, &from.entry) {
+                Ok(()) => String::new(),
+                Err(back) => format!(" ({} is there now: {back})", to.relative),
+            };
+            return Err(LibError::new(format!("{}: {err}{back}", directory.relative)));
+        }
     }
     crate::audit::record(
         &context.facade,
@@ -384,7 +501,7 @@ fn move_screen(
             action: "DAA_MOVE",
             root: &root.id,
             path: &from.relative,
-            detail: Some(json!({ "to": to.relative })),
+            detail: Some(json!({ "to": to.relative, "directory": subscreens.map(|directory| &directory.relative) })),
             ..Default::default()
         },
     );
@@ -432,9 +549,12 @@ fn move_screen(
     }
     let report = moqui_devkit::reload_paths(
         &context.factory,
-        &[from.path.clone(), to.path.clone(), old_dir, new_dir],
+        &[from.entry.clone(), to.entry.clone(), old_dir, new_dir],
     );
     let mut out = Parameters::new();
+    if subscreens.is_some() {
+        out.insert("directory".into(), Value::string(&to_files.directory.relative));
+    }
     out.insert("refs".into(), json_value(&refs));
     out.insert("updated".into(), json_value(&updated));
     out.insert("skipped".into(), json_value(&skipped));

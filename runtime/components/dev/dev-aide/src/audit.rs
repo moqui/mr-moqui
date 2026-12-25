@@ -44,6 +44,20 @@ pub fn record(facade: &EntityFacade, write: &Write<'_>) {
     }
 }
 
+/// `detail` with no sign-in in the URLs it names.
+fn without_logins(detail: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value as Json;
+    match detail {
+        Json::String(text) => Json::String(crate::vcs::hide_logins(&text)),
+        Json::Array(items) => items.into_iter().map(without_logins).collect(),
+        Json::Object(fields) => {
+            let fields = fields.into_iter().map(|(name, value)| (name, without_logins(value)));
+            Json::Object(fields.collect())
+        }
+        other => other,
+    }
+}
+
 fn try_record(facade: &EntityFacade, write: &Write<'_>) -> Result<(), Error> {
     let mut row = facade.make_value(AUDIT)?;
     row.set_sequenced_id_primary(facade)?;
@@ -60,7 +74,7 @@ fn try_record(facade: &EntityFacade, write: &Write<'_>) -> Result<(), Error> {
         row.set("hashAfter", Value::string(hash));
     }
     if let Some(detail) = &write.detail {
-        row.set("detail", Value::string(detail.to_string()));
+        row.set("detail", Value::string(without_logins(detail.clone()).to_string()));
     }
     row.create(facade)?;
     Ok(())

@@ -32,6 +32,7 @@ fn dirs() -> JobDirs {
         inputs: vec![abs("drive/files")],
         work: abs("tmp/media/7"),
         max_input_bytes: Some(1 << 30),
+        max_output_bytes: Some(1 << 31),
     }
 }
 
@@ -230,6 +231,7 @@ fn every_helper_line_round_trips() {
         encoders: vec!["libvpx-vp9".to_string(), "libopus".to_string()],
         hwaccels: vec!["vaapi".to_string()],
         presets: Preset::BUILT_IN.iter().map(Preset::name).collect(),
+        missing: vec!["not held to its roots by Landlock".into()],
     }));
     reply_round_trip(FromHelper::Progress(Progress {
         job: 4,
@@ -279,10 +281,15 @@ fn the_wire_form_is_one_flat_object_with_presets_and_frames_by_name() {
     assert_eq!(value["dirs"]["max_input_bytes"], 1u64 << 30);
     // a job with no limit said leaves the field out; a line without it reads as none
     let mut body = transcode();
+    assert_eq!(value["dirs"]["max_output_bytes"], 1u64 << 31);
     body.dirs.max_input_bytes = None;
+    body.dirs.max_output_bytes = None;
     let unbounded = Request::new(4, Command::Transcode(body));
     let line = unbounded.encode().unwrap();
-    assert!(!line.contains("max_input_bytes"), "{line}");
+    assert!(
+        !line.contains("max_input_bytes") && !line.contains("max_output_bytes"),
+        "{line}"
+    );
     assert_eq!(Request::decode(&line).unwrap(), unbounded);
     // a thumbnail's format is JPEG unless asked; PNG is one too
     assert_eq!(ImageFormat::default(), ImageFormat::Jpeg);

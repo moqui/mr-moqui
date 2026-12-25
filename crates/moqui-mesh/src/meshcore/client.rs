@@ -120,7 +120,7 @@ impl MeshCore {
                 // incomplete, for the next check.
                 Merged::Partial => {
                     let mut contacts = contacts;
-                    contacts.retain(|c| cache.contacts.iter().any(|kept| kept.key == c.key));
+                    contacts.retain(|c| cache.contacts.contains_key(&c.key));
                     return Ok(contacts);
                 }
                 Merged::OtherLink | Merged::Forgotten => {}
@@ -196,7 +196,7 @@ impl MeshCore {
     pub fn resolve_prefix(&self, prefix: &[u8; PREFIX_SIZE]) -> Result<PrefixMatch, MeshError> {
         self.sync_contacts()?;
         let cache = self.connection.contact_cache();
-        let mut found = cache.contacts.iter().filter(|c| c.key.0.starts_with(prefix));
+        let mut found = cache.contacts.values().filter(|c| c.key.0.starts_with(prefix));
         Ok(match (found.next(), found.next()) {
             (Some(one), None) => PrefixMatch::One(one.clone()),
             (None, _) => PrefixMatch::None,
@@ -344,6 +344,7 @@ fn mesh_error(error: ExchangeError) -> MeshError {
             len,
             max: super::consts::MAX_FRAME_SIZE,
         },
+        ExchangeError::TooManyContacts => MeshError::Refused(error.to_string()),
     }
 }
 

@@ -75,8 +75,10 @@ object CallManager {
 
     private val main = Handler(Looper.getMainLooper())
     private val calls = LinkedHashMap<String, Call>()
-    /** Calls whose end came (a `ringEnded` before its ring), with when. */
+    /** Calls whose ring's end came, with until when a ring of them is not shown ([CallRules.endedMemory]). */
     private val ended = LinkedHashMap<String, Long>()
+    /** Calls declined here, with until when the server's word of it is waited for: they rang, so the next ring shows. */
+    private val declined = LinkedHashMap<String, Long>()
     /** Declines, and leaves of a page that went, still being sent: the foreground service stays until they are. */
     private var sending = 0
     private var ringScreen: WeakReference<IncomingCallActivity>? = null
@@ -177,26 +179,33 @@ object CallManager {
             // a phone leg's caller (`callerNumber`, only in the sealed part): their name and photo from the phone's
             // contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), read off the main thread
             val number = data["callerNumber"]?.takeIf { it.isNotBlank() }
-            if (number == null) {
-                onMain { rang(context, data, id, opened, received, null) }
-                return
-            }
             Native.open {
+                val offset = clockOffset(context, opened)
+                if (number == null) {
+                    onMain { rang(context, data, id, opened, received, null, offset) }
+                    return@open
+                }
                 val contact = PhoneBook.lookup(context, number)
                 val photo = PhoneBook.bitmap(context, contact)
-                onMain { rang(context, data, id, opened, received, contact?.name, photo) }
+                onMain { rang(context, data, id, opened, received, contact?.name, offset, photo) }
             }
             return
         }
         val pushId = data["pushId"] ?: ""
         Native.open {
             val account = if (Native.ensure(context)) Native.ringAccount(Native.dataDir(context), pushId) else null
+            val offset = account?.let { clockOffset(context, it) }
             onMain {
                 if (account == null) Log.w(TAG, "A ring of $id that is no one account's here (push $pushId): dropped")
-                else rang(context, data, id, account, received, null)
+                else rang(context, data, id, account, received, null, offset)
             }
         }
     }
+
+    /** How far the clock of `account`'s server was ahead of the phone's at its last answer; null when not known. */
+    private fun clockOffset(context: Context, account: String): Long? =
+        if (!Native.ensure(context)) null
+        else runCatching { Native.clockOffset(Native.dataDir(context), account) }.getOrNull()?.takeIf { it != Long.MIN_VALUE }
 
     /** A ring shown: by the contact's name ([contactName], with its [photo]) when the phone has the caller, else the push's. */
     private fun rang(
@@ -206,21 +215,22 @@ object CallManager {
         account: String,
         received: Long,
         contactName: String?,
+        clockOffset: Long?,
         photo: android.graphics.Bitmap? = null,
     ) {
         val now = System.currentTimeMillis()
-        ended.entries.removeAll { now - it.value > CallRules.ENDED_MEMORY_MS }
-        if (ended.containsKey("$account/$id")) {
+        if (ended["$account/$id"]?.let { it > now } == true) {
             Log.i(TAG, "The ring of $id had ended before it came")
             return
         }
-        val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"])
+        if (calls.containsKey(id)) return
+        val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"], clockOffset)
+        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         if (expiresAt <= now) {
-            Log.i(TAG, "The ring of $id was over before it came")
+            Log.i(TAG, "The ring of $id was over before it came (its end by the server: ${data["expiresAt"]}, the phone's clock: $now)")
+            ChatNotifications.missedRing(context, account, id, caller)
             return
         }
-        if (calls.containsKey(id)) return
-        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         val call = Call(id, account, caller, data["title"]?.take(200) ?: "", data["video"] == "true", expiresAt, State.RINGING)
         call.photo = photo
         calls[id] = call
@@ -406,6 +416,7 @@ object CallManager {
         val app = context.applicationContext
         val call = calls[id]?.takeIf { it.state == State.RINGING } ?: return
         calls.remove(id)
+        declined["${call.account}/$id"] = System.currentTimeMillis() + CallRules.ENDED_MEMORY_MS
         end(call, DisconnectCause.REJECTED)
         sending++
         changed(app)
@@ -426,14 +437,19 @@ object CallManager {
     fun ringEnded(context: Context, id: String, reason: String, account: String? = null) {
         if (!ID.matches(id)) return
         val call = calls[id]
-        if (call == null) {
-            if (account != null) ended["$account/$id"] = System.currentTimeMillis()
-            return
-        }
-        if (account != null && call.account != account) {
+        if (account != null && call != null && call.account != account) {
             Log.w(TAG, "A ring's end of $id for another account than the call's: not ended")
             return
         }
+        if (account != null) {
+            val now = System.currentTimeMillis()
+            ended.values.removeAll { it <= now }
+            declined.values.removeAll { it <= now }
+            val rang = call != null || declined.remove("$account/$id") != null
+            val until = now + CallRules.endedMemory(reason, rang)
+            if (until > now) ended["$account/$id"] = maxOf(until, ended["$account/$id"] ?: 0L)
+        }
+        if (call == null) return
         if (!CallRules.ringEndedEnds(call.state == State.ANSWERED, call.joined, reason)) return
         calls.remove(id)
         ringScreen?.get()?.ringOver(id, reason)
@@ -704,6 +720,14 @@ object CallManager {
 
     /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
     fun appActivity(): MainActivity? = appScreen?.get()
+
+    /** Open a screen of the app's own over its activity, in its task (so a switch to another app and back finds it), or in
+     *  a task of its own when there is none. */
+    fun openOver(context: Context, intent: Intent) {
+        val activity = appActivity()
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) activity.startActivity(intent)
+        else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     /**
      * An account signed in (src/android.rs ask_for_calls): what calls need is asked now, in the app's activity, not

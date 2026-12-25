@@ -1005,6 +1005,7 @@ pub(crate) fn status_of_error(error: &str) -> u16 {
     } else if lower.contains("already") || lower.contains("exists") {
         412
     } else if lower.contains("may not")
+        || lower.contains("only a manager")
         || lower.contains("permission")
         || lower.contains("read only")
         || lower.contains("not permitted")

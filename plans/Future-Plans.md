@@ -275,6 +275,11 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   - Bookmarks, a reading list and "send this tab to my phone" in Commons, record recognition, a tab shared into a
     call, "Save to Files" for downloads, an operational vault's lease for an admin page, capture for the installed web
     app ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
+- **Left by Layout-Print** ([archived 2026-12-25](archive/Layout-Print.md), L1 to L7 and P1 to P5 built):
+  - A screen's documentation in a floating window beside the work it explains, and a list's detail preview pinned to one
+    record while another is compared ([Commons/Comms and other windows](archive/Layout-Print.md#commonscomms-and-other-windows)).
+  - Desktop printing for other screens than Marble's shipments: the host accepts the paths of Marble's shipment documents
+    and labels only (`Request::parse` in `crates/moqui-desktop/src/printing/mod.rs`), so BOSS prints on network printers.
 
 ## Services and ports
 
@@ -707,7 +712,8 @@ archived plan:
   requester before a request that is not a GET or a form submit leaves (`Fetch.requestPaused`, with a
   `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](archive/Autofill-Tools.md) §7.4 decides, a bot
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
-  cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
+  cannot reach the content tab's WebRTC, a refusal of downloads, a limit on how deep a page is read, and a page's own error
+  texts marked as from outside. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
 - **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
   ([Assist-Upgrades](archive/Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a

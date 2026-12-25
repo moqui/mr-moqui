@@ -1292,8 +1292,12 @@ async fn call_service(
 
 /// The recorded audio of a notice, 48 kHz mono, when its property names a WAV file, else its text localized
 /// ([`prompt::notice_text`]) and spoken (`prompt-text`, [`prompt::text_audio`]); one that does not read or speak is
-/// logged and the notice plays its tones only.
-async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::Notice) -> Option<Vec<i16>> {
+/// logged and the notice plays its tones only. `owner` is whose call hears it.
+async fn notice_audio(
+    factory: &Arc<ExecutionContextFactory>,
+    owner: Owner,
+    notice: prompt::Notice,
+) -> Option<Vec<i16>> {
     let property = notice.audio_property();
     let location = moqui_core::context::conf_env::setting_or_property(property);
     if location.is_empty() {
@@ -1304,7 +1308,7 @@ async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::No
         let factory = Arc::clone(factory);
         let spoken = tokio::task::spawn_blocking(move || {
             let text = prompt::notice_text(&factory, &text);
-            prompt::text_audio(&factory, &text, 60, None, "prompt:notice")
+            prompt::text_audio(&factory, owner, &text, 60, None, "prompt:notice")
         });
         return spoken.await.ok().flatten();
     }
@@ -1986,18 +1990,28 @@ impl Engine {
         let places = Arc::clone(&self.routing.places);
         self.routing.begin_call();
         tokio::spawn(async move {
-            let _place = places.acquire_owned().await;
+            // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
+            let (owner, alone) = if links {
+                let _place = places.to_ask().await;
+                if call.reply.is_closed() {
+                    let _ = commands.send(Command::IncomingGone);
+                    return;
+                }
+                let owner = owners::number_route(&factory, &to, by_trunk, dedicated).await;
+                let alone = owner.node().is_some()
+                    && owners::pairing_domains(&factory)
+                        .await
+                        .is_some_and(|paired| paired.len() == 1);
+                (owner, alone)
+            } else {
+                (by_trunk, false)
+            };
+            let _place = places.of(&owner, alone).await;
             // a caller who hung up, or was refused, while the call waited: nobody is asked or rung
             if call.reply.is_closed() {
                 let _ = commands.send(Command::IncomingGone);
                 return;
             }
-            // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
-            let owner = if links {
-                owners::number_route(&factory, &to, by_trunk, dedicated).await
-            } else {
-                by_trunk
-            };
             // the number's trunk check applies only when the trunk is its owner's: a call routed by number on the other
             // side's trunk carries none, as that side's trunk id means nothing in the owner's database
             if let Some(trunk) = owners::trunk_of(&owner, &call.trunk_id) {
@@ -2396,7 +2410,7 @@ impl Engine {
                 let factory = Arc::clone(&self.factory);
                 let commands = self.commands.clone();
                 tokio::spawn(async move {
-                    let audio = notice_audio(&factory, notice).await;
+                    let audio = notice_audio(&factory, owners::owner_of(&leg), notice).await;
                     let prompt = prompt::notice_prompt(notice, audio.as_deref());
                     let _ = commands.send(Command::Prompt { leg, prompt });
                 });
@@ -2473,7 +2487,7 @@ impl Engine {
         if emergency && !trunk.emergency {
             return refuse(self, "the trunk does not take emergency calls");
         }
-        if !emergency && self.max_concurrent > 0 && self.legs.len() >= self.max_concurrent {
+        if !emergency && self.routing.is_full(self.legs.len(), self.max_concurrent) {
             return refuse(self, "tooManyCalls");
         }
         let from = text(body, "fromNumber");

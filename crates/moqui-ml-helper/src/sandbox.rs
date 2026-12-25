@@ -16,9 +16,13 @@
 //! docs/interfaces/Ml-Helper.md, The boundary), each through a safe API and each logged, never fatal, when the system
 //! does not have it (as moqui-gpl-helper's media helper does).
 //!
-//! - **No core dump** ([`no_core_dumps`], every Unix): a crash does not write the weights or a caller's text to disk.
-//! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, every thread of the
-//!   process is held to what [`reach`] lists: reading (never executing) the models (the store, `ml@model-roots` and
+//! - **No core dump** ([`no_core_dumps`]): a crash does not write the weights or a caller's text to disk (every Unix), and
+//!   on Linux the process is not dumpable, so no core goes to a program the system names (`core_pattern` with a `|`)
+//!   either and no other process of the user reads its memory.
+//! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, the process is held to
+//!   what [`reach`] lists: every thread of it on a kernel with Landlock's ABI 8, and on one before it the thread that
+//!   confines and those it starts from then on, not the threads a GPU driver started at the hello (said in the log and
+//!   in the status, [`how_held`]). Held to: reading (never executing) the models (the store, `ml@model-roots` and
 //!   each catalog model's own files location, which the server sends resolved), the components' script libraries
 //!   and model scripts, its own executable file, the system's libraries (`/usr`, `/lib*`), the dynamic linker's and the
 //!   GPU drivers' few files under `/etc`, its own `/proc/self` and the few system tables a CPU or GPU stack reads in
@@ -98,7 +102,7 @@ pub struct Reach {
     pub devices: Vec<PathBuf>,
 }
 
-/// No core dump, its hard limit kept. Whether it was set, for the log.
+/// No core dump, its hard limit kept, and on Linux not dumpable, as the server. Whether it was set, for the log.
 pub fn no_core_dumps() -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -111,9 +115,13 @@ pub fn no_core_dumps() -> Result<(), String> {
                 maximum: held.maximum,
             },
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| format!("RLIMIT_CORE=0: {error}"))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{set_dumpable_behavior, DumpableBehavior};
+        set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|error| format!("PR_SET_DUMPABLE=0: {error}"))?;
+    }
     Ok(())
 }
 
@@ -192,8 +200,8 @@ fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     kept
 }
 
-/// Holds every thread of the process to what [`reach`] lists for `configure` (see the module notes). Whether it is
-/// enforced, and how, for the log.
+/// Holds the process to what [`reach`] lists for `configure` (see the module notes). Whether it is enforced, and how, for
+/// the log and the status.
 #[cfg(target_os = "linux")]
 pub fn confine(configure: &Configure) -> Result<(bool, &'static str), String> {
     confine_to(configure, &[])
@@ -238,10 +246,27 @@ fn confine_to(configure: &Configure, read: &[PathBuf]) -> Result<(bool, &'static
         .and_then(|ruleset| ruleset.restrict_self())
         .map_err(|error| error.to_string())?;
     Ok(match status.ruleset {
-        RulesetStatus::FullyEnforced => (true, "fully enforced"),
-        RulesetStatus::PartiallyEnforced => (true, "partly enforced (a kernel without every Landlock ABI it asks)"),
-        RulesetStatus::NotEnforced => (false, "not supported by this kernel"),
+        RulesetStatus::NotEnforced => (false, how_held(None, false)),
+        full => (
+            true,
+            how_held(Some(full == RulesetStatus::FullyEnforced), status.all_threads),
+        ),
     })
+}
+
+/// How Landlock holds the process, for the log and the status: `full` whether every right it asks for is held (`None`:
+/// nothing is), and `all_threads` whether every thread is, as the kernel answered.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn how_held(full: Option<bool>, all_threads: bool) -> &'static str {
+    match (full, all_threads) {
+        (None, _) => "not supported by this kernel",
+        (Some(true), true) => "fully enforced, on every thread",
+        (Some(false), true) => "partly enforced (a kernel without every Landlock ABI it asks), on every thread",
+        (Some(_), false) => {
+            "partly enforced, on the engine's threads only: a kernel before Landlock's ABI 8 does not hold those a GPU \
+             driver started before"
+        }
+    }
 }
 
 /// Landlock is Linux's; elsewhere the helper reads what its user may.

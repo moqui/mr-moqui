@@ -78,13 +78,18 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="remove" noun="Screen" type="rust" location="dev_aide::screens::remove_screen" allow-remote="false">
-        <description>A screen's file and its directory of subscreens, refused naming what references it unless confirm; audited.</description>
+        <description>A screen's file and its directory of subscreens, a link of either name as the link alone. Unless
+            confirm it is refused, naming what references it and the files that no commit has as they are; audited.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="path" required="true"/>
             <parameter name="confirm" type="Boolean"/>
         </in-parameters>
-        <out-parameters><parameter name="removed" type="Boolean"/><parameter name="refs" type="List"/></out-parameters>
+        <out-parameters>
+            <parameter name="removed" type="Boolean"/>
+            <parameter name="directory"><description>The directory of subscreens that was removed with it.</description></parameter>
+            <parameter name="refs" type="List"/>
+        </out-parameters>
     </service>
     <service verb="move" noun="Screen" type="rust" location="dev_aide::screens::move_screen" allow-remote="false">
         <description>A screen's file and its directory moved in its root; with updateRefs each file naming the old
@@ -96,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="updateRefs" type="Boolean"/>
         </in-parameters>
         <out-parameters>
+            <parameter name="directory"><description>Where the directory of its subscreens is now, when it has one.</description></parameter>
             <parameter name="refs" type="List"/>
             <parameter name="updated" type="List"/>
             <parameter name="skipped" type="List"/>

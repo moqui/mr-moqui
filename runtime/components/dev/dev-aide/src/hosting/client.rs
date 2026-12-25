@@ -27,6 +27,10 @@ use serde_json::Value as Json;
 
 pub(crate) const SERVER: &str = "moqui.dev.DevAideServer";
 pub(crate) const CREDENTIAL: &str = "moqui.dev.DevAideCredential";
+
+/// How long a call waits for a group server's answer.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Where the framework's REST of what a server offers is, before the offer says it.
 pub(crate) const OFFER_PATH: &str = "/rest/s1/moqui/hosting/offer";
 
@@ -311,7 +315,7 @@ impl Server {
     ) -> Result<Json, LibError> {
         let url = self.url(path)?;
         let token = self.key_for(&url).cloned();
-        self.request_as(token.as_deref(), method, url, query, body)
+        self.request_as(token.as_deref(), method, url, query, body, WAIT)
     }
 
     /// A read of the task panel's (the user's tasks, a repository's issues, one issue): [`Self::tasks_request`].
@@ -349,7 +353,7 @@ impl Server {
         }
         .or(self.token.as_ref())
         .cloned();
-        self.request_as(token.as_deref(), method, url, query, body)
+        self.request_as(token.as_deref(), method, url, query, body, WAIT)
     }
 
     fn request_as(
@@ -359,6 +363,7 @@ impl Server {
         mut url: String,
         query: &[(&str, &str)],
         body: Option<&Json>,
+        wait: std::time::Duration,
     ) -> Result<Json, LibError> {
         let query: Vec<String> = query
             .iter()
@@ -376,11 +381,24 @@ impl Server {
         if body.is_some() {
             headers.push(("content-type".into(), "application/json".into()));
         }
-        send(url, method, headers, body.map(Json::to_string), &self.base)
+        send_within(url, method, headers, body.map(Json::to_string), &self.base, wait)
     }
 
     pub(crate) fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Json, LibError> {
         self.request(moqui_core::outbound::Method::Get, path, query, None)
+    }
+
+    /// [`Self::get`], given up after `wait`. The second of the error says whether the server answered at all.
+    pub(crate) fn get_within(&self, path: &str, wait: std::time::Duration) -> Result<Json, (LibError, bool)> {
+        let sent = self.url(path).and_then(|url| {
+            let token = self.key_for(&url).cloned();
+            let get = moqui_core::outbound::Method::Get;
+            self.request_as(token.as_deref(), get, url, &[], None, wait)
+        });
+        sent.map_err(|err| {
+            let answered = err.message().starts_with(&format!("{} answered ", self.base));
+            (err, answered)
+        })
     }
 
     pub(crate) fn post(&self, path: &str, body: &Json) -> Result<Json, LibError> {
@@ -395,6 +413,18 @@ pub(crate) fn send(
     headers: Vec<(String, String)>,
     body: Option<String>,
     base: &str,
+) -> Result<Json, LibError> {
+    send_within(url, method, headers, body, base, WAIT)
+}
+
+/// [`send`], given up after `wait`.
+fn send_within(
+    url: String,
+    method: moqui_core::outbound::Method,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    base: &str,
+    wait: std::time::Duration,
 ) -> Result<Json, LibError> {
     // a call of a group server is the user's act there (a comment, a key, a re-run): never under a fence or in a sim
     if method != moqui_core::outbound::Method::Get {
@@ -415,7 +445,7 @@ pub(crate) fn send(
         url,
         headers,
         body,
-        timeout: Some(std::time::Duration::from_secs(30)),
+        timeout: Some(wait),
         // as a task source: the view tier, which runs no code of its own here, reaches no internal address through a
         // server it stored; a team's server is often on the local network
         deny_internal: crate::tier::current().is_none_or(|tier| tier < crate::tier::Tier::Extend),

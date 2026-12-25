@@ -326,7 +326,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   `contexts` and `held()` describe the loaded model. When `vision` is true, `encode(bytes)` produces
   image embeddings, one row for each of the `image_tokens(bytes)` that the image's headers alone
   tell. Each `context(seed)` owns its own position and attention state. `forward(ids,
-  embeds?, offset?, length?)` returns the next-token logits. When the model's `pipeline` is true,
+  embeds?, offset?, length?)` returns the next-token logits. `vision_seconds(tokens)` is about how long an image
+  of so many rows takes where the projector runs on the CPU, by the last one encoded there, and null on a GPU. When the model's `pipeline` is true,
   `prefill(ids, poll)` can overlap text chunks on two Vulkan devices. It polls the caller before
   each configured chunk. Returning `false` interrupts prefill, which returns `null` instead of logits.
   Dispose of an interrupted context and avoid accessing it from `poll`.
@@ -538,6 +539,10 @@ Every failure is a JavaScript exception the script can catch. An operation's nam
 and dtypes, and why: `matmul (input [2, 3] f32, other [4, 5] f32): shape mismatch in matmul`. A wrong argument is a
 `TypeError` (`add: expected a Tensor or a number`) or a `RangeError` (`transpose: dim 5 is out of range for a tensor
 of rank 2`). The session's interrupt and the heap cap are the engine's own (`out of memory` is catchable).
+
+The user of a call is told only that the model failed; the error is in the log and on System's Built-in page. A script that
+refuses what the request asks for (a voice the model lacks, a text too long) throws an error that begins with
+`request refused: `, and an image one with `image refused: `: the caller is then told the rest of that line.
 
 ## Differences from PyTorch
 

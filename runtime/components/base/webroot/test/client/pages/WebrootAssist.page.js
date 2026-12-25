@@ -567,6 +567,22 @@ test("an external link that carries data shows its whole address and asks before
     assert.equal(assist.hostOf("https://user:pass@evil.example.com:8443/"), "evil.example.com");
 });
 
+test("a canvas's write is confirmed with its path and values, and with the characters nobody sees where there are any", async () => {
+    const before = moqui.webrootVue;
+    const opened = [];
+    const answer = { onOk: (then) => { then(); return answer; }, onCancel: () => answer, onDismiss: () => answer };
+    moqui.webrootVue = { $q: { dialog: (options) => { opened.push(options.message); return answer; } } };
+    try {
+        const confirm = { method: "post", path: "/apps/x/save", transition: "save", parameters: { note: "Pay <b>" } };
+        assert.equal(await assist.confirmCanvasWrite(confirm), true);
+        assert.match(opened[0], /POST \/apps\/x\/save/);
+        assert.match(opened[0], /Pay &lt;b&gt;/);
+        assert.doesNotMatch(opened[0], /data-assist-canvas-confirm-hidden/);
+        await assist.confirmCanvasWrite({ ...confirm, hidden: { count: 2, names: "zero width space" } });
+        assert.match(opened[1], /data-assist-canvas-confirm-hidden>[^<]*2[^<]*: zero width space</);
+    } finally { moqui.webrootVue = before; }
+});
+
 test("a canvas's Markdown is strict: no image of any kind, no external link, only checked app paths", () => {
     const html = assist.renderMarkdown(marked, [
         "![p](https://evil.example.com/p?d=secret) ![local](/apps/static/logo.png) [docs](https://evil.example.com/?d=x) [Orders](/qapps/Orders)",

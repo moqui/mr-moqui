@@ -230,3 +230,125 @@ fn a_budget_too_small_for_a_line_still_goes_on() {
     );
     assert!(page.contains("more: data artifact=A7 offset=1"), "{page}");
 }
+
+/// What a remote server answered, as the tool that called it writes the result.
+fn remote_answer(count: usize) -> String {
+    let body: Vec<String> = (0..count).map(|n| format!("Remote line {n}")).collect();
+    format!(
+        "docs on the MCP server Docs answered:\n{}",
+        crate::prompt::untrusted("mcp:docs", &body.join("\n"))
+    )
+}
+
+#[test]
+fn an_untrusted_result_is_marked_in_its_preview_and_on_every_page() {
+    let text = remote_answer(900);
+    let preview = preview(&text, 1500, "A7");
+    // full, however many lines share the marks
+    assert!(
+        (1470..=1500).contains(&preview.chars().count()),
+        "{}",
+        preview.chars().count()
+    );
+    let (shown, footer) = preview.rsplit_once('\n').unwrap();
+    assert!(
+        shown.starts_with("docs on the MCP server Docs answered:\n<untrusted from=\"mcp:docs\">Remote line 0\n"),
+        "{shown}"
+    );
+    assert!(shown.ends_with("</untrusted>"), "{shown}");
+    assert!(footer.starts_with("artifact A7 (901 rows, "), "{footer}");
+
+    let read = |offset, grep, budget| {
+        read_page(
+            &text,
+            "A7",
+            &Page {
+                offset,
+                limit: 400,
+                grep,
+                budget,
+            },
+        )
+    };
+    let page = read(300, None, 2000);
+    assert!(
+        (1970..=2000).contains(&page.chars().count()),
+        "{}",
+        page.chars().count()
+    );
+    let lines: Vec<&str> = page.lines().collect();
+    assert_eq!(lines[1], "<untrusted from=\"mcp:docs\">Remote line 299");
+    assert_eq!(lines[2], "Remote line 300");
+    assert!(lines[lines.len() - 2].ends_with("</untrusted>"), "{page}");
+    assert!(lines.last().unwrap().starts_with("more: data artifact=A7 offset="));
+    let found = read(0, Some("line 77"), 2000);
+    assert!(
+        found.contains("\n78: <untrusted from=\"mcp:docs\">Remote line 77\n771: Remote line 770\n"),
+        "{found}"
+    );
+    assert_eq!(found.matches("</untrusted>").count(), 1, "{found}");
+
+    // short lines that share no marks: of two sources in turn, and with the name of a field before each
+    let mark = crate::prompt::untrusted;
+    let turns: Vec<String> = (0..600)
+        .map(|n| mark(if n % 2 == 0 { "mcp:docs" } else { "mcp:mail" }, &format!("Line {n}")))
+        .collect();
+    let fields: Vec<String> = (0..600)
+        .map(|n| format!("rows[{n}].subject: {}", mark("mail", "Hi")))
+        .collect();
+    for text in [turns.join("\n"), fields.join("\n")] {
+        let page = Page {
+            offset: 100,
+            limit: 400,
+            grep: None,
+            budget: 2000,
+        };
+        for (shown, cap) in [
+            (super::preview(&text, 1500, "A9"), 1500),
+            (read_page(&text, "A9", &page), 2000),
+        ] {
+            let length = shown.chars().count();
+            assert!((cap * 3 / 4..=cap).contains(&length), "{length} of {cap}: {shown}");
+            assert_eq!(
+                shown.matches("<untrusted").count(),
+                shown.matches("</untrusted>").count()
+            );
+        }
+    }
+
+    // a cut inside a string takes its closing mark: the mark is closed before the line on how to read on
+    let mail = crate::prompt::untrusted("mail", &"Hello there. ".repeat(400));
+    for text in [
+        serde_json::json!({"ok": true, "text": mail}).to_string(),
+        mail.replace('\n', " "),
+    ] {
+        let shown = super::preview(&text, 800, "A8");
+        assert!(shown.chars().count() <= 800, "{shown}");
+        let (body, footer) = shown.rsplit_once('\n').unwrap();
+        assert!(
+            body.ends_with("</untrusted>") && footer.starts_with("artifact A8 ("),
+            "{shown}"
+        );
+    }
+
+    let own = big_table();
+    assert_eq!(
+        read_page(
+            &own,
+            "A7",
+            &Page {
+                limit: 5,
+                ..Page::default()
+            }
+        ),
+        read_lines(
+            &lines_of(&own),
+            "A7",
+            &Page {
+                limit: 5,
+                ..Page::default()
+            }
+        ),
+        "the server's own result is given as it is"
+    );
+}

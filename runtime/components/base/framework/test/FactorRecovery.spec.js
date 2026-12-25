@@ -295,10 +295,12 @@ feature("the code works beside the password alone, for its account, until it mad
         password(KIM)
         const again = use(code)
         const appEnded = list("moqui.security.UserAppPassword", {appPasswordId: P + "APP"})[0].revokedDate != null
-        return {noPassword, signedIn, otherAccount, passwordAlone, wrong, counted, opened, session, enrolment, wrongApp, kept, closedPage, reopened, second, replaced,
+        // the date after which an SSH connection signed in by the password before it ends
+        const accessEnded = list("moqui.security.UserAccount", {userId: KIM})[0].accessEndedDate != null
+        return {noPassword, signedIn, otherAccount, passwordAlone, wrong, counted, opened, session, enrolment, wrongApp, kept, closedPage, reopened, second, replaced, accessEnded,
             signedInBefore, signedInAfter: elsewhere(), firstSecret, done, user, after, again, appEnded, row: latest(KIM), sent: mails().map(mail => mail.subject)}
     },
-    then({noPassword, signedIn, otherAccount, passwordAlone, wrong, counted, opened, session, enrolment, wrongApp, kept, closedPage, reopened, second, replaced,
+    then({noPassword, signedIn, otherAccount, passwordAlone, wrong, counted, opened, session, enrolment, wrongApp, kept, closedPage, reopened, second, replaced, accessEnded,
         signedInBefore, signedInAfter, firstSecret, done, user, after, again, appEnded, row, sent}) {
         noPassword.opened == false
         noPassword.signInAgain == true
@@ -331,7 +333,7 @@ feature("the code works beside the password alone, for its account, until it mad
         after[0].factorId != KIM + "_TOTP"
         after[0].factorTypeEnumId == "UafTotp"
         again.opened == false
-        appEnded
+        appEnded && accessEnded
         row.statusId == "FrecUsed"
         row.codeHash == null
         row.newFactorOption == null

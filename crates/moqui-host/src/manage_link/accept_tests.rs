@@ -153,3 +153,39 @@ fn the_row_stands_in_for_a_link_this_process_does_not_hold() {
         );
     }
 }
+
+#[test]
+fn what_is_kept_of_a_status_has_a_length() {
+    let ordinary = InstanceStatus {
+        binary_version: "0.1.0".to_string(),
+        seal_state: "unsealed".to_string(),
+        schema_hash: "ab".repeat(32),
+        cluster_members: vec!["member-1".to_string(), "member-2".to_string()],
+        health: "ok".to_string(),
+        seal_method: "transit".to_string(),
+        ..InstanceStatus::default()
+    };
+    assert_eq!(kept(ordinary.clone()), ordinary);
+    let long = kept(InstanceStatus {
+        binary_version: "\u{e9}".repeat(1000),
+        schema_hash: "a".repeat(1000),
+        cluster_members: vec!["m".repeat(1000); 1000],
+        health: "h".repeat(1000),
+        ..ordinary
+    });
+    assert_eq!(long.binary_version, "\u{e9}".repeat(MAX_STATUS_TEXT));
+    assert_eq!(long.health.len(), MAX_STATUS_TEXT);
+    assert_eq!(long.schema_hash, "");
+    assert_eq!(long.cluster_members, vec!["m".repeat(MAX_STATUS_TEXT); MAX_MEMBERS]);
+}
+
+#[test]
+fn an_instances_calls_are_counted_by_where_they_come_from() {
+    let counted = LinkCalls::default();
+    let (own, elsewhere): (IpAddr, IpAddr) = ("10.0.0.1".parse().unwrap(), "10.0.0.2".parse().unwrap());
+    let calls = |instance: &str, ip| (0..5).filter(|_| counted.allowed(instance, ip, 3)).count();
+    assert_eq!(calls("prod-1", elsewhere), 3);
+    // the instance at its own address, and another instance, are not held up by it
+    assert_eq!(calls("prod-1", own), 3);
+    assert_eq!(calls("prod-2", elsewhere), 3);
+}

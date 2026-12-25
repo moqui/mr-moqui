@@ -198,7 +198,7 @@ Four sets are replicated by default (`<edge><replicate>` in `MoquiDefaultConf.xm
 | `mailRecipients` | `moqui.basic.email.EmailAccountSync` | `quotaFullDate` |
 | `mailRecipients` | `moqui.basic.email.EmailIdentity` | `emailAddress`, `emailAccountId` |
 | `mailRecipients` | `moqui.basic.email.EmailServer` | `storeHost` |
-| `chatBridges` | `moqui.chat.ChatBridge` | `typeEnumId`, `adapterName`, `statusId`, `webhookPublicKey`, `webhookToleranceSeconds` |
+| `chatBridges` | `moqui.chat.ChatBridge` | `typeEnumId`, `adapterName`, `statusId`, `held`, `webhookPublicKey`, `webhookToleranceSeconds` |
 | `voiceTrunks` | `moqui.call.VoiceTrunk` | `name`, `host`, `port`, `transportEnumId`, `mediaEncryptionEnumId`, `providerProfileEnumId`, `authJson`, `isRegister`, `emergencyCapable`, `inboundAddresses`, `fromDomain`, `disabled` |
 | `voiceTrunks` | `moqui.call.VoicePolicy` | `internationalEnabled`, `premiumEnabled`, `maxConcurrentCalls`, `authFailureLimit`, `authFailureWindowSeconds`, `authBlockSeconds`, `homeCountryCode`, `emergencyNumbers`, `premiumPrefixes` |
 | `voiceTrunks` | `moqui.call.PhoneNumber` | `voiceTrunkId` |

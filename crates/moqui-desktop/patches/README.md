@@ -63,6 +63,11 @@ and for an open-ended range it was told no length.
 - `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
   fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
 
+A page may send a header the `http` crate does not take, or an address over its longest; the app goes on with either.
+
+- `src/cef_impl/request_handler.rs`: `append_header` keeps a header's bytes as CEF gives them and leaves out one that is none, and a
+  request whose address is not taken is answered 414.
+
 A page may use the native vault only from a window whose own document is a vault screen's
 (`moqui_client_tauri::vault`). Chromium sends a custom scheme no `Sec-Fetch-Dest`, so the app's protocol handler could not
 tell that document's request from a frame's.
@@ -78,7 +83,8 @@ an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI s
 - `src/webview.rs`, `src/tauri_ext.rs`: `WebviewBuilderCefExt::web_content()` marks a webview as web content: its
   initialization scripts, URI scheme handlers, IPC handler and drag-drop bridge are dropped before its browser is made,
   and the browser's `extra_info` says so (`mr-moqui:web-content`). `request_filter(f)` puts every request of the
-  webview's frames past `f` first.
+  webview's frames past `f` first, by its address as it is written, and with `src/cef_impl/request_context.rs` those of
+  its profile that no browser makes (a service worker's).
 - `src/cef_impl/web_content.rs` (new), `src/cef_impl/ipc.rs`: the render process keeps the browsers whose `extra_info`
   says web content and installs no `window.ipc` in their contexts (the top document, its frames, isolated worlds). The
   browser process drops their IPC messages anyway, as their client has no IPC handler. That render process is the app's
@@ -110,6 +116,14 @@ answer at once, and no HTTP authentication callback.
   application takes them back with `reset_permissions` when the user forgets the answer.
 - `src/cef_impl/request_handler.rs`: `auth_credentials` hands the auth hook the ask; with none it cancels, as
   published.
+
+A web tab opens a new window, or hands a `mailto:` or `tel:` link to the app, by what the person did in the page. CEF says
+whether a navigation or a new window comes of a gesture; Tauri's handlers of both are told the address alone.
+
+- `src/web_hooks.rs`: `by_user_gesture()` is CEF's word for the navigation or new window the application's handler is
+  deciding, held on that thread while it decides, `false` outside it.
+- `src/cef_impl/request_handler.rs` (`on_before_browse`), `src/cef_impl/client/life_span.rs` (`on_before_popup`): both
+  handlers run within it.
 
 On Linux the runtime is on X11 (XWayland under a Wayland session), where GDK scales by a whole number only, so on a
 desktop at 125% the published runtime's scale factor was GDK's 1 while Chromium's device scale was 1.25 (it folds the

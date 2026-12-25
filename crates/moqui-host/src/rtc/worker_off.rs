@@ -25,10 +25,11 @@ use super::transport::ChannelTransport;
 pub(crate) const SCHEME: &str = "local:";
 
 /// The leg a worker would serve.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Leg {
     pub call: String,
     pub user: Option<String>,
+    pub owner: moqui_core::edge::owner::Owner,
 }
 
 /// No worker in this build: `notBuiltIn`.

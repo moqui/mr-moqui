@@ -21,6 +21,8 @@
 //! - **The hello** carries the hardware accelerations allowed, the memory limit (which the helper sets on itself where
 //!   the system allows: `setrlimit` on Linux), the thread count and the admin's presets; the helper's answer (its
 //!   versions, codecs, accelerations and presets) is kept for the status and the services' checks.
+//! - **Disk.** Each second while a job runs its layer looks at the files in its work directory and at the disk's free
+//!   space ([`Worker::disk_over`]): past the job's most, or with [`jobs::DISK_FLOOR`] left, the helper is ended.
 //! - **Memory.** A progress event whose `memory_bytes` is over the limit ends the helper; where the helper cannot hold
 //!   itself to the limit (macOS) the layer also reads the helper's resident memory each second while a job runs
 //!   ([`ResidentMemory`]) and ends it past the limit.
@@ -42,6 +44,8 @@ use moqui_media::proto::{ClientHello, Command, ErrorCode, FromHelper, HelperHell
 
 pub(crate) use super::types::JobError;
 
+use super::jobdir::{JobFiles, OutputWatch};
+use super::jobs;
 use super::memory::ResidentMemory;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -50,8 +54,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The failures the status keeps, newest last.
 pub(crate) const FAILURES_KEPT: usize = 20;
-/// How often a running job's helper has its resident memory read, where the layer reads it.
-const MEMORY_READ_EVERY: Duration = Duration::from_secs(1);
+/// How often a running job's files are looked at, and its helper's resident memory read, where the layer reads it.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// What a caller waits for its job's end past its time limit, for the watchdog's kill to answer it.
 pub(crate) const ANSWER_SLACK: Duration = Duration::from_secs(30);
 /// The longest a waiting caller sleeps between looks at the pool, unless woken.
@@ -89,6 +93,21 @@ pub(crate) struct PoolConfig {
     /// its hello with the reason, which is why the pool is unavailable. A helper that does not know the option ends before
     /// its hello, so it converts nothing either.
     pub require_sandbox: bool,
+}
+
+/// A caller's turn in the queue: how long it waits at most, and whom it is for (a user, or an empty id where no one is
+/// signed in), whose callers together take at most half of the queue, so others are let in beside them: the rest of
+/// theirs wait outside it, in their order. None is the server's own, which has no such share.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Turn {
+    pub wait: Duration,
+    pub who: Option<String>,
+}
+
+impl From<Duration> for Turn {
+    fn from(wait: Duration) -> Self {
+        Turn { wait, who: None }
+    }
 }
 
 /// A job's progress, to whoever asked.
@@ -133,10 +152,38 @@ pub(crate) enum Availability {
 
 #[derive(Default)]
 struct Queue {
-    /// Tickets of the callers waiting, first first.
-    waiting: VecDeque<u64>,
+    /// Tickets of the callers waiting, first first, each with the user it is for.
+    waiting: VecDeque<(u64, Option<String>)>,
+    /// The callers past their user's share, first first, who go into the queue as the user's others leave it.
+    outside: VecDeque<(u64, String)>,
     next_ticket: u64,
     closed: bool,
+}
+
+impl Queue {
+    /// Whether a caller for `who` has a place in a queue of `most`: with those of theirs in it fewer than half.
+    fn in_share(&self, who: &str, most: usize) -> bool {
+        let theirs = |whose: &Option<String>| whose.as_deref() == Some(who);
+        self.waiting.iter().filter(|(_, whose)| theirs(whose)).count() < most.div_ceil(2).max(1)
+    }
+
+    /// Take the callers outside into the queue, each when it is the first of its user's and has a place.
+    fn admit(&mut self, most: usize) {
+        let mut at = 0;
+        while at < self.outside.len() && self.waiting.len() < most {
+            let who = &self.outside[at].1;
+            if !self.in_share(who, most) {
+                at += 1;
+            } else if let Some((ticket, who)) = self.outside.remove(at) {
+                self.waiting.push_back((ticket, Some(who)));
+            }
+        }
+    }
+
+    fn leave(&mut self, ticket: u64) {
+        self.waiting.retain(|(waiting, _)| *waiting != ticket);
+        self.outside.retain(|(waiting, _)| *waiting != ticket);
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +242,8 @@ struct Running {
     cancel_sent: bool,
     /// Its time limit: the pool's, or the caller's (a long compose).
     limit: Duration,
+    /// Where it writes, and the most it may.
+    output: Option<OutputWatch>,
 }
 
 #[derive(Default)]
@@ -211,7 +260,8 @@ struct WorkerState {
     /// Why the helper did not start, until one says hello: not installed, refused, or ended before its hello.
     not_started: Option<String>,
     running: Option<Running>,
-    memory_read: Option<Instant>,
+    /// When the running job's files and memory were last looked at.
+    looked_at: Option<Instant>,
 }
 
 /// One helper of the pool: the media protocol's layer over its supervisor.
@@ -236,6 +286,7 @@ impl Worker {
         progress: Option<ProgressFn>,
         cancel: Option<Arc<AtomicBool>>,
         limit: Duration,
+        output: Option<OutputWatch>,
     ) -> Result<FromHelper, JobError> {
         let line = Request::new(job, command)
             .encode()
@@ -250,6 +301,7 @@ impl Worker {
             cancel,
             cancel_sent: false,
             limit,
+            output,
         });
         // armed before the write: the answer may come before the write returns
         self.watch.job_started(job);
@@ -290,6 +342,15 @@ impl Worker {
         }
     }
 
+    /// Why a job that writes to `output` is to end: it wrote more than its most, or the disk is nearly full.
+    fn disk_over(output: &OutputWatch) -> Option<JobError> {
+        output.over().or_else(|| {
+            jobs::free_bytes(&output.work)
+                .is_some_and(|free| free < jobs::DISK_FLOOR)
+                .then_some(JobError::NoSpace)
+        })
+    }
+
     fn memory_over(&self, bytes: u64) -> Option<JobError> {
         let limit = self.config.memory_limit?;
         (bytes > limit).then(|| {
@@ -323,7 +384,7 @@ impl Layer for Worker {
         state.hello_answer = None;
         state.ready = false;
         state.ready_this_run = false;
-        state.memory_read = None;
+        state.looked_at = None;
         drop(state);
         self.watch.reset();
     }
@@ -475,23 +536,25 @@ impl Layer for Worker {
     }
 
     fn tick(&self) {
-        if !self.config.watch_memory {
-            return;
-        }
-        {
+        let output = {
             let mut state = lock(&self.state);
-            let due =
-                state.running.is_some() && state.memory_read.is_none_or(|read| read.elapsed() >= MEMORY_READ_EVERY);
-            if !due {
+            let Some(output) = state.running.as_ref().map(|running| running.output.clone()) else {
+                return;
+            };
+            if state.looked_at.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
                 return;
             }
-            state.memory_read = Some(Instant::now());
-        }
-        // read with no lock held: a process table read may take a moment
-        let over = self
-            .memory
-            .resident_bytes(self.link.child_id())
-            .and_then(|bytes| self.memory_over(bytes));
+            state.looked_at = Some(Instant::now());
+            output
+        };
+        // read with no lock held: a directory's or a process table's read may take a moment
+        let over = output.as_ref().and_then(Self::disk_over).or_else(|| {
+            let watched = self.config.watch_memory;
+            let bytes = watched
+                .then(|| self.memory.resident_bytes(self.link.child_id()))
+                .flatten();
+            bytes.and_then(|bytes| self.memory_over(bytes))
+        });
         if let Some(why) = over {
             if self.kill_running(why) {
                 self.link.nudge();
@@ -643,22 +706,22 @@ impl Pool {
     /// makes the job's files under the helper's root (or under `base` with no root) and its command, only once a helper
     /// is held, so a caller refused `busy` or waiting copies nothing; then the command runs. What `prepare` made and the
     /// helper's answer, or why it failed. `progress` hears the job's progress events.
-    pub(crate) fn run<T>(
+    pub(crate) fn run<T: JobFiles>(
         &self,
-        wait: Duration,
+        turn: impl Into<Turn>,
         base: &Path,
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
     ) -> Result<(T, FromHelper), JobError> {
-        self.run_cancellable(wait, base, prepare, progress, None, None)
+        self.run_cancellable(turn, base, prepare, progress, None, None)
     }
 
     /// [`Pool::run`], and the job cancelled once `cancel` is set: in the queue, by `prepare` between its steps, or by
     /// the helper at the job's next progress line (it answers `cancelled`); with `time_limit` in place of the pool's
     /// `job_timeout` (a long compose).
-    pub(crate) fn run_cancellable<T>(
+    pub(crate) fn run_cancellable<T: JobFiles>(
         &self,
-        wait: Duration,
+        turn: impl Into<Turn>,
         base: &Path,
         prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
@@ -666,7 +729,8 @@ impl Pool {
         time_limit: Option<Duration>,
     ) -> Result<(T, FromHelper), JobError> {
         let limit = time_limit.unwrap_or(self.config.job_timeout);
-        let worker = self.take_worker(wait.min(limit), cancel.as_deref())?;
+        let Turn { wait, who } = turn.into();
+        let worker = self.take_worker(wait.min(limit), who, cancel.as_deref())?;
         let outcome = prepare(worker.root.as_deref().unwrap_or(base)).and_then(|(made, command)| {
             if cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
                 return Err(JobError::Helper {
@@ -676,7 +740,7 @@ impl Pool {
             }
             let job = self.shared.job_id();
             worker
-                .execute(job, command, progress, cancel, limit)
+                .execute(job, command, progress, cancel, limit, made.output_watch())
                 .map(|answer| (made, answer))
         });
         lock(&worker.state).busy = false;
@@ -695,14 +759,29 @@ impl Pool {
     }
 
     /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`, and leaves
-    /// the queue once `cancel` is set.
-    fn take_worker(&self, wait: Duration, cancel: Option<&AtomicBool>) -> Result<Arc<Worker>, JobError> {
+    /// the queue once `cancel` is set. One for a user whose callers have half of the queue already waits outside it, within
+    /// the same `wait`, until one of them leaves.
+    fn take_worker(
+        &self,
+        wait: Duration,
+        who: Option<String>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Arc<Worker>, JobError> {
+        // the caller's server: its stop waits for the thread this waits on, and closes the pool only after that
+        let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()));
+        let stops = || factory.as_ref().is_some_and(|factory| factory.is_shutting_down());
         let until = Instant::now() + wait;
         let mut queue = lock(&self.shared.queue);
-        if queue.closed {
+        if queue.closed || stops() {
             return Err(JobError::NotAvailable("media processing is stopping".to_string()));
         }
-        if queue.waiting.len() >= self.config.queue {
+        let most = self.config.queue;
+        let past_share = who.as_ref().filter(|who| {
+            let before = queue.outside.iter().any(|(_, whose)| whose == *who);
+            before || !queue.in_share(who, most)
+        });
+        let past_share = past_share.cloned();
+        if past_share.is_none() && queue.waiting.len() >= most {
             // no room to wait: only a helper free now, when no one waits before this caller
             let free = if queue.waiting.is_empty() {
                 self.claim_free()
@@ -719,11 +798,17 @@ impl Pool {
         }
         let ticket = queue.next_ticket;
         queue.next_ticket += 1;
-        queue.waiting.push_back(ticket);
-        let leave = |queue: &mut Queue| queue.waiting.retain(|waiting| *waiting != ticket);
+        match past_share {
+            Some(who) => queue.outside.push_back((ticket, who)),
+            None => queue.waiting.push_back((ticket, who)),
+        }
+        let leave = |queue: &mut Queue| queue.leave(ticket);
         loop {
-            if queue.closed {
+            queue.admit(most);
+            if queue.closed || stops() {
                 leave(&mut queue);
+                drop(queue);
+                self.shared.notify();
                 return Err(JobError::NotAvailable("media processing is stopping".to_string()));
             }
             if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
@@ -741,7 +826,7 @@ impl Pool {
                 self.shared.notify();
                 return Err(JobError::NotAvailable(why));
             }
-            if queue.waiting.front() == Some(&ticket) {
+            if queue.waiting.front().is_some_and(|(first, _)| *first == ticket) {
                 if let Some(worker) = self.claim_free() {
                     queue.waiting.pop_front();
                     drop(queue);
@@ -794,7 +879,10 @@ impl Pool {
             ready_workers += usize::from(state.ready);
             running += usize::from(state.running.is_some());
         }
-        let queued = lock(&self.shared.queue).waiting.len();
+        let queued = {
+            let queue = lock(&self.shared.queue);
+            queue.waiting.len() + queue.outside.len()
+        };
         let counts = lock(&self.shared.counts);
         PoolStatus {
             state: state.to_string(),

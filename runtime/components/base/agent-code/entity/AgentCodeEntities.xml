@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- hemp: agent-code:data-statement/Thread#d7p59 -->
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
-        <description>Effects after commit (T3 effect outbox). Done rows kept 7 days. Failed rows kept.</description>
+        <description>Effects after commit (T3 effect outbox). Done rows kept 7 days, failed rows 30.</description>
         <field name="effectId" type="id" is-pk="true"/>
         <field name="conversationId" type="id"/>
         <field name="effectType" type="text-medium"/>

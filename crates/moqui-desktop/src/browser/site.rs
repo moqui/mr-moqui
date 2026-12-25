@@ -16,7 +16,8 @@
 //! §3.1, §3.6): a permission (the camera, the microphone, the location), asked per site with its origin, answered
 //! once, for the site or blocked for the site, and kept in the profile ([`store::permissions`]; a private tab keeps
 //! nothing); a server's HTTP authentication, answered from the vault's sign-ins for that exact origin or typed; a
-//! find in the page; and the keys of a tab the chrome takes before the page (find, the address line, a new tab, close).
+//! find in the page; a `mailto:`, `tel:` or `sip:` link the user followed there, which opens the app's Compose or Dialer
+//! once the user says so; and the keys of a tab the chrome takes before the page (find, the address line, a new tab, close).
 //!
 //! The runtime's hooks (`tauri_runtime_cef::WebContentHooks`) call here on CEF's UI thread: nothing here waits, and a
 //! webview's getters are never called from them.
@@ -29,6 +30,9 @@ use tauri::{AppHandle, Manager};
 use tauri_runtime_cef::{WebAuthAsk, WebContentHooks, WebFindResult, WebKey, WebPermissionAsk};
 
 use super::{chrome, store};
+
+/// The most permission requests, and the most sign-ins, of a tab that wait at once; one more is refused.
+const ASKS_MAX: usize = 20;
 
 /// The kinds a site may be asked for, by the name the store and the chrome know them by. Any other kind is refused
 /// without asking (notifications among them: a web tab's notifications have no way to the OS here).
@@ -108,6 +112,16 @@ struct PendingAuth {
     ask: Arc<WebAuthAsk>,
 }
 
+/// A link of a page the app would open, waiting for the user: one for a tab, the last.
+#[derive(Debug, Clone)]
+struct PendingLink {
+    id: u64,
+    tab: String,
+    /// The origin of the page that has it (its address when it has none).
+    origin: String,
+    url: tauri::Url,
+}
+
 /// A grant the user gave once on the prompt path, which Chromium stored: taken back when its tab closes or leaves
 /// the site.
 struct Once {
@@ -122,6 +136,7 @@ pub(crate) struct Asks {
     next: u64,
     permissions: Vec<PendingPermission>,
     auths: Vec<PendingAuth>,
+    links: Vec<PendingLink>,
     once: Vec<Once>,
 }
 
@@ -177,6 +192,11 @@ fn permission_asked(app: &AppHandle, label: &str, ask: Arc<WebPermissionAsk>) {
         Decided::Ask => {
             {
                 let mut asks = moqui_lib::sync::lock(asks(app));
+                if asks.permissions.iter().filter(|pending| pending.tab == label).count() >= ASKS_MAX {
+                    drop(asks);
+                    ask.refuse();
+                    return;
+                }
                 asks.next += 1;
                 let id = asks.next;
                 asks.permissions.push(PendingPermission {
@@ -194,14 +214,70 @@ fn permission_asked(app: &AppHandle, label: &str, ask: Arc<WebPermissionAsk>) {
 }
 
 fn note_refused(app: &AppHandle, label: &str, kinds: &[PermissionKind]) {
-    super::changed(app, label, |tab| {
-        for kind in kinds {
-            let what = refused_text(*kind);
-            if !tab.refused.iter().any(|asked| asked == what) {
-                tab.refused.push(what.to_string());
-            }
-        }
-    });
+    for kind in kinds {
+        note(app, label, refused_text(*kind));
+    }
+}
+
+/// Note for the chrome to say that the page of tab `label` was not given `what`.
+pub(crate) fn note(app: &AppHandle, label: &str, what: &str) {
+    if super::tab_of(app, label).is_none_or(|tab| tab.refused.iter().any(|asked| asked == what)) {
+        return;
+    }
+    super::changed(app, label, |tab| tab.refused.push(what.to_string()));
+}
+
+/// The page of tab `label` goes to `url`, a link the app opens (`mailto:`, `tel:`, `sip:`): the chrome asks the user,
+/// naming the site, when it comes of something they did in the page (`by_user`); else it is only noted.
+pub(crate) fn link_asked(app: &AppHandle, label: &str, url: &tauri::Url, by_user: bool) {
+    let Some(tab) = super::tab_of(app, label) else {
+        return;
+    };
+    if !by_user {
+        note(
+            app,
+            label,
+            if url.scheme() == "mailto" {
+                "opening an email"
+            } else {
+                "starting a call"
+            },
+        );
+        return;
+    }
+    {
+        let mut asks = moqui_lib::sync::lock(asks(app));
+        asks.next += 1;
+        let id = asks.next;
+        asks.links.retain(|pending| pending.tab != label);
+        asks.links.push(PendingLink {
+            id,
+            tab: label.to_string(),
+            origin: super::fill::origin_of(&tab.url).unwrap_or(tab.url),
+            url: url.clone(),
+        });
+    }
+    chrome::tell(app);
+}
+
+/// The user's answer to link `id`: open it in the app, which comes in front of the tab, or not.
+pub(crate) fn answer_link(app: &AppHandle, id: u64, open: bool) -> Result<(), String> {
+    let pending = {
+        let mut asks = moqui_lib::sync::lock(asks(app));
+        let at = asks
+            .links
+            .iter()
+            .position(|pending| pending.id == id)
+            .ok_or("That link is no longer waiting")?;
+        asks.links.remove(at)
+    };
+    if open {
+        crate::os::opened(app, vec![pending.url]);
+        super::select(app, None);
+    } else {
+        chrome::tell(app);
+    }
+    Ok(())
 }
 
 /// The user's answer to permission request `id`: `once`, `site` (allowed for the site) or `block` (blocked for the
@@ -284,6 +360,11 @@ fn auth_asked(app: &AppHandle, label: &str, ask: Arc<WebAuthAsk>) {
     }
     {
         let mut asks = moqui_lib::sync::lock(asks(app));
+        if asks.auths.iter().filter(|pending| pending.tab == label).count() >= ASKS_MAX {
+            drop(asks);
+            ask.cancel();
+            return;
+        }
         asks.next += 1;
         let id = asks.next;
         asks.auths.push(PendingAuth {
@@ -393,7 +474,16 @@ pub(crate) fn state_of(app: &AppHandle, label: &str) -> Value {
                     "realm": crate::bridge::clip(&pending.ask.realm, 200), "scheme": pending.ask.scheme })
         })
         .collect();
-    json!({ "permissions": permissions, "auths": auths })
+    let links: Vec<Value> = asks
+        .links
+        .iter()
+        .filter(|pending| pending.tab == label)
+        .map(|pending| {
+            json!({ "id": pending.id, "origin": pending.origin, "site": site_names(&pending.origin),
+                    "mail": pending.url.scheme() == "mailto", "to": crate::os::links::whom(&pending.url) })
+        })
+        .collect();
+    json!({ "permissions": permissions, "auths": auths, "links": links })
 }
 
 /// An origin as the chrome names it: its host's Unicode form, with the ASCII form beside it when they differ (§3.4,
@@ -412,12 +502,14 @@ pub(crate) fn site_names(origin: &str) -> Value {
 pub(crate) fn tab_moved(app: &AppHandle, label: &str, origin: Option<&str>) {
     let (taken_back, dropped) = {
         let mut asks = moqui_lib::sync::lock(asks(app));
-        let before = asks.permissions.len() + asks.auths.len();
+        let before = asks.permissions.len() + asks.auths.len() + asks.links.len();
+        // a link is of its page, also one of the same site
+        asks.links.retain(|pending| pending.tab != label);
         asks.permissions
             .retain(|pending| pending.tab != label || origin.is_some_and(|now| now == pending.origin));
         asks.auths
             .retain(|pending| pending.tab != label || origin.is_some_and(|now| now == pending.ask.origin));
-        let dropped = before != asks.permissions.len() + asks.auths.len();
+        let dropped = before != asks.permissions.len() + asks.auths.len() + asks.links.len();
         let (gone, kept): (Vec<Once>, Vec<Once>) = std::mem::take(&mut asks.once)
             .into_iter()
             .partition(|once| once.tab == label && origin.is_none_or(|now| now != once.origin));

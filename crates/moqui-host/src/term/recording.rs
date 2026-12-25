@@ -29,7 +29,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::record::Keep;
-use super::services::{answer, factory, refuse, text, user_id_of, username, usernames_of, Out};
+use super::services::{answer, factory, refuse, text, username, usernames_of, Out};
 use super::session::{Kind, Recording, Session};
 
 const ENTITY: &str = "moqui.terminal.TerminalRecording";
@@ -135,10 +135,10 @@ pub(crate) fn start(
     if session.recording().is_some() {
         return Ok(());
     }
-    let owner_id = factory
-        .entity()
-        .and_then(|facade| user_id_of(&facade, &session.username))
-        .ok_or_else(|| format!("{} has no account to keep a recording for", session.username))?;
+    if session.user_id.is_empty() {
+        return Err(format!("{} has no account to keep a recording for", session.username));
+    }
+    let owner_id = session.user_id.clone();
     let path = next_file(&dir_of(factory, &owner_id), &session.id);
     route(
         factory,

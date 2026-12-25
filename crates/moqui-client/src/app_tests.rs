@@ -116,6 +116,7 @@ fn the_entered_local_addresses_are_kept_and_shown_with_the_announced_and_whether
         server: "https://moqui.example.com".to_string(),
         username: "john.doe".to_string(),
         pins: vec![moqui_lib::tls_pin::hex(&[3; 32])],
+        pin_dates: [(moqui_lib::tls_pin::hex(&[3; 32]), crate::lan::now_secs())].into(),
         ..Default::default()
     });
     assert_eq!(

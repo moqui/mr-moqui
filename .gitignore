@@ -20,6 +20,9 @@ node_modules/
 /runtime/opensearch*
 /runtime/chromium*
 /runtime/save
+# what terminals showed (history, recordings), and the repositories the server keeps on disk
+/runtime/terminal
+/runtime/git
 # built-in ML models (plans/archive/Machine-Learning.md §2.3): fetched, never committed
 /runtime/models
 /runtime/ml-kernels

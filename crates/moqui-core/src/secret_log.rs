@@ -605,12 +605,13 @@ pub fn retention_days() -> u64 {
         .unwrap_or(365)
 }
 
-/// Delete the log's rows older than [`retention_days`] (the daily job `purge_SecretAccessLog_daily`), a page at a time
-/// in transactions of their own, so one failure leaves the rest for the next run. Returns the rows deleted.
+/// Delete the log's rows older than [`retention_days`] (the daily job `purge_SecretAccessLog_daily`), each chunk in a
+/// transaction of its own, so one that fails leaves its rows for the next run and the others go. The log is create-only:
+/// nothing else deletes from it. Returns the rows deleted.
 ///
 /// # Errors
 ///
-/// The first page could not be read.
+/// The rows could not be read, or a chunk failed: the rows of the other chunks stay deleted.
 pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
     let days = retention_days();
     if days == 0 {
@@ -621,44 +622,20 @@ pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
             .unwrap_or(i64::MAX / 86_400_000)
             .saturating_mul(86_400_000);
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let mut deleted = 0u64;
-    loop {
-        let page = facade
-            .find(ENTITY)?
-            .condition(moqui_db::sql::Condition::less(
-                "accessDate",
-                crate::user::stamp_value(cutoff),
-            ))
-            .select_field("secretAccessLogId")
-            .limit(500)
-            .use_cache(false)
-            .list()?
-            .into_values();
-        if page.is_empty() {
-            return Ok(deleted);
-        }
-        let count = page.len();
-        let gone = facade.transactions_for(ENTITY)?.run(
-            moqui_entity::transaction::TransactionAttribute::ForceNew,
-            None,
-            || {
-                for row in &page {
-                    row.clone().delete(facade)?;
-                }
-                Ok(())
-            },
-        );
-        match gone {
-            Ok(()) => deleted += count as u64,
-            Err(err) => {
-                tracing::error!(error = %err, "a page of the decrypt log was not purged; the next run tries again");
-                return Ok(deleted);
-            }
-        }
-        if count < 500 {
-            return Ok(deleted);
-        }
+    let purged = facade
+        .find(ENTITY)?
+        .condition(moqui_db::sql::Condition::less(
+            "accessDate",
+            crate::user::stamp_value(cutoff),
+        ))
+        .purge_create_only(None)?;
+    if purged.failed_chunks > 0 {
+        return Err(Error::new(format!(
+            "{} chunks of {ENTITY} were not purged and are left for the next run; {} rows were deleted",
+            purged.failed_chunks, purged.deleted
+        )));
     }
+    Ok(u64::try_from(purged.deleted).unwrap_or(0))
 }
 
 #[cfg(test)]

@@ -209,7 +209,7 @@ Bluetooth and Wi-Fi.
 - **Bluetooth LE.** The Nordic UART service of a MeshCore companion (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; the app
   writes RX, `…0002`, with response, and the radio notifies on TX, `…0003`). Look for radios scans six seconds for the
   service (and lists radios paired already, which do not advertise while another app holds them); the setting's `path`
-  is the radio's address. The radio must be bonded (paired with its PIN) before its link counts: one not bonded is
+  is the radio's address. The radio must be bonded (paired in Android) before its link counts: one not bonded is
   paired first, Android asking for the PIN (the one the radio shows, or its default 123456; the device query returns
   it too, and the app never logs it) while the app is in front, and in the background refused with "pair it with its
   PIN"; a bond removed in Android's settings is caught when the notifications are turned on. Opening it connects, asks
@@ -420,8 +420,12 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   ringing with the ringtone, and a full-screen intent to `IncomingCallActivity`, the ring on the screen over the lock
   screen. Where Android 14+ does not let the app use full-screen intents (`canUseFullScreenIntent`), or the service
   cannot start, the ring is a notification of its own. It rings for `ringSeconds` from its arrival (the server's time
-  left, not the phone's clock), until the server's `ringEnded` (one that comes first is remembered for two minutes),
-  or the user's Answer or Decline.
+  left, not the phone's clock), at most five minutes, until the server's `ringEnded` (one that comes first is
+  remembered for two minutes, one that says the call is over for half an hour), or the user's Answer or Decline. A push
+  that comes more than ten minutes after the ring's end is not rung but shown as a missed call: past it both by the
+  phone's clock and by the server's, which the phone knows from the `Date` of the server's last answer to a request of
+  the app, in front or not (`Account::clock_offset_ms`). So a phone with a wrong clock rings, as does one that knows no server time yet
+  (`CallRules.expiresAt`).
 - **Answer** opens the app over the lock screen (`MainActivity` with `setShowWhenLocked` and `setTurnScreenOn`) with
   `org.moqui.mobile:/call?callSessionId=...&nonce=...`. The activity is exported, so any app could send a call link:
   the nonce is one Rust made for this Answer (`Native.callLink`), and Rust takes the link once, within two minutes,
@@ -618,7 +622,8 @@ plans/archive/Comms-Whiteboard.md §3.6, the spike's numbers in plans/archive/MM
   never reach the page's own connection. The commands are the shell's (`moquiDesktop.screenStart` and the rest of
   `src/bridge.js`).
 - **The end.** Stop (in the call or the notification), a take over or a host's Stop, the page leaving the call, its
-  hold, or its socket gone end the share: the page sends the leg's `leave` and stops the app's capture, and the server
+  hold, or its socket gone end the share, also one whose system dialog is still up (a consent given after that starts
+  nothing, `ScreenRules.Asks`): the page sends the leg's `leave` and stops the app's capture, and the server
   ends a screen leg with its page leg in any case (the WebView is paused while the app is in the background, so the
   page cannot be relied on then). The app's leg ends by itself when its connection is lost for 10 s, and tells the page
   (`moqui.call.nativeScreen`).
@@ -664,7 +669,7 @@ and `contact_names`.
   fraud limits and the emergency path. The Dialer is the current account's when it can call (or none can: it says
   why), the one account that can otherwise (made current); when several can and the current one cannot, the Dialer
   asks which (`call_dial_choice`, the user's pick `call_dial_from`, for two minutes and for the account it was shown
-  on), and the app never switches accounts for a number on its own. A leading `*67` or `#31#` is Hide my number: the
+  on), and the app then switches to none of them on its own. A leading `*67` or `#31#` is Hide my number: the
   Dialer takes it off and sets Hide my number. The call then is the page's, as any call the page joins. Numbers
   Android treats as emergency numbers never come here: Telecom places them on the SIM.
 - **Contacts** (`READ_CONTACTS`), read on the phone only, for the shell's page; nothing goes to the server. A phone
@@ -704,6 +709,13 @@ and `contact_names`.
   sync adapter in batches of 100: clean where `VERSION` is unchanged, groups, deletes, cards, photos last through
   `RawContacts.DisplayPhoto`. Read-only books' raw contacts are `RAW_CONTACT_IS_READ_ONLY`; the server wins a conflict.
   No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
+- **Many deletions** of one book in a sync (more than 5 and over a fifth of its cards, or more than 50: `plan::too_many`)
+  are not sent by themselves, as any app the person let write the contacts can delete them; those sent over the last
+  day count with them (`deletesSent`). The rest of the sync goes on, the phone check counts them as not synced, and the
+  next time the app is in front it asks (`ContactsSync.askHeld`): Delete on the server (the day's count then begins
+  again), or Bring them back. Left
+  unanswered it asks again; turning the sync off and on brings them back too. Edits have no such limit: however many
+  contacts an app changed on the phone, the changes go to the server.
 - **Changes:** a `contactsChanged` push (FCM in `Push.onMessage` before the chat's hand-off, UnifiedPush in
   `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
 - **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with
@@ -857,6 +869,15 @@ A chat event's Add to calendar (plans/archive/Comms-Messaging.md §18.3 phase 19
 there, so the app needs no calendar permission. It answers whether a calendar app took it; when none does (or in an APK
 before it), Chat downloads the event's `.ics` file instead.
 
+## A sign-in to a web site
+
+`moquiDesktop.siteSignIn(site)` (`site_sign_in`, `SiteSignIn.kt`) signs the user in to a web site the app knows
+(`spotify`), for a server page whose server reads the user's data there. The app's own screen first says which server
+gets the session and what it can do with it; after Continue the site's own page opens in a WebView with its own cookies
+(a WebView profile, where Android's WebView has them), and the page gets the site's one session cookie, or none when the
+user closes the screen. The site's cookies on the phone are removed before each sign-in and after it, and once as the app
+starts, from the app's own cookies too where the sign-in has a profile.
+
 ## Location and maps
 
 A chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20) is the WebView's
@@ -879,8 +900,8 @@ which panics in a debug build and blocks a runtime worker in release when run on
 for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tests](#tests)).
 
 - **Started by the person's Send in the app's own dialog.** A server page has `moquiDesktop.location` (`allow`, `start`,
-  `stop`, `status`; the host commands `location_allow`, `location_share_start`, `location_share_stop`,
-  `location_share_status`, each for the page's account while it is the current one). Browse's Share asks `allow` first:
+  `extended`, `stop`, `status`; the host commands `location_allow`, `location_share_start`,
+  `location_share_extended`, `location_share_stop`, `location_share_status`, each for the page's account while it is the current one). Browse's Share asks `allow` first:
   without the location permission the app shows a dialog that says why (to send where you are to the people you chose,
   until the time you chose, with a notification and Stop while it does), then Android's question: for an exact share
   precise and approximate (the person may give either; given approximate only it sends the phone's approximate fixes;
@@ -904,9 +925,15 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   refuses a report of another version, or of none from a share sent from a device, with 409 `AUDIENCE_CHANGED` before it
   writes or pushes anything. On that 409 the phone pauses the share, and a notification asks the person to open the app
   (at once when it is in front), where the same dialog asks again with the server's words (Send sends it to that
-  version; Not now stops the share on the server; a share not read for want of a network stays paused for the next
-  time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
-  what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). It does
+  version; Not now stops the share on the server; a share not answered, or not read for want of a network, stays paused
+  for the next time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
+  what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). The end is
+  the one the person said Send for. Extended in a page of this app after a tap (`extended`), the share goes on to its
+  new end with no question. Extended elsewhere, the person is asked in the same dialog when the phone first hears of it
+  (the app in front, else a notice asks to open it), and the share is sent to the end they agreed to meanwhile: Send
+  takes the later end, Not now stops the share on the server at the agreed one, and with no answer it is paused there
+  and asked about again (`LocationRules.asksAhead`, `asksAtEnd`). The paused shares, the later end and the Not now are
+  kept on the phone, so the questions and that stop come also after Android ended the app. An ongoing share, confirmed with no end, goes on. It does
   not guard what the server does with the reports it gets, nor the shares a browser or another device sends. Nor does it
   guard a page in front: with the location permission given, a server page the app shows gets the WebView's geolocation
   with no prompt (`RustWebChromeClient` answers for the app's own origins), as any browser page with the permission
@@ -1076,7 +1103,13 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   site Rust's rules give, else the app's label) and, after the unlock, updates a matching item's password or saves a
   new sign-in in an open vault (`Native.autofillSave`: `host_set_password`, `host_new_login`). A browser's sign-in
   is saved for its site (a known browser only), an app's for `androidapp://<package>#sha256=<fingerprint>` of its
-  current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
+  current signer (`AutofillFields.certificates` puts it first). A form that is a web page in an app that is not a known
+  browser is neither: the app is not added to a sign-in and the sign-in is not saved, since the app may show any
+  site (`Request::not_the_apps`), and both screens say so, before a pick: the picker to check the page's address, or to
+  use the vault when it has nothing to offer, the save screen to use the vault; the save screen then
+  offers no new sign-in. The picker names the site or the app, and marks a sign-in kept for an http address "not secure
+  (http)" on a page over http; where the browser does not say how the page came, the picker says that instead. The
+  password goes to Rust once, as its own UTF-8
   bytes, and is cleared in Kotlin and in Rust.
 - **The vault in the autofill's and the provider's processes.** A process the OS started for them alone gets the
   device memory keys and the vault's sweep, as the app's start sets them. Each of the app's processes locks every
@@ -1144,7 +1177,9 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 `crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/archive/Comms-Messaging2.md)): `SimInCallService` (managed
 calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
 ask every time offers the SIMs, `phoneAccountSelected`; after Merge it shows Telecom's conference, the parent call with
-its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities); `SimCalls.place` checks `isEmergencyNumber` first and places an
+its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities; a caller is named
+by the phone's contacts, else by the number with the name the network gives beside it, marked as the network's);
+`SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
 the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`
@@ -1177,7 +1212,8 @@ installed, a row (and a notice at the first start) says to remove it, so notific
 sign-out while MR Moqui is still the texting or phone app says so, with Change (Android's default apps settings). As
 the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
 arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen, with Copy code), and a text
-from a number on a Blocked list is kept but not notified, its thread under Spam and blocked. A block or unblock made
+from a number on a Blocked list is kept but not notified, its thread under Spam and blocked; a picture message from one
+is not fetched by itself and waits for Download. A block or unblock made
 on the phone fetches the Blocked list's copy again at once (`sim_state` `refreshScreening`). Taking the role first
 warns that RCS chats on this SIM fall back to SMS and MMS. With Texts on the server on, each thread syncs as a room, and
 a text written on the desktop goes out through the phone (a `simSend` push, or the 15-minute job). A read on the

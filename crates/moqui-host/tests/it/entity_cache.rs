@@ -405,17 +405,17 @@ fn a_partial_sim_update_leaves_the_other_columns() {
 /// encrypted value sealed, where any other gives it opened.
 #[test]
 fn a_find_of_stored_rows_is_sealed_in_a_sim() {
-    use moqui_core::seal::{file, keyring, Keeper, Mode, SealConf};
+    use moqui_core::seal::{file, keyring, secrets, Keeper, Mode, SealConf};
     const SECRET: &str = "moqui.test.TestSecret";
     let _lock = crate::common::shared();
-    // the keyring is audit-logged
+    // the keyring is audit-logged, and asks whether the stored secrets are this seal's
     let tables = [
         "moqui.test.Foo",
         SECRET,
         keyring::ENTITY,
         keyring::ACK_ENTITY,
         // the seal asks it which root key the database names
-        "moqui.security.SecretValue",
+        secrets::ENTITY,
         "moqui.entity.EntityAuditLog",
         "moqui.entity.SequenceValueItem",
     ];

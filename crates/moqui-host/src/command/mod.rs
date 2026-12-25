@@ -32,6 +32,65 @@ pub(crate) mod host;
 pub(crate) mod line;
 pub(crate) mod shell;
 
+/// A prompt's user: the username it was opened with, and the id of the account that was, which every later line is run
+/// as: a username given to another account since is not this user's.
+#[derive(Clone)]
+pub(crate) struct PromptUser {
+    pub username: String,
+    user_id: String,
+    /// The scope of the narrow credential the prompt was opened with, as [`crate::term::session::Account`] has it.
+    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+    scope: Option<String>,
+}
+
+impl PromptUser {
+    /// Of the account `user_id`, whose username is `username` as the prompt opens.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    pub fn signed_in(username: &str, user_id: &str) -> Self {
+        Self {
+            username: username.to_string(),
+            user_id: user_id.to_string(),
+            scope: None,
+        }
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn of(account: &crate::term::session::Account) -> Self {
+        Self {
+            scope: account.scope.clone(),
+            ..Self::signed_in(&account.name, &account.id)
+        }
+    }
+
+    /// Sign the user in on this request worker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the account may not sign in, or the username is another account's now.
+    pub fn log_in(&self) -> Result<(), moqui_core::context::Error> {
+        moqui_core::user::internal_login_scoped(&self.username, self.scope.as_deref())?;
+        if moqui_core::user::current_user_id()?.as_deref() != Some(self.user_id.as_str()) {
+            moqui_core::user::logout_local()?;
+            return Err(moqui_core::context::Error::new(
+                "this account has another username now; open a new command line",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The scope of the credential the prompt was opened with, when it is a narrow one.
+    #[cfg_attr(not(all(feature = "devtools", unix)), allow(dead_code))]
+    pub fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
+    }
+
+    /// The account's id.
+    #[cfg_attr(not(all(feature = "devtools", unix)), allow(dead_code))]
+    pub fn user_id(&self) -> &str {
+        &self.user_id
+    }
+}
+
 /// What `sh`, `profiles`, `sessions` and `attach` need at a prompt: a build with host sessions and a transport that offers them.
 #[cfg(all(feature = "devtools", feature = "tui", unix))]
 pub(crate) type HostCommand = Option<host::HostAccess>;
@@ -47,12 +106,12 @@ async fn host_command<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     text: &str,
     host: &mut HostCommand,
     factory: &Weak<ExecutionContextFactory>,
-    username: &str,
+    user: &PromptUser,
     newline: &str,
 ) -> Option<String> {
     let (command, rest) = text.trim().split_once(char::is_whitespace).unwrap_or((text.trim(), ""));
     match command {
-        "sessions" => Some(host::sessions(factory, username)),
+        "sessions" => Some(host::sessions(factory, user).await),
         "capture" | "send" | "wait" => {
             let Some(access) = host.as_ref() else {
                 return Some(format!("{command}: not available here"));
@@ -99,7 +158,7 @@ async fn host_command<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     text: &str,
     _host: &mut HostCommand,
     _factory: &Weak<ExecutionContextFactory>,
-    _username: &str,
+    _user: &PromptUser,
     _newline: &str,
 ) -> Option<String> {
     let command = text.split_whitespace().next().unwrap_or_default();
@@ -195,10 +254,10 @@ fn kept_history(history: &[String]) -> Vec<String> {
 
 /// The user's command history, oldest first: the `TERMINAL_HISTORY` preference, a JSON list, read with the same rule
 /// it is written by, so a list kept before it holds no parameters or code once read.
-async fn load_history(factory: &Weak<ExecutionContextFactory>, username: &str) -> Vec<String> {
-    let username = username.to_string();
+async fn load_history(factory: &Weak<ExecutionContextFactory>, user: &PromptUser) -> Vec<String> {
+    let user = user.clone();
     let loaded = crate::worker::on_pool(factory, move |_| {
-        moqui_core::user::internal_login_user(&username)?;
+        user.log_in()?;
         moqui_core::user::get_preference(HISTORY_PREFERENCE)
     })
     .await;
@@ -208,13 +267,13 @@ async fn load_history(factory: &Weak<ExecutionContextFactory>, username: &str) -
     }
 }
 
-async fn save_history(factory: &Weak<ExecutionContextFactory>, username: &str, history: &[String]) {
+async fn save_history(factory: &Weak<ExecutionContextFactory>, user: &PromptUser, history: &[String]) {
     let Ok(text) = serde_json::to_string(&kept_history(history)) else {
         return;
     };
-    let username = username.to_string();
+    let user = user.clone();
     let saved = crate::worker::on_pool(factory, move |_| {
-        moqui_core::user::internal_login_user(&username)?;
+        user.log_in()?;
         moqui_core::user::set_preference(HISTORY_PREFERENCE, Some(&text))
     })
     .await;
@@ -226,7 +285,7 @@ async fn save_history(factory: &Weak<ExecutionContextFactory>, username: &str, h
 /// The choices for the word being completed in `before` (the line up to the cursor).
 async fn choices(
     factory: &Weak<ExecutionContextFactory>,
-    username: &str,
+    user: &PromptUser,
     host: &HostCommand,
     before: &str,
 ) -> (String, Vec<String>) {
@@ -242,9 +301,9 @@ async fn choices(
         (1, Some("cache")) => vec!["clear".to_string()],
         (1, Some(command @ ("service" | "entity"))) => {
             let command = command.to_string();
-            let username = username.to_string();
+            let user = user.clone();
             crate::worker::on_pool(factory, move |factory| {
-                moqui_core::user::internal_login_user(&username)?;
+                user.log_in()?;
                 Ok(if command == "service" {
                     moqui_core::service::info::known_service_names()
                 } else {
@@ -258,7 +317,7 @@ async fn choices(
             .unwrap_or_default()
         }
         (1, Some("sh")) => sh_profiles(host).await,
-        (1, Some("attach" | "capture" | "send" | "wait")) => session_ids(factory, username, host),
+        (1, Some("attach" | "capture" | "send" | "wait")) => session_ids(factory, user, host),
         _ => Vec::new(),
     };
     let matching = all.into_iter().filter(|choice| choice.starts_with(&word)).collect();
@@ -281,15 +340,15 @@ async fn sh_profiles(_host: &HostCommand) -> Vec<String> {
 
 /// The session ids `attach` completes: over SSH only, as `attach` runs.
 #[cfg(all(feature = "devtools", feature = "tui", unix))]
-fn session_ids(factory: &Weak<ExecutionContextFactory>, username: &str, host: &HostCommand) -> Vec<String> {
+fn session_ids(factory: &Weak<ExecutionContextFactory>, user: &PromptUser, host: &HostCommand) -> Vec<String> {
     match host {
-        Some(access) if access.facts.ssh => attach::session_ids(factory, username),
+        Some(access) if access.facts.ssh => attach::session_ids(factory, user),
         _ => Vec::new(),
     }
 }
 
 #[cfg(not(all(feature = "devtools", feature = "tui", unix)))]
-fn session_ids(_factory: &Weak<ExecutionContextFactory>, _username: &str, _host: &HostCommand) -> Vec<String> {
+fn session_ids(_factory: &Weak<ExecutionContextFactory>, _user: &PromptUser, _host: &HostCommand) -> Vec<String> {
     Vec::new()
 }
 
@@ -298,10 +357,10 @@ async fn complete<S: tokio::io::AsyncWrite + Unpin>(
     stream: &mut S,
     editor: &mut line::LineEditor,
     factory: &Weak<ExecutionContextFactory>,
-    username: &str,
+    user: &PromptUser,
     host: &HostCommand,
 ) -> std::io::Result<()> {
-    let (word, choices) = choices(factory, username, host, &editor.before_cursor()).await;
+    let (word, choices) = choices(factory, user, host, &editor.before_cursor()).await;
     let mut out = Vec::new();
     match choices.as_slice() {
         [] => {}
@@ -337,7 +396,7 @@ async fn complete<S: tokio::io::AsyncWrite + Unpin>(
 pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     mut stream: S,
     factory: &Weak<ExecutionContextFactory>,
-    username: &str,
+    user: &PromptUser,
     from: &str,
     pty: bool,
     apps: AppsAccess,
@@ -345,13 +404,14 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
 ) -> u32 {
     let newline = if pty { "\r\n" } else { "\n" };
     let history = if pty {
-        load_history(factory, username).await
+        load_history(factory, user).await
     } else {
         Vec::new()
     };
     let mut editor = line::LineEditor::new(PROMPT, pty, MAX_LINE, history, HISTORY_MAX);
     let greeting = format!(
-        "MR-Moqui command line for {username}: help lists the commands, apps opens the applications, sh a shell{newline}"
+        "MR-Moqui command line for {}: help lists the commands, apps opens the applications, sh a shell{newline}",
+        user.username
     );
     let paste_on = if pty { PASTE_ON } else { b"" };
     if stream.write_all(greeting.as_bytes()).await.is_err()
@@ -396,16 +456,12 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
                 }
                 line::Edit::End => {
                     if pty {
-                        save_history(factory, username, editor.history()).await;
+                        save_history(factory, user, editor.history()).await;
                     }
                     return 0;
                 }
                 line::Edit::Complete => {
-                    if pty
-                        && complete(&mut stream, &mut editor, factory, username, &host)
-                            .await
-                            .is_err()
-                    {
+                    if pty && complete(&mut stream, &mut editor, factory, user, &host).await.is_err() {
                         return 1;
                     }
                     continue;
@@ -413,7 +469,7 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
             };
             if pty && editor.history().len() != kept {
                 kept = editor.history().len();
-                save_history(factory, username, editor.history()).await;
+                save_history(factory, user, editor.history()).await;
             }
             // A `js` block gathers lines until a line with only `.`.
             if let Some(lines) = block.as_mut() {
@@ -431,7 +487,7 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
                     let code = lines.join("\n");
                     block = None;
                     editor.set_prompt(PROMPT);
-                    let outcome = shell::run(factory, username, from, &format!("js {code}")).await;
+                    let outcome = shell::run(factory, user, from, &format!("js {code}")).await;
                     if write_outcome(&mut stream, &outcome.text, newline).await.is_err() {
                         return 1;
                     }
@@ -467,13 +523,12 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
                 let _ = stream.write_all(if pty { PASTE_OFF } else { b"" }).await;
                 run_apps(&mut stream, access, newline).await;
                 let _ = stream.write_all(paste_on).await;
-            } else if let Some(printed) = host_command(&mut stream, &text, &mut host, factory, username, newline).await
-            {
+            } else if let Some(printed) = host_command(&mut stream, &text, &mut host, factory, user, newline).await {
                 if write_outcome(&mut stream, &printed, newline).await.is_err() {
                     return 1;
                 }
             } else {
-                let outcome = shell::run(factory, username, from, &text).await;
+                let outcome = shell::run(factory, user, from, &text).await;
                 if outcome.exit {
                     let _ = stream.write_all(format!("bye{newline}").as_bytes()).await;
                     if pty {

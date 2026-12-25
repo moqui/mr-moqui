@@ -683,8 +683,10 @@ fn calls_roll_up_by_day_user_model_and_source() {
     .unwrap();
     let mut failed = call("U2", "hosted-sonnet", CallSource::Agent, start + 4000, Usage::default());
     failed.error_class = Some("rate_limited".to_string());
+    failed.error_text = Some("too many requests".to_string());
     failed.user_id = None;
-    usage::record_call(&facade, &conf.content_log, &prices, &failed).unwrap();
+    // one with its error text alone, as every call has with the content log off
+    let limited = usage::record_call(&facade, &LlmConf::default().content_log, &prices, &failed).unwrap();
     usage::record_call(
         &facade,
         &conf.content_log,
@@ -778,6 +780,15 @@ fn calls_roll_up_by_day_user_model_and_source() {
         .unwrap();
     assert!(cleared.get("requestJson").is_none_or(Value::is_null));
     assert_eq!(super::int_of(&cleared, "inputTokens"), Some(1000));
+    let cleared = facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .eq("callId", Value::string(&limited))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(cleared.get("errorText").is_none_or(Value::is_null));
+    assert_eq!(super::text_of(&cleared, "errorClass").as_deref(), Some("rate_limited"));
 }
 
 #[test]

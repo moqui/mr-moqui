@@ -53,6 +53,92 @@ fn stamp(path: &Path) -> Option<Stamp> {
         .map(|meta| (meta.modified().ok(), meta.len()))
 }
 
+/// Directories, each with what is written in its place: a component's `component://` location, `runtime`, and nothing for
+/// a project's own, whose files are shown by their path in it. A longer one is before the one that holds it.
+#[derive(Clone, Debug)]
+pub struct Places(Vec<(String, String)>);
+
+impl Places {
+    fn of(directories: impl Iterator<Item = (PathBuf, String)>) -> Self {
+        let mut places = Vec::new();
+        for (directory, shown) in directories {
+            let resolved = std::fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone());
+            for directory in [&directory, &resolved] {
+                // the top of the file system is no project's
+                if directory.parent().is_some_and(|parent| !parent.as_os_str().is_empty()) {
+                    let written = directory.display().to_string();
+                    let written = written.trim_end_matches(std::path::is_separator);
+                    places.push((written.to_string(), shown.clone()));
+                }
+            }
+        }
+        places.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
+        places.dedup();
+        Self(places)
+    }
+
+    /// `text` with none of the directories in it; `None` when it has none. A directory counts where a path begins (at the
+    /// start, after white space, a quote, a bracket, `=`, a comma, a semicolon, a `:` that is not of `://`, or `file://`) and where its name
+    /// ends, so a URL or a longer name that holds the same letters stays as it is.
+    #[must_use]
+    pub fn shown_in(&self, text: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut taken = 0;
+        let mut at = 0;
+        while let Some(ch) = text[at..].chars().next() {
+            let (before, rest) = text.split_at(at);
+            let found = Self::begins(before, rest)
+                .then(|| {
+                    self.0
+                        .iter()
+                        .find_map(|(directory, shown)| Self::ends(rest, directory, shown))
+                })
+                .flatten();
+            if let Some((length, shown)) = found {
+                out.push_str(&text[taken..at]);
+                out.push_str(&shown);
+                at += length;
+                taken = at;
+            } else {
+                at += ch.len_utf8();
+            }
+        }
+        if taken == 0 {
+            return None;
+        }
+        out.push_str(&text[taken..]);
+        Some(out)
+    }
+
+    fn begins(before: &str, rest: &str) -> bool {
+        match before.chars().next_back() {
+            None => true,
+            Some(':') => !rest.starts_with("//"),
+            Some('/') => before.ends_with("file://"),
+            Some(ch) => ch.is_whitespace() || "\"'`([{<>=,;".contains(ch),
+        }
+    }
+
+    /// How much of `rest` the directory at its start is, with the separator after it, and what is written for that.
+    fn ends(rest: &str, directory: &str, shown: &str) -> Option<(usize, String)> {
+        let after = rest.strip_prefix(directory)?;
+        let mut next = after.chars();
+        match next.next() {
+            Some(ch) if std::path::is_separator(ch) => {
+                let slash = if shown.is_empty() { "" } else { "/" };
+                Some((directory.len() + ch.len_utf8(), format!("{shown}{slash}")))
+            }
+            // a full stop ends a sentence, or is of a longer name
+            Some('.') if next.next().is_some_and(|ch| !ch.is_whitespace()) => None,
+            Some(ch) if ch.is_alphanumeric() || matches!(ch, '-' | '_') => None,
+            _ => {
+                let shown = if shown.is_empty() { "." } else { shown };
+                Some((directory.len(), shown.to_string()))
+            }
+        }
+    }
+}
+
 /// One project's booted model and index.
 pub struct ProjectIndex {
     pub project: Project,
@@ -324,6 +410,20 @@ impl ProjectIndex {
                 )
             })
         })
+    }
+
+    /// The project's directories on this machine, with what a reader who may not know them is shown for them.
+    #[must_use]
+    pub fn places(&self) -> Places {
+        let components = self.factory.components();
+        let named = components
+            .iter()
+            .map(|component| (component.location.clone(), format!("component://{}", component.name)));
+        let own = [
+            (self.project.runtime.clone(), "runtime".to_string()),
+            (self.project.root.clone(), String::new()),
+        ];
+        Places::of(named.chain(own))
     }
 
     /// The checks of `text` as the file at `path`, on the project's model.

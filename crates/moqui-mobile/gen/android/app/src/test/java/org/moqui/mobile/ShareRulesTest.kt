@@ -16,7 +16,26 @@ class ShareRulesTest {
         assertFalse(ShareRules.refused("content", "media", own, "com.android.providers.media.module", false))
         assertFalse(ShareRules.refused("content", "com.android.externalstorage.documents", own, "com.android.externalstorage", false))
         // a provider whose read permission the app holds is read by the app's own right: refused
+        // a cloud provider's document, as Android's own picker answers a page's file field with
+        assertFalse(ShareRules.refused("content", "com.google.android.apps.docs.storage", own, "com.google.android.apps.docs", false))
         assertTrue(ShareRules.refused("content", "com.example.files", own, "com.example", true))
+    }
+
+    /** Android's picker names the work profile's file by that user's id; another app's share may not. */
+    @Test
+    fun aFileOfTheWorkProfileIsTakenFromThePickerAlone() {
+        val work = "10@com.android.providers.media.documents"
+        assertFalse(ShareRules.refused("content", work, own, null, false, 0, true))
+        assertTrue("a share", ShareRules.refused("content", work, own, null, false, 0, false))
+        // this user's own id says nothing: the rules are for the rest
+        assertFalse(ShareRules.refused("content", "0@media", own, "com.android.providers.media.module", false, 0, false))
+        assertFalse(ShareRules.refused("content", work, own, "com.android.providers.media", false, 10, false))
+        assertTrue(ShareRules.refused("content", "10@$own.fileprovider", own, null, false, 10, true))
+        assertTrue(ShareRules.refused("content", "0@com.android.contacts", own, "com.android.providers.contacts", false, 0, true))
+        // no id before the @, and none that Android would read
+        for (odd in listOf("@media", "x@media", "-2@media", "10@", "1@2@media")) assertTrue(odd, ShareRules.refused("content", odd, own, null, false, 0, true))
+        assertEquals(Pair(10, "media"), ShareRules.userOf("10@media"))
+        assertEquals(Pair(null, "media"), ShareRules.userOf("media"))
     }
 
     @Test

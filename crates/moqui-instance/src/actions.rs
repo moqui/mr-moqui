@@ -32,12 +32,13 @@ use std::time::Duration;
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_vault_server::lease::{Ask, LeaseRegistry};
 use moqui_vault_server::machine;
 
-use crate::common::{fail, field, now, one, ACTION};
+use crate::common::{fail, field, find, now, one, ACTION};
 use crate::plan::{environment_of, instance, lease_limit};
 
 pub const WAITING: &str = "IasWaiting";
@@ -56,6 +57,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // back to the versions the instance's last deploy recorded before it (M3, crate::deploy); Monitor's instance
     // recovery adapter asks for it too (M4)
     ("IatRollback", "rollback"),
+    // a removed instance's, which its removal asks for itself (crate::removal)
+    ("IatLockDatabase", crate::removal::LOCK),
 ];
 
 /// The actions a deploy records (plans/archive/Vault-Instances.md §4.6), which are not asked for by request#InstanceAction.
@@ -73,7 +76,7 @@ pub fn verb(action_enum: &str) -> Result<&'static str, LibError> {
         .map(|(_, verb)| *verb)
         .ok_or_else(|| {
             fail(format!(
-                "{action_enum} is not an instance action: provision, start, stop, restart, remove or rollback"
+                "{action_enum} is not an instance action: provision, start, stop, restart, remove, rollback or lock-database"
             ))
         })
 }
@@ -129,6 +132,104 @@ pub fn record(
     Ok(id)
 }
 
+/// Takes the action `action_id` out of waiting for `body`, which sets what it becomes: the row is read and written under
+/// its lock in a transaction of its own, so of two that approve, run or cancel it at once one has it. False when it does
+/// not wait any more; `body`'s refusal leaves it waiting.
+pub(crate) fn take_waiting(
+    facade: &EntityFacade,
+    action_id: &str,
+    body: impl FnOnce(&mut EntityValue) -> Result<(), LibError>,
+) -> Result<bool, LibError> {
+    facade
+        .transactions_for(ACTION)?
+        .run(TransactionAttribute::ForceNew, None, || -> Result<bool, LibError> {
+            let row = find(facade, ACTION)?
+                .eq("instanceActionId", Value::string(action_id))
+                .for_update(true)
+                .one()?;
+            let Some(mut row) = row.filter(|row| field(row, "statusId") == WAITING) else {
+                return Ok(false);
+            };
+            body(&mut row)?;
+            row.update(facade)?;
+            Ok(true)
+        })
+}
+
+/// [`take_waiting`] for one that runs it now.
+pub(crate) fn start_waiting(facade: &EntityFacade, action_id: &str, report: &str) -> Result<bool, LibError> {
+    take_waiting(facade, action_id, |row| {
+        row.set("statusId", Value::string(RUNNING));
+        row.set("report", Value::string(report));
+        Ok(())
+    })
+}
+
+/// Ends the action `action_id` as failed with `why`, in the step that takes it out of waiting ([`take_waiting`]): it is
+/// never seen running, and one that runs or ended is left as it is. True when it was waiting.
+fn fail_waiting(facade: &EntityFacade, action_id: &str, why: &str) -> Result<bool, LibError> {
+    let mut ended = None;
+    take_waiting(facade, action_id, |row| {
+        set_end(facade, row, FAILED, why);
+        ended = Some(row.clone());
+        Ok(())
+    })?;
+    if let Some(row) = &ended {
+        crate::monitor::note_action_end(facade, row, FAILED);
+    }
+    Ok(ended.is_some())
+}
+
+/// Marks as failed each action that waits for a lease which ended, or whose time passed, a while ago: the thread that
+/// waited for it is gone (its server was stopped or started again), so nothing runs it. How many.
+pub(crate) fn end_abandoned(facade: &EntityFacade) -> Result<usize, LibError> {
+    /// A waiting thread ends its action itself at the lease's time limit: longer after it, none does.
+    const GONE_MILLIS: i64 = 5 * 60_000;
+    let past = moqui_core::user::now_millis() - GONE_MILLIS;
+    let mut ended = 0;
+    let waiting = find(facade, ACTION)?
+        .eq("statusId", Value::string(WAITING))
+        .list()?
+        .into_values();
+    for action in waiting {
+        let (action_id, lease_id) = (field(&action, "instanceActionId"), field(&action, "leaseId"));
+        if lease_id.is_empty() {
+            continue;
+        }
+        let done = (|| -> Result<bool, LibError> {
+            let over = one(facade, "moqui.security.vault.VaultLease", "leaseId", &lease_id)?.is_none_or(|lease| {
+                let ended_at = lease.get("endedDate").and_then(moqui_core::user::value_millis);
+                let limit = field(&lease, "expireMillis").parse::<i64>().unwrap_or(0);
+                ended_at.unwrap_or(limit) < past
+            });
+            if !over {
+                return Ok(false);
+            }
+            fail_waiting(
+                facade,
+                &action_id,
+                &format!(
+                    "nothing was done: lease {lease_id} is over, and the server that waited for it was stopped or started \
+                     again. Ask for the action again"
+                ),
+            )
+        })();
+        match done {
+            Ok(true) => {
+                ended += 1;
+                tracing::error!(
+                    "Instances: action {action_id} on AppInstance {} waited for lease {lease_id}, which is over, and nothing \
+                     runs it any more: it is marked failed; ask for it again",
+                    field(&action, "appInstanceId")
+                );
+            }
+            Ok(false) => {}
+            Err(err) => tracing::error!("Instances: the waiting action {action_id} was not looked at: {err}"),
+        }
+    }
+    Ok(ended)
+}
+
 /// Ends an action that waits for its lease (Monitor cancelled or timed out its recovery action): marked failed with
 /// `why`, and its lease ended, so its waiting thread runs nothing. True when it was waiting; an action that runs or
 /// ended is left as it is.
@@ -141,10 +242,9 @@ pub fn cancel_waiting(
     let Some(row) = one(facade, ACTION, "instanceActionId", action_id)? else {
         return Err(fail(format!("No InstanceAction {action_id}")));
     };
-    if field(&row, "statusId") != WAITING {
+    if !fail_waiting(facade, action_id, why)? {
         return Ok(false);
     }
-    finish(facade, action_id, FAILED, why)?;
     let lease_id = field(&row, "leaseId");
     if !lease_id.is_empty() {
         if let Err(err) = registry.end(facade, &lease_id) {
@@ -187,26 +287,27 @@ pub fn check_user(environment: &EntityValue, user_id: &str) -> Result<(), LibErr
     )))
 }
 
-/// Changes an action's state, with its report and the instance's version after it.
-pub fn finish(facade: &EntityFacade, action_id: &str, status: &str, report: &str) -> Result<(), LibError> {
-    let Some(mut row) = one(facade, ACTION, "instanceActionId", action_id)? else {
-        return Err(fail(format!("No InstanceAction {action_id}")));
-    };
+/// Sets an action's state on its row, with its report, the instance's version after it and, when it ended, when.
+fn set_end(facade: &EntityFacade, row: &mut EntityValue, status: &str, report: &str) {
     row.set("statusId", Value::string(status));
     if !report.is_empty() {
         row.set("report", Value::string(report));
     }
-    if let Ok(Some(instance)) = one(
-        facade,
-        crate::common::INSTANCE_DETAIL,
-        "appInstanceId",
-        &field(&row, "appInstanceId"),
-    ) {
+    let instance_id = field(row, "appInstanceId");
+    if let Ok(Some(instance)) = one(facade, crate::common::INSTANCE_DETAIL, "appInstanceId", &instance_id) {
         row.set("versionAfter", Value::string(field(&instance, "imageHash")));
     }
     if status != WAITING && status != RUNNING {
         row.set("endDate", now());
     }
+}
+
+/// Changes an action's state, with its report and the instance's version after it.
+pub fn finish(facade: &EntityFacade, action_id: &str, status: &str, report: &str) -> Result<(), LibError> {
+    let Some(mut row) = one(facade, ACTION, "instanceActionId", action_id)? else {
+        return Err(fail(format!("No InstanceAction {action_id}")));
+    };
+    set_end(facade, &mut row, status, report);
     row.update(facade)?;
     crate::monitor::note_action_end(facade, &row, status);
     Ok(())
@@ -376,6 +477,9 @@ fn needs_as(
         )?;
         return Ok((plan.bindings, plan.operation, plan.machine_access));
     }
+    if verb == crate::removal::LOCK {
+        return crate::removal::needs(facade, instance_id);
+    }
     let (bindings, operation) = crate::lifecycle::needs(facade, instance_id, verb)?;
     let environment = environment_of(facade, &instance(facade, instance_id)?)?;
     Ok((bindings, operation, field(&environment, "machineAccess") == "Y"))
@@ -408,6 +512,7 @@ fn run_as(
     match verb {
         "provision" => crate::provision::provision_as(facade, registry, instance_id, lease_id, may_pair),
         "rollback" => crate::deploy::rollback_last(facade, registry, instance_id, lease_id),
+        crate::removal::LOCK => crate::removal::lock(facade, registry, instance_id, lease_id),
         _ => crate::lifecycle::act(facade, registry, instance_id, verb, lease_id, remove_volumes),
     }
 }
@@ -421,7 +526,7 @@ pub struct Requested {
     pub lease_id: Option<String>,
 }
 
-/// `request#InstanceAction`: runs the action now when it needs no item or the environment has machine access; else asks
+/// `request#InstanceAction`: a rollback as a deploy by hand is asked for ([`crate::deploy::request`]); any other action runs now when it needs no item or the environment has machine access; else asks
 /// for its lease, records the action as waiting, and runs it on this member once the lease opens.
 pub fn request(
     factory: &Arc<ExecutionContextFactory>,
@@ -439,6 +544,29 @@ pub fn request(
     // with authorization disabled and cannot infer this from its own execution context.
     let may_pair = verb == "provision" && crate::provision::may_pair();
     let _authz = crate::common::authz_off();
+    if verb == "rollback" {
+        // a rollback is a deploy, and waits for another member as one asked for from the deploy's own page does
+        let rollback = crate::deploy::rollback_request(facade, instance_id)?;
+        let stored = rollback.stored_rollback();
+        let link = Arc::new(crate::deploy::ServiceLink);
+        return crate::deploy::request(factory, facade, registry, link, rollback, &stored);
+    }
+    request_as(factory, facade, registry, instance_id, verb, remove_volumes, may_pair)
+}
+
+/// [`request`] once its caller was checked, with authorization off, and no other member asked: a screen's action other
+/// than a rollback; Monitor's recovery step, a rollback too, which its decision approved or its environment lets run with
+/// nobody there; and what a removal asks for after it.
+pub(crate) fn request_as(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    registry: &Arc<LeaseRegistry>,
+    instance_id: &str,
+    verb: &str,
+    remove_volumes: bool,
+    may_pair: bool,
+) -> Result<Requested, LibError> {
+    let environment = environment_of(facade, &instance(facade, instance_id)?)?;
     let (bindings, operation, machine_access) = needs_as(facade, instance_id, verb, may_pair)?;
     if bindings.is_empty() || machine_access {
         let outcome = run_as(facade, registry, instance_id, verb, None, remove_volumes, may_pair)?;
@@ -577,20 +705,16 @@ pub fn wait_then_run(
             if let Some(user) = &user {
                 sign_in_as(&facade, user, &format!("the waiting action {waiting_action}"));
             }
-            // the waiting row's state now: an action cancelled while it waited ([`cancel_waiting`]) runs nothing
-            let status_now = || {
-                one(&facade, ACTION, "instanceActionId", &waiting_action)
-                    .ok()
-                    .flatten()
-                    .map(|row| field(&row, "statusId"))
-                    .unwrap_or_default()
-            };
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Err(err) = registry.wait_open(&facade, &thread_lease, limit) {
+                let opened = registry.wait_open(&facade, &thread_lease, limit);
+                if opened.is_err() {
                     registry.forget(&thread_lease);
-                    return Err(err);
                 }
-                if status_now() != WAITING {
+                // running: a cancel from here on leaves it to end as it does; one before it ended the action, which runs
+                // nothing
+                let started = start_waiting(&facade, &waiting_action, "its lease is open: running");
+                if !matches!(started, Ok(true)) && opened.is_ok() {
+                    // nothing runs under it: one cancelled, or whose row was not written
                     end_lease(
                         &facade,
                         &registry,
@@ -599,24 +723,20 @@ pub fn wait_then_run(
                             ..Opened::default()
                         },
                     );
-                    return Err(fail(format!(
-                        "the action {waiting_action} was cancelled while it waited for its lease"
-                    )));
                 }
-                // running: a cancel from here on leaves it to end as it does
-                finish(&facade, &waiting_action, RUNNING, "its lease is open: running")?;
-                body(&facade, &registry, &thread_lease)
+                if !started? {
+                    return Ok(None);
+                }
+                opened?;
+                body(&facade, &registry, &thread_lease).map(Some)
             }));
             let (status, report) = match ran {
-                Ok(Ok(line)) => (DONE, line),
+                Ok(Ok(Some(line))) => (DONE, line),
+                // cancelled while it waited: its row says so already
+                Ok(Ok(None)) => return,
                 Ok(Err(err)) => (FAILED, err.message().to_string()),
                 Err(_) => (FAILED, "the action failed".to_string()),
             };
-            let now = status_now();
-            if now != WAITING && now != RUNNING {
-                // cancelled while it waited: its row says so already
-                return;
-            }
             if let Err(err) = finish(&facade, &waiting_action, status, &report) {
                 tracing::error!("Instances: the waiting action {waiting_action} was not updated: {err}");
             }

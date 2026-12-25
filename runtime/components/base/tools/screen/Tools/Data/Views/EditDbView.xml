@@ -24,8 +24,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="DbView.csv" method="get"><default-response url="../ViewDbView/DbView.csv"/></transition>
     <transition name="update" method="post"><service-call name="update#moqui.entity.view.DbViewEntity"/>
         <default-response url="."/></transition>
-    <transition name="setMasterEntity" method="post"><service-call name="store#moqui.entity.view.DbViewEntityMember"/>
-        <default-response url="."/></transition>
+    <transition name="setMasterEntity" method="post">
+        <actions>
+            <set field="entityRefusal" from="entityName ? ec.resource.script('component://tools/template/DataViews.js').entityRefusal(entityName) : null"/>
+            <if condition="entityRefusal"><message error="true">${entityRefusal}</message><return/></if>
+            <service-call name="store#moqui.entity.view.DbViewEntityMember" in-map="context"/>
+        </actions>
+        <default-response url="."/>
+    </transition>
 
     <transition name="setMasterFields" method="post">
         <actions>
@@ -36,6 +42,31 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="entityAlias" value="MASTER"/>
             </entity-find-one>
             <set field="masterEntityName" from="masterDbViewEntityMember.entityName"/>
+            <set field="entityRefusal" from="ec.resource.script('component://tools/template/DataViews.js').entityRefusal(masterEntityName)"/>
+            <if condition="entityRefusal"><message error="true">${entityRefusal}</message><return/></if>
+
+            <!-- the fields chosen, checked before anything is cleaned out: a view one of them is refused for stays as it is -->
+            <script>
+                // make sure reverse-one many relationships exist
+                ec.entity.createAllAutoReverseManyRelationships()
+                const {fieldRefusal} = ec.resource.script('component://tools/template/DataViews.js')
+                const masterDefinition = ec.entity.getEntityDefinition(masterEntityName)
+                const formParameters = ec.web.parameters
+                chosenFields = []
+                for (let index = 0; formParameters["dbViewEntityName_" + index]; index++) {
+                    const field = formParameters["field_" + index]
+                    if (!field) continue
+                    const relationshipName = field.substring(0, field.lastIndexOf('.'))
+                    const fieldName = field.substring(field.lastIndexOf('.') + 1)
+                    const entityName = masterDefinition.getRelationshipInfo(relationshipName)?.relatedEntityName
+                        ?? (relationshipName == masterEntityName ? masterEntityName : null)
+                    const refusal = entityName ? fieldRefusal(entityName, fieldName)
+                        : ec.resource.expand('No relationship definition found for name ${relationshipName}', '', {relationshipName})
+                    if (refusal) ec.message.addError(refusal)
+                    else chosenFields.push({relationshipName, entityName, fieldName, functionName: formParameters["functionName_" + index] || null})
+                }
+            </script>
+            <if condition="ec.message.hasError()"><return/></if>
 
             <!-- clean out moqui.entity.view.DbViewEntity* records -->
             <entity-delete-related value-field="dbViewEntity" relationship-name="moqui.entity.view.DbViewEntityAlias"/>
@@ -47,41 +78,12 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- add moqui.entity.view.DbViewEntityAlias record, and moqui.entity.view.DbViewEntityMember/ViewLink if needed -->
             <script>
-                // make sure reverse-one many relationships exist
-                ec.entity.createAllAutoReverseManyRelationships()
-
                 const masterEd = ec.entity.getEntityDefinition(masterEntityName)
-
                 const members = {}
                 let memberIndex = 1
                 const aliasIndexes = {}
-                let parameterIndex = 0
-                const params = ec.web.parameters
-                while (params["dbViewEntityName_" + parameterIndex]) {
-                    const field = params["field_" + parameterIndex]
-                    const functionName = params["functionName_" + parameterIndex]
-                    // ec.logger.log(ec.logger.WARN_INT, "Field field_${parameterIndex}, value: ${field}", null)
-                    parameterIndex++
-
-                    if (!field) continue
-
-                    let entityName
-                    let fieldName
-
-                    const relationshipName = field.substring(0, field.lastIndexOf('.'))
+                for (const {relationshipName, entityName, fieldName, functionName} of chosenFields) {
                     const relInfo = masterEd.getRelationshipInfo(relationshipName)
-                    if (relInfo != null) {
-                        entityName = relInfo.relatedEntityName
-                        fieldName = field.substring(field.lastIndexOf('.') + 1)
-                    } else if (relationshipName == masterEntityName) {
-                        entityName = masterEntityName
-                        fieldName = field.substring(field.lastIndexOf('.') + 1)
-                    } else {
-                        ec.message.addError(ec.resource.expand('No relationship definition found for name ${relationshipName}',''))
-                        continue
-                    }
-
-                    // ec.logger.log(ec.logger.WARN_INT, "relationshipName: ${relationshipName}, entityName: ${entityName}, fieldName: ${fieldName}", null)
                     let memberValue = (relationshipName == masterDbViewEntityMember.entityName) ?
                             masterDbViewEntityMember : members[entityName]
                     if (!memberValue) {

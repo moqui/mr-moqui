@@ -275,7 +275,12 @@ pub struct Room {
     tried: bool,
     /// A limit of its own in place of `calc@max-ms` ([`Room::hold_to`]).
     own_limit: Option<Duration>,
+    /// When [`mend`] last began to load the workbook again, and whether it ended.
+    mended: Option<(Instant, bool)>,
 }
+
+/// A room whose calculation fails again this soon after it was mended is not mended another time.
+const MENDED_FOR: Duration = Duration::from_secs(60);
 
 /// An open workbook copied ([`Room::copied`]), with what the edits of it go by.
 pub struct Copied {
@@ -359,6 +364,7 @@ impl Room {
             skipped: BTreeMap::new(),
             tried: false,
             own_limit: None,
+            mended: None,
         };
         room.assign_rule_ids();
         room.timed(took, true);
@@ -432,6 +438,7 @@ impl Room {
             skipped: BTreeMap::new(),
             tried: true,
             own_limit: None,
+            mended: None,
         };
         copy.assign_rule_ids();
         Ok(copy)
@@ -2130,22 +2137,32 @@ pub fn document_room_id(definition_id: &str, profile_id: Option<&str>, scope: &s
 }
 
 /// Goes on with a scratch room that a panic left in the middle of an edit or a calculation: its workbook is taken as
-/// the edits left it, in an engine of its own, and calculated whole.
+/// the edits left it, in an engine of its own, and calculated whole. Once: a room that fails in that, or again within a
+/// minute of it, is one whose calculation fails each time.
 ///
 /// # Errors
 ///
-/// Returns the engine's error for a workbook that does not load; the room is then as it was.
+/// Returns the engine's error for a workbook that does not load, and one for a room that failed again; the room is then
+/// as it was, and its caller closes it.
 pub fn mend(room: &SharedRoom) -> Result<(), Error> {
     if !room.is_poisoned() {
         return Ok(());
     }
     let mut held = lock(room);
+    if held
+        .mended
+        .is_some_and(|(at, whole)| !whole || at.elapsed() < MENDED_FOR)
+    {
+        return Err(Error::new("its calculation failed again"));
+    }
+    held.mended = Some((Instant::now(), false));
     tracing::error!(room = %held.id, "The calculation of a CalcGrid room failed; its workbook is loaded again");
     let workbook = held.model().workbook.clone();
     held.model = user_model(Model::from_workbook(workbook, "en").map_err(engine)?);
     held.sync_rule_ids();
     held.evaluate();
     held.changed = None;
+    held.mended = Some((Instant::now(), true));
     room.clear_poison();
     Ok(())
 }

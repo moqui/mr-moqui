@@ -620,10 +620,10 @@ fn get_document(
         .eq("documentKey", Value::string(&key))
         .one()?;
     let open = crate::snapshot(&key);
-    let active = crate::room_of(&key)
-        .map(|room| {
-            crate::lock(&room)
-                .can_edit
+    let active = crate::present_in(&key)
+        .map(|present| {
+            crate::lock(&present)
+                .grants
                 .iter()
                 .filter(|(_, grant)| grant.can_edit && grant.clients > 0)
                 .filter_map(|(user, grant)| {

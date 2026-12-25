@@ -415,7 +415,9 @@ other sets treat an extra column. For extensions of the marketing forums and cam
 - check that each remote's usage code (`T` sandbox or `P` production) matches the Java host; another host fails as
   `gateway_endpoint_unknown`;
 - for Authorize.Net, enter `publicClientKey`, `validationMode` and the webhook's shared secret;
-- for PayTrace, enter `merchantId`, which the v3 API needs and Java never had.
+- for PayTrace, enter `merchantId`, which the v3 API needs and Java never had;
+- a gateway of another type keeps the service names Java had (`authorizeServiceName` and the others): before its first
+  payment, check that each names a service of this instance that does the same, or set the ones that do.
 
 Before enabling payment methods, resolve the references to excluded wallet and PayPal details.
 

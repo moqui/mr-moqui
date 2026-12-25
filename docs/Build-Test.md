@@ -392,7 +392,8 @@ its checks of the builds (test-all needs no Node).
   variable set too. `.github/workflows/windows.yml` sets it and runs `cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and the dev-aide's path confinement and git layer
   (`cargo test -p dev-aide --lib -- confine:: vcs:: git::`) on `windows-latest`, which is what compiles
-  `#[cfg(windows)]`.
+  `#[cfg(windows)]`. A second job runs `scripts/check-windows-print.ps1`: the desktop app's print adapter, against
+  queues that print to files.
 
 ### Native code and C libraries
 
@@ -907,7 +908,8 @@ with no updater; `./moq help desktop` lists them:
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (the public key of `cargo tauri signer generate`, or its file) and
   `MOQUI_DESKTOP_UPDATER_ENDPOINT` (https URLs, separated by spaces) add `plugins.updater` and
   `createUpdaterArtifacts` to the config; both or neither. `TAURI_SIGNING_PRIVATE_KEY` (the key or its file) and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts.
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts. An AppImage, a macOS app and a Windows installer update in
+  place; an app installed from a `.deb` or `.rpm` opens the release page instead, whatever the build has.
 
 On Linux, `./moq desktop build` sets `STRACE_MODE=0` so quick-sharun does not start a node and its Postgres to
 discover libraries while bundling. The bundler creates the AppImage, and `./moq` makes it again without the bundler's
@@ -1031,8 +1033,10 @@ In the Play Console, once:
   with a short video or description of the incoming call, and the foreground service of type `location`
   (`FOREGROUND_SERVICE_LOCATION`, `LocationShareService`): a live location share the user starts in Maps with its
   audience and end, sent while it lasts with a notification and Stop, started only from the app in front, with a short
-  video of a share started, its notification and Stop. The app asks for no `ACCESS_BACKGROUND_LOCATION`, so Play's
-  background location declaration does not apply ([Mobile-Client, Live location](ui/Mobile-Client.md#live-location)).
+  video of a share started, its notification and Stop. The app declares `ACCESS_BACKGROUND_LOCATION` and asks for it
+  only after a share has started, so that the share goes on after the phone or the service restarts: Play's background
+  location declaration applies, with a video of that request ([Mobile-Client, Live
+  location](ui/Mobile-Client.md#live-location)).
 - **Privacy policy:** [docs/Privacy.md](Privacy.md), at its GitHub address, which the app's account menu and sign-in
   open (plans/archive/Security-Review.md SEC-CLI-122).
 - **Data safety**, from the merged manifest's permissions (`app/build/intermediates/merged_manifest/release/`, which has
@@ -1532,8 +1536,8 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   and the ML helper's Vulkan) fails on the night one is
   published, and `./moq advisories` when one is past its patching goal (neither runs on a push). `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
-  `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
-  push to master and on a pull request. A component's own
+  `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`, and the
+  desktop app's print adapter), on a push to master and on a pull request. A component's own
   repository needs no file and gets `./moq test <component> --junit` as its built-in pipeline. The same rules hold
   there: budgets are not raised, and acceptance is never part of a push's checks. The engine's own opt-in test, one
   container on a real Docker or Podman socket, is `cargo test -p moqui-git --test ci_docker` with

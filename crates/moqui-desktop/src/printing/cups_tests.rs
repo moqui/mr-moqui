@@ -34,10 +34,10 @@ fn only_installed_queues_and_exact_print_options() {
             dpi: 203,
         },
     );
-    assert!(png.contains("monochrome") && png.contains("scaling=none"));
+    assert!(png.contains("monochrome") && png.contains("scaling=fit") && !png.contains("scaling=none"));
     assert!(png.ends_with("-o ppi=203 -o media=Custom.101.6x152.4mm"));
     let stock = args("label", Format::Pdf(Some((101.6, 152.4))));
-    assert!(stock.ends_with("-o media=Custom.101.6x152.4mm"));
+    assert!(stock.ends_with("-o print-scaling=none -o media=Custom.101.6x152.4mm"));
     let pdf = args("main", Format::Pdf(None));
     assert!(pdf.contains("print-color-mode=color") && pdf.contains("scaling=fit"));
 }

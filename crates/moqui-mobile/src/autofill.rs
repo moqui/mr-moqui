@@ -51,10 +51,12 @@ pub(crate) struct Request {
     pub(crate) certificates: Vec<String>,
     pub(crate) web_domain: Option<String>,
     pub(crate) web_scheme: Option<String>,
+    /// The form is a web page's, whatever shows it: a browser, or an app's own web view.
+    pub(crate) web: bool,
 }
 
 impl Request {
-    /// The request of the service's JSON `{package, certificates: [hex], webDomain, webScheme}`. `None` for one with no
+    /// The request of the service's JSON `{package, certificates: [hex], webDomain, webScheme, web}`. `None` for one with no
     /// package that Android allows, or no certificate.
     pub(crate) fn of(json: &Value) -> Option<Request> {
         let package = json["package"].as_str()?.trim().to_string();
@@ -80,6 +82,10 @@ impl Request {
         Some(Request {
             package,
             certificates,
+            web: json["web"] == json!(true)
+                || json["webDomain"]
+                    .as_str()
+                    .is_some_and(|domain| !domain.trim().is_empty()),
             web_domain: text("webDomain"),
             web_scheme: text("webScheme").filter(|scheme| scheme == "http" || scheme == "https"),
         })
@@ -89,6 +95,24 @@ impl Request {
     pub(crate) fn connection(&self) -> Option<&'static str> {
         self.site()
             .map(|_| moqui_vault::fill::app::Connection::of(self.web_scheme.as_deref()).as_str())
+    }
+
+    /// Why the app itself may not stand for the form's site, for the person: a known browser by its signature that names
+    /// no site, or a page shown by an app that is no known browser, which may be a browser and show any site. `None`
+    /// for an app's own form.
+    pub(crate) fn not_the_apps(&self) -> Option<&'static str> {
+        if moqui_vault::fill::app::trusted_web_domain(&self.package, &self.certificates, Some("site")).is_some() {
+            return Some("The browser did not name the site.");
+        }
+        self.web.then_some(
+            "This form is a web page in an app that MR Moqui does not know as a browser, so it cannot tell whose site it is.",
+        )
+    }
+
+    /// [`Self::not_the_apps`] with what to do about it, where the app would be added to a sign-in.
+    pub(crate) fn not_added(&self) -> Option<String> {
+        self.not_the_apps()
+            .map(|why| format!("{why} Copy the sign-in from your vault instead."))
     }
 
     /// The site the request is for, when a known browser names it.
@@ -263,7 +287,7 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
         .collect();
     let status = vaults.host_status(&account);
     json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(), "connection": request.connection(),
-            "vaults": open_vaults(&status), "leftOut": left_out(&status) })
+            "notAdded": request.not_added(), "notTheApps": request.not_the_apps(), "vaults": open_vaults(&status), "leftOut": left_out(&status) })
 }
 
 /// What a host session's status says of items left out as older copies than this phone has seen, a line for each vault: an
@@ -353,11 +377,14 @@ pub(crate) fn others(core: &Client, text: &str) -> Value {
 }
 
 /// The app of a request added to an item (§3.12: at its first fill there, on the person's act): its package and first
-/// certificate, as `androidapp://<package>#sha256=<fingerprint>`. Never for a browser's site: a site is added in the
-/// vault or by the desktop's "Add this site".
+/// certificate, as `androidapp://<package>#sha256=<fingerprint>`. Never for a browser's site (a site is added in the
+/// vault or by the desktop's "Add this site"), nor for an app that shows a web page ([`Request::not_the_apps`]).
 pub(crate) fn add_app(core: &Client, request: &Request, vault_id: &str, item_id: &str) -> Result<Value, String> {
     if request.site().is_some() {
         return Err("A browser's site is added to an item in the vault".to_string());
+    }
+    if let Some(why) = request.not_added() {
+        return Err(why);
     }
     let (account, rest) = session(core)?;
     let certificate = request.certificates.first().ok_or("The app has no signature")?;
@@ -429,8 +456,9 @@ impl Save {
 
 /// The website or app a sign-in saved from a request is for: a known browser's site as `https://<site>` or
 /// `http://<site>`, as the browser said; empty when it did not say which (the save screen tells the person, who adds the
-/// address to the item once they checked it), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. A known browser that names
-/// no site, or a site that is not a host name, is refused: the sign-in would be saved for the browser.
+/// address to the item once they checked it), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. Refused
+/// is a site that is not a host name, a known browser that names none, and a web page in another app
+/// ([`Request::not_the_apps`]): the sign-in would be saved for the browser, and offered on every site in it.
 pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
     if let Some(site) = request.site() {
         let host_name = !site.starts_with(['.', '-'])
@@ -445,9 +473,8 @@ pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
             None => String::new(),
         });
     }
-    // a known browser by its signature, naming no site: never the browser's own sign-in
-    if moqui_vault::fill::app::trusted_web_domain(&request.package, &request.certificates, Some("site")).is_some() {
-        return Err("The browser did not name the site".to_string());
+    if let Some(why) = request.not_the_apps() {
+        return Err(format!("Not saved. {why} Add the sign-in in your vault instead."));
     }
     let certificate = request.certificates.first().ok_or("The app has no signature")?;
     moqui_vault::fill::app::app_uri(&request.package, certificate).ok_or_else(|| "Not an app Android names".to_string())

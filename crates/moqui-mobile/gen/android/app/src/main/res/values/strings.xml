@@ -5,10 +5,13 @@
     <string name="autofill_label">MR Moqui vault</string>
     <string name="autofill_unlock">Sign in with MR Moqui</string>
     <string name="autofill_pick">Pick a sign-in</string>
+    <string name="autofill_not_secure">not secure (http)</string>
     <string name="autofill_connection_http">This page\'s connection is not encrypted (http).</string>
     <string name="autofill_connection_unknown">The browser does not say whether this page\'s connection is encrypted: check that its address starts with https before you pick.</string>
+    <string name="autofill_pick_no_site">%1$s Check the page\'s address before you pick.</string>
     <string name="autofill_save">Save this sign-in in your vault</string>
     <string name="autofill_save_unknown">The browser does not say whether this page\'s connection is encrypted, so a new sign-in is saved without its website. Add the website to it in your vault, once you have checked that its address starts with https.</string>
+    <string name="autofill_save_no_site">%1$s A new sign-in is not saved from here: add it in your vault instead.</string>
     <string name="autofill_save_name">Name</string>
     <string name="autofill_save_username">Username</string>
     <string name="autofill_save_not_now">Not now</string>
@@ -87,8 +90,12 @@
     <string name="ask_calls_reason">Allow notifications so messages, mentions and calls reach you when the app is closed or the phone is locked, and the microphone so you can answer a call on a locked phone: there the app cannot ask for it when you answer.</string>
     <string name="ask_full_screen_title">Calls on the lock screen</string>
     <string name="ask_full_screen_reason">Allow full-screen notifications so an incoming call shows over the lock screen and rings like a phone call.</string>
+    <string name="site_sign_in_title">Sign in to %1$s for %2$s</string>
+    <string name="site_sign_in_text">%1$s asks you to sign in to %2$s. After you sign in, this app gives your %2$s session to %1$s, which can then use your %2$s account as you can, until you end that session at %2$s. Continue only if you trust %1$s with this.\n\nThe app keeps nothing of the sign-in.</string>
+    <string name="site_sign_in_close">Close</string>
     <string name="ask_continue">Continue</string>
     <string name="ask_not_now">Not now</string>
+    <string name="picked_refused">A file from that app cannot be sent from here. Pick it with another app, such as Files.</string>
     <string name="ask_open_settings">Open settings</string>
     <string name="ask_contacts_title">Your contacts</string>
     <string name="ask_location_title">Sharing your location</string>
@@ -121,6 +128,9 @@
     <string name="location_restart_paused_text">The phone restarted, and nobody sees your location now. Open the app to resume sharing.</string>
     <string name="location_restart_notice">The phone restarted, so your location was not sent since then. Resume sharing now? To resume by itself after a restart, set location to Allow all the time in the app\'s settings.</string>
     <string name="location_resume">Resume</string>
+    <string name="location_extended_title">A location share runs longer</string>
+    <string name="location_extended_text">A location share now ends later than you agreed to, so this phone stopped sending it. Open the app to say whether it goes on.</string>
+    <string name="location_extended_ahead_text">A location share now ends later than you agreed to. This phone sends it until the time you agreed to. Open the app to say whether it goes on after that.</string>
     <string name="location_paused_title">Who sees your location changed</string>
     <string name="location_paused_text">People were added to a location share since you said Send, so this phone stopped sending it. Open the app to confirm who sees it now.</string>
     <string name="location_stop_unconfirmed_title">Your server was not told the share stopped</string>
@@ -197,6 +207,10 @@
         type itself is build.gradle.kts's resValue account_type -->
     <string name="account_label">MR Moqui</string>
     <string name="account_in_app">Turn the contacts sync on in the MR Moqui app</string>
+    <string name="ask_contacts_deleted_title">Contacts deleted on this phone</string>
+    <string name="ask_contacts_deleted">%1$d contacts of %2$s were deleted on this phone. Delete them in your contact books on the server too? Everyone who shares a book loses them.</string>
+    <string name="ask_contacts_deleted_send">Delete on the server</string>
+    <string name="ask_contacts_deleted_undo">Bring them back</string>
     <string name="ask_contacts_sync_title">Contacts on this phone</string>
     <string name="ask_contacts_sync_reason">Allow contacts so the app can keep the contacts of your MR Moqui account on this phone, in sync both ways with your contact books on the server, for the phone app, the keyboard and the car. Only the contacts under the MR Moqui account are sent to the server; your other contacts stay on this phone.</string>
 </resources>

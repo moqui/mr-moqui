@@ -20,9 +20,10 @@
 //! lines and shells after an approval per session per run (plans/archive/Terminal-Fancy2.md §4.3).
 
 mod act_place;
-mod agents_file;
+pub(crate) mod agents_file;
 pub mod artifact;
 mod builds;
+mod card_parts;
 pub mod check;
 pub mod clean_build;
 pub mod container;

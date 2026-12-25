@@ -28,15 +28,32 @@ pub(crate) trait Duplex: Read + Write + Send {}
 
 impl<T: Read + Write + Send> Duplex for T {}
 
+/// How a run connects.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Dial {
+    /// Take any certificate.
+    pub insecure: bool,
+    /// The run is one of this server's: a name's link-local and metadata addresses are left out.
+    pub in_server: bool,
+    pub timeout: Duration,
+}
+
+impl Dial {
+    fn addresses(&self, host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, String> {
+        use std::net::ToSocketAddrs as _;
+        if self.in_server {
+            return moqui_lib::net::non_link_local_addresses(host, port).map_err(|err| err.to_string());
+        }
+        let found = (host, port).to_socket_addrs().map_err(|err| err.to_string())?;
+        Ok(found.collect())
+    }
+}
+
 /// A connection to the server: TCP, then TLS over it for https. The TCP stream is kept to set read timeouts.
-pub(crate) fn connect(
-    server: &Server,
-    insecure: bool,
-    timeout: Duration,
-) -> Result<(Box<dyn Duplex>, TcpStream), String> {
-    use std::net::ToSocketAddrs as _;
-    let addresses = (server.host.as_str(), server.port)
-        .to_socket_addrs()
+pub(crate) fn connect(server: &Server, dial: Dial) -> Result<(Box<dyn Duplex>, TcpStream), String> {
+    let Dial { insecure, timeout, .. } = dial;
+    let addresses = dial
+        .addresses(&server.host, server.port)
         .map_err(|err| format!("{}:{}: {err}", server.host, server.port))?;
     let mut result = Err(format!("{}:{}: no address", server.host, server.port));
     let start = Instant::now();
@@ -129,8 +146,7 @@ pub(crate) fn send(
     session: &Session,
     text: &str,
     cookies: bool,
-    insecure: bool,
-    timeout: Duration,
+    dial: Dial,
 ) -> Result<Answer, String> {
     let path = text
         .lines()
@@ -143,7 +159,7 @@ pub(crate) fn send(
         None => text.to_string(),
     };
     let started = Instant::now();
-    let (mut stream, _tcp) = connect(server, insecure, timeout)?;
+    let (mut stream, _tcp) = connect(server, dial)?;
     stream
         .write_all(request.as_bytes())
         .and_then(|()| stream.flush())
@@ -164,7 +180,7 @@ pub(crate) fn send(
                 if find_header_end(&buf).is_some() {
                     break;
                 }
-                return Err(format!("raw request: no answer in {}s", timeout.as_secs_f64()));
+                return Err(format!("raw request: no answer in {}s", dial.timeout.as_secs_f64()));
             }
             // A TLS server that closes without close_notify, or a reset after the answer, ends it.
             Err(_) if find_header_end(&buf).is_some() => break,
@@ -277,6 +293,20 @@ fn dechunk(mut data: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run in a server reaches this machine and the private network by name, and no link-local or metadata address.
+    #[test]
+    fn a_run_in_a_server_connects_to_no_link_local_address() {
+        let dial = |in_server: bool| Dial {
+            insecure: false,
+            in_server,
+            timeout: Duration::from_secs(1),
+        };
+        assert!(!dial(true).addresses("localhost", 80).unwrap().is_empty());
+        assert_eq!(dial(true).addresses("10.0.0.5", 80).unwrap().len(), 1);
+        assert!(dial(true).addresses("169.254.169.254", 80).is_err());
+        assert_eq!(dial(false).addresses("169.254.10.5", 80).unwrap().len(), 1);
+    }
 
     #[test]
     fn a_header_goes_after_the_request_line() {

@@ -184,15 +184,43 @@ along with this software (see the LICENSE.md file). If not, see
         sealed INSTANCE_ADMIN unless authorization is disabled. No parameter or result holds a secret: what an instance
         needs is a vault item by binding, made and deposited by its provision, or leased. -->
 
-    <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::services::store_instance_environment"
+    <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::environments::store_instance_environment"
             allow-remote="false">
-        <description>Make or change an environment: its operational vault, approvers, required pipeline, machine access (Y
-            lets its operations run under the vault's machine access for it, with no approver), unseal policy and method,
-            transport and lease time limit. A given parameter that is empty clears its field.</description>
+        <description>Make or change an environment: its operational vault, approvers, recovery holders, required pipeline,
+            machine access (Y lets its operations run under the vault's machine access for it, with no approver), unseal
+            policy and method, transport and lease time limit. A given parameter that is empty clears its field. An
+            approver group has a member with an open account who holds INSTANCE_ADMIN (noApprover), a recovery group one with
+            an open account (noHolder). One that names an approver group is changed only by its members; once none of
+            them could act, a member of ADMIN names another approver group for it and changes nothing else
+            (approverGroupOnly; kept as an InstanceEnvironmentChange that is done). A change that lets more happen with
+            fewer people (another or no approver group, recovery group, vault, required pipeline or unseal method; single-person deploys, machine
+            access, automatic recovery or an automatic unseal turned on) waits, whole, for another member
+            (approve#InstanceEnvironmentChange) when the group has one who could approve it: environmentChangeId is then the
+            change that waits.</description>
         <in-parameters>
-            <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk"/>
+            <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk">
+                <!-- a pause of its rollouts is Monitor's recovery step to make and end -->
+                <exclude field-name="rolloutPausedDate"/><exclude field-name="rolloutPausedReason"/>
+            </auto-parameters>
             <parameter name="environmentId" required="true"/>
         </in-parameters>
+        <out-parameters>
+            <parameter name="environmentId"/>
+            <parameter name="environmentChangeId"/>
+        </out-parameters>
+    </service>
+    <service verb="approve" noun="InstanceEnvironmentChange" type="rust"
+            location="moqui_instance::environments::approve_instance_environment_change" allow-remote="false">
+        <description>Make a waiting change of an environment: INSTANCE_ADMIN and a member of its approver group, never who
+            asked for it; refused when a field of it was changed since it was asked for.</description>
+        <in-parameters><parameter name="environmentChangeId" required="true"/></in-parameters>
+        <out-parameters><parameter name="environmentId"/></out-parameters>
+    </service>
+    <service verb="cancel" noun="InstanceEnvironmentChange" type="rust"
+            location="moqui_instance::environments::cancel_instance_environment_change" allow-remote="false">
+        <description>End a waiting change of an environment with nothing changed: INSTANCE_ADMIN and a member of its approver
+            group, who asked for it too.</description>
+        <in-parameters><parameter name="environmentChangeId" required="true"/></in-parameters>
         <out-parameters><parameter name="environmentId"/></out-parameters>
     </service>
     <service verb="deposit" noun="MlHelperRecovery" type="rust" location="moqui_instance::services::deposit_ml_helper_recovery"
@@ -282,10 +310,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="request" noun="InstanceAction" type="rust" location="moqui_instance::services::request_instance_action"
             allow-remote="false" transaction="ignore">
-        <description>An action from a screen (IatProvision, IatStart, IatStop, IatRestart, IatRemove): run now when it opens
+        <description>An action from a screen (IatProvision, IatStart, IatStop, IatRestart, IatRemove, IatRollback, and
+            IatLockDatabase for the database user a removed instance left, which its removal asks for itself): run now when it opens
             no vault item or its environment has machine access; else its lease is asked for, the action recorded as
             waiting with it (approve it in System › Vaults › Lease), and run on this server once the lease
-            opens. Provisioning an ML helper, including as a dependency, also needs ML_MODEL_ADMIN.</description>
+            opens. A rollback of its last deploy is asked for as request#InstanceDeploy does it, and waits for another
+            member of an approver group in the same cases. Provisioning an ML helper, including as a dependency, also needs ML_MODEL_ADMIN.</description>
         <in-parameters>
             <parameter name="appInstanceId" required="true"/>
             <parameter name="actionEnumId" required="true"/>
@@ -471,7 +501,9 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Approve a deploy by hand that waits for another member of its environment's approver group (it opens
             no vault item, or runs under machine access, and the environment is not singlePersonDeploy): INSTANCE_ADMIN
-            and a member of the group, never its requester; the deploy then runs as it was asked.</description>
+            and a member of the group, never its requester; the deploy then runs as it was asked, once. One that would do
+            anything else than its action says (an image's row or the environment's instances were changed since) fails:
+            it is asked for again.</description>
         <in-parameters><parameter name="instanceActionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>

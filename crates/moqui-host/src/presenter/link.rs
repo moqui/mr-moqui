@@ -14,11 +14,13 @@
 
 //! The node's links to its browser workers (plans/archive/Assist-Presenter.md §2.2, D23): each worker of
 //! `calls/presenter@worker-urls` dialed over `ws://` with the bearer token of `@token` or `@token-file`, or, when none
-//! is named, a child worker this node starts on a loopback port with a token of its own. A link that drops is dialed
+//! is named, a child worker this node starts, which opens a loopback port and tells it on its standard output, with a
+//! token of its own for each start: only the child's port is dialed, and only while it runs. A link that drops is dialed
 //! again; while it is up the node keeps the worker's `BrowserWorker` row and pings it every
 //! [`protocol::ROOM_SECONDS`]. A session on a worker whose link dropped ends (`workerGone`).
 
 use std::collections::HashMap;
+use std::io::BufRead as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,6 +41,8 @@ use crate::browser_worker::protocol;
 const REDIAL: Duration = Duration::from_secs(5);
 /// The environment variable that hands a child worker its token.
 const CHILD_TOKEN_ENV: &str = "MOQUI_PRESENTER_WORKER_TOKEN";
+/// What the child worker gets of this server's environment beside what its Chromium does: how it writes its log.
+const CHILD_LOG_ENV: &[&str] = &["moqui_conf__logging__*", "NO_COLOR"];
 
 /// One worker's link.
 pub(crate) struct WorkerLink {
@@ -194,8 +198,8 @@ fn token() -> Result<String, String> {
         .ok_or_else(|| format!("the token file {} could not be read", path.display()))
 }
 
-/// Start `moqui browser-worker` as a child on a loopback port, with a token of its own, and dial it; start it again
-/// when it exits. For development: a child runs as this node's user (§2.2).
+/// Start `moqui browser-worker` as a child on a loopback port it opens itself, with a token of its own, and dial it;
+/// start it again when it exits. For development: a child runs as this node's user (§2.2).
 fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter>) {
     if moqui_core::context::conf_env::setting("instance@instance-purpose").trim() == "production" {
         tracing::warn!(
@@ -203,38 +207,22 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
              in production run it under a user of its own or in a container (plans/archive/Assist-Presenter.md §2.2)"
         );
     }
-    let token = match moqui_core::user::random_string(40) {
-        Ok(token) => token,
-        Err(err) => {
-            tracing::error!("Assist presenter: no token for the child worker: {err}");
-            return;
-        }
-    };
     let max_sessions = super::setting_number("max-sessions", 2);
     let temp = factory.runtime_dir().join("tmp");
     let presenter = Arc::downgrade(presenter);
     let spawned = std::thread::Builder::new()
         .name("moqui-presenter-child".to_string())
         .spawn(move || loop {
-            let Some(port) = free_port() else {
-                tracing::error!("Assist presenter: no loopback port for the child worker");
-                std::thread::sleep(REDIAL);
-                continue;
+            let token = match moqui_core::user::random_string(40) {
+                Ok(token) => token,
+                Err(err) => {
+                    tracing::error!("Assist presenter: no token for the child worker: {err}");
+                    std::thread::sleep(REDIAL);
+                    continue;
+                }
             };
-            let child = std::env::current_exe().and_then(|exe| {
-                let mut command = std::process::Command::new(exe);
-                command
-                    .arg("browser-worker")
-                    .args(["--listen", &format!("127.0.0.1:{port}")])
-                    .args(["--token-env", CHILD_TOKEN_ENV])
-                    .args(["--max-sessions", &max_sessions.to_string()])
-                    .arg("--temp")
-                    .arg(&temp)
-                    .env(CHILD_TOKEN_ENV, &token)
-                    .arg("--with-parent")
-                    .stdin(std::process::Stdio::piped());
-                command.spawn()
-            });
+            let child =
+                std::env::current_exe().and_then(|exe| child_command(&exe, &token, max_sessions, &temp).spawn());
             let mut child = match child {
                 Ok(child) => child,
                 Err(err) => {
@@ -246,16 +234,29 @@ fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter
             // held open, and taken from the child, whose wait would close it: the child ends when this process does,
             // however that is
             let held = child.stdin.take();
-            let label = format!("child 127.0.0.1:{port}");
-            let task = crate::edge::handle().spawn(dial_loop(
-                presenter.clone(),
-                format!("ws://127.0.0.1:{port}"),
-                token.clone(),
-                label,
-            ));
+            // what it says first is the port it holds, which no other process has while the child runs
+            let mut said = child.stdout.take().map(std::io::BufReader::new);
+            let task = said.as_mut().and_then(told_port).map(|port| {
+                crate::edge::handle().spawn(dial_loop(
+                    presenter.clone(),
+                    format!("ws://127.0.0.1:{port}"),
+                    token,
+                    format!("child 127.0.0.1:{port}"),
+                ))
+            });
+            if task.is_none() {
+                tracing::error!("Assist presenter: the child browser worker told no port; it is not dialed");
+                drop(held);
+                let _ = child.kill();
+                let _ = child.wait();
+                std::thread::sleep(REDIAL);
+                continue;
+            }
             let status = child.wait();
-            drop(held);
-            task.abort();
+            drop((held, said));
+            if let Some(task) = task {
+                task.abort();
+            }
             if presenter.upgrade().is_none() {
                 return;
             }
@@ -277,11 +278,40 @@ fn on_this_machine(url: &str) -> bool {
     })
 }
 
-fn free_port() -> Option<u16> {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .ok()
-        .map(|address| address.port())
+/// The child worker's command: a loopback port of its own choice, the token and nothing else of this server's secrets in
+/// its environment, and its standard input and output held by this node.
+fn child_command(
+    exe: &std::path::Path,
+    token: &str,
+    max_sessions: u64,
+    temp: &std::path::Path,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    let passed: Vec<&str> = crate::chromium::process::CHROMIUM_ENV
+        .iter()
+        .chain(CHILD_LOG_ENV)
+        .copied()
+        .collect();
+    moqui_lib::env::limit_child_env(&mut command, &passed);
+    command
+        .arg("browser-worker")
+        .args(["--listen", "127.0.0.1:0"])
+        .args(["--token-env", CHILD_TOKEN_ENV])
+        .args(["--max-sessions", &max_sessions.to_string()])
+        .arg("--temp")
+        .arg(temp)
+        .arg("--with-parent")
+        .env(CHILD_TOKEN_ENV, token)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    command
+}
+
+/// The port in the child worker's first line ([`protocol::PORT_LINE`]); None when it ended, or said something else.
+fn told_port(said: &mut impl std::io::BufRead) -> Option<u16> {
+    let mut line = String::new();
+    std::io::Read::take(&mut *said, 200).read_line(&mut line).ok()?;
+    line.trim_end().strip_prefix(protocol::PORT_LINE)?.parse().ok()
 }
 
 /// Dial the worker at `url` until this node's presenter is gone, keeping one link up at a time.
@@ -452,3 +482,7 @@ fn drop_row(factory: &Arc<ExecutionContextFactory>, worker_id: &str) {
         tracing::error!("Assist presenter: the row of browser worker {worker_id} was not removed: {err}");
     }
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;

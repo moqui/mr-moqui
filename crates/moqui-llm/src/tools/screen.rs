@@ -493,17 +493,18 @@ fn unchanged(transition: &str, prefilled: &[String]) -> String {
 /// would grant it.
 fn not_allowed(transition: &str, access: &super::discover::Access) -> String {
     use super::discover::Access;
+    let key = super::discover::key_note();
     match access {
         Access::Off(what) => format!(
             "the user turned off {what} for agents in Assist settings, so nothing was saved; tell the user they can \
              turn it back on there"
         ),
         Access::Needs(grants) if !grants.is_empty() => format!(
-            "the user is not allowed to run {transition} ({grants} would grant it); that is the answer about \
+            "the user is not allowed to run {transition} ({grants} would grant it){key}; that is the answer about \
              permission, and nothing was saved"
         ),
         _ => format!(
-            "the user is not allowed to run {transition}; that is the answer about permission, and nothing was saved"
+            "the user is not allowed to run {transition}{key}; that is the answer about permission, and nothing was saved"
         ),
     }
 }

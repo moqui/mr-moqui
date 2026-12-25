@@ -243,7 +243,9 @@ a revision and names the files its script reads.
     document cannot close a turn or forge a call; so is it in an assistant's own text, where only a reply sent back as
     the model wrote it keeps the marks of its call and its thought. It ends at an end token (the config's, `generation_config.json`'s and the family's:
     `<|im_end|>`, `<|eot_id|>`, ...), a stop string (never streamed), `max_tokens` new tokens (1024 by default) or
-    the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. Sampling is the
+    the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. A chat template
+    renders on a thread of its own with a stack of 512 MiB, of which only what a deeply nested value needs is used; where
+    the system gives no such thread it has 128 MiB, and the log says so. A template of over 256 KiB, or with a tag of over 6,000 tokens, is refused. Sampling is the
     catalog's settings (Qwen3's non-thinking ones), each overridable by an option; `seed` makes it reproducible.
   - **Tool calls** are the template family's: Hermes' and Qwen's `<tool_call>` (when the template writes it) and
     Llama 3's JSON reply. When the model opens one, a grammar (`ec.ml.Grammar`) holds what follows to `{"name": <a
@@ -380,7 +382,8 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   turn.
 - **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
   gives each call, 120 seconds for the API of a helper. A call whose images would take a tower on the CPU longer than that
-  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so.
+  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so. A call with one
+  image is always tried, and how long it took is what the next calls are told by.
 - **When a model does not see.** The Images column and the model's `vision` probe say why: its vision file is not here or
   its setting is off; its helper is of an older build; the file came while calls ran on the loaded model, which takes it as
   soon as no call runs; or the file did not load, and the log says why. A damaged vision file never stops text: the model
@@ -1013,7 +1016,9 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   which a caller may try again, every session it held is closed (a live transcription's next push answers the same),
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
   minute). The next call opens its session in the new helper; a model loads there again at its first use.
-- **Confined** (Linux): once configured, before its first session, the helper holds itself with
+- **Confined** (Linux): once configured, before its first session, the helper holds itself (every thread of it; on a
+  kernel before Landlock's ABI 8 not the threads a GPU driver started at its hello; the
+  Built-in page says which) with
   Landlock to reading the models (`ml@models-location`, `ml@model-roots`, each catalog model's own files location),
   the components' script libraries and model
   scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
@@ -1022,7 +1027,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   `db/`), the rest of `/etc`, `/opt` or a home directory, or another process's `/proc`; it makes no TCP connection and
   no new socket (seccomp), so not a local database's either. The whole list is in
   [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
-  the helper goes on. It writes no core file (every Unix). Its standard output is taken aside for the protocol and
+  the helper goes on. It writes no core file (every Unix) and on Linux is not dumpable. Its standard output is taken aside for the protocol and
   pointed at its log, so a library's print cannot break a frame.
 - **Installing and choosing a helper.** The default helper, `moqui-ml-helper`, comes beside `moqui` wherever the
   server has the engine: `./moq build` builds it with the package's profile, with candle's Vulkan where `glslc` is
@@ -1194,7 +1199,7 @@ for a server that answers raw PCM, or `send_language` true to send the `language
   server's call, encoded) or `moqui_llm::speak::speak_with` (24 kHz frames from one model).
 - **Rules.** At most 4000 characters a call, and at most ten minutes of audio (a model or endpoint that goes on fails
   the call; a caller may bound it lower, as the phone's prompts do); a voice is an id; the speed 0.25 to 4; a rate
-  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once and stops the model when the
+  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once, two of one user, and stops the model when the
   client goes away or takes nothing for 30 seconds. The call is refused to an external
   user and with a transaction open (unless the caller opts in with `allowInTransaction`, then made with it suspended),
   counts against the user's `api` quota, and is kept as an `LlmCall` with its use estimated (the text at four
@@ -1284,7 +1289,7 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 | Box | What it shows and does |
 | --- | --- |
 | Hardware | What the server found (below), and the models' store and roots. |
-| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds (on which GPU, and what it moved to RAM, [Room on a GPU](#room-on-a-gpu)), the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Set up (a catalog model's), Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
+| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds (on which GPU, and what it moved to RAM, [Room on a GPU](#room-on-a-gpu)), the last failure of a call or a load since the server started with its detail (a user is told only that the model failed), the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Set up (a catalog model's), Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
 | Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), where its files are read from (the store, or its own files location, with why a location is refused), Set up, Download or Try again, Files location, and a fit mark. |
 | Add from disk | A model added by hand (below). |
 

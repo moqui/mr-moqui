@@ -24,7 +24,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -35,7 +34,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::llm_hooks::{SpeakRequest, SpeechError, SpeechFormat, SpeechRequest, Spoken};
-use crate::web::made::{self, send_chunk, MadeSource, Place};
+use crate::web::made::{self, send_chunk, Full, MadeSource, Place, Places};
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -269,6 +268,8 @@ const STREAM_CHUNKS: usize = 32;
 const STREAM_STALL: Duration = Duration::from_secs(30);
 /// The streams of spoken audio at once, process-wide; more answer 503.
 const MAX_STREAMS: usize = 4;
+/// The streams of one user at once; more answer 429.
+const MAX_STREAMS_EACH: usize = 2;
 
 /// Spoken audio, whole ([`speak_text`]).
 #[derive(Debug, Clone)]
@@ -418,8 +419,8 @@ type SpeechSource = MadeSource<SpeechError>;
 /// A chunk of spoken audio, or why the rest did not come.
 type Chunk = made::Chunk<SpeechError>;
 
-/// The streams running now ([`MAX_STREAMS`]); a stream's place is given back when its thread ends.
-static STREAMS: AtomicUsize = AtomicUsize::new(0);
+/// The streams running now ([`MAX_STREAMS`], [`MAX_STREAMS_EACH`]); a stream's place is given back when its thread ends.
+static STREAMS: Places = Places::new(MAX_STREAMS, MAX_STREAMS_EACH);
 
 /// Speak `asked` on a thread of its own, in an execution context of `factory`, sending each chunk of encoded audio to
 /// `sender` ([`send_chunk`]) and an error at the end when there is one. The thread holds `place` until it ends.
@@ -473,12 +474,23 @@ fn stream_speech(
         Err(error) => return Ok(answer(error)),
     };
     let (format, rate) = (asked.format, asked.rate);
-    let Some(place) = Place::take(&STREAMS, MAX_STREAMS) else {
-        crate::web::send_json_error(
-            503,
-            "the server is speaking as many streams as it takes: try again shortly",
-        );
-        return Ok(refused(&SpeechError::new("busy", "too many speech streams at once")));
+    let user = crate::user::current_user_id()?.unwrap_or_default();
+    let place = match STREAMS.take(&user) {
+        Ok(place) => place,
+        Err(full) => {
+            let (status, said) = match full {
+                Full::Server => (
+                    503,
+                    "the server is speaking as many streams as it takes: try again shortly".to_string(),
+                ),
+                Full::User => (
+                    429,
+                    format!("you have {MAX_STREAMS_EACH} texts being spoken already: stop one, or wait until it ends"),
+                ),
+            };
+            crate::web::send_json_error(status, &said);
+            return Ok(refused(&SpeechError::new("busy", said)));
+        }
     };
     let (sender, receiver) = std::sync::mpsc::sync_channel(STREAM_CHUNKS);
     if let Err(error) = speak_into(Arc::clone(&factory), asked, sender, place) {

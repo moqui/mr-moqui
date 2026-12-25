@@ -681,14 +681,28 @@ fn audio_for(
     if matches!(say, Say::Full) {
         return recorded_audio_for(factory, say, None, call).or_else(|| {
             let text = super::prompt::notice_text(factory, FULL_TEXT);
-            super::prompt::text_audio(factory, &text, audio::MAX_GREETING_SECONDS, None, "prompt:voicemail")
+            super::prompt::text_audio(
+                factory,
+                super::owners::owner_of(call),
+                &text,
+                audio::MAX_GREETING_SECONDS,
+                None,
+                "prompt:voicemail",
+            )
         });
     }
     if !matches!(say, Say::Greeting) || greeting.is_some() {
         return recorded_audio_for(factory, say, greeting, call);
     }
     let spoken = |text: &str, user_id: Option<&str>| {
-        super::prompt::text_audio(factory, text, audio::MAX_GREETING_SECONDS, user_id, "prompt:voicemail")
+        super::prompt::text_audio(
+            factory,
+            super::owners::owner_of(call),
+            text,
+            audio::MAX_GREETING_SECONDS,
+            user_id,
+            "prompt:voicemail",
+        )
     };
     if let Some(audio) = greeting_text.and_then(|own| spoken(&own.text, own.user_id.as_deref())) {
         return Some(audio);

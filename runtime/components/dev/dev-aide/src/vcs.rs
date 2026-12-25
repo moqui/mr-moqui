@@ -314,10 +314,14 @@ pub(crate) fn web_url(text: &str) -> Option<url::Url> {
 
 /// [`web_url`] with no user part: what a server hands back to be stored, shown or given to git.
 pub(crate) fn checked_url(text: &str) -> Result<url::Url, LibError> {
-    let parsed = web_url(text)
-        .ok_or_else(|| LibError::new(format!("{text} is not an https address (http only for 127.0.0.1)")))?;
+    let parsed = web_url(text).ok_or_else(|| {
+        LibError::new(format!(
+            "{} is not an https address (http only for 127.0.0.1)",
+            hide_logins(text)
+        ))
+    })?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(LibError::new(format!("{text} carries a user part")));
+        return Err(LibError::new(format!("{} carries a user part", hide_logins(text))));
     }
     Ok(parsed)
 }
@@ -346,7 +350,11 @@ pub(crate) const REMOTE_FORMS: [&str; 4] = [
 pub(crate) fn checked_remote(text: &str) -> Result<String, LibError> {
     let text = text.trim();
     let refuse = || {
-        LibError::new(format!("{text} is not a remote URL a new repository takes: https://host/path with no user part, ssh://, git:// or user@host:path"))
+        LibError::new(format!(
+            "{} is not a remote URL a new repository takes: https://host/path with no user part, ssh://, git:// or \
+             user@host:path",
+            hide_logins(text)
+        ))
     };
     static FORMS: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
     let forms = FORMS.get_or_init(|| {
@@ -384,6 +392,25 @@ pub(crate) fn without_userinfo(text: &str) -> String {
         // an scp-like SSH remote (`ann@host:a.git`): the account is the SSH user, not a secret
         _ => text.trim().to_string(),
     }
+}
+
+/// `text` with no sign-in in the URLs in it (`https://ann:secret@h/a.git` is `https://h/a.git`), for an answer, a message or
+/// an audit row. The account of an SSH remote stays, as it is no secret.
+pub(crate) fn hide_logins(text: &str) -> String {
+    static LOGIN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let login = LOGIN.get_or_init(|| regex::Regex::new(r#"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s'"<>]*)@"#).ok());
+    let Some(login) = login else {
+        return String::new();
+    };
+    login
+        .replace_all(text, |found: &regex::Captures<'_>| {
+            if found[1].eq_ignore_ascii_case("ssh://") && !found[2].contains(':') {
+                found[0].to_string()
+            } else {
+                found[1].to_string()
+            }
+        })
+        .into_owned()
 }
 
 /// The scheme, host and port of an HTTPS remote URL (`https://user@git.example.com:8443/a/b.git` is
@@ -444,12 +471,15 @@ pub(crate) fn run_network_with(
             .git()
             .run_with(&root.path, Mode::Network, &argv, &env, None, progress)
     };
-    let output = run(&argv, progress)?;
+    let mut output = run(&argv, progress)?;
     if by_agent && !output.success() && output.stderr.contains(NO_PUSH_OPTIONS) {
         // a server that takes no options, which sent nothing
         argv.drain(credentials + 1..credentials + 3);
-        return run(&argv, None);
+        output = run(&argv, None)?;
     }
+    // git may name the remote as it is configured, a sign-in in its address with it
+    output.stdout = hide_logins(&output.stdout);
+    output.stderr = hide_logins(&output.stderr);
     Ok(output)
 }
 
@@ -464,7 +494,7 @@ pub(crate) fn progress(context: &Context, id: &str) -> crate::git::Progress {
     crate::git::Progress {
         id: operation_key(&user, id),
         sink: Box::new(move |line: &str| {
-            crate::notify::send_progress(&factory, &user, &operation, line);
+            crate::notify::send_progress(&factory, &user, &operation, &hide_logins(line));
         }),
     }
 }
@@ -539,7 +569,7 @@ fn get_status(
         json_value(
             &remotes
                 .iter()
-                .map(|(name, url)| serde_json::json!({"name": name, "url": url}))
+                .map(|(name, url)| serde_json::json!({"name": name, "url": hide_logins(url)}))
                 .collect::<Vec<_>>(),
         ),
     );
@@ -570,7 +600,8 @@ fn get_status(
     Ok(out)
 }
 
-/// The text of `spec` (`HEAD:path`, `:path` for the index), empty when it is not there.
+/// The text of `spec` (`HEAD:path`, `:0:path` for the index), empty when it is not there. The index's always names its stage:
+/// git would take a stage from the start of the path else.
 pub(crate) fn show(context: &Context, root: &Root, spec: &str) -> String {
     context.git().read(&root.path, &["show", spec]).unwrap_or_default()
 }
@@ -598,12 +629,12 @@ fn get_diff(
     } else if flag(parameters, "staged") {
         (
             show(&context, root, &format!("HEAD:{path}")),
-            show(&context, root, &format!(":{path}")),
+            show(&context, root, &format!(":0:{path}")),
         )
     } else {
         let index = context
             .git()
-            .run(&root.path, Mode::Read, &["show", &format!(":{path}")], &[], None)?;
+            .run(&root.path, Mode::Read, &["show", &format!(":0:{path}")], &[], None)?;
         let original = if index.success() {
             index.stdout
         } else {
@@ -752,6 +783,7 @@ fn discard_files(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let root = git_root(&context, parameters)?;
+    crate::worktree::may_discard(root)?;
     let paths = paths(&context, root, parameters)?;
     for path in &paths {
         context.may_write(root, path)?;
@@ -768,7 +800,7 @@ fn discard_files(
     for path in &untracked {
         let resolved = context.resolve(root, path)?;
         crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, path)?;
-        std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(format!("{path}: {err}")))?;
+        crate::workspace::delete_entry(&resolved).map_err(|err| LibError::new(format!("{path}: {err}")))?;
     }
     let mut out = if tracked.is_empty() {
         Parameters::new()
@@ -1530,6 +1562,22 @@ mod tests {
         assert!(out.contains("password=s3cret-token\n"), "{out}");
         let elsewhere = fill("https://git.example.com", "evil.example.net").unwrap();
         assert!(!elsewhere.contains("s3cret-token"), "{elsewhere}");
+    }
+
+    #[test]
+    fn a_text_is_shown_with_no_sign_in_of_its_urls() {
+        assert_eq!(
+            hide_logins("fatal: 'https://ann:p@ss@h.example.com/a.git' and http://t0k@127.0.0.1:8080/b: no"),
+            "fatal: 'https://h.example.com/a.git' and http://127.0.0.1:8080/b: no"
+        );
+        for kept in [
+            "ssh://git@h.example.com/a.git",
+            "git@h.example.com:a.git",
+            "https://h.example.com/a@b",
+            "Ann <ann@example.com>",
+        ] {
+            assert_eq!(hide_logins(kept), kept);
+        }
     }
 
     #[test]

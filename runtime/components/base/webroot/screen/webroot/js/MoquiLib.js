@@ -1092,12 +1092,12 @@
 
         // ---- notifications ----
 
-        // A link a message or notification may follow, cleaned as a browser reads it (tabs and line breaks dropped,
-        // leading controls and spaces cut): a path, or an http, https, mailto or tel URL; else null, never javascript:,
-        // data: or another scheme that runs script or carries a document (SEC-CLU-06).
+        // A link a message or notification may follow, the spaces around it cut: a path, or an http, https, mailto or
+        // tel URL; else null, never javascript:, data: or another scheme that runs script or carries a document
+        // (SEC-CLU-06), nor a link with a control character anywhere, which each reader treats in its own way.
         followableLink: (link) => {
-            const text = String(link == null ? "" : link).replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, "").trim();
-            if (!text) return null;
+            const given = String(link == null ? "" : link), text = given.trim();
+            if (!text || /[\u0000-\u001f\u007f-\u009f]/.test(given)) return null;
             const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text);
             return !scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase()) ? text : null;
         },

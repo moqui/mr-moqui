@@ -66,7 +66,7 @@ pub struct Limits {
     pub max_page: usize,
     /// The level entries (values and nulls) of one column chunk, and the rows of a row group.
     pub max_values: usize,
-    /// The bytes one column chunk's values decode to.
+    /// The bytes one column chunk's values decode to, and its pages decompress to in all.
     pub max_decoded: usize,
     /// The bytes the columns of one row group decode to, all of them read (the caller keeps the sum).
     pub max_group_decoded: usize,
@@ -435,6 +435,7 @@ fn read_chunk(bytes: &[u8], leaf: &Leaf, chunk: &Chunk, limits: &Limits) -> Resu
     let mut dictionary: Option<Values> = None;
     let mut at = 0usize;
     let mut entries = 0usize;
+    let mut inflated = 0usize;
     while entries < total {
         let Some(rest) = bytes.get(at..).filter(|rest| !rest.is_empty()) else {
             return Err(Error::new(format!(
@@ -446,6 +447,14 @@ fn read_chunk(bytes: &[u8], leaf: &Leaf, chunk: &Chunk, limits: &Limits) -> Resu
         at += reader.position();
         let compressed = size_of(header.compressed, "compressed size", limits.max_chunk)?;
         let uncompressed = size_of(header.uncompressed, "size", limits.max_page)?;
+        // a page of no values brings the chunk no further, and its bytes count as any other's
+        inflated = inflated.saturating_add(uncompressed);
+        if inflated > limits.max_decoded {
+            return Err(Error::new(format!(
+                "pages of more than {} bytes in one chunk",
+                limits.max_decoded
+            )));
+        }
         let body = bytes
             .get(at..at + compressed)
             .ok_or_else(|| Error::new("a page that ends past its chunk"))?;
@@ -454,6 +463,9 @@ fn read_chunk(bytes: &[u8], leaf: &Leaf, chunk: &Chunk, limits: &Limits) -> Resu
             DICTIONARY_PAGE => {
                 if !matches!(header.encoding, PLAIN | PLAIN_DICTIONARY) {
                     return Err(Error::new(format!("a dictionary page of encoding {}", header.encoding)));
+                }
+                if dictionary.is_some() {
+                    return Err(Error::new("a second dictionary page in one chunk"));
                 }
                 let count = usize::try_from(header.num_values).unwrap_or(usize::MAX);
                 if count > limits.max_values {

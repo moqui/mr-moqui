@@ -164,6 +164,16 @@ fn an_apps_line_names_a_room_by_its_id_and_an_encrypted_room_is_not_carried() {
         1,
         "followed, so its messages come back"
     );
+    // the same line heard again: answered as the first was while its room is followed, and followed anew by none
+    let sent = u32::try_from(now() / 1000).unwrap() + 5;
+    let line = format!("#{}~{r3} and again", bed.room, r3 = reference("c3"));
+    let answered = bed.hears_at(sent, &line);
+    assert_eq!(answered.len(), 1);
+    assert_eq!(bed.hears_at(sent, &line), answered);
+    assert_eq!(bed.hears_at(sent + 1, "unfollow 1"), vec!["Unfollowed 1 Ops"]);
+    assert_eq!(bed.hears_at(sent, &line), Vec::<String>::new());
+    assert_eq!(bed.messages(&bed.room).len(), 2);
+    assert_eq!(bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]), 0);
     // an encrypted room is not carried on the mesh
     login("alice");
     let secret = out_text(
@@ -581,6 +591,20 @@ fn a_peers_radio_is_given_only_when_its_owner_allows_radio_to_radio() {
     let listed = peers();
     assert_eq!(listed[0]["chatRoomId"], direct.as_str());
     assert_eq!(listed[0]["keys"], serde_json::json!([BOB_KEY]));
+    // not while the room's messages disappear
+    let set_timer = |seconds: i64| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatRoom")
+            .unwrap()
+            .eq("chatRoomId", text(&direct))
+            .update_all(vec![("messageTimerSeconds".to_string(), Value::I64(seconds))])
+            .unwrap();
+    };
+    set_timer(3600);
+    assert_eq!(peers(), serde_json::json!([]));
+    set_timer(0);
+    assert_eq!(peers(), listed);
     login("bob");
     ok(
         &format!("{MESH}.store#AddressPeer"),

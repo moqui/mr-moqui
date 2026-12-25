@@ -83,7 +83,8 @@ fn the_seal_commands_run_on_the_files_and_the_server_ones_say_they_need_it() {
         refused.to_string()
     };
     assert!(reset(false).contains("--accept"), "{}", reset(false));
-    assert!(reset(true).contains("there is no database"), "{}", reset(true));
+    // it opens the runtime, whose passphrase is asked for at a terminal, which a test has none of
+    assert!(reset(true).contains("is opened by an operator"), "{}", reset(true));
     // end-links and secret accept work on the runtime's database, which this runtime has none of, and make none
     for request in [
         json!({"command": "end-links", "kinds": ["sessions"], "dry_run": true, "reason": "a restore"}),

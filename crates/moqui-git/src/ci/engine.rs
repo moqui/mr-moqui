@@ -238,6 +238,95 @@ pub(crate) fn running_in(entity: &EntityFacade, pool_id: &str) -> Result<i64, Er
         .count()?)
 }
 
+/// The most jobs of runs without an owner that `pool` runs at once (`git-ci` `max-unowned-jobs-per-pool`); None for no
+/// limit. Empty: half the pool's jobs, one at least, on a server whose application names owners (`run-check-service`),
+/// so they leave places to the owners' runs, and no limit elsewhere, where no run has an owner.
+fn unowned_limit(pool: &EntityValue) -> Option<i64> {
+    match super::setting("max-unowned-jobs-per-pool").trim() {
+        "" if super::setting("run-check-service").is_empty() => None,
+        "" => Some((long(pool, "maxConcurrent").unwrap_or(1) / 2).max(1)),
+        number => match number.parse::<i64>() {
+            Ok(0) => None,
+            Ok(limit) if limit > 0 => Some(limit),
+            _ => {
+                tracing::warn!("git-ci max-unowned-jobs-per-pool \"{number}\" is no number; one job is taken");
+                Some(1)
+            }
+        },
+    }
+}
+
+/// Whether `pool` takes no job of `run` now because the run has no owner and the pool runs its most of such
+/// ([`unowned_limit`]). Asked under the pool's lease, as [`running_in`].
+pub(crate) fn unowned_full(entity: &EntityFacade, run: &EntityValue, pool: &EntityValue) -> Result<bool, Error> {
+    let Some(limit) = unowned_limit(pool).filter(|_| field(run, "ownerId").is_none()) else {
+        return Ok(false);
+    };
+    let running = entity
+        .find(JOB_RUN)?
+        .eq("statusId", status_value(JOB_RUN, "running"))
+        .eq(
+            "runnerPoolId",
+            Value::string(field(pool, "runnerPoolId").unwrap_or_default()),
+        )
+        .list()?;
+    let mut unowned = 0;
+    for job in running.iter() {
+        let run = field(job, "pipelineRunId")
+            .map(|id| super::one(entity, PIPELINE_RUN, "pipelineRunId", &id))
+            .transpose()?
+            .flatten();
+        if run.is_none_or(|run| field(&run, "ownerId").is_none()) {
+            unowned += 1;
+        }
+    }
+    Ok(unowned >= limit)
+}
+
+/// The `limit` oldest queued jobs. When there are more, the oldest of the runs with an owner come after them, so many
+/// jobs of runs without one, which wait for their own limit, hold up no owner's.
+pub(crate) fn queued_jobs(entity: &EntityFacade, limit: i64) -> Result<Vec<EntityValue>, Error> {
+    let queued = || -> Result<_, Error> {
+        Ok(entity
+            .find(JOB_RUN)?
+            .eq("statusId", status_value(JOB_RUN, "queued"))
+            .order_by("queuedDate", false)
+            .order_by("gitJobRunId", false)
+            .limit(limit))
+    };
+    let mut jobs: Vec<EntityValue> = queued()?.list()?.iter().cloned().collect();
+    if i64::try_from(jobs.len()).unwrap_or(i64::MAX) < limit {
+        return Ok(jobs);
+    }
+    let owned: Vec<Value> = entity
+        .find(PIPELINE_RUN)?
+        .condition(Condition::is_in(
+            "statusId",
+            ["queued", "running"]
+                .map(|status| status_value(PIPELINE_RUN, status))
+                .to_vec(),
+        ))
+        .condition(Condition::is_not_null("ownerId"))
+        .order_by("pipelineRunId", false)
+        .limit(limit)
+        .list()?
+        .iter()
+        .filter_map(|run| field(run, "pipelineRunId").map(Value::string))
+        .collect();
+    if owned.is_empty() {
+        return Ok(jobs);
+    }
+    let listed: BTreeSet<Option<String>> = jobs.iter().map(|job| field(job, "gitJobRunId")).collect();
+    let theirs = queued()?.condition(Condition::is_in("pipelineRunId", owned)).list()?;
+    jobs.extend(
+        theirs
+            .iter()
+            .filter(|job| !listed.contains(&field(job, "gitJobRunId")))
+            .cloned(),
+    );
+    Ok(jobs)
+}
+
 /// The minutes a job may run: its own, at most its pool's and the server's.
 fn time_limit(job: &EntityValue, pool: &EntityValue) -> i64 {
     let limits = super::limits();
@@ -574,15 +663,10 @@ pub(crate) fn claim_queued(entity: &EntityFacade) -> Result<(Started, Vec<Claime
     let _rows = crate::rows_guard();
     let mut done = Started::default();
     let mut claimed_jobs: Vec<Claimed> = Vec::new();
-    let queued = entity
-        .find(JOB_RUN)?
-        .eq("statusId", status_value(JOB_RUN, "queued"))
-        .order_by("queuedDate", false)
-        .order_by("gitJobRunId", false)
-        .limit(500)
-        .list()?;
-    // the pools found full in this pass
+    let queued = queued_jobs(entity, 500)?;
+    // the pools found full in this pass, and those with their most jobs of runs without an owner
     let mut full: BTreeSet<String> = BTreeSet::new();
+    let mut full_unowned: BTreeSet<String> = BTreeSet::new();
     for job in queued.iter() {
         let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // one job that fails to start does not stop the others
@@ -621,7 +705,7 @@ pub(crate) fn claim_queued(entity: &EntityFacade) -> Result<(Started, Vec<Claime
                 return Ok(());
             }
             let pool_id = field(&pool, "runnerPoolId").unwrap_or_default();
-            if full.contains(&pool_id) {
+            if full.contains(&pool_id) || (field(&run, "ownerId").is_none() && full_unowned.contains(&pool_id)) {
                 return Ok(());
             }
             let Some(host_id) = field(&pool, "instanceHostId") else {
@@ -647,6 +731,10 @@ pub(crate) fn claim_queued(entity: &EntityFacade) -> Result<(Started, Vec<Claime
             };
             if running_in(entity, &pool_id)? >= long(&pool, "maxConcurrent").unwrap_or(1).max(1) {
                 full.insert(pool_id);
+                return Ok(());
+            }
+            if unowned_full(entity, &run, &pool)? {
+                full_unowned.insert(pool_id);
                 return Ok(());
             }
             let claimed = claim_job(entity, &run, job, &pool, None)?;

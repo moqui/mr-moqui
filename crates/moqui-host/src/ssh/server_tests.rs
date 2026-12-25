@@ -397,10 +397,37 @@ fn a_login_in_the_dialog_is_rechecked_by_its_user_and_password() {
         client,
         factory: Arc::downgrade(context.factory()),
     };
-    login.done("ann", standing.clone());
-    assert_eq!(
-        slot.signed_in(),
-        Some(("ann".to_string(), Credential::Password(standing)))
-    );
+    let ann = crate::term::session::Account {
+        id: "ann".to_string(),
+        name: "ann".to_string(),
+        scope: None,
+    };
+    login.done(&ann, standing.clone());
+    let signed_in = super::SignedIn {
+        username: "ann".to_string(),
+        user_id: "ann".to_string(),
+        credential: Credential::Password(standing),
+    };
+    assert_eq!(slot.signed_in(), Some(signed_in.clone()));
     assert!(!slot.at_dialog());
+
+    // the username another account's now: what the connection logged in with is not that account's, whatever it is
+    let live = |signed_in: &super::SignedIn| super::credential_live(context.factory(), signed_in).unwrap();
+    assert!(live(&signed_in));
+    // with its canonical form, which the rules of the accounts (not in this database) write with a username
+    for name in ["username", "canonicalUsername"] {
+        account.set(name, moqui_lib::object::Value::string("ann-was"));
+    }
+    account.update(&facade).unwrap();
+    let mut other = facade.make_value("moqui.security.UserAccount").unwrap();
+    for (name, value) in [
+        ("userId", "other"),
+        ("username", "ann"),
+        ("currentPassword", "stored-hash"),
+    ] {
+        other.set(name, moqui_lib::object::Value::string(value));
+    }
+    other.create(&facade).unwrap();
+    assert!(!live(&signed_in));
+    assert!(super::permissions_of(context.factory(), &signed_in).unwrap().is_none());
 }

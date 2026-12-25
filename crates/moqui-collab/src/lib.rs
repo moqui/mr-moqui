@@ -234,9 +234,8 @@ struct Room {
     unsaved: BTreeSet<String>,
     meeting_names: BTreeSet<String>,
     last_editor: Option<String>,
-    members: usize,
-    /// Those of the members who only see what the others write ([`follows`]).
-    followers: usize,
+    /// Who is in it: the same as the room's in [`rooms`].
+    present: Arc<Mutex<Present>>,
     /// With no one in it the room stays open until then, so a group of an agent's calls is one version
     /// ([`edit_board`]).
     held_until: Option<Instant>,
@@ -245,8 +244,6 @@ struct Room {
     /// When a save of the room last failed for every editor it could be saved as; the idle save waits [`IDLE_SAVE`]
     /// after it, rather than trying again every second.
     save_failed_at: Option<Instant>,
-    /// Each member's access, by user, as last asked.
-    can_edit: HashMap<String, Grant>,
     /// The size of the document's state as last written, and of the updates applied since: what [`apply`] holds to
     /// [`max_state_bytes`].
     state_bytes: usize,
@@ -264,13 +261,34 @@ impl Room {
 
     /// No one is in it, and nothing holds it open.
     fn left(&self) -> bool {
-        self.members == 0 && self.held_until.is_none_or(|until| until <= Instant::now())
+        lock(&self.present).members == 0 && self.held_until.is_none_or(|until| until <= Instant::now())
     }
 
     /// No one who edits is in it: what they wrote is saved, though others still look on.
     fn editors_left(&self) -> bool {
-        self.members <= self.followers && self.held_until.is_none_or(|until| until <= Instant::now())
+        let present = lock(&self.present);
+        present.members <= present.followers && self.held_until.is_none_or(|until| until <= Instant::now())
     }
+}
+
+/// Who is in a room and what each may do, under a lock of its own that is only ever held for a moment: a socket asks it
+/// for each frame, while the room itself may be held over the check of a large update or a write. One who holds it
+/// takes no room's lock and not that of [`rooms`].
+#[derive(Default)]
+struct Present {
+    members: usize,
+    /// Those of the members who only see what the others write ([`follows`]).
+    followers: usize,
+    /// Each member's access, by user, as last asked.
+    grants: HashMap<String, Grant>,
+    wiki_space_id: String,
+}
+
+/// An open document's room, and who is in it.
+#[derive(Clone)]
+struct Open {
+    room: Arc<Mutex<Room>>,
+    present: Arc<Mutex<Present>>,
 }
 
 /// Whether a member may change the document, when that was last answered, when to ask again after a check that
@@ -289,8 +307,9 @@ struct Grant {
     nudged: bool,
 }
 
-fn rooms() -> &'static Mutex<HashMap<String, Arc<Mutex<Room>>>> {
-    static ROOMS: OnceLock<Mutex<HashMap<String, Arc<Mutex<Room>>>>> = OnceLock::new();
+/// The open rooms. One who holds this waits for no room: a room is locked first, or after this is let go.
+fn rooms() -> &'static Mutex<HashMap<String, Open>> {
+    static ROOMS: OnceLock<Mutex<HashMap<String, Open>>> = OnceLock::new();
     ROOMS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -300,7 +319,11 @@ fn events() -> &'static Mutex<Vec<Event>> {
 }
 
 fn room_of(key: &str) -> Option<Arc<Mutex<Room>>> {
-    lock(rooms()).get(key).cloned()
+    lock(rooms()).get(key).map(|open| Arc::clone(&open.room))
+}
+
+fn present_in(key: &str) -> Option<Arc<Mutex<Present>>> {
+    lock(rooms()).get(key).map(|open| Arc::clone(&open.present))
 }
 
 /// The events since the last call, for the host to send.
@@ -583,45 +606,50 @@ fn stamp_of(row: &moqui_core::entity::EntityValue) -> Option<i64> {
     }
 }
 
-/// Merge a state of `doc`'s own kind into it (a board's copy of itself). Out: the update of what `doc` lacked; `None`
-/// when it had it all or the state is not one.
-fn merge_into(key: &str, codec: Codec, doc: &Doc, state: &[u8]) -> Option<Vec<u8>> {
+/// Merge a state of `doc`'s own kind into it (a board's copy of itself). One that is not one is logged and left out.
+fn merge_into(key: &str, codec: Codec, doc: &Doc, state: &[u8]) {
     let mut nesting = nesting::Nesting::for_room(key);
-    merge_checked(key, codec, (doc, &mut nesting), state).ok().flatten()
+    let _ = merge_checked(key, codec, (doc, &mut nesting), state);
 }
 
-/// Merge a stored state into a document, held to the same roots, kinds, clocks and depth as an update (SEC-TLS-118).
-/// Out: the update of what the document lacked, for its clients; `None` when it had it all. An error when the state
-/// was refused or not applied, which is logged.
+/// Merge a stored state into a document that nobody has open, held to the same roots, kinds, clocks and depth as an update
+/// (SEC-TLS-118). An error when the state was refused or not applied, which is logged.
 fn merge_checked(
     key: &str,
     codec: Codec,
     (doc, nesting): (&Doc, &mut nesting::Nesting),
     state: &[u8],
-) -> Result<Option<Vec<u8>>, ()> {
+) -> Result<(), ()> {
+    merge_taken(key, codec, (doc, nesting), state, &mut Vec::new())
+}
+
+/// [`merge_checked`] into a room's document. In `taken` what the document lacked, for its clients: what others wrote and what
+/// they took out, also of a state that was applied in part. Empty when it had it all.
+fn merge_taken(
+    key: &str,
+    codec: Codec,
+    (doc, nesting): (&Doc, &mut nesting::Nesting),
+    state: &[u8],
+    taken: &mut Vec<u8>,
+) -> Result<(), ()> {
     if state.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
-    let before = doc.transact().state_vector();
     nesting
         .check_server(doc, codec.shape(), state)
-        .and_then(|checked| nesting.apply(doc, checked))
-        .map_err(|(_, why)| tracing::error!("co-edited {key}: its stored state is refused and not merged: {why}"))?;
-    let txn = doc.transact();
-    Ok((txn.state_vector() != before).then(|| txn.encode_state_as_update_v1(&before)))
+        .and_then(|checked| nesting.apply_taken(doc, checked, taken))
+        .map_err(|(_, why)| tracing::error!("co-edited {key}: its stored state is refused and not merged: {why}"))
 }
 
 /// What another server stored: merged into the room, and what the room lacked queued for its clients.
 fn merge_stored(key: &str, room: &mut Room, row: &moqui_core::entity::EntityValue) {
     room.board_candidate = None;
     let codec = room.target.codec;
-    let merged = merge_checked(key, codec, (&room.doc, &mut room.nesting), &bytes_of(row, "stateData"));
-    if let Ok(Some(update)) = merged {
-        lock(events()).push(Event::Update {
-            document_key: key.to_string(),
-            update,
-        });
-    }
+    let mut merged = Vec::new();
+    let state = bytes_of(row, "stateData");
+    // one that is refused is logged, and the clients have what the room took of it
+    let _ = merge_taken(key, codec, (&room.doc, &mut room.nesting), &state, &mut merged);
+    tell_taken(key, merged);
     room.stamp = stamp_of(row);
 }
 
@@ -660,10 +688,11 @@ fn refresh_chunk(facade: &moqui_core::entity::EntityFacade, open: &[(String, Arc
         // The page was deleted on this node or elsewhere. A new join may already
         // have loaded a replacement, so retire only the room in this snapshot.
         let mut all = lock(rooms());
-        if all.get(key).is_some_and(|current| Arc::ptr_eq(current, room)) {
+        if all.get(key).is_some_and(|current| Arc::ptr_eq(&current.room, room)) {
             all.remove(key);
             drop(all);
-            for user_id in lock(room).can_edit.keys() {
+            let present = Arc::clone(&lock(room).present);
+            for user_id in lock(&present).grants.keys() {
                 lock(events()).push(Event::Revoked {
                     document_key: key.clone(),
                     user_id: user_id.clone(),
@@ -846,6 +875,10 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
         stamp = written.stamp;
     }
     let state_bytes = doc.transact().encode_state_as_update_v1(&StateVector::default()).len();
+    let present = Arc::new(Mutex::new(Present {
+        wiki_space_id: target.wiki_space_id.clone(),
+        ..Present::default()
+    }));
     let room = Arc::new(Mutex::new(Room {
         saving: Arc::default(),
         doc,
@@ -857,17 +890,17 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
         unsaved,
         meeting_names,
         last_editor: None,
-        members: 0,
-        followers: 0,
+        present: Arc::clone(&present),
         held_until: None,
         closed: false,
         save_failed_at: None,
-        can_edit: HashMap::new(),
         state_bytes,
         stamp,
     }));
     // another join may have loaded it meanwhile: keep the first
-    Ok(Some(Arc::clone(lock(rooms()).entry(key.to_string()).or_insert(room))))
+    let mut all = lock(rooms());
+    let open = all.entry(key.to_string()).or_insert(Open { room, present });
+    Ok(Some(Arc::clone(&open.room)))
 }
 
 /// How a row's stored state is taken.
@@ -884,11 +917,11 @@ enum Stored {
 }
 
 /// What [`write_row`] did: the stamp it wrote, and the update of what another server had stored that the document
-/// lacked (merged into it, for its clients).
+/// lacked (merged into it, for its clients; empty when it had it all).
 struct Written {
     adopt_existing: bool,
     stamp: Option<i64>,
-    merged: Option<Vec<u8>>,
+    merged: Vec<u8>,
     /// The size of the state written.
     state_bytes: usize,
 }
@@ -898,7 +931,8 @@ struct Written {
 type Edit<'a> = &'a mut dyn FnMut(&Doc, &mut nesting::Nesting) -> bool;
 
 /// Write the document's state and snapshot, and with `base`, the page's text that it is the same as and its version, that.
-/// `known` is the stamp of the row this server last read or wrote.
+/// `known` is the stamp of the row this server last read or wrote. What was merged stays in the document when the write fails:
+/// its clients are told that here, and else by [`wrote`].
 #[allow(clippy::too_many_arguments)] // each caller gives other ones
 fn write_row(
     key: &str,
@@ -922,7 +956,8 @@ fn write_row(
     // written out before the page's row is held, so nobody waits on the row for it; with an edit to make, after that
     let mut snapshot = edit.as_ref().map_or_else(|| snapshot_of(doc), |_| Value::Null);
     let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
-    tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+    let mut merged = Vec::new();
+    let written = tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
         let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
         if facade
             .find("moqui.resource.wiki.WikiPage")?
@@ -942,7 +977,7 @@ fn write_row(
             return Ok(Written {
                 adopt_existing: true,
                 stamp: None,
-                merged: None,
+                merged: Vec::new(),
                 state_bytes: 0,
             });
         }
@@ -950,12 +985,10 @@ fn write_row(
         if merge && existing.is_none() {
             return Err(moqui_lib::error::Error::new("the co-edited document was removed"));
         }
-        let mut merged = None;
         if let Some(row) = existing.as_ref().filter(|_| merge) {
             // another server's edits: into this document too, so nothing either wrote is lost
-            merged = merge_checked(key, codec, (doc, &mut *nesting), &bytes_of(row, "stateData"))
-                .ok()
-                .flatten();
+            let state = bytes_of(row, "stateData");
+            let _ = merge_taken(key, codec, (doc, &mut *nesting), &state, &mut merged);
             if edit.is_none() && (known.is_none() || stamp_of(row) != known) {
                 snapshot = snapshot_of(doc);
             }
@@ -964,7 +997,7 @@ fn write_row(
                     return Ok(Written {
                         adopt_existing: false,
                         stamp: stamp_of(row),
-                        merged: merged.take(),
+                        merged: Vec::new(),
                         state_bytes: doc.transact().encode_state_as_update_v1(&StateVector::default()).len(),
                     });
                 }
@@ -1018,24 +1051,24 @@ fn write_row(
         Ok(Written {
             adopt_existing: false,
             stamp,
-            merged,
+            merged: Vec::new(),
             state_bytes,
         })
-    })
-    .map_err(Error::from)
+    });
+    match written {
+        Ok(written) => Ok(Written { merged, ..written }),
+        Err(err) => {
+            tell_taken(key, merged);
+            Err(err.into())
+        }
+    }
 }
 
 /// Note what [`write_row`] did in the room: its stamp, and the merged update for the room's clients.
 fn wrote(key: &str, room: &mut Room, written: Written) {
     room.stamp = written.stamp;
     room.state_bytes = written.state_bytes;
-    room.board_candidate = None;
-    if let Some(update) = written.merged {
-        lock(events()).push(Event::Update {
-            document_key: key.to_string(),
-            update,
-        });
-    }
+    tell_taken(key, written.merged);
 }
 
 /// An error unless the current user may view the document.
@@ -1099,46 +1132,48 @@ pub fn join_scoped(
         StateVector::decode_v1(client_state_vector)
             .map_err(|err| Refusal::new(400, format!("not a Yjs state vector: {err}")))?
     };
-    // a room the tick closed between the load and the lock is loaded again, or the member would be in no room
-    let room = loop {
+    loop {
         let room = load(key, page_id, on_database)?;
-        if !lock(&room).closed {
-            break room;
+        let room = lock(&room);
+        // one the tick closed between the load and the lock is loaded again, or the member would be in no room
+        if room.closed {
+            continue;
         }
-    };
-    let mut room = lock(&room);
-    if meeting.is_some() && !matches!(room.target.codec, Codec::Board) {
-        return Err(Refusal::new(404, "board not found"));
-    }
-    room.members += 1;
-    let now = Instant::now();
-    let clients = room.can_edit.get(&key_of_actor).map_or(0, |grant| grant.clients) + 1;
-    room.can_edit.insert(
-        key_of_actor,
-        Grant {
-            meeting,
-            writer,
-            name: name.clone(),
+        if meeting.is_some() && !matches!(room.target.codec, Codec::Board) {
+            return Err(Refusal::new(404, "board not found"));
+        }
+        let mut present = lock(&room.present);
+        present.members += 1;
+        let now = Instant::now();
+        let clients = present.grants.get(&key_of_actor).map_or(0, |grant| grant.clients) + 1;
+        present.grants.insert(
+            key_of_actor,
+            Grant {
+                meeting,
+                writer,
+                name: name.clone(),
+                can_edit,
+                checked: now,
+                retry_at: now,
+                failures: 0,
+                clients,
+                nudged: false,
+            },
+        );
+        drop(present);
+        let txn = room.doc.transact();
+        let update = txn.encode_state_as_update_v1(&vector);
+        let state_vector = txn.state_vector().encode_v1();
+        drop(txn);
+        return Ok(Joined {
             can_edit,
-            checked: now,
-            retry_at: now,
-            failures: 0,
-            clients,
-            nudged: false,
-        },
-    );
-    let txn = room.doc.transact();
-    let update = txn.encode_state_as_update_v1(&vector);
-    let state_vector = txn.state_vector().encode_v1();
-    drop(txn);
-    Ok(Joined {
-        can_edit,
-        update,
-        state_vector,
-        user_name: name,
-        seed: None,
-        base_hash: None,
-    })
+            update,
+            state_vector,
+            user_name: name,
+            seed: None,
+            base_hash: None,
+        });
+    }
 }
 
 /// What was written in the open document since `state_vector` ([`Joined::state_vector`]); none when nothing was. A client
@@ -1194,38 +1229,68 @@ fn editor_name(editor: &str) -> String {
     }
 }
 
-/// An update from an editor of the document; refused when the user did not join it or may not change it.
-pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
+/// An update from an editor of the document; refused when the user did not join it or may not change it. Answers the
+/// update as the room encodes what it took, for the other editors: empty when it held all of it.
+pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal> {
     check_live(key)?;
     if text::is_key(key) {
         return text::apply(key, user_id, update);
     }
     let room = room_of(key).ok_or_else(|| Refusal::new(409, format!("{key} is not open here: join it first")))?;
     let mut room = lock(&room);
-    match room.can_edit.get(user_id) {
+    let grant = lock(&room.present).grants.get(user_id).cloned();
+    let grant = match grant {
         Some(grant) if grant.checked.elapsed() > ACCESS_STALE => {
             return Err(Refusal::new(403, "your access to this page could not be checked again"))
         }
-        Some(grant) if grant.can_edit => {}
+        Some(grant) if grant.can_edit => grant,
         Some(_) => return Err(Refusal::new(403, "you may view this page and not change it")),
         None => return Err(Refusal::new(409, format!("{key} is not open here: join it first"))),
+    };
+    match change(key, &mut room, update) {
+        Err((refusal, false)) => Err(refusal),
+        // it held all of it, as when a client joins again and sends what it has: no one wrote anything
+        Ok((taken, false)) => Ok(taken),
+        // the part that went in is the editor's, and in the next version
+        applied => {
+            if grant.meeting.is_some() {
+                room.meeting_names.insert(grant.name);
+            }
+            room.unsaved.insert(grant.writer.clone());
+            room.last_editor = Some(grant.writer);
+            fence::note_live_change();
+            applied.map(|(taken, _)| taken).map_err(|(refusal, _)| refusal)
+        }
     }
-    change(&mut room, update)?;
-    let grant = &room.can_edit[user_id];
-    let writer = grant.writer.clone();
-    if grant.meeting.is_some() {
-        let name = grant.name.clone();
-        room.meeting_names.insert(name);
-    }
-    room.unsaved.insert(writer.clone());
-    room.last_editor = Some(writer);
-    fence::note_live_change();
-    Ok(())
 }
 
 /// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
-/// and of what a board may hold. A refusal by these checks changes nothing.
-fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
+/// and of what a board may hold. Answers what the document took of it ([`nesting::Nesting::apply_taken`]). A refusal by
+/// these checks changes nothing; one of yrs after them may have taken a part, which the document's editors are told. The
+/// second of the answer, and of the error, says whether the document has more now than before.
+fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(Vec<u8>, bool), (Refusal, bool)> {
+    let checked = check_change(room, update).map_err(|refusal| (refusal, false))?;
+    let Room { doc, nesting, .. } = &mut *room;
+    let mut taken = Vec::new();
+    let waited = nesting::waiting(doc);
+    let applied = nesting.apply_taken(doc, checked, &mut taken);
+    // counted also when nothing shows of it yet ([`nesting::waiting`])
+    let more = !taken.is_empty() || nesting::waiting(doc) != waited;
+    if more {
+        room.state_bytes = room.state_bytes.saturating_add(update.len());
+        room.touched();
+    }
+    match applied {
+        Ok(()) => Ok((taken, more)),
+        Err((status, why)) => {
+            tell_taken(key, taken);
+            Err((Refusal::new(status, why), more))
+        }
+    }
+}
+
+/// `update` checked for [`change`].
+fn check_change<'a>(room: &mut Room, update: &'a [u8]) -> Result<nesting::Checked<'a>, Refusal> {
     // the whole state is held in memory and written again at each flush: bounded (SEC-TLS-113)
     let max = match room.target.codec {
         Codec::Markdown => max_state_bytes(),
@@ -1253,11 +1318,18 @@ fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
         } = room;
         board::validate_update(doc, board_candidate, update)?;
     }
-    let applied = room.nesting.apply(&room.doc, checked);
-    // counted and written also when yrs stopped part way: what it took before that is in the document
-    room.state_bytes = room.state_bytes.saturating_add(update.len());
-    room.touched();
-    applied.map_err(|(status, why)| Refusal::new(status, why))
+    Ok(checked)
+}
+
+/// The document of `key` has `taken` now, which none of its editors sent whole: what others stored, or the part of an update
+/// that it stopped in. Every editor is told that, the deletions too, and goes on showing what the server holds.
+fn tell_taken(key: &str, taken: Vec<u8>) {
+    if !taken.is_empty() {
+        lock(events()).push(Event::Update {
+            document_key: key.to_string(),
+            update: taken,
+        });
+    }
 }
 
 /// Append `markdown` to the page of `key` (`WikiPage:<id>`) while it is open on this server, as `user_id`, who may
@@ -1325,11 +1397,14 @@ fn max_state_bytes() -> usize {
 }
 
 /// An update another server applied: into this server's room, when it has the document open. That server writes it.
-pub fn apply_remote(key: &str, update: &[u8]) {
+/// Answers what the room took of it, for this server's editors: one it refuses comes with the row, at a later tick.
+pub fn apply_remote(key: &str, update: &[u8]) -> Vec<u8> {
+    let mut taken = Vec::new();
     if text::is_key(key) {
-        return text::apply_remote(key, update);
+        text::apply_remote(key, update);
+        return taken;
     }
-    let Some(room) = room_of(key) else { return };
+    let Some(room) = room_of(key) else { return taken };
     let mut room = lock(&room);
     room.board_candidate = None;
     // held to the same roots, kinds and depth as an editor's update, so a cluster member does not get past them
@@ -1338,21 +1413,22 @@ pub fn apply_remote(key: &str, update: &[u8]) {
     let Room { doc, nesting, .. } = &mut *room;
     let applied = nesting
         .check_server(doc, shape, update)
-        .and_then(|checked| nesting.apply(doc, checked));
+        .and_then(|checked| nesting.apply_taken(doc, checked, &mut taken));
     if let Err((_, why)) = applied {
         tracing::error!("co-edited {key}: an update from another server is refused: {why}");
     }
+    taken
 }
 
 /// One more client of the document, or one fewer, only follows what the others write: it keeps nothing from being saved
 /// when those who edit have left.
 pub fn follows(key: &str, more: bool) {
-    if let Some(room) = room_of(key) {
-        let mut room = lock(&room);
-        room.followers = if more {
-            room.followers + 1
+    if let Some(present) = present_in(key) {
+        let mut present = lock(&present);
+        present.followers = if more {
+            present.followers + 1
         } else {
-            room.followers.saturating_sub(1)
+            present.followers.saturating_sub(1)
         };
     }
 }
@@ -1368,24 +1444,18 @@ pub fn leave_as(key: &str, user_id: Option<&str>) {
     if text::is_key(key) {
         return text::leave(key, user_id);
     }
-    if let (Some(room), Some(user_id)) = (room_of(key), user_id) {
-        let mut room = lock(&room);
-        let last = room.can_edit.get_mut(user_id).is_some_and(|grant| {
+    let Some(present) = present_in(key) else { return };
+    let mut present = lock(&present);
+    if let Some(user_id) = user_id {
+        let last = present.grants.get_mut(user_id).is_some_and(|grant| {
             grant.clients = grant.clients.saturating_sub(1);
             grant.clients == 0
         });
         if last {
-            room.can_edit.remove(user_id);
+            present.grants.remove(user_id);
         }
     }
-    leave_count(key);
-}
-
-fn leave_count(key: &str) {
-    if let Some(room) = room_of(key) {
-        let mut room = lock(&room);
-        room.members = room.members.saturating_sub(1);
-    }
+    present.members = present.members.saturating_sub(1);
 }
 
 /// Searchable text of an open document: Markdown, or board text in reading order.
@@ -1426,7 +1496,7 @@ pub fn tick_beside(edited_elsewhere: &BTreeSet<String>) {
     lock(events()).extend(revoked);
     let keys: Vec<(String, Arc<Mutex<Room>>)> = lock(rooms())
         .iter()
-        .map(|(key, room)| (key.clone(), Arc::clone(room)))
+        .map(|(key, open)| (key.clone(), Arc::clone(&open.room)))
         .collect();
     if keys.is_empty() {
         return;
@@ -1462,11 +1532,14 @@ pub fn tick_beside(edited_elsewhere: &BTreeSet<String>) {
 /// document ([`Event::Revoked`]). A check that fails leaves the answer to go stale, when [`apply`] refuses it
 /// (SEC-TLS-112).
 fn recheck_access(key: &str, room: &Mutex<Room>) {
-    let (page_id, due): (String, Vec<_>) = {
+    let (page_id, present) = {
         let room = lock(room);
+        (room.target.wiki_page_id.clone(), Arc::clone(&room.present))
+    };
+    let due: Vec<_> = {
         let now = Instant::now();
-        let due = room
-            .can_edit
+        lock(&present)
+            .grants
             .iter()
             .filter(|(_, grant)| {
                 let every = if grant.meeting.is_some() {
@@ -1477,12 +1550,11 @@ fn recheck_access(key: &str, room: &Mutex<Room>) {
                 (grant.nudged || grant.checked.elapsed() >= every) && grant.retry_at <= now
             })
             .map(|(user, grant)| (user.clone(), grant.meeting.clone()))
-            .collect();
-        (room.target.wiki_page_id.clone(), due)
+            .collect()
     };
     for (user_id, scope) in due {
         let revoke = |user_id: String| {
-            lock(room).can_edit.remove(&user_id);
+            lock(&present).grants.remove(&user_id);
             lock(events()).push(Event::Revoked {
                 document_key: key.to_string(),
                 user_id,
@@ -1495,8 +1567,8 @@ fn recheck_access(key: &str, room: &Mutex<Room>) {
         };
         match found {
             Ok(found) if found.can_view => {
-                let mut room = lock(room);
-                let Some(grant) = room.can_edit.get_mut(&user_id) else {
+                let mut present = lock(&present);
+                let Some(grant) = present.grants.get_mut(&user_id) else {
                     continue;
                 };
                 let changed = grant.can_edit != found.can_edit;
@@ -1505,7 +1577,7 @@ fn recheck_access(key: &str, room: &Mutex<Room>) {
                 grant.retry_at = grant.checked;
                 grant.failures = 0;
                 grant.nudged = false;
-                drop(room);
+                drop(present);
                 if changed {
                     lock(events()).push(Event::CanEdit {
                         document_key: key.to_string(),
@@ -1522,13 +1594,13 @@ fn recheck_access(key: &str, room: &Mutex<Room>) {
                 );
                 // an answer that could not be renewed past ACCESS_STALE takes the member out; until then the check is
                 // tried again later each time (5 s, 10 s, ... at most a minute)
-                let stale = lock(room)
-                    .can_edit
+                let stale = lock(&present)
+                    .grants
                     .get(&user_id)
                     .is_some_and(|grant| grant.checked.elapsed() > ACCESS_STALE);
                 if stale || scope.is_some() {
                     revoke(user_id);
-                } else if let Some(grant) = lock(room).can_edit.get_mut(&user_id) {
+                } else if let Some(grant) = lock(&present).grants.get_mut(&user_id) {
                     grant.failures = grant.failures.saturating_add(1);
                     let wait = Duration::from_secs(5u64.saturating_mul(1 << grant.failures.min(4)).min(60));
                     grant.retry_at = Instant::now() + wait;
@@ -1543,9 +1615,11 @@ fn recheck_access(key: &str, room: &Mutex<Room>) {
 /// once after [`recheck_meeting`], so the socket asks no service per frame. A grant past [`ACCESS_STALE`] allows
 /// nothing.
 pub fn meeting_allows(key: &str, actor_key: &str, editing: bool) -> bool {
-    let Some(room) = room_of(key) else { return false };
-    let room = lock(&room);
-    room.can_edit.get(actor_key).is_some_and(|grant| {
+    let Some(present) = present_in(key) else {
+        return false;
+    };
+    let present = lock(&present);
+    present.grants.get(actor_key).is_some_and(|grant| {
         grant.meeting.is_some() && grant.checked.elapsed() <= ACCESS_STALE && (!editing || grant.can_edit)
     })
 }
@@ -1554,10 +1628,10 @@ pub fn meeting_allows(key: &str, actor_key: &str, editing: bool) -> bool {
 /// are asked again at the next [`tick`], which drops or tells those that changed. The host calls it for each
 /// `collab-recheck` message (`CollabServices.recheck#MeetingBoards`).
 pub fn recheck_meeting(call_id: &str) {
-    let open: Vec<Arc<Mutex<Room>>> = lock(rooms()).values().cloned().collect();
+    let open: Vec<Open> = lock(rooms()).values().cloned().collect();
     let now = Instant::now();
-    for room in open {
-        for grant in lock(&room).can_edit.values_mut() {
+    for open in open {
+        for grant in lock(&open.present).grants.values_mut() {
             if grant.meeting.as_ref().is_some_and(|meeting| meeting.call_id == call_id) {
                 grant.nudged = true;
                 grant.retry_at = now;
@@ -1570,14 +1644,14 @@ pub fn recheck_meeting(call_id: &str) {
 /// archived): the grants of the editors of its pages open on this server are asked again at the next [`tick`], so one
 /// who lost the page stops changing it within about a second rather than at the next [`ACCESS_RECHECK`].
 pub fn recheck_space(wiki_space_id: &str) {
-    let open: Vec<Arc<Mutex<Room>>> = lock(rooms()).values().cloned().collect();
+    let open: Vec<Open> = lock(rooms()).values().cloned().collect();
     let now = Instant::now();
-    for room in open {
-        let mut room = lock(&room);
-        if room.target.wiki_space_id != wiki_space_id {
+    for open in open {
+        let mut present = lock(&open.present);
+        if present.wiki_space_id != wiki_space_id {
             continue;
         }
-        for grant in room.can_edit.values_mut().filter(|grant| grant.meeting.is_none()) {
+        for grant in present.grants.values_mut().filter(|grant| grant.meeting.is_none()) {
             grant.nudged = true;
             grant.retry_at = now;
         }
@@ -1587,8 +1661,8 @@ pub fn recheck_space(wiki_space_id: &str) {
 /// Age every member's access answer of `key` by `by`, as if it were asked that long ago.
 #[cfg(test)]
 fn age_grants(key: &str, by: Duration) {
-    if let Some(room) = room_of(key) {
-        for grant in lock(&room).can_edit.values_mut() {
+    if let Some(present) = present_in(key) {
+        for grant in lock(&present).grants.values_mut() {
             grant.checked = grant.checked.checked_sub(by).unwrap_or(grant.checked);
             grant.retry_at = grant.retry_at.checked_sub(by).unwrap_or(grant.retry_at);
         }
@@ -1652,7 +1726,8 @@ fn save_as_an_editor(key: &str, room: &Mutex<Room>) -> bool {
         let mut ordered: Vec<String> = room.last_editor.iter().cloned().collect();
         ordered.extend(room.unsaved.iter().cloned());
         ordered.extend(
-            room.can_edit
+            lock(&room.present)
+                .grants
                 .iter()
                 .filter(|(_, grant)| grant.can_edit && grant.meeting.is_none())
                 .map(|(user, _)| user.clone()),
@@ -1716,6 +1791,8 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
     let room = &mut *guard;
     let unsaved = room.unsaved.clone();
     let editor = room.last_editor.clone();
+    // the write may bring in what others stored
+    room.board_candidate = None;
     let written = write_row(
         key,
         (room.target.codec, &room.doc, &mut room.nesting),
@@ -1878,6 +1955,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
                 room.dirty = None;
             }
         } else {
+            room.board_candidate = None;
             let written = write_row(
                 key,
                 (room.target.codec, &room.doc, &mut room.nesting),
@@ -1933,7 +2011,9 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
         fence::note_live_change();
     }
     // what was written meanwhile is saved by the next tick
-    close_room(key, &room, |room| room.members == 0 && room.unsaved.is_empty());
+    close_room(key, &room, |room| {
+        lock(&room.present).members == 0 && room.unsaved.is_empty()
+    });
     Ok(saved)
 }
 
@@ -1947,7 +2027,7 @@ fn close_room(key: &str, shared: &Arc<Mutex<Room>>, may: impl Fn(&Room) -> bool)
         room.closed = true;
         let mut all = lock(rooms());
         // another one may have been loaded in place of one whose page was deleted
-        if all.get(key).is_some_and(|open| Arc::ptr_eq(open, shared)) {
+        if all.get(key).is_some_and(|open| Arc::ptr_eq(&open.room, shared)) {
             all.remove(key);
         }
     }

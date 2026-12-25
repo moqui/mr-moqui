@@ -479,22 +479,34 @@ fn sql_names(text: &str, fields: &[&str]) -> bool {
     })
 }
 
+/// Whether raw SQL text has one of `fields`, or its column, as a word.
+fn sql_has_word(text: &str, fields: &[String]) -> bool {
+    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+        .any(|word| {
+            fields
+                .iter()
+                .any(|field| word.eq_ignore_ascii_case(field) || word.replace('_', "").eq_ignore_ascii_case(field))
+        })
+}
+
 /// Which fields [`fields_by_origin`] looks for: `UserAccount`'s password fields, by name on any entity and in any
-/// alias name, or its identity fields, only where they are `UserAccount`'s own.
+/// alias name; its identity fields, only where they are `UserAccount`'s own; or the fields stored encrypted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Secret,
     Identity,
+    Encrypted,
 }
 
 impl Kind {
     /// A field of an entity that is not a view.
-    fn is_field(self, entity: &moqui_db::model::EntityDefinition, field: &str) -> bool {
+    fn is_field(self, entity: &moqui_db::model::EntityDefinition, field: &moqui_db::model::FieldDefinition) -> bool {
+        let name = field.name.as_str();
         match self {
-            Self::Secret => USER_ACCOUNT_SECRET_FIELDS.contains(&field),
-            Self::Identity => {
-                is_user_account_entity(&entity.full_name) && USER_ACCOUNT_IDENTITY_FIELDS.contains(&field)
-            }
+            Self::Secret => USER_ACCOUNT_SECRET_FIELDS.contains(&name),
+            Self::Identity => is_user_account_entity(&entity.full_name) && USER_ACCOUNT_IDENTITY_FIELDS.contains(&name),
+            Self::Encrypted => field.encrypt,
         }
     }
 
@@ -503,11 +515,13 @@ impl Kind {
         self == Self::Secret && USER_ACCOUNT_SECRET_FIELDS.contains(&name)
     }
 
-    /// Raw SQL of a view that names one; for identity fields, of a view that reads `UserAccount`.
-    fn sql_names(self, text: &str, reads_accounts: bool) -> bool {
+    /// Raw SQL of a view that names one; for identity fields, of a view that reads `UserAccount`; for encrypted ones,
+    /// one of `of_members`, those of the view's members.
+    fn sql_names(self, text: &str, reads_accounts: bool, of_members: &[String]) -> bool {
         match self {
             Self::Secret => sql_names(text, USER_ACCOUNT_SECRET_FIELDS),
             Self::Identity => reads_accounts && sql_names(text, USER_ACCOUNT_IDENTITY_FIELDS),
+            Self::Encrypted => sql_has_word(text, of_members),
         }
     }
 }
@@ -544,7 +558,7 @@ fn fields_by_origin(
         return entity
             .fields
             .iter()
-            .filter(|field| kind.is_field(entity, &field.name))
+            .filter(|field| kind.is_field(entity, field))
             .map(|field| field.name.clone())
             .collect();
     }
@@ -560,21 +574,34 @@ fn fields_by_origin(
             .find(|member| member.entity_alias == entity_alias)
             .map(|member| member.entity_name.clone())
     };
+    let fields_of = |member: &str| {
+        definition_of(facade, member)
+            .map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
+            .unwrap_or_default()
+    };
+    // each member read once, however many aliases read it
     let mut member_fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if kind == Kind::Encrypted {
+        for member in &entity.member_entities {
+            member_fields
+                .entry(member.entity_name.clone())
+                .or_insert_with(|| fields_of(&member.entity_name));
+        }
+    }
+    let of_members: Vec<String> = member_fields.values().flatten().cloned().collect();
     let mut from_origin = |member: Option<String>, field: &str| {
         let Some(member) = member.filter(|member| !member.is_empty()) else {
             return kind.is_alias_name(field);
         };
-        let found = member_fields.entry(member.clone()).or_insert_with(|| {
-            definition_of(facade, &member)
-                .map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
-                .unwrap_or_default()
-        });
+        let found = member_fields
+            .entry(member.clone())
+            .or_insert_with(|| fields_of(&member));
         kind.is_alias_name(field) || found.iter().any(|name| name == field)
     };
     let mut out = Vec::new();
     for alias in &entity.aliases {
         let found = kind.is_alias_name(&alias.name)
+            || (kind == Kind::Encrypted && alias.encrypt)
             || match &alias.expr {
                 AliasExpr::Column => {
                     let member = alias
@@ -589,7 +616,7 @@ fn fields_by_origin(
                     complex
                         .expression
                         .as_deref()
-                        .is_some_and(|text| kind.sql_names(text, reads_accounts))
+                        .is_some_and(|text| kind.sql_names(text, reads_accounts, &of_members))
                         || fields
                             .into_iter()
                             .any(|(member, field)| from_origin(member_name(&member), &field))
@@ -605,7 +632,7 @@ fn fields_by_origin(
                     }
                     case.expression
                         .as_deref()
-                        .is_some_and(|text| kind.sql_names(text, reads_accounts))
+                        .is_some_and(|text| kind.sql_names(text, reads_accounts, &of_members))
                         || fields
                             .into_iter()
                             .any(|(member, field)| from_origin(member_name(&member), &field))
@@ -615,8 +642,10 @@ fn fields_by_origin(
             out.push(alias.name.clone());
         }
     }
+    // an expression reads the view's own fields
+    let named: Vec<String> = of_members.iter().chain(&out).cloned().collect();
     for alias in &entity.pq_aliases {
-        if kind.is_alias_name(&alias.name) || kind.sql_names(&alias.expression, reads_accounts) {
+        if kind.is_alias_name(&alias.name) || kind.sql_names(&alias.expression, reads_accounts, &named) {
             out.push(alias.name.clone());
         }
     }
@@ -647,27 +676,13 @@ pub fn identity_fields(facade: &crate::entity::EntityFacade, entity_name: &str) 
     }
 }
 
-/// The fields of `entity_name` stored encrypted (`encrypt="true"`): on a view, each column alias of an encrypted member
-/// field, which the view inherits.
+/// The fields of `entity_name` stored encrypted (`encrypt="true"`): on a view, each alias that reads one from a member,
+/// through views of views, in a complex or case alias too, or whose raw SQL names one.
 #[must_use]
 pub fn encrypted_fields(facade: &crate::entity::EntityFacade, entity_name: &str) -> Vec<String> {
-    let Some(entity) = definition_of(facade, entity_name) else {
-        return Vec::new();
-    };
-    if entity.is_view {
-        entity
-            .aliases
-            .iter()
-            .filter(|alias| alias.encrypt)
-            .map(|alias| alias.name.clone())
-            .collect()
-    } else {
-        entity
-            .fields
-            .iter()
-            .filter(|field| field.encrypt)
-            .map(|field| field.name.clone())
-            .collect()
+    match definition_of(facade, entity_name) {
+        Some(entity) => fields_by_origin(facade, &entity, 0, Kind::Encrypted),
+        None => Vec::new(),
     }
 }
 

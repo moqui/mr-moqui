@@ -4312,14 +4312,15 @@ const chatRoom = {
             if (event.type === 'message') {
                 const person = this.members.find((item) => item.userId === event.senderUserId);
                 // a member who turned read receipts off has no marker to move
-                if (person && person.lastReadEventSeq != null) person.lastReadEventSeq = Math.max(Number(person.lastReadEventSeq || 0), seq);
-                if (event.senderUserId === me) this.myLastRead = Math.max(this.myLastRead, seq);
+                // (nor does a message that came late: its sender may not have seen what came before it, append#Event)
+                if (person && person.lastReadEventSeq != null && !event.late) person.lastReadEventSeq = Math.max(Number(person.lastReadEventSeq || 0), seq);
+                if (event.senderUserId === me) { if (!event.late) this.myLastRead = Math.max(this.myLastRead, seq); }
                 else {
                     this.maybeMarkRead();
                     const mentioned = (event.mentions || []).includes(me);
                     const level = (this.member && this.member.notificationLevelEnumId) || 'CnlAll';
                     const wants = mentioned || (level === 'CnlAll' && !(this.member && this.member.isMuted));
-                    if (wants && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet()) && document.visibilityState !== 'visible') chime();
+                    if (wants && !event.backfill && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet()) && document.visibilityState !== 'visible') chime();
                 }
             }
             // the timer changed (by anyone): an encrypted room's next message here starts a new key, so no session spans two
@@ -7209,15 +7210,15 @@ module.exports = {
             if (!room) { this.scheduleRooms(); return; }
             const me = this.me.userId;
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
-            // only up to itself, as the server does (append#Event)
-            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            // a message a bridge brings late with its own time (a SIM import, a network's archive) is not the last when the room has a newer one,
+            // and dates the room only up to itself, as the server does (append#Event)
+            const older = event.late && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
             if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
+                room.lastEventDate = Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0));
             } else if (event.type === 'edit' && room.lastMessage && Number(event.editsEventSeq) === Number(room.lastMessage.eventSeq)) {
                 room.lastMessage.snippet = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
             } else if (event.type === 'redaction' && room.lastMessage && Number(event.relatesToEventSeq) === Number(room.lastMessage.eventSeq)) {

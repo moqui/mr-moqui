@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Account-local named layouts (plans/Layout-Print.md L7). The cache is the last server snapshot
+//! Account-local named layouts (plans/archive/Layout-Print.md L7). The cache is the last server snapshot
 //! with accepted changes applied. The page overlays unsent edits from the same account's outbox.
 
 use crate::store::{OutboxOp, Store};

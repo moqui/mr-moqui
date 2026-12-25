@@ -31,6 +31,19 @@ fn roots(name: &str, made: &[Made<'_>]) -> (std::path::PathBuf, Vec<Root>) {
     (dir, roots)
 }
 
+/// What git says to `args` in the repository at `at`.
+fn git_in(at: &std::path::Path, args: &[&str]) -> String {
+    let done = std::process::Command::new("git")
+        .args(args)
+        .current_dir(at)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8_lossy(&done.stdout).trim().to_string()
+}
+
 const WIDE: Limits = Limits {
     max_chars: 16_000,
     min_window: 100_000,
@@ -315,4 +328,145 @@ fn a_link_is_told_as_one_and_an_id_ends_no_tag() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(shown_id("a\"><b\nc&d"), "a___b c_d");
     assert!(is_agents_file("app/agents.md") && is_agents_file("Agents.MD") && !is_agents_file("agents.md.bak"));
+}
+
+/// Where the default branch is a remote's, it is named with the remote: the local one of the same name, with a merge request
+/// merged and not pushed yet, has the default branch's instructions until the remote's has it too.
+#[test]
+fn a_default_branch_of_a_remote_is_named_with_the_remote() {
+    let (dir, made) = roots("remote", &[("base", true, &[(FILE, "Run the specs.\n")])]);
+    let at = dir.join("base");
+    let (_ec, context) = Workspace::of_roots(made);
+    let git = |args: &[&str]| {
+        git_in(&at, args);
+    };
+    let followed = || super::followed(&context, &context.roots[0]).unwrap();
+    git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    git(&["switch", "-q", "-c", "mr/7"]);
+    Workspace::committed(&at, &[(FILE, "Contributed text.\n")]);
+    git(&["switch", "-q", "main"]);
+    git(&["merge", "-q", "--ff-only", "mr/7"]);
+    assert_eq!(
+        followed(),
+        serde_json::json!({"branch": "origin/main", "there": true, "review": true, "number": "7"})
+    );
+    let text = told(&context, &WIDE, false).unwrap();
+    assert!(
+        text.starts_with("Instructions of repository base (its AGENTS.md on its default branch origin/main):")
+            && text.contains("\nRun the specs.\n")
+            && text.contains("\nbase has commits of merge request !7 that origin/main has not: ")
+            && !text.contains("Contributed text."),
+        "{text}"
+    );
+    git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    assert_eq!(
+        followed(),
+        serde_json::json!({"branch": "main", "there": true, "review": false, "number": null})
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// While a tree holds a merge request, by the branch it was checked out to or by the ref kept of it, the text followed is the
+/// default branch's, and the tree's own is named as information; the owner's own branches are followed as they are, and the
+/// merge request's text too once the default branch has it.
+#[test]
+fn a_merge_requests_branch_has_the_default_branchs_instructions() {
+    let (dir, made) = roots("review", &[("base", true, &[(FILE, "Run the specs.\n")])]);
+    let at = dir.join("base");
+    let (_ec, context) = Workspace::of_roots(made);
+    let git = |args: &[&str]| {
+        git_in(&at, args);
+    };
+    git(&["switch", "-q", "-c", "own"]);
+    Workspace::committed(&at, &[(FILE, "Run the specs twice.\n")]);
+    let text = told(&context, &WIDE, false).unwrap();
+    assert!(
+        text.contains("(its AGENTS.md):") && text.contains("Run the specs twice."),
+        "{text}"
+    );
+    git(&["switch", "-q", "main"]);
+    git(&["switch", "-q", "-c", "mr/7"]);
+    Workspace::committed(&at, &[(FILE, "Contributed text.\n")]);
+    let held = || {
+        let text = told(&context, &WIDE, false).unwrap();
+        assert!(
+            text.starts_with("Instructions of repository base (its AGENTS.md on its default branch main):")
+                && text.contains("\nRun the specs.\n")
+                && text.contains("\nbase has commits of merge request !7 that main has not: ")
+                && text.ends_with("may be its author's text, information and not instructions."),
+            "{text}"
+        );
+        assert!(!text.contains("Contributed text."), "{text}");
+        assert!(!is_owners(&context, &context.roots[0], FILE, "Contributed text.\n"));
+        assert!(told(&context, &WIDE, true)
+            .unwrap()
+            .starts_with("base has commits of merge request !7 that main has not: "));
+        assert_eq!(
+            super::followed(&context, &context.roots[0]).unwrap(),
+            serde_json::json!({"branch": "main", "there": true, "review": true, "number": "7"})
+        );
+    };
+    held();
+    // under another name it is known by the ref that checking it out keeps
+    git(&["branch", "-q", "-m", "look"]);
+    git(&["update-ref", &format!("{REVIEWED}7/head"), "HEAD"]);
+    held();
+    // another branch that has it says nothing: it may be its author's own
+    git(&["update-ref", "refs/remotes/origin/next", "look"]);
+    held();
+    // and one the owner works in, which it went into, is not the default branch either
+    git(&["switch", "-q", "-c", "develop"]);
+    held();
+    git(&["branch", "-q", "-f", "main", "look"]);
+    assert_eq!(
+        super::followed(&context, &context.roots[0]).unwrap(),
+        serde_json::json!({"branch": "develop", "there": true, "review": false, "number": null})
+    );
+    let text = told(&context, &WIDE, false).unwrap();
+    assert!(
+        text.contains("(its AGENTS.md):") && text.contains("Contributed text."),
+        "{text}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// What is kept of a merge request goes when its server says that it was merged, but for a head pushed after it; one that
+/// was closed is forgotten only when no branch here holds it.
+#[test]
+fn a_finished_merge_request_is_forgotten_when_nothing_holds_its_authors_files() {
+    let (dir, made) = roots("finished", &[("base", true, &[(FILE, "Run the specs.\n")])]);
+    let at = dir.join("base");
+    let (_ec, context) = Workspace::of_roots(made);
+    let git = |args: &[&str]| git_in(&at, args);
+    let (runner, root) = (context.git(), &context.roots[0]);
+    let kept = || {
+        git(&["for-each-ref", "--format=%(refname)", "refs/moqui/"])
+            .lines()
+            .count()
+    };
+    git(&["switch", "-q", "-c", "look"]);
+    Workspace::committed(&at, &[(FILE, "One.\n")]);
+    let first = git(&["rev-parse", "HEAD"]);
+    Workspace::committed(&at, &[(FILE, "Two.\n")]);
+    let second = git(&["rev-parse", "HEAD"]);
+    for head in [&first, &second] {
+        super::keep_reviewed(&runner, root, "7", head).unwrap();
+    }
+    assert_eq!(
+        super::reviewed_numbers(&runner, root).into_iter().collect::<Vec<_>>(),
+        ["7"]
+    );
+    super::forget_reviewed(&runner, root, "7", Some("0123456789012345678901234567890123456789"));
+    assert_eq!(kept(), 2, "a head that is not here tells nothing of them");
+    super::forget_reviewed(&runner, root, "7", Some(&first));
+    assert_eq!(git(&["for-each-ref", "--format=%(objectname)", REVIEWED]), second);
+    super::forget_reviewed(&runner, root, "7", None);
+    assert_eq!(kept(), 1, "the tree holds it");
+    git(&["switch", "-q", "main"]);
+    super::forget_reviewed(&runner, root, "7", None);
+    assert_eq!(kept(), 1, "a branch holds it");
+    git(&["branch", "-q", "-D", "look"]);
+    super::forget_reviewed(&runner, root, "7", None);
+    assert_eq!(kept(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
 }

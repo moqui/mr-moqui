@@ -259,6 +259,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>Who pushed or wrote; empty for a fetch run by a job</description></field>
         <field name="agentId" type="id"><description>The agent that made the change in the user's name, _NA_ for one not named
             (ec.user.agentAtWork); empty for a person's own</description></field>
+        <field name="narrowScope" type="text-short"><description>The scope of the narrow credential (an app password, an
+            access token) the change was made by: its events run with what that credential may; empty for a whole sign-in</description></field>
         <field name="remoteAddress" type="text-short"/>
         <field name="updateDate" type="date-time"/>
         <field name="priorTips" type="text-very-long"><description>The ids every ref pointed to before the change,
@@ -276,6 +278,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="attemptCount" type="number-integer"><description>The runs of its rules, a Run again
             included</description></field>
         <field name="processedDate" type="date-time"/>
+        <field name="pushersLeftOut" type="text-indicator"><description>Y when not every commit it brought has its
+            GitCommitPush: there were more than git-server eca-max-commits, or the note failed. Who pushed those is read
+            from this row and its refs, so clean#GitUpdates keeps it, and gc#GitRepositories what the refs name. N when
+            each has; empty before its events ran, and for a change with no user</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="many" related="moqui.resource.GitUpdateRef" short-alias="refs"><key-map field-name="updateId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
@@ -437,6 +443,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requiredApprovals" type="number-integer"/>
         <field name="dismissStaleApprovals" type="text-indicator"><description>A new head of the source sets its
             approvals back to requested</description></field>
+        <field name="excludePusherApprovals" type="text-indicator"><description>The approval of a user who pushed commits
+            the merge would bring does not count, until another user's approval covers these commits</description></field>
         <field name="requiredStatusContexts" type="text-long"><description>Comma separated commit status contexts that
             must be success on the head before a merge</description></field>
         <field name="allowedMergeMethods" type="text-long"><description>Comma separated GitMergeMethod enumIds; any
@@ -815,7 +823,12 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ResourceShare" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A file or folder of a drive shared with a user, a user group, a party, or by link. A link's token is
             random and kept only as its hash (linkTokenHash); its password only as passwordHash. A share is current until
-            its expireDate, revokedDate, or (for an incoming share) declinedDate.</description>
+            its expireDate, revokedDate, or (for an incoming share) declinedDate, while its item is not in the trash
+            (trashId) and its maker may edit it (a link: manages the drive). Of a share with a group or a party each
+            member accepts or declines for themselves (ResourceShareDecline). createdByUserId is whose right the
+            share rests on: the user signed in when it is made, and through create# never another. Code that makes one for
+            somebody else sets it on the value (makeValue), and sets it to null for an application's own share, which works
+            with no maker to ask about.</description>
         <field name="resourceShareId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
         <field name="path" type="text-long"><description>Relative to the drive's root; empty is the whole drive</description></field>
@@ -841,9 +854,13 @@ along with this software (see the LICENSE.md file). If not, see
             against its file cap</description></field>
         <field name="uploadBytes" type="number-integer"><description>The bytes of those files, against its byte cap</description></field>
         <field name="revokedDate" type="date-time"/>
+        <!-- the answer to a share with one user; of one with a group or a party it is each member's (ResourceShareDecline) -->
         <field name="acceptedDate" type="date-time"/>
         <field name="declinedDate" type="date-time"/>
+        <field name="trashId" type="id"><description>The ResourceTrash item its file or folder went to the trash with: the
+            share gives nothing until that is restored, and ends when it is deleted for good</description></field>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
+        <relationship type="one-nofk" related="moqui.resource.ResourceTrash" short-alias="trash"/>
         <relationship type="one" title="ResourceSharePermission" related="moqui.basic.Enumeration" short-alias="permission">
             <key-map field-name="permissionEnumId"/></relationship>
         <relationship type="one-nofk" title="Creator" related="moqui.security.UserAccount" short-alias="createdBy">
@@ -854,6 +871,18 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_SHARE_DRIVE"><index-field name="driveId"/></index>
         <index name="RES_SHARE_USER"><index-field name="userId"/></index>
         <index name="RES_SHARE_TOKEN"><index-field name="linkTokenHash"/></index>
+    </entity>
+    <!-- hemp: framework:data-statement/Drive#dp275 -->
+    <entity entity-name="ResourceShareDecline" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
+        <description>A user's own answer to a share made with one of their groups or their party (accept#Share,
+            decline#Share). Declined it gives that user nothing, and the others what it gave.</description>
+        <field name="resourceShareId" type="id" is-pk="true"/>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="acceptedDate" type="date-time"/>
+        <field name="declinedDate" type="date-time"/>
+        <relationship type="one" related="moqui.resource.ResourceShare" short-alias="share"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="RES_SHARE_DECL_USER"><index-field name="userId"/></index>
     </entity>
     <entity entity-name="ResourceFavorite" package="moqui.resource" use="nontransactional">
         <description>A file or folder a user starred, by its path in the drive. A path is no key (it changes with a rename

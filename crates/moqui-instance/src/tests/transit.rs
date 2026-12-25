@@ -137,6 +137,18 @@ fn an_instance_that_goes_on_asking_with_a_changed_root_key_is_told_of_once() {
             .len()
     });
     assert_eq!(recorded, 1);
+    // one that unseals again and again is answered each time, and its actions are not without end
+    for _ in 0..40 {
+        assert!(matches!(unseal(5), Ok(Answer::Sealed { .. })));
+    }
+    let done = sys(|| {
+        crate::common::rows(&facade, ACTION, "appInstanceId", &id)
+            .unwrap()
+            .iter()
+            .filter(|row| crate::common::field(row, "statusId") == "IasDone")
+            .count()
+    });
+    assert_eq!(done, 30);
 }
 
 #[test]
@@ -234,11 +246,26 @@ fn a_first_pin_after_the_first_start_and_a_method_not_the_managers_are_not_unsea
         json!({ "userId": operator, "username": operator }),
     );
     login(&operator);
-    sys(|| transit::approve(&facade, &action_of(&why))).unwrap();
+    sys(|| transit::approve(&facade, &action_of(&why), "7", "10.0.0.1")).unwrap();
     assert!(matches!(
         sys(|| transit::unseal(&facade, &ask(&late, "fp-late", "10.0.0.1", &wrap, &public))).unwrap(),
         Answer::Sealed { .. }
     ));
+
+    // a removed instance gets no unseal, and the key it left gets none once the instance is wanted running again: its
+    // new container has another
+    let refused = || {
+        let unsealed = sys(|| transit::unseal(&facade, &ask(&late, "fp-late", "10.0.0.1", &wrap, &public)));
+        unsealed.unwrap_err().message().to_string()
+    };
+    sys(|| crate::link::close_removed(&facade, &late)).unwrap();
+    assert!(refused().contains("was removed"), "{}", refused());
+    super::set_instance(&facade, &late, &[("desiredStateEnumId", Value::string("IdsRunning"))]);
+    assert!(refused().contains("is not pinned"), "{}", refused());
+    assert_eq!(
+        field_of(&facade, INSTANCE, "appInstanceId", &late, "unsealProofKey"),
+        ""
+    );
 
     // a tpm environment: no transit key is made for it, and transit refuses its unseal
     let tpm_env = environment(&facade, "IupAutomatic", "tpm", "");
@@ -289,9 +316,19 @@ fn the_approval_policy_waits_for_a_member_and_an_approval_is_bound_to_its_ask() 
     let action_id = action_of(&first);
     // a caller who is no instance administrator does not approve it
     login(&member);
-    assert!(transit::approve(&facade, &action_id).is_err());
-    // a member does (authorization off stands for INSTANCE_ADMIN here)
-    sys(|| transit::approve(&facade, &action_id)).unwrap();
+    assert!(transit::approve(&facade, &action_id, "7", "10.0.0.1").is_err());
+    // a member approves the ask they were shown (authorization off stands for INSTANCE_ADMIN here); one that asked since,
+    // after a restart, is looked at and approved as itself
+    let mut again = ask(&id, "fp-a", "10.0.0.2", &wrap, &public);
+    again.generation = 8;
+    assert_eq!(waiting(sys(|| transit::unseal(&facade, &again))), first);
+    let refused = sys(|| transit::approve(&facade, &action_id, "7", "10.0.0.1")).unwrap_err();
+    assert!(refused.message().contains("askChanged"), "{refused}");
+    let asked = ask(&id, "fp-a", "10.0.0.1", &wrap, &public);
+    assert_eq!(waiting(sys(|| transit::unseal(&facade, &asked))), first);
+    sys(|| transit::approve(&facade, &action_id, "7", "10.0.0.1")).unwrap();
+    let refused = sys(|| transit::approve(&facade, &action_id, "7", "10.0.0.1")).unwrap_err();
+    assert!(refused.message().contains("not waiting"), "{refused}");
     assert!(!field_of(&facade, ACTION, "instanceActionId", &action_id, "approvedUntil").is_empty());
     // the approval is for the ask that waited: another address does not take it
     let mut elsewhere = ask(&id, "fp-a", "10.7.7.7", &wrap, &public);
@@ -496,8 +533,25 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
     assert!(record(&[send(&alice, 1, &link), send(&bob, 3, &link)], &link, 2).is_err());
     assert!(record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 3).is_err());
     // one to each holder is kept, as deliveries and share rows
-    record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap();
+    assert_eq!(
+        record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap(),
+        shares::Recorded::Kept
+    );
     assert_eq!(sys(|| shares::share_report(&facade, &id)).unwrap().len(), 2);
+    // a day's sets have an end; the last one stands, and the next is no refusal: it is taken later
+    for set in 0..9 {
+        create(
+            &facade,
+            "moqui.server.instance.InstanceRecoveryShare",
+            json!({ "appInstanceId": id, "setId": format!("set-{set}"), "shareIndex": 1,
+                    "sentDate": moqui_core::user::now_millis() }),
+        );
+    }
+    let later = record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap();
+    assert!(
+        matches!(&later, shares::Recorded::Later(why) if why.contains("share sets in a day")),
+        "{later:?}"
+    );
     // only its recipient confirms a share
     login(&bob.0);
     assert!(shares::confirm(&facade, &format!("rs-test-{id}-1"), &"ab".repeat(64)).is_err());
@@ -560,4 +614,36 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
 
     // a bundle that is not a seal bundle is not deposited
     assert!(sys(|| shares::deposit_seal_bundle(&facade, &id, "not a bundle")).is_err());
+}
+
+/// An instance's seal bundle is deposited when it is another one than the last, whatever time it was made at, and not
+/// without end in a day.
+#[test]
+fn a_seal_bundle_is_deposited_once_and_only_so_often() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = super::provision::fleet(&facade, "bundle", moqui_lib::docker::fake::FakeEngine::docker());
+    let app = fleet.instance(
+        &facade,
+        crate::services::NewInstance {
+            instance_image_id: "MoquiLocal".to_string(),
+            instance_name: "app-bundle".to_string(),
+            ..crate::services::NewInstance::default()
+        },
+    );
+    let deposit = |created: &str, wraps: usize| {
+        let bundle = json!({ "format": moqui_core::seal::export::BUNDLE_FORMAT, "version": 1, "created": created,
+                             "seal": { "wraps": wraps } });
+        sys(|| crate::shares::deposit_seal_bundle(&facade, &app, &bundle.to_string()))
+    };
+    assert!(deposit("2026-01-01T00:00:00Z", 0).unwrap().is_some());
+    assert_eq!(deposit("2026-01-02T00:00:00Z", 0).unwrap(), None);
+    for rekeyed in 1..10 {
+        // the binding is the time it was deposited at
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(deposit("2026-01-02T00:00:00Z", rekeyed).unwrap().is_some());
+    }
+    let refused = deposit("2026-01-02T00:00:00Z", 10).unwrap_err();
+    assert!(refused.message().contains("in a day"), "{refused}");
+    assert_eq!(deposit("2026-01-03T00:00:00Z", 9).unwrap(), None);
 }

@@ -32,8 +32,8 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
   helper's jobs or any other directory of the server. It has no database access, no credentials and no network: on
   64-bit Linux a seccomp filter refuses it any new socket, and Landlock holds it from TCP and, on a kernel that has the
   rules, from Unix sockets and from signalling other processes. On any Unix it writes no core file, which would hold a
-  user's file; where the system hands a crash to a program instead (Linux's `core_pattern` with a `|`), that program
-  decides what it keeps. What the system does not have is a warning in its log, and it goes on with the rest, unless
+  user's file, and on Linux it is not dumpable, so the system hands no core to a crash program either (`core_pattern`
+  with a `|`) and no other process of its user reads its memory. What the system does not have is a warning in its log, and it goes on with the rest, unless
   the conf's `media@require-sandbox` is on (`--require-sandbox`, off by default): then a helper that Landlock or the
   seccomp filter does not hold answers its hello with `refused` and the reason and ends (exit status 4), and media
   processing is unavailable there, as it always is on macOS and Windows with the setting on. A kernel that has a part of
@@ -63,8 +63,10 @@ Each line is checked after it is read and refused as a field error when it break
   limit (`memory_limit_mb`, above 0, which it sets on itself where the system allows), the threads a job may use
   (`threads`, 1 to 256, from `media@threads`; left out for FFmpeg's own count) and the admin's presets.
 - **The helper answers `hello`**: the version agreed on (the highest both speak), its name and version, its FFmpeg's
-  version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed, and
-  the presets it makes. When the ranges do not meet it answers an `error` of code `version` and ends with exit code 2.
+  version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed,
+  the presets it makes, and `missing`, what of its limits on itself does not hold on this system (Landlock, the seccomp filter,
+  core dumps, the memory limit), which the readiness check tells and warns of in production. When the ranges do not meet
+  it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
 - **The version is 2**, and 1 is still spoken. A new optional field, a new line type or a new value of an open set does not
   change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`.
@@ -75,9 +77,10 @@ Each line is checked after it is read and refused as a field error when it break
   error of a job carries it. The helper runs one job at a time; a second while one runs is answered `busy`. The server
   runs a pool of helpers (`media@workers`).
 - **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source), `work`, the
-  job's own directory, read and written, and `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
-  the helper refuses a larger one). Each directory is absolute, with no `..`, not the root, and inside one of the
-  helper's roots.
+  job's own directory, read and written, `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
+  the helper refuses a larger one), and `max_output_bytes`, the most the job may write (the helper writes no byte past it,
+  leaves no file and answers `unsupported`; the server looks at the directory's size too as the job runs). Each directory is absolute, with no `..`, not the root, and inside
+  one of the helper's roots.
 - **The helper opens inputs itself** through FFmpeg's custom I/O, so no path reaches FFmpeg, and writes an output to
   a temporary name in the work directory and renames it when done. An MP4 is written without faststart (its index at
   the end).
@@ -136,7 +139,7 @@ The helper to mr-moqui:
 
 | `type` | Fields | What |
 |---|---|---|
-| `hello` | `job`, `protocol`, `helper`, `helper_version`, `ffmpeg`, `decoders`, `encoders`, `hwaccels`, `presets` | The answer to `hello` |
+| `hello` | `job`, `protocol`, `helper`, `helper_version`, `ffmpeg`, `decoders`, `encoders`, `hwaccels`, `presets`, `missing` | The answer to `hello` |
 | `progress` | `job`, `fraction` (0 to 1, where known), `processed_ms`, `memory_bytes` | A job's progress |
 | `probed` | `job`, `info`: `container`, `duration_ms`, `bit_rate`, `streams`, `tags`, `chapters`, `cover_art` | What a file is |
 | `thumbnailed` | `job`, `output`, `width`, `height`, `at_ms`, `bytes` | The picture made |
@@ -191,12 +194,14 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
 
 - **The pool** (`pool.rs`): `media@workers` helpers, each a layer over moqui-helper's supervisor with a root of its own
   (`runtime/tmp/media/w<N>`, its `--root`), one job at a time. A caller waits in a bounded queue for a free helper
-  (`media@queue`; past it `busy`), at most its own `queueWaitSeconds` (30 by default, held to the job time limit; past
+  (`media@queue`; past it `busy`, and one user's callers, or those with no user, take at most half of it, the rest of theirs waiting beside it), at most its own `queueWaitSeconds` (30 by default, held to the job time limit; past
   it `busy`: a long job is run asynchronously by its caller). Each job has its time limit
   (`media@job-timeout-seconds`), the `ProgressWatch` (a minute with no event is stuck; armed before the request is
   written) and the memory limit (`media@memory-limit-mb`: in the hello, which the helper sets on itself on Linux; a
   `progress` whose `memory_bytes` is over it; and on macOS the helper's resident memory, read with `sysinfo` each
-  second while a job runs). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
+  second while a job runs). Each second the pool also looks at the files in the job's work directory, which may be four
+  times the source and 1 GiB, or what an administrator's preset says (`max-output-mb`; a compose 1 MiB for each second and 1 GiB, a picture 64 MiB; past it `unsupported`), and at
+  the disk (`noSpace` with less than 64 MiB free). Past any of them, or on a crash, the helper is killed, its job fails, and the supervisor
   starts it again with backoff; a helper whose caller stopped waiting is not given to another until it is replaced. A
   helper not installed, refused at its hello, or that ends before its hello makes the pool unavailable: a job is
   answered `notAvailable` at once, never left waiting. The pool is started at boot when `media@enabled`, and again

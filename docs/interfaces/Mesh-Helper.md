@@ -30,7 +30,8 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
 - **mr-moqui starts the helper** (CM11b) when a radio names it, with the radio's device on the helper's command line, and
   talks to it over the helper's standard input (commands) and standard output (answers and events). The helper's
   standard error is its log, which mr-moqui keeps as the radio's log lines. The helper exits when its standard input
-  closes, so it never outlives mr-moqui's side of the link.
+  closes, so it never outlives mr-moqui's side of the link. It writes no core file, and on Linux is not dumpable: no
+  other process of its user reads its memory.
 - **Secrets stay in the radio.** A channel's key never crosses the line: `list_channels` answers indices and names
   only, and a field the helper sends beyond those is dropped.
 

@@ -360,14 +360,16 @@ feature("outside requests off, a user not offered the profile, a disabled profil
 
 feature("a key is reached through this server only over https", {
     when() {
+        // the key given again with each address, as a new address clears the stored one
         change("moqui.maps.MapProvider", {
             providerId: PROVIDER,
-            endpointUrl: "http://tiles.proxy.example/styles/basic/style.json"
+            endpointUrl: "http://tiles.proxy.example/styles/basic/style.json",
+            apiKey: KEY
         })
         fixtures()
         const tested = retest()
         const sent = http.count()
-        change("moqui.maps.MapProvider", {providerId: PROVIDER, endpointUrl: STYLE})
+        change("moqui.maps.MapProvider", {providerId: PROVIDER, endpointUrl: STYLE, apiKey: KEY})
         return {tested, sent}
     },
     then({tested, sent}) {

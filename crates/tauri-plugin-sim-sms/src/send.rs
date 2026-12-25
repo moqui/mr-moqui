@@ -388,7 +388,8 @@ fn take_once(ctx: &Ctx<'_>) -> bool {
                     files.push((content_type, format!("file{index}"), posted.body));
                 }
                 answered => {
-                    log::warn!("SIM texts: a file of delivery {id} was not read: {answered:?}");
+                    let why = answered.map_or_else(|err| err.to_string(), |posted| format!("status {}", posted.status));
+                    log::warn!("SIM texts: a file of delivery {id} was not read: {why}");
                     fetched = false;
                     break;
                 }
@@ -540,7 +541,10 @@ pub fn mms_sent(ctx: &Ctx<'_>, tag: &str, result_ok: bool, code: i64, conf: Opti
     let conf = conf.and_then(|bytes| match pdu::decode(bytes) {
         Ok(Pdu::SendConf(conf)) => Some(conf),
         Ok(other) => {
-            log::warn!("SIM texts: an MMS send's answer is not an m-send-conf: {other:?}");
+            log::warn!(
+                "SIM texts: an MMS send's answer is not an m-send-conf but {}",
+                other.name()
+            );
             None
         }
         Err(err) => {

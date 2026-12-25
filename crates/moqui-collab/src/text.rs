@@ -171,12 +171,25 @@ struct Grant {
     clients: usize,
 }
 
+/// Who is in a file's room, under a lock of its own that is only ever held for a moment.
+#[derive(Default)]
+struct Present {
+    members: usize,
+    grants: HashMap<String, Grant>,
+}
+
+/// A co-edited file's room, and who is in it.
+struct Open {
+    room: Arc<Mutex<TextRoom>>,
+    present: Arc<Mutex<Present>>,
+}
+
 struct TextRoom {
     doc: Doc,
     root_id: String,
     path: String,
-    members: usize,
-    grants: HashMap<String, Grant>,
+    /// Who is in it: the same as the room's in [`rooms`].
+    present: Arc<Mutex<Present>>,
     /// The size of the seed and of the updates applied since: what [`apply`] holds to `max_bytes` times
     /// [`STATE_FACTOR`].
     state_bytes: usize,
@@ -204,13 +217,14 @@ fn seed_id() -> String {
     )
 }
 
-fn rooms() -> &'static Mutex<HashMap<String, Arc<Mutex<TextRoom>>>> {
-    static ROOMS: OnceLock<Mutex<HashMap<String, Arc<Mutex<TextRoom>>>>> = OnceLock::new();
+/// The open rooms. As a page's: a room is locked first, then this, then who is in one.
+fn rooms() -> &'static Mutex<HashMap<String, Open>> {
+    static ROOMS: OnceLock<Mutex<HashMap<String, Open>>> = OnceLock::new();
     ROOMS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn room_of(key: &str) -> Option<Arc<Mutex<TextRoom>>> {
-    lock(rooms()).get(key).cloned()
+    lock(rooms()).get(key).map(|open| Arc::clone(&open.room))
 }
 
 /// The bytes of every open room's state together, which [`TextAccess::max_total_bytes`] bounds.
@@ -221,7 +235,7 @@ fn total_bytes() -> usize {
 }
 
 /// Take `room` out of the rooms (`all`, locked) and its bytes out of the total.
-fn close(all: &mut HashMap<String, Arc<Mutex<TextRoom>>>, key: &str, room: &mut TextRoom) {
+fn close(all: &mut HashMap<String, Open>, key: &str, room: &mut TextRoom) {
     if room.closed {
         return;
     }
@@ -237,13 +251,12 @@ pub(crate) fn open_keys() -> Vec<String> {
 
 /// The rooms `user_id` is a member of, but `except`.
 fn rooms_of(user_id: &str, except: &str) -> usize {
-    let open: Vec<(String, Arc<Mutex<TextRoom>>)> = lock(rooms())
-        .iter()
-        .filter(|(key, _)| key.as_str() != except)
-        .map(|(key, room)| (key.clone(), Arc::clone(room)))
-        .collect();
-    open.iter()
-        .filter(|(_, room)| lock(room).grants.contains_key(user_id))
+    rooms_in(&lock(rooms()), user_id, except)
+}
+
+fn rooms_in(all: &HashMap<String, Open>, user_id: &str, except: &str) -> usize {
+    all.iter()
+        .filter(|(key, open)| key.as_str() != except && lock(&open.present).grants.contains_key(user_id))
         .count()
 }
 
@@ -271,12 +284,12 @@ fn room_seeded(
         text.insert(&mut txn, 0, seed);
     }
     let state_bytes = doc.transact().encode_state_as_update_v1(&StateVector::default()).len();
+    let present = Arc::<Mutex<Present>>::default();
     let room = Arc::new(Mutex::new(TextRoom {
         doc,
         root_id: root_id.to_string(),
         path: path.to_string(),
-        members: 0,
-        grants: HashMap::new(),
+        present: Arc::clone(&present),
         state_bytes,
         max_bytes,
         max_total_bytes,
@@ -287,7 +300,7 @@ fn room_seeded(
     let mut all = lock(rooms());
     // another join may have seeded it meanwhile: keep the first
     if let Some(first) = all.get(key) {
-        return Ok(Some(Arc::clone(first)));
+        return Ok(Some(Arc::clone(&first.room)));
     }
     if total_bytes().saturating_add(state_bytes) > max_total_bytes {
         return Err(Refusal::new(
@@ -296,7 +309,11 @@ fn room_seeded(
         ));
     }
     TOTAL_BYTES.fetch_add(state_bytes, std::sync::atomic::Ordering::SeqCst);
-    all.insert(key.to_string(), Arc::clone(&room));
+    let open = Open {
+        room: Arc::clone(&room),
+        present,
+    };
+    all.insert(key.to_string(), open);
     Ok(Some(room))
 }
 
@@ -343,15 +360,12 @@ pub(crate) fn join(key: &str, user_id: &str, client_state_vector: &[u8]) -> Resu
         if let Some(room) = found {
             // the rooms of the user counted and the user put in this one under one lock, so two joins at once do not
             // both pass the bound
-            let mut all = lock(rooms());
-            let others = all
-                .iter()
-                .filter(|(other, room)| other.as_str() != key && lock(room).grants.contains_key(user_id))
-                .count();
             let mut held = lock(&room);
             if !held.closed {
-                if others >= answer.max_rooms {
-                    if held.members == 0 {
+                let mut all = lock(rooms());
+                let present = Arc::clone(&held.present);
+                if rooms_in(&all, user_id, key) >= answer.max_rooms {
+                    if lock(&present).members == 0 {
                         close(&mut all, key, &mut held);
                     }
                     return Err(Refusal::new(
@@ -359,9 +373,10 @@ pub(crate) fn join(key: &str, user_id: &str, client_state_vector: &[u8]) -> Resu
                         format!("you co-edit {} files already: close one first", answer.max_rooms),
                     ));
                 }
-                held.members += 1;
+                let mut present = lock(&present);
+                present.members += 1;
                 let now = Instant::now();
-                let grant = held.grants.entry(user_id.to_string()).or_insert(Grant {
+                let grant = present.grants.entry(user_id.to_string()).or_insert(Grant {
                     checked: now,
                     retry_at: now,
                     failures: 0,
@@ -371,8 +386,9 @@ pub(crate) fn join(key: &str, user_id: &str, client_state_vector: &[u8]) -> Resu
                 grant.checked = now;
                 grant.retry_at = now;
                 grant.failures = 0;
-                drop(held);
+                drop(present);
                 drop(all);
+                drop(held);
                 break room;
             }
         }
@@ -426,11 +442,12 @@ pub(crate) fn written_since(key: &str, state_vector: &[u8]) -> Option<Vec<u8>> {
 
 /// An update from a member; refused when the user did not join, their answer is stale, or it would take the document
 /// past its bounds.
-pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
+pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal> {
     let room = room_of(key).ok_or_else(|| Refusal::new(409, format!("{key} is not open here: join it first")))?;
     let mut room = lock(&room);
-    match room.grants.get(user_id) {
-        Some(grant) if grant.checked.elapsed() > ACCESS_STALE => {
+    let checked = lock(&room.present).grants.get(user_id).map(|grant| grant.checked);
+    match checked {
+        Some(checked) if checked.elapsed() > ACCESS_STALE => {
             return Err(Refusal::new(
                 403,
                 "your right to change this file could not be checked again",
@@ -464,14 +481,22 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refus
         nested: crate::nesting::Nested::None,
     };
     let mut nesting = crate::nesting::Nesting::default();
-    nesting
-        .check(&room.doc, shape, update)
-        .and_then(|checked| nesting.apply(&room.doc, checked))
-        .map_err(|(status, why)| Refusal::new(status, why))?;
-    let size = update.len();
-    room.state_bytes = room.state_bytes.saturating_add(size);
-    TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
-    Ok(())
+    let refused = |(status, why)| Refusal::new(status, why);
+    let checked = nesting.check(&room.doc, shape, update).map_err(refused)?;
+    let mut taken = Vec::new();
+    let waited = crate::nesting::waiting(&room.doc);
+    let applied = nesting.apply_taken(&room.doc, checked, &mut taken);
+    // counted also when yrs stopped part way, or nothing shows of it yet; not what the document held already
+    if !taken.is_empty() || crate::nesting::waiting(&room.doc) != waited {
+        let size = update.len();
+        room.state_bytes = room.state_bytes.saturating_add(size);
+        TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Err(why) = applied {
+        super::tell_taken(key, taken);
+        return Err(refused(why));
+    }
+    Ok(taken)
 }
 
 /// An update another server applied: into this server's room, when it has the file open.
@@ -485,19 +510,21 @@ pub(crate) fn apply_remote(key: &str, _update: &[u8]) {
 /// room is dropped with its last member.
 pub(crate) fn leave(key: &str, user_id: Option<&str>) {
     let Some(room) = room_of(key) else { return };
-    let mut all = lock(rooms());
     let mut room = lock(&room);
+    let mut all = lock(rooms());
+    let present = Arc::clone(&room.present);
+    let mut present = lock(&present);
     if let Some(user_id) = user_id {
-        let last = room.grants.get_mut(user_id).is_some_and(|grant| {
+        let last = present.grants.get_mut(user_id).is_some_and(|grant| {
             grant.clients = grant.clients.saturating_sub(1);
             grant.clients == 0
         });
         if last {
-            room.grants.remove(user_id);
+            present.grants.remove(user_id);
         }
     }
-    room.members = room.members.saturating_sub(1);
-    if room.members == 0 {
+    present.members = present.members.saturating_sub(1);
+    if present.members == 0 {
         close(&mut all, key, &mut room);
     }
 }
@@ -518,23 +545,25 @@ pub(crate) fn snapshot(key: &str) -> Option<String> {
 pub(crate) fn tick(events: &mut Vec<Event>) {
     let open: Vec<(String, Arc<Mutex<TextRoom>>)> = lock(rooms())
         .iter()
-        .map(|(key, room)| (key.clone(), Arc::clone(room)))
+        .map(|(key, open)| (key.clone(), Arc::clone(&open.room)))
         .collect();
     for (key, room) in open {
-        let (root_id, path, due): (String, String, Vec<String>) = {
+        let (root_id, path, present) = {
             let room = lock(&room);
+            (room.root_id.clone(), room.path.clone(), Arc::clone(&room.present))
+        };
+        let due: Vec<String> = {
             let now = Instant::now();
-            let due = room
+            lock(&present)
                 .grants
                 .iter()
                 .filter(|(_, grant)| grant.checked.elapsed() >= ACCESS_RECHECK && grant.retry_at <= now)
                 .map(|(user, _)| user.clone())
-                .collect();
-            (room.root_id.clone(), room.path.clone(), due)
+                .collect()
         };
         for user_id in due {
             let mut revoke = |user_id: String| {
-                lock(&room).grants.remove(&user_id);
+                lock(&present).grants.remove(&user_id);
                 events.push(Event::Revoked {
                     document_key: key.clone(),
                     user_id,
@@ -542,7 +571,7 @@ pub(crate) fn tick(events: &mut Vec<Event>) {
             };
             match access(&root_id, &path, &user_id, false) {
                 Ok(found) if found.can_edit => {
-                    if let Some(grant) = lock(&room).grants.get_mut(&user_id) {
+                    if let Some(grant) = lock(&present).grants.get_mut(&user_id) {
                         grant.checked = Instant::now();
                         grant.retry_at = grant.checked;
                         grant.failures = 0;
@@ -554,13 +583,13 @@ pub(crate) fn tick(events: &mut Vec<Event>) {
                         "co-edited {key}: the access of {user_id} was not checked again: {}",
                         refusal.message
                     );
-                    let stale = lock(&room)
+                    let stale = lock(&present)
                         .grants
                         .get(&user_id)
                         .is_some_and(|grant| grant.checked.elapsed() > ACCESS_STALE);
                     if stale {
                         revoke(user_id);
-                    } else if let Some(grant) = lock(&room).grants.get_mut(&user_id) {
+                    } else if let Some(grant) = lock(&present).grants.get_mut(&user_id) {
                         grant.failures = grant.failures.saturating_add(1);
                         let wait = Duration::from_secs(5u64.saturating_mul(1 << grant.failures.min(4)).min(60));
                         grant.retry_at = Instant::now() + wait;
@@ -575,7 +604,8 @@ pub(crate) fn tick(events: &mut Vec<Event>) {
 #[cfg(test)]
 pub(crate) fn age_grants(key: &str, by: Duration) {
     if let Some(room) = room_of(key) {
-        for grant in lock(&room).grants.values_mut() {
+        let present = Arc::clone(&lock(&room).present);
+        for grant in lock(&present).grants.values_mut() {
             grant.checked = grant.checked.checked_sub(by).unwrap_or(grant.checked);
             grant.retry_at = grant.retry_at.checked_sub(by).unwrap_or(grant.retry_at);
         }

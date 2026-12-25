@@ -43,6 +43,8 @@ object Native {
     /** Leave the calls of the page that went, on their account's server: what happened. */
     @JvmStatic external fun leaveLost(dataDir: String): String?
     @JvmStatic external fun ringAccount(dataDir: String, pushId: String): String?
+    /** How far the clock of `account`'s server was ahead of the phone's at its last answer, ms; `Long.MIN_VALUE`: not known. */
+    @JvmStatic external fun clockOffset(dataDir: String, account: String): Long
     @JvmStatic external fun callLink(callSessionId: String, account: String, video: Boolean, hangUp: Boolean): String?
     @JvmStatic external fun hangUp(callSessionId: String)
     /** A number the phone's dialer handed the app ([DialAccount]): the nonce of its link, or null for no number. */

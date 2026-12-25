@@ -1434,6 +1434,85 @@ fn an_out_map_keeps_what_the_actions_and_the_parameters_set() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The out-map of a call that a screen's or a section's condition passes by holds what a screen above set, a declared
+/// parameter, or nothing: not a value that came with the request.
+#[test]
+fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-passed-by-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("PassedBy")).unwrap();
+    let skipped = |name: &str| format!(r#"<if condition="read"><service-call name="get#Any" out-map="{name}"/></if>"#);
+    let shown = |name: &str| format!(r#"<label text="{name}: ${{{name} ?? 'none'}};"/>"#);
+    std::fs::write(
+        dir.join("PassedBy.xml"),
+        format!(
+            r#"<screen require-authentication="false">
+                <always-actions>{}<set field="earlier" from="found"/></always-actions>
+                <actions><set field="above" from="'the parent'"/></actions>
+                <widgets><subscreens-active/></widgets>
+            </screen>"#,
+            skipped("first")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("PassedBy/Page.xml"),
+        format!(
+            r#"<screen require-authentication="false">
+                <parameter name="asked"/>
+                <actions>{}{}{}<if condition="read"><set field="other" value="set"/></if></actions>
+                <widgets>{}{}{}{}{}{}
+                    <section name="Inner"><actions>{}</actions><widgets>{}</widgets></section>
+                    <section name="Ended"><actions><if condition="!read"><return/></if>
+                        <service-call name="get#Any" out-map="ended"/></actions><widgets>{}</widgets></section>
+                </widgets>
+            </screen>"#,
+            skipped("found"),
+            skipped("above"),
+            skipped("asked"),
+            shown("found"),
+            shown("above"),
+            shown("asked"),
+            shown("other"),
+            shown("first"),
+            shown("earlier"),
+            skipped("inner"),
+            shown("inner"),
+            shown("ended"),
+        ),
+    )
+    .unwrap();
+    let page = make_render(&world.factory)
+        .root_screen(dir.join("PassedBy.xml").to_string_lossy().into_owned())
+        .screen_path("/Page")
+        .parameters(parameters(&[
+            ("found", "sent"),
+            ("above", "sent"),
+            ("asked", "sent"),
+            ("other", "sent"),
+            ("inner", "sent"),
+            ("ended", "sent"),
+            ("first", "sent"),
+        ]))
+        .render()
+        .unwrap();
+    let text = page.body_text();
+    for expected in [
+        "found: none;",
+        "above: the parent;",
+        "asked: sent;",
+        "other: sent;",
+        "inner: none;",
+        "ended: none;",
+        "first: none;",
+        "earlier: sent;",
+    ] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A transition's success message is not shown beside the failure of its call (Big-Reviews1 A2-3: "Access token
 /// revoked" beside the error, the token still working): the JSON answer of a failed call carries the error and no
 /// success, and one that ran carries the success.

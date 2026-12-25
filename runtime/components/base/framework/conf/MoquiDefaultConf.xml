@@ -73,12 +73,13 @@
 
     <!-- The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
         public name out of reach (the provider down, the LAN up) an app connects to a local address of this server with
-        the ALPN moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
+        the ALPN moqui-lan/1, and this server presents its link key (edge@link-key) there, whose pin the app has from
         /qapps/clientConfig. enabled, the path (false: an app stays on the public name); discovery, the DNS-SD responder
         for _moqui._tcp (dev: on a dev instance only, true, false); addresses, local addresses to announce (host or
         host:port, comma or space separated), for a routed network, followed by the host's own interface addresses only
-        when this is set or discovery is on. The pin and addresses go only to a request signed in by a device's key. The
-        nodes behind one name may each present their own edge@link-key (an app keeps up to eight pins), or share one. -->
+        when this is set or discovery is on. The pins and addresses go only to a request signed in by a device's key. The
+        nodes behind one name may each present their own edge@link-key, or share one: the client config lists the pin of
+        each, and an app keeps exactly those of the last list (at most 32), each for 30 days after it was last named. -->
     <client-lan enabled="true" discovery="dev" addresses=""/>
 
     <!-- Chat (docs/interfaces/Chat-Keys.md, plans/archive/Comms-Messaging.md). server-name is the server name in the Matrix user IDs
@@ -1616,7 +1617,8 @@
         helper's log and the helper goes on; on, media processing is unavailable there, as it is on macOS and Windows.
         workers: the helpers, each a long-running process that runs one job at a time.
         threads: the threads a job may use (0: FFmpeg's own count).
-        queue: the jobs that may wait for a helper; past it a job is refused busy.
+        queue: the jobs that may wait for a helper; past it a job is refused busy. One user's take at most half of it; the
+        rest of theirs wait beside it, as long as each waits at most.
         job-timeout-seconds: a job's time limit, and the longest a job waits in the queue; past it the helper is ended and
         started again. A job that sends no progress for a minute is ended the same way.
         memory-limit-mb: a helper's memory limit, which it sets on itself where the system enforces one (setrlimit on
@@ -1637,8 +1639,9 @@
         An admin's own preset (a preset child) is FFmpeg's options set here only, never from a request, a screen or a
         row: name (letters, digits, - and _; a request names it as name or admin:name), container (the muxer), video-codec,
         audio-codec, options (name=value pairs apart by spaces, applied through FFmpeg's typed option calls) and filter (a
-        filter graph, held to the job's directories). It names no input or output, and is held to the codecs the helper
-        was built with. For example:
+        filter graph, held to the job's directories), and max-output-mb (the most a job of it writes; 0, or left out, is four
+        times the source and 1 GiB). It names no input or output, and is held to the codecs the helper was built with. For
+        example:
         <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
                 options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
     <media enabled="true" helper-command="moqui-gpl-helper" require-sandbox="false" workers="2" threads="0" queue="32"
@@ -1871,7 +1874,9 @@
         run-url-service, else the run-url template, gives the target of the commit statuses; a server whose accounts
         sign themselves up sets run-check-service, so the application decides whether a public account's own
         repository runs without approval. A job never runs on this server: the limits here are what a ci.xml may ask
-        for and what a runner may send. runner-enabled false answers the runner REST at /ci/runner/ as a path the server
+        for and what a runner may send. max-unowned-jobs-per-pool is the most jobs of runs without an owner that a pool
+        runs at once: empty is half the pool's maxConcurrent (one at least) with a run-check-service, which names the
+        owners, and no limit without one; 0 is no limit. runner-enabled false answers the runner REST at /ci/runner/ as a path the server
         does not know, so no runner (a container job's or a registered one's) claims, logs or ends a job over it while
         the engine still queues runs; read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md
         3.8, System's Services and ports).
@@ -1889,7 +1894,7 @@
             container-user="1000:1000" container-read-only-root="true" container-workdir="/workspace"
             container-tmp-mb="1024" container-workspace-mb="4096" max-services="4" schedule-min-minutes="15"
             pool-token-days="7" runner-token-days="90" max-repository-upload-bytes="10737418240" max-owner-upload-bytes="0"
-            max-untrusted-run-upload-bytes="1073741824"
+            max-untrusted-run-upload-bytes="1073741824" max-unowned-jobs-per-pool=""
             deploy-timeout-seconds="600" deploy-private-network="false"/>
 
     <!--
@@ -2048,7 +2053,7 @@
         <queue-kind name="chatWebhook" service="org.moqui.chat.ChatBridgeServices.apply#EdgeWebhook"/>
         <queue-kind name="chatMedia" service="org.moqui.chat.ChatBridgeServices.store#EdgeMedia"/>
         <replicate set="chatBridges">
-            <entity name="moqui.chat.ChatBridge" fields="typeEnumId,adapterName,statusId,webhookPublicKey,webhookToleranceSeconds"/>
+            <entity name="moqui.chat.ChatBridge" fields="typeEnumId,adapterName,statusId,held,webhookPublicKey,webhookToleranceSeconds"/>
         </replicate>
         <!-- attaching a local node (E10): the round trips of the Edge Node wizard's Test step, which the edge node
             answers back on the queue -->

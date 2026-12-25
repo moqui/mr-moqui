@@ -22,6 +22,7 @@ use candle_nn::ops::{rms_norm, softmax_last_dim};
 use candle_nn::LayerNorm;
 
 use super::{weights::File, Turns};
+use crate::ops::qwen4::vision::Pace;
 use crate::{Error, Result};
 
 const OP: &str = "glimmer.vision";
@@ -43,6 +44,7 @@ pub struct Vision {
     blocks: Vec<Block>,
     post: LayerNorm,
     adapter: [QMatMul; 3],
+    pace: Pace,
 }
 
 struct Linear(QMatMul, Tensor);
@@ -52,6 +54,15 @@ impl Linear {
         self.0.forward(x)?.broadcast_add(&self.1)
     }
 }
+
+/// The work of the projector's blocks for a token, four of its patches, in that of Qwen4's tower (27 blocks of 1,152 with
+/// 4,304 between, four patches too): about 4.5. No image was timed on the reference box.
+const WORK: f64 = {
+    const fn blocks(depth: usize, dim: usize, hidden: usize) -> f64 {
+        (depth * dim * (4 * dim + 2 * hidden)) as f64
+    }
+    blocks(DEPTH, DIM, HIDDEN) / blocks(27, 1152, 4304)
+};
 
 struct Block {
     before: LayerNorm,
@@ -136,6 +147,7 @@ impl Vision {
             blocks,
             post,
             adapter,
+            pace: Pace::of(WORK),
         })
     }
 
@@ -154,9 +166,24 @@ impl Vision {
 
     /// One f32 row per 28 by 28 pixels, with the input RMS normalization used by the text decoder.
     pub fn encode(&self, bytes: &[u8]) -> Result<Tensor> {
+        let started = std::time::Instant::now();
         let (pixels, w, h) = prepare(bytes)?;
         let grid = Grid::new(w, h);
-        self.run(&grid, &pixels).map_err(|e| Error::invalid(OP, e))
+        let rows = self.run(&grid, &pixels).map_err(|e| Error::invalid(OP, e))?;
+        if self.on_cpu() {
+            self.pace.took(w * h / 4, started.elapsed());
+        }
+        Ok(rows)
+    }
+
+    /// About how long an image of `tokens` takes where the projector runs on the CPU, by the last one it encoded here;
+    /// `None` on a GPU, where it is a second or two.
+    pub fn seconds(&self, tokens: usize) -> Option<f64> {
+        self.on_cpu().then(|| self.pace.seconds(tokens))
+    }
+
+    fn on_cpu(&self) -> bool {
+        self.patch.device().is_cpu()
     }
 
     fn run(&self, grid: &Grid, pixels: &[u8]) -> CandleResult<Tensor> {

@@ -9,6 +9,11 @@ import android.os.Bundle
 
 /** The system's consent dialog for the capture, each time; no window of its own. */
 class ScreenConsentActivity : Activity() {
+    companion object {
+        /** The ask this consent is of ([ScreenRules.Asks]). */
+        const val EXTRA_ASK = "ask"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // no touch through another app's window reaches the consent (tapjacking), as on every activity of the app
@@ -24,7 +29,7 @@ class ScreenConsentActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        ScreenShare.consented(applicationContext, resultCode, data)
+        ScreenShare.consented(applicationContext, intent.getLongExtra(EXTRA_ASK, 0L), resultCode, data)
         finish()
     }
 }

@@ -38,7 +38,9 @@ changes it).
   this browser's.
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
-  for bracketed paste ask first.
+  for bracketed paste ask first. What a program copies (a mouse drag in the apps, vim, tmux) goes to the clipboard of the
+  window that types, as it is copied: a window that watches copies nothing, nor does what a window shows again as it
+  attaches.
 - Scrolled up, a terminal keeps its place while output comes; **Jump to end**, over its last rows, goes back to the end,
   where it follows the output.
 - A program's clear of the screen (`clear`, Ctrl+L) keeps what a command line or a shell showed: it scrolls off into the
@@ -126,7 +128,7 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   <id>` (the id or its start; Tab completes it) makes the SSH window the session's, as a page's would be: the session's
   output is replayed, the window it was shown in is told "opened elsewhere", and Ctrl+\ detaches with the session
   still running. A command line or a host session asks what an attach from the browser asks, by the SSH peer's
-  address; another user's id is no such session.
+  address, and its permission and switch again while the window is open; another user's id is no such session.
 - **The pty.** `moqui term-exec` (a hidden mode of every server binary, the Desktop app's too) makes itself the session
   leader with the pty as its terminal and then becomes the program. Windows servers have no host sessions yet.
 - **The end.** A session ends with its program, as a terminal window does: what it wrote is read out for a second
@@ -198,7 +200,8 @@ far behind is let go and comes back by what it drew. Only your own watching wind
   user's windows on it close. A session's end ends its shares; they outlive a restart of the server.
 - A user with a share passes the same rules for the place as you do (a remote client needs `terminal@remote` and a
   recent sign-in), and the driving services read a shared session too, typing only where the share lets them.
-- `/termws?session=<id>&observe=1` watches; over SSH, `attach --view <id>`.
+- `/termws?session=<id>&observe=1` watches; over SSH, `attach --view <id>`, where what a program copies to the clipboard
+  is left out.
 
 ## Thread terminals
 
@@ -213,7 +216,7 @@ also opened and listed by its conversation:
 - Who may open one, in which directory, as which OS account and with what environment is the policy a crate gives
   (`moqui_core::terminal::ThreadTerminalPolicy`, through its `Extension`'s `terminal_policies`). With none, `thread` is
   not available. It needs a build with the dev tools, not a dev instance.
-- Its output is kept as a history of at most 8 MiB (rolling segments under `runtime/terminal/history/<username>/`).
+- Its output is kept as a history of at most 8 MiB (rolling segments under `runtime/terminal/history/<user id>/`).
   Started again after its program ended (`restart#TerminalSession`, or an attach with `"restart": true`), it runs
   again under the same id with its history first, and the socket says `restarted`; an attach's `maxHistory` limits
   the replay. `clear#TerminalSession` empties its kept output and history, and its windows are sent `cleared`.
@@ -226,8 +229,8 @@ A host session runs as the server's OS user (`terminal@run-as="server"`, the def
 `run-as="person"` runs each user's as their own OS account (plans/archive/Terminal-Fancy2.md §4.6): an administrator with
 `TERMINAL_HOST` maps users to accounts on System › Terminal Sessions › Accounts, and a user with none is refused host
 sessions (`noOsAccount`). The mapping is the user account's, by its id: a username changed later keeps it, and an
-account given a username another had does not get that one's OS account. Shares and recordings are kept by the account's
-id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
+account given a username another had does not get that one's OS account. A session, its shares and its recordings are
+kept by the account's id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
 not change: drop `terminal_os_account` and `terminal_session_share` and start the server, which makes them again, and
 name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
@@ -282,7 +285,8 @@ apps session cannot be driven.
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
-  them and nothing else).
+  them and nothing else). They open no session: a key made for the terminal acts in the sessions it drives with the
+  rights those were opened with, so give one only to a program that may do what those sessions may.
 - **What a wait matches.** Only what came after the last input a program sent: a pattern on the output since then, a
   prompt marked since then, so a quick command that ended before its wait counts, and the end marker of the command
   before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. A

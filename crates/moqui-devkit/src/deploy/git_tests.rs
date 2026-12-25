@@ -324,7 +324,7 @@ fn a_clone_goes_in_a_component_directory_under_the_runtime() {
     assert!(clone_directory(runtime, "/etc", &dirs).is_err());
     assert!(clone_directory(runtime, "tmp", &dirs).is_err());
     assert_eq!(
-        final_location(&runtime.join("components/addon/.staging-site"), "site"),
+        final_location(&runtime.join("components/addon/.staging-site-a1"), "site"),
         runtime.join("components/addon/site")
     );
     assert_eq!(Storage::parse(""), Some(Storage::Database));
@@ -1234,6 +1234,57 @@ fn a_one_time_fetch_token_is_kept_nowhere() {
         kept("component-kept", false),
         ("deploy".to_string(), "mqcd_0123".to_string())
     );
+    // a component that is removed is fetched no more: neither its row nor its repository's keeps the token
+    deployed(&entity, &[("accessToken", "mqcd_0123"), ("remoteUrl", SOURCE_URL)]);
+    crate::deploy::load::forget_token(factory, &entity, "site", "component-kept");
+    let token = |name: &str, key: &str, id: &str| {
+        let equals = moqui_core::entity::Condition::equals(key, moqui_lib::object::Value::string(id));
+        let row = entity.find(name).unwrap().condition(equals).one().unwrap().unwrap();
+        super::text(&row, "accessToken")
+    };
+    assert_eq!(token("moqui.server.DeployedComponent", "componentName", "site"), "");
+    assert_eq!(
+        token("moqui.resource.GitRepository", "repositoryId", "component-kept"),
+        ""
+    );
+}
+
+/// Each fetch stages into a directory of its own beside where the files go, which goes with it unless it is kept; a row names
+/// one of its own component there, and nothing else.
+#[test]
+fn a_fetch_stages_its_files_in_a_directory_of_its_own() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let parent = context.factory().runtime_dir().join("tmp/staging-test");
+    let (one, two) = (
+        super::staging(&parent, "site").unwrap(),
+        super::staging(&parent, "site").unwrap(),
+    );
+    assert_ne!(one.0, two.0);
+    for staged in [&one, &two] {
+        std::fs::create_dir_all(&staged.0).unwrap();
+        assert_eq!(final_location(&staged.0, "site"), parent.join("site"));
+    }
+    let (kept, gone) = (one.0.clone(), two.0.clone());
+    one.keep();
+    drop(two);
+    assert!(kept.is_dir() && !gone.exists());
+    let named = |directory: &str| {
+        let mut row = entity.make_value("moqui.server.DeployedComponent").unwrap();
+        row.set("stagedDirectory", moqui_lib::object::Value::string(directory));
+        super::staged_of(&row, "site", &parent.join("site"))
+    };
+    assert_eq!(named(&kept.file_name().unwrap().to_string_lossy()), Some(kept.clone()));
+    for other in [
+        "",
+        ".staging-site-",
+        ".staging-other-a1",
+        ".staging-site-a1/../../x",
+        "site",
+    ] {
+        assert_eq!(named(other), None, "{other}");
+    }
+    std::fs::remove_dir_all(&parent).unwrap();
 }
 
 /// An update of a component with no `DeployedComponent` row is the refusal "not deployed"; an error reading the row
@@ -1252,4 +1303,169 @@ fn an_update_of_no_row_is_not_deployed_and_a_database_error_stays_a_fault() {
         failed.kind()
     );
     assert_eq!(failed.message(), "the database did not answer");
+}
+
+/// A fetch by the git command ends when the other side says nothing for a while, over https and over ssh.
+#[test]
+fn a_fetch_ends_when_the_other_side_is_silent() {
+    let config = |url: &str, given: Vec<(String, String)>| {
+        super::ends_when_silent(&moqui_lib::remote_url::RemoteUrl::parse(url).unwrap(), None, given).unwrap()
+    };
+    let web = config("https://git.example.com/site.git", Vec::new());
+    assert!(
+        web.contains(&("http.lowSpeedTime".to_string(), "900".to_string())),
+        "{web:?}"
+    );
+    let pinned = vec![("core.sshCommand".to_string(), "ssh -o HostName=192.0.2.7".to_string())];
+    let ssh = config("ssh://git@git.example.com/site.git", pinned);
+    assert_eq!(ssh.len(), 1);
+    assert!(
+        ssh[0].1.starts_with("ssh -o HostName=192.0.2.7 -o ConnectTimeout=30 "),
+        "{ssh:?}"
+    );
+    // with no command of the server's yet, the operator's own (which this machine may have set for itself)
+    if let Ok(own) = moqui_git::operator_ssh(None) {
+        let ssh = config("ssh://git@git.example.com/site.git", Vec::new());
+        assert_eq!(ssh.len(), 1);
+        assert!(ssh[0].1.starts_with(&format!("{own} -o ConnectTimeout=30 ")), "{ssh:?}");
+    }
+}
+
+/// At start the directories that fetches left go: those older than a day that no component's row names.
+#[test]
+fn at_start_a_staging_directory_that_no_row_names_goes() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let runtime = context.factory().runtime_dir().join("tmp/sweep-test");
+    let parent = runtime.join(super::DEPLOYED_DIR);
+    let make = |name: &str, hours: u64| {
+        let path = parent.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("component.xml"), "<component/>").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        std::fs::File::open(&path).unwrap().set_modified(at).unwrap();
+        path
+    };
+    let left = [make(".staging-site-a1", 25), make(".staging-clone-17", 25)];
+    let kept = [
+        make(".staging-site-b2", 25),
+        make(".staging-site-c3", 23),
+        make("site", 25),
+    ];
+    deployed(
+        &entity,
+        &[("statusId", "DcpStaged"), ("stagedDirectory", ".staging-site-b2")],
+    );
+    assert_eq!(super::sweep_staging(context.factory(), &runtime, &entity), left.len());
+    assert!(left.iter().all(|path| !path.exists()) && kept.iter().all(|path| path.is_dir()));
+    std::fs::remove_dir_all(&runtime).unwrap();
+}
+
+/// While one deploy of a component runs, a preview, a deploy or a discard of it by hand does not come between: it is
+/// refused once it waited, and what is staged stays.
+#[test]
+fn what_is_staged_of_a_component_is_one_deploys_at_a_time() {
+    let (context, _entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let factory = context.factory();
+    let held = super::lock_component(factory, "site", std::time::Duration::ZERO).unwrap();
+    // the deploy that holds it goes on with its own preview and deploy
+    assert!(super::component_lock(factory, "site").is_ok());
+    let another = {
+        let factory = std::sync::Arc::clone(factory);
+        std::thread::spawn(move || super::lock_component(&factory, "site", std::time::Duration::ZERO).map(|_| ()))
+    };
+    let refused = another.join().unwrap().unwrap_err();
+    assert_eq!(refused.kind(), moqui_core::context::ErrorKind::Conflict);
+    assert!(
+        refused.to_string().contains("another deploy of site is under way"),
+        "{refused}"
+    );
+    drop(held);
+}
+
+/// A removal of a component whose files are where they were staged, not deployed yet or back there after a deploy that
+/// failed, deletes them, and leaves what stands where they would go. What is deployed is moved aside, also when files of a
+/// deploy that failed before are still staged. Its row names no staged files then, and it is not removed twice.
+#[test]
+fn a_removal_of_a_staged_component_deletes_its_staged_files() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let factory = context.factory();
+    let addon = factory.runtime_dir().join(super::DEPLOYED_DIR);
+    for (name, status, in_place) in [
+        ("stagedonly", "DcpStaged", false),
+        ("failedonce", "DcpFailed", false),
+        ("placedbyhand", "DcpDeployed", true),
+    ] {
+        let staging = format!(".staging-{name}-a1");
+        let (staged, other) = (addon.join(&staging), addon.join(name));
+        for directory in [&staged, &other] {
+            std::fs::create_dir_all(directory).unwrap();
+            std::fs::write(directory.join("component.xml"), "<component/>").unwrap();
+        }
+        let mut row = entity.make_value("moqui.server.DeployedComponent").unwrap();
+        for (field, value) in [
+            ("componentName", name),
+            ("source", "git"),
+            ("statusId", status),
+            ("stagedDirectory", staging.as_str()),
+            ("location", &*other.display().to_string()),
+        ] {
+            row.set(field, moqui_lib::object::Value::string(value));
+        }
+        row.create_or_update(&entity).unwrap();
+        let removed = crate::deploy::load::remove(factory, name, false).unwrap();
+        assert!(
+            matches!(removed, crate::deploy::load::Removed::MovedTo(ref moved) if moved.is_empty() != in_place),
+            "{name}"
+        );
+        assert!(
+            !staged.exists() && other.join("component.xml").is_file() != in_place,
+            "{name}"
+        );
+        let row = super::deployed_row(factory, name).unwrap().unwrap();
+        assert_eq!(
+            (&*super::text(&row, "statusId"), &*super::text(&row, "stagedDirectory")),
+            ("DcpRemoved", "")
+        );
+        std::fs::create_dir_all(&other).unwrap();
+        let again = crate::deploy::load::remove(factory, name, true).err().unwrap();
+        assert_eq!(again.kind(), moqui_core::context::ErrorKind::Conflict, "{again}");
+        assert!(other.is_dir());
+        std::fs::remove_dir_all(&other).unwrap();
+    }
+}
+
+/// A discard of what a preview staged deletes the access token kept for the component's fetches with it.
+#[test]
+fn a_discard_deletes_the_token_kept_for_the_fetches() {
+    let (context, entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let factory = context.factory();
+    deployed(
+        &entity,
+        &[
+            ("statusId", "DcpStaged"),
+            ("accessToken", "mqcd_0123"),
+            ("gitRepositoryId", "component-site"),
+            ("location", "/srv/runtime/components/addon/site"),
+        ],
+    );
+    let equals = |key: &str, id: &str| moqui_core::entity::Condition::equals(key, moqui_lib::object::Value::string(id));
+    let mut repository = entity.make_value("moqui.resource.GitRepository").unwrap();
+    repository.set("repositoryId", moqui_lib::object::Value::string("component-site"));
+    repository.set("accessToken", moqui_lib::object::Value::string("mqcd_0123"));
+    repository.create_or_update(&entity).unwrap();
+    let _scope = super::AttestedScope::enter(super::Attested {
+        component: "another".to_string(),
+        commit: "c".to_string(),
+        managed: true,
+    });
+    super::discard(factory, "site").unwrap();
+    let find = |name: &str, key: &str, id: &str| entity.find(name).unwrap().condition(equals(key, id)).one().unwrap();
+    assert!(find("moqui.server.DeployedComponent", "componentName", "site").is_none());
+    let repository = find("moqui.resource.GitRepository", "repositoryId", "component-site").unwrap();
+    assert_eq!(super::text(&repository, "accessToken"), "");
 }

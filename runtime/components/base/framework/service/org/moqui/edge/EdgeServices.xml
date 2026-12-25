@@ -201,6 +201,28 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="get" noun="PairingCodes" type="rust" location="moqui_core::service::edge::get_pairing_codes"
+            allow-remote="false">
+        <description>On a node that takes links: the pairing codes that still pair a node (not used, cancelled or expired),
+            the newest first: who made each, when, until when it is good and the one node it is for. A code itself is not
+            kept.</description>
+        <out-parameters><parameter name="codeList" type="List"><parameter name="code" type="Map">
+            <parameter name="pairingCodeId"/>
+            <parameter name="pairedNodeId"/>
+            <parameter name="createdDate" type="Timestamp"/>
+            <parameter name="createdByUserId"/>
+            <parameter name="expireDate" type="Timestamp"/>
+        </parameter></parameter></out-parameters>
+    </service>
+    <service verb="cancel" noun="PairingCode" type="rust" location="moqui_core::service::edge::cancel_pairing_code"
+            allow-remote="false">
+        <description>On a node that takes links: end one pairing code that was not used, so it pairs nothing. cancelled is
+            false when it was used, cancelled or expired already; a node it paired is revoked with
+            revoke#EdgeClient.</description>
+        <in-parameters><parameter name="pairingCodeId" required="true"/></in-parameters>
+        <out-parameters><parameter name="cancelled" type="Boolean"/></out-parameters>
+    </service>
+
     <service verb="get" noun="EdgeClients" type="rust" location="moqui_core::service::edge::get_edge_clients"
             allow-remote="false" transaction="ignore">
         <description>On a node that takes links (an edge node or an all-in-one node): the paired local nodes

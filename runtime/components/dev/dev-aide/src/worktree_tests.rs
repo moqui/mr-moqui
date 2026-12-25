@@ -15,8 +15,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    default_branch, ending, in_worktrees, kept_submodules, redirects, removal_refusal, session_refusal, tag_of,
-    worktree_dir, Ending,
+    default_branch, ending, in_worktrees, kept_submodules, may_discard, redirects, removal_refusal, session_refusal,
+    tag_of, worktree_dir, Ending,
 };
 use crate::git::{parse_status, Git};
 use crate::roots::{Root, RootKind};
@@ -298,4 +298,16 @@ fn the_rows_of_a_gone_conversation_are_swept() {
     let (_ec, mut bare) = crate::workspace::Context::of_roots(Vec::new());
     bare.facade = moqui_core::testing::open();
     super::sweep_gone(&bare);
+}
+
+/// The changes in a worktree are thrown away by who made it; those of a tree that is no worktree by whoever may write there.
+#[test]
+fn a_worktrees_changes_are_its_makers_to_discard() {
+    let ec = moqui_core::context::ExecutionContextFactory::test_context();
+    let _entered = ec.enter();
+    assert!(may_discard(&root("main", None, None)).is_ok());
+    let why = may_discard(&root("main-1", Some("main"), Some("C1")))
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("main-1 is another person's worktree"), "{why}");
 }

@@ -17,18 +17,47 @@ object CallRules {
      *  on a locked phone): the person has this long to answer it. */
     const val ASK_WATCHDOG_MS = 120_000L
 
-    /** How long a call's end is remembered, for a `ringEnded` that comes before its ring. */
+    /** The longest a ring rings, whatever its push says (the server's longest is minutes too). */
+    const val RING_MAX_MS = 5 * 60_000L
+
+    /** A ring this long past the server's end of it is over whatever time it says is left; an end farther than this from
+     *  the phone's clock says nothing, as that clock is wrong or the ring is late. */
+    const val RING_LATE_MS = 10 * 60_000L
+
+    /** How long a ring's end is remembered, for a `ringEnded` that comes before its ring. */
     const val ENDED_MEMORY_MS = 120_000L
+
+    /** The same for a call that is over for everyone: past [RING_LATE_MS] and [RING_MAX_MS] a ring of it is late. */
+    const val OVER_MEMORY_MS = 30 * 60_000L
+
+    /**
+     * How long a ring's end for [reason] keeps a ring of that call from being shown. A call that is over (`ended`) rings
+     * no more. After any other end the user may be called into it again: such an end counts only for the ring it came
+     * before, so not at all for a call that [rang] here.
+     */
+    fun endedMemory(reason: String, rang: Boolean): Long = when {
+        reason == "ended" -> OVER_MEMORY_MS
+        rang -> 0L
+        else -> ENDED_MEMORY_MS
+    }
 
     /**
      * When a ring received at [now] ends: from `ringSeconds`, the time left when the server sent it (so the phone's
-     * clock does not count), else from the server's `expiresAt`, else after [DEFAULT_RING_MS]. At or before [now] it
-     * is over already.
+     * clock does not count), else from the server's `expiresAt`, else after [DEFAULT_RING_MS]; at most [RING_MAX_MS]. At
+     * or before [now] it is over already.
+     *
+     * [clockOffset] is how far the server's clock was ahead of the phone's when it last answered (`Native.clockOffset`),
+     * null when that is not known. A ring whose `expiresAt` is [RING_LATE_MS] past is over: a push that comes late or
+     * again. It has to be past by the server's clock and by the phone's own, which may have been set since, so a phone
+     * with a wrong clock rings; with no offset known no ring is late.
      */
-    fun expiresAt(now: Long, ringSeconds: String?, expiresAt: String?): Long {
-        ringSeconds?.toLongOrNull()?.takeIf { it >= 0 }?.let { return now + it * 1000 }
-        expiresAt?.toLongOrNull()?.takeIf { it > 0 }?.let { return it }
-        return now + DEFAULT_RING_MS
+    fun expiresAt(now: Long, ringSeconds: String?, expiresAt: String?, clockOffset: Long? = null): Long {
+        val end = expiresAt?.toLongOrNull()?.takeIf { it > 0 }
+        if (end != null && clockOffset != null && end < now - RING_LATE_MS && end < now + clockOffset - RING_LATE_MS) return now
+        val left = ringSeconds?.toLongOrNull()?.takeIf { it >= 0 }
+        if (left != null) return now + minOf(left, RING_MAX_MS / 1000) * 1000
+        val here = end?.minus(clockOffset ?: 0L)?.takeIf { it in (now - RING_LATE_MS)..(now + RING_LATE_MS) }
+        return minOf(here ?: (now + DEFAULT_RING_MS), now + RING_MAX_MS)
     }
 
     /**

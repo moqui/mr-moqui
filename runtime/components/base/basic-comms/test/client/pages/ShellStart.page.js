@@ -106,6 +106,22 @@ test("the start screen is the home: no list of apps and no chat panel; Back from
     assert.equal(moqui.back.pop(), false, "Back again does not loop");
 });
 
+test("the Mesh radio dialog says when a message was left out, and what to do about it", async () => {
+    await mount();
+    const said = (name) => document.querySelector(".m-shell-mesh-" + name);
+    root.meshBox.open = true;
+    root.meshStatus = { available: true, configured: true, connected: true, linked: true };
+    await until(() => document.querySelector(".m-shell-mesh-status"), "the radio's status");
+    assert.ok(!said("contacts") && !said("shared"), "nothing to say");
+    root.meshStatus = Object.assign({}, root.meshStatus, { contactsError: "no answer in time", sharedPrefixMs: 1700000000000 });
+    await until(() => said("contacts") && said("shared"), "both");
+    assert.ok(/no answer in time.*connect it again/.test(said("contacts").textContent), said("contacts").textContent);
+    assert.ok(said("shared").textContent.includes(root.when(1700000000000)) && /remove the one/.test(said("shared").textContent), said("shared").textContent);
+    root.meshBox.open = false;
+    root.meshStatus = null;
+    await Vue.nextTick();
+});
+
 test("a link the host opens while the shell shows the start screen goes on its history", async () => {
     await mount();
     root.goHome();

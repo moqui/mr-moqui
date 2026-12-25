@@ -1297,6 +1297,15 @@ impl ClientHost {
         }
     }
 
+    /// How a raw request or a socket of this run connects.
+    fn dial(&self, timeout: Duration) -> raw::Dial {
+        raw::Dial {
+            insecure: self.insecure,
+            in_server: self.in_server.is_some(),
+            timeout,
+        }
+    }
+
     /// A wait of a load run in a server, at most [`IN_SERVER_MAX_WAIT`]; any wait for `moqui test-client`.
     fn capped(&self, wait: Duration) -> Duration {
         if self.in_server.is_some() {
@@ -1389,7 +1398,7 @@ impl ClientHost {
         self.allow(&self.server.join(target))?;
         let answer = {
             let held = lock(&session);
-            raw::send(&self.server, &held, &text, cookies, self.insecure, timeout)?
+            raw::send(&self.server, &held, &text, cookies, self.dial(timeout))?
         };
         let content_type = answer.header("content-type").unwrap_or("").to_string();
         lock(&session).absorb(&answer.url, &answer.headers, &content_type, &answer.body);
@@ -1616,8 +1625,7 @@ impl ClientHost {
                 &path,
                 &pairs(field(args, "headers")),
                 origin.as_deref(),
-                self.insecure,
-                self.capped(self.seconds(args, "timeout", self.timeout)),
+                self.dial(self.capped(self.seconds(args, "timeout", self.timeout))),
             )
         };
         let name = || sample_name(args, || format!("ws {}", path.split('?').next().unwrap_or("")));

@@ -121,7 +121,7 @@ wrap_with_args! {
       target_url: Option<&CefString>,
       _target_frame_name: Option<&CefString>,
       _target_disposition: WindowOpenDisposition,
-      _user_gesture: std::os::raw::c_int,
+      user_gesture: std::os::raw::c_int,
       popup_features: Option<&PopupFeatures>,
       window_info: Option<&mut WindowInfo>,
       client: Option<&mut Option<Client>>,
@@ -149,7 +149,10 @@ wrap_with_args! {
         let source_url = browser.as_deref()
           .and_then(|browser| browser.main_frame())
           .and_then(|frame| url::Url::parse(&CefString::from(&frame.url()).to_string()).ok());
-        handler(url, tauri_runtime::webview::NewWindowFeatures::new(size, position, NewWindowOpener::new(source_url)))
+        // MR Moqui patch: the handler can ask whether the user did it (by_user_gesture)
+        crate::web_hooks::deciding_by(user_gesture != 0, || {
+          handler(url, tauri_runtime::webview::NewWindowFeatures::new(size, position, NewWindowOpener::new(source_url)))
+        })
       } else { tauri_runtime::webview::NewWindowResponse::Allow };
       match response {
         tauri_runtime::webview::NewWindowResponse::Allow => {

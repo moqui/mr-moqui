@@ -108,8 +108,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="clean" noun="LlmCallContent" type="rust" location="moqui_llm::services::clean_call_content"
             authenticate="false" transaction-timeout="600">
-        <description>Clear the request and response content of the calls older than retentionDays (default the
-            llm-facade content-log retention-days). The job clean_LlmCallContent_daily runs it.</description>
+        <description>Clear the request and response content and the error text of the calls older than retentionDays
+            (default the llm-facade content-log retention-days); the error's class stays. The job clean_LlmCallContent_daily runs it.</description>
         <in-parameters><parameter name="retentionDays" type="Integer"/></in-parameters>
         <out-parameters><parameter name="clearedCount" type="Long"/></out-parameters>
     </service>

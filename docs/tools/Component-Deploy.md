@@ -183,7 +183,8 @@ again, each file in its own transaction. A rerun is safe: a record that is there
 `DeployedComponentHistory` keeps each load. **Remove** leaves a deployed component out at the next start: its directory
 moves to `.removed/` beside it. What it loaded stays until the restart, and its tables and data stay after. A working
 clone with changes that are not committed, or commits not pushed, is not removed at first: the screen lists the changes
-and asks again with **Remove Anyway**, which moves the clone aside with its changes.
+and asks again with **Remove Anyway**, which moves the clone aside with its changes. The access token kept for its fetches
+is deleted, so a later deploy from the same repository asks for it again.
 
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
@@ -213,8 +214,14 @@ component:
 A developer can edit and commit in a working clone. The written files of the other two are output: an update replaces
 them.
 
-**Fetch and Preview** fetches the branch and writes its files to `.staging-<name>` beside where they go, where
-discovery does not see them. It shows the same preview a load shows. A staged component then has three actions:
+**Fetch and Preview** fetches the branch and writes its files to a directory of their own beside where they go
+(`.staging-<name>-<random>`, which the component's row names), where discovery does not see them. A deploy puts in place the
+files of the commit it checked. A preview, a deploy, an update, a removal and a discard of one component run one at a
+time across the cluster: one that finds another under way waits ten seconds and is then refused, and so is an update when
+the component is at another commit than the one it was compared with. Directories that a fetch left are deleted at the
+start once they are a day old. A fetch by the `git` command (the clone storage) ends when an https server says nothing for
+15 minutes, or when an ssh connection is gone for two. It shows the same preview a load shows. A staged component then has
+three actions:
 
 - **Deploy** moves the files into place and loads the component, as Load does.
 - **At Next Start** moves them into place for the next start.
@@ -386,13 +393,16 @@ over the manager link, not by an attestation posted to its REST:
     `InstanceEnvironment` deploys (`repositoryId`, required), from that CI environment's `cloneUrl`, at a commit its
     pipeline passed; an image at the source repository and revision its `InstanceImage` records (`sourceRepositoryId`,
     `sourceRevision`, written by the pipeline that built it), never a commit a caller names. A major version of
-    Postgres, MySQL or OpenSearch is refused: that upgrade is the kind's own procedure.
+    Postgres, MySQL or OpenSearch is refused: that upgrade is the kind's own procedure. An image is deployed by its
+    name and tag as the row and the action show them, with no digest compared: what the registry has under that tag when
+    the host pulls it is what runs. A new `imageName` on the row empties the two, as they were of the old one. An `imageName` with a digest (`name@sha256:...`) names the bytes.
   - **Approval.** What it opens of the vault (a host's client key, a registry login, a replaced container's secret
     files, a database's admin login for its backup) is leased, and approving the deploy is opening that lease, unless
     the environment has machine access; a deploy's lease is never approved by its requester. With an approver group,
     a deploy by hand that opens nothing waits for another member's `approve#InstanceDeploy` (Approve on the action),
-    unless the environment is `singlePersonDeploy`. The caller is checked (INSTANCE_ADMIN and the group) before any
-    authorization is turned off.
+    unless the environment is `singlePersonDeploy`. The action says what each instance becomes, and only that runs: when
+    an image's row or the environment's instances were changed since, the deploy fails and is asked for again. The
+    caller is checked (INSTANCE_ADMIN and the group) before any authorization is turned off.
   - **The roll.** A change that touches a database backs it up first (the database kind's `backup#DatabaseInstance`,
     into the server's `-backups` volume, as `file.partial` renamed once whole, at most `manage@backup-wait-seconds`).
     Then one instance at a time: a cluster member is drained over the link, waited for until it reports itself drained
@@ -409,8 +419,9 @@ over the manager link, not by an attestation posted to its REST:
   with the registry login of the image it was, when the host no longer has it), and is refused when the instance's
   schema hash, read from its link now and recorded then, is not the same, or was not known (an mr-moqui instance
   reports it over its link, and the manager keeps it at each link and status): a schema change is not rolled back
-  (restore the backup the deploy made instead). The instance action `rollback` (`IatRollback`, which Monitor's recovery can ask for) is the
-  rollback of the instance's last deploy. A rollout paused in Monitor (the environment's `rolloutPausedDate`) stops a
+  (restore the backup the deploy made instead). The instance action `rollback` (`IatRollback`) is the rollback of the
+  instance's last deploy, and waits for another member as any deploy by hand does; Monitor's recovery runs it on its
+  approved decision, or alone where the environment allows automatic recovery. A rollout paused in Monitor (the environment's `rolloutPausedDate`) stops a
   roll before its next instance; a new container reports its image's version (`telemetry@service-version`) for
   Monitor's Releases.
 

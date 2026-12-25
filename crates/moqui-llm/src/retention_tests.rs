@@ -351,3 +351,44 @@ fn a_private_conversation_goes_after_its_days_with_its_workers_and_what_cites_it
     assert!(!exists(&facade, "moqui.agent.AgentScore", "agentRunId", "RT_PRIV_R"));
     assert!(exists(&facade, "moqui.agent.AgentScore", "agentRunId", "RT_PLAIN_R"));
 }
+
+#[test]
+fn a_conversation_made_private_keeps_only_the_lessons_an_administrator_approved() {
+    let facade = moqui_core::testing::open();
+    conversation(&facade, "RT_LESSONS", 1, "AgrCompleted");
+    let lesson = |id: &str, conversation: &str, status: &str| {
+        row(
+            &facade,
+            crate::memory::LESSON,
+            &[
+                ("lessonId", s(id)),
+                ("lessonText", s("Use the Find button first")),
+                ("skillName", s("data-reads")),
+                ("authorUserId", s("RT_USER")),
+                ("triggerText", s("What the user said")),
+                ("statusId", s(status)),
+                ("conversationId", s(conversation)),
+            ],
+        );
+    };
+    lesson("RT_L_PROPOSED", "RT_LESSONS", "AglProposed");
+    lesson("RT_L_REJECTED", "RT_LESSONS", "AglRejected");
+    lesson("RT_L_APPROVED", "RT_LESSONS", "AglApproved");
+    lesson("RT_L_OTHER", "RT_OTHER", "AglProposed");
+    crate::memory::add(&facade, "RT_USER", None, "Works on Fridays", None, Some("RT_LESSONS")).unwrap();
+    crate::retention::forget(&facade, "RT_LESSONS", "RT_USER").unwrap();
+    let has = |id: &str| exists(&facade, crate::memory::LESSON, "lessonId", id);
+    assert!(!has("RT_L_PROPOSED") && !has("RT_L_REJECTED"));
+    assert!(has("RT_L_APPROVED") && has("RT_L_OTHER"));
+    let approved = facade
+        .find(crate::memory::LESSON)
+        .unwrap()
+        .eq("lessonId", s("RT_L_APPROVED"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(crate::text_of(&approved, "triggerText"), None);
+    assert!(crate::text_of(&approved, "lessonText").is_some());
+    let kept = crate::memory::kept_of(&facade, "RT_USER", "RT_LESSONS").unwrap();
+    assert_eq!((kept.memories, kept.lessons), (1, 1));
+}

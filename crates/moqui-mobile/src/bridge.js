@@ -361,6 +361,8 @@
             // "started", "declined" (the person's Not now in the app's dialog) or "unavailable"
             start: (share) => ask("location_share_start", { share: { shareId: String((share && share.shareId) || "") } })
                 .then((answer) => (answer === "started" || answer === "declined" ? answer : "unavailable"), () => "unavailable"),
+            // the person extended the share in this page: its new end is not asked about (the host wants their tap)
+            extended: (shareId) => ask("location_share_extended", { share: { shareId: String(shareId || "") } }).then((ok) => ok === true, () => false),
             stop: (shareId) => invoke("location_share_stop", { shareId: String(shareId || "") }),
             status: () => ask("location_share_status").then((list) => (Array.isArray(list) ? list : []), () => [])
         });

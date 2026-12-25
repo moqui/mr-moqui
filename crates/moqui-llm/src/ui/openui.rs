@@ -1469,6 +1469,20 @@ pub fn prepare(
         (None, Some(patch), None) => (unfenced(patch).to_string(), None),
         (None, None, _) => return Ok(Err(vec![Problem::new(STATEMENT, "there is no program.").parse_error()])),
     };
+    // a patch adds to the program there is, so the length holds for the two together
+    if text.chars().count() > MAX_PROGRAM_CHARS {
+        let problem = if patch_text.is_some() {
+            Problem::new(
+                STATEMENT,
+                format!(
+                    "the canvas with this patch is longer than {MAX_PROGRAM_CHARS} characters; remove what it no longer needs (name = null) in the same patch, or change less."
+                ),
+            )
+        } else {
+            too_long()
+        };
+        return Ok(Err(vec![problem.parse_error()]));
+    }
     let parsed = parse(sources, &text)?;
     let problems = check(&parsed, previous.filter(|_| patch_text.is_some()), patch_text, paths);
     if !problems.is_empty() {
@@ -1484,6 +1498,14 @@ pub fn prepare(
         mutations: parsed.mutations.clone(),
         program: text,
     }))
+}
+
+/// The problem of a program over [`MAX_PROGRAM_CHARS`].
+fn too_long() -> Problem {
+    Problem::new(
+        STATEMENT,
+        format!("the program is longer than {MAX_PROGRAM_CHARS} characters."),
+    )
 }
 
 /// A problem the drawer reported after it drew a canvas (`canvasProblems`), mapped to its section and rule as the
@@ -1537,17 +1559,12 @@ impl super::Dialect for OpenUi {
         input: &super::WriteInput,
         paths: &dyn Paths,
     ) -> Result<super::Prepared, super::Refused> {
-        let too_long = [input.program.as_deref(), input.patch.as_deref()]
+        let long = [input.program.as_deref(), input.patch.as_deref()]
             .into_iter()
             .flatten()
             .any(|text| text.chars().count() > MAX_PROGRAM_CHARS);
-        if too_long {
-            let problem = Problem::new(
-                STATEMENT,
-                format!("the program is longer than {MAX_PROGRAM_CHARS} characters."),
-            )
-            .parse_error();
-            return Err(refused(&[problem], input));
+        if long {
+            return Err(refused(&[too_long().parse_error()], input));
         }
         let outcome = sources(factory).and_then(|sources| {
             prepare(

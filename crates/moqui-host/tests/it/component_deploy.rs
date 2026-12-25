@@ -431,7 +431,7 @@ fn a_staged_git_deploy_moves_into_place_and_loads() {
     );
     let factory = Arc::clone(gate.server.factory());
     let deployed = gate.runtime.join("components/addon");
-    let staged = deployed.join(".staging-hotgit");
+    let staged = deployed.join(".staging-hotgit-a1");
     for (path, text) in [
         ("component.xml", r#"<component name="hotgit" version="1.0"/>"#),
         (
@@ -451,6 +451,7 @@ fn a_staged_git_deploy_moves_into_place_and_loads() {
         row.set("source", Value::string("git"));
         row.set("storage", Value::string("database"));
         row.set("location", Value::string(deployed.join("hotgit").display().to_string()));
+        row.set("stagedDirectory", Value::string(".staging-hotgit-a1"));
         row.set("statusId", Value::string("DcpStaged"));
         row.create(&facade).unwrap();
     });

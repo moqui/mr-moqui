@@ -43,26 +43,51 @@ fn compile_errors_within(compiler_source: &str, templates: &[String], limit: Dur
     let js = Standalone::start(MEMORY_LIMIT, past_deadline);
     let list = serde_json::to_string(templates).map_err(|err| Error::new(err.to_string()))?;
     {
-        js.run(compiler_source)
-            .map_err(|err| Error::new(format!("the Vue compiler did not load: {err}")))?;
+        load_compiler(&js, compiler_source)?;
         let script = format!(
             "(function () {{ var errors = []; {list}.forEach(function (template, index) {{
                 VueCompilerDOM.compile('<div>' + template + '</div>', {{ mode: 'function', hoistStatic: false,
                     onError: function (err) {{ errors.push(index + ': ' + err.code + ' ' + err.message + (err.loc ? ' at ' + err.loc.start.line + ':' + err.loc.start.column : '')); }} }});
             }}); return JSON.stringify(errors); }})()"
         );
-        COMPILE_DEADLINE.with(|deadline| deadline.set(Some(Instant::now() + limit)));
-        let json: Result<String, Error> = js
+        let _until = Until::after(limit);
+        let json: String = js
             .text(&script)
-            .map_err(|err| Error::new(format!("the Vue compiler failed: {err}")));
-        COMPILE_DEADLINE.with(|deadline| deadline.set(None));
-        serde_json::from_str(&json?).map_err(|err| Error::new(err.to_string()))
+            .map_err(|err| Error::new(format!("the Vue compiler failed: {err}")))?;
+        serde_json::from_str(&json).map_err(|err| Error::new(err.to_string()))
     }
 }
 
 /// Whether the compile deadline of this thread has passed: the runtimes' interrupt.
 fn past_deadline() -> bool {
     COMPILE_DEADLINE.with(Cell::get).is_some_and(|at| Instant::now() >= at)
+}
+
+/// The deadline of what this thread runs in such a runtime, lifted when dropped.
+struct Until;
+
+impl Until {
+    fn after(limit: Duration) -> Self {
+        COMPILE_DEADLINE.with(|deadline| deadline.set(Some(Instant::now() + limit)));
+        Self
+    }
+}
+
+impl Drop for Until {
+    fn drop(&mut self) {
+        COMPILE_DEADLINE.with(|deadline| deadline.set(None));
+    }
+}
+
+/// Run the compiler's bundle in `js`, stopped at a deadline of its own: a project may have its own copy of it.
+fn load_compiler(js: &Standalone, source: &str) -> Result<(), Error> {
+    load_compiler_within(js, source, COMPILE_TIME_LIMIT)
+}
+
+fn load_compiler_within(js: &Standalone, source: &str, limit: Duration) -> Result<(), Error> {
+    let _until = Until::after(limit);
+    js.run(source)
+        .map_err(|err| Error::new(format!("the Vue compiler did not load: {err}")))
 }
 
 /// A runtime that has the compiler loaded, kept for the thread: loading the bundle costs more than a compile.
@@ -75,14 +100,13 @@ thread_local! {
     static COMPILE_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// How long one template compile may run.
+/// How long the load of the compiler, and one template compile, may run.
 const COMPILE_TIME_LIMIT: Duration = Duration::from_secs(20);
 
 fn compiler_for(source: &str) -> Result<Compiler, Error> {
     // `compile_render` sets `COMPILE_DEADLINE`: without the interrupt a template that loops the compiler never stops.
     let js = Standalone::start(MEMORY_LIMIT, past_deadline);
-    js.run(source)
-        .map_err(|err| Error::new(format!("the Vue compiler did not load: {err}")))?;
+    load_compiler(&js, source)?;
     Ok(Compiler { js })
 }
 
@@ -121,13 +145,11 @@ fn compile_render_within(compiler_source: &str, template: &str, limit: Duration)
                 onError: function (err) {{ errors.push(err.code + ' ' + err.message + (err.loc ? ' at ' + err.loc.start.line + ':' + err.loc.start.column : '')); }} }});
                 return JSON.stringify({{ code: result.code, errors: errors }}); }})()"
         );
-        COMPILE_DEADLINE.with(|deadline| deadline.set(Some(Instant::now() + limit)));
-        let json: Result<String, Error> = compiler
+        let _until = Until::after(limit);
+        let json: String = compiler
             .js
             .text(&script)
-            .map_err(|err| Error::new(format!("the Vue compiler failed: {err}")));
-        COMPILE_DEADLINE.with(|deadline| deadline.set(None));
-        let json = json?;
+            .map_err(|err| Error::new(format!("the Vue compiler failed: {err}")))?;
         let parsed: serde_json::Value = serde_json::from_str(&json).map_err(|err| Error::new(err.to_string()))?;
         let errors: Vec<String> = parsed["errors"]
             .as_array()
@@ -386,12 +408,11 @@ fn script_templates(script: &str, limit: Duration) -> Result<Vec<(Vec<String>, S
             return JSON.stringify(out); }})()",
         script_body(script)
     );
-    COMPILE_DEADLINE.with(|deadline| deadline.set(Some(Instant::now() + limit)));
-    let found: Result<String, Error> = js
+    let _until = Until::after(limit);
+    let found: String = js
         .text(&source)
-        .map_err(|err| Error::new(format!("its script did not run: {err}")));
-    COMPILE_DEADLINE.with(|deadline| deadline.set(None));
-    serde_json::from_str(&found?).map_err(|err| Error::new(err.to_string()))
+        .map_err(|err| Error::new(format!("its script did not run: {err}")))?;
+    serde_json::from_str(&found).map_err(|err| Error::new(err.to_string()))
 }
 
 /// Literal template properties of client-only code. Looking at syntax keeps package initialization
@@ -625,7 +646,7 @@ pub fn served_qvue(make: &str) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{compile_errors_within, compile_render_within, qvue_parts, script_templates};
+    use super::{compile_errors_within, compile_render_within, load_compiler_within, qvue_parts, script_templates};
 
     #[test]
     fn a_qvue_template_ends_before_its_script_whose_strings_may_hold_templates() {
@@ -647,6 +668,15 @@ mod tests {
         let err = script_templates("for (;;) {}", Duration::from_millis(100)).unwrap_err();
         assert!(err.to_string().contains("did not run"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_compiler_that_loops_as_it_loads_stops_at_the_deadline() {
+        let js = super::Standalone::start(super::MEMORY_LIMIT, super::past_deadline);
+        assert!(load_compiler_within(&js, "while (true) {}", Duration::from_millis(100)).is_err());
+        // the deadline ends with the load
+        assert!(!super::past_deadline());
+        assert!(load_compiler_within(&js, "var VueCompilerDOM = {};", Duration::from_secs(10)).is_ok());
     }
 
     #[test]

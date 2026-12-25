@@ -351,6 +351,35 @@ impl Context {
         );
         Err(LibError::new(format!("{what} is upstream: extend it in {site}")))
     }
+
+    /// That the current user may move or delete what `resolved` is with all that is in it: each file of a directory is one
+    /// they may open and write by its own path. A link in it goes as a link, wherever it leads.
+    pub(crate) fn may_take(&self, root: &Root, resolved: &confine::Resolved) -> Result<(), LibError> {
+        self.may_write(root, &resolved.relative)?;
+        let mut left = vec![(resolved.entry.clone(), resolved.real.clone())];
+        while let Some((path, relative)) = left.pop() {
+            if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            let entries = std::fs::read_dir(&path).map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+            for entry in entries {
+                let entry = entry.map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+                if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    continue;
+                }
+                let inside = format!("{relative}/{}", entry.file_name().to_string_lossy());
+                let may = self.resolve(root, &inside).and_then(|_| self.may_write(root, &inside));
+                may.map_err(|why| {
+                    LibError::new(format!(
+                        "{} is not moved or deleted whole, for what is in it: {why}",
+                        resolved.relative
+                    ))
+                })?;
+                left.push((entry.path(), inside));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn text(parameters: &Parameters, key: &str) -> String {
@@ -484,8 +513,15 @@ fn get_roots(
         out.insert("fileRootId".into(), Value::string(&file.root.id));
         out.insert("filePath".into(), Value::string(&file.relative));
     }
-    out.insert("roots".into(), json_value(&context.roots));
-    out.insert("gitAvailable".into(), Value::Bool(context.git().available()));
+    let git_available = context.git().available();
+    let mut roots = serde_json::to_value(&context.roots).unwrap_or_default();
+    if flag(parameters, "instructions") && git_available {
+        for (row, root) in roots.as_array_mut().into_iter().flatten().zip(&context.roots) {
+            row["followed"] = crate::agent::agents_file::followed(&context, root).unwrap_or_default();
+        }
+    }
+    out.insert("roots".into(), json_value(&roots));
+    out.insert("gitAvailable".into(), Value::Bool(git_available));
     out.insert("tier".into(), Value::string(context.tier.name()));
     out.insert("siteComponents".into(), json_value(&context.settings.site_components));
     out.insert("upstreamEdits".into(), Value::Bool(context.upstream_edits()));
@@ -651,7 +687,7 @@ pub(crate) fn directory_entries(
     let read = std::fs::read_dir(path).map_err(|err| LibError::new(format!("{dir}: {err}")))?;
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if confine::HIDDEN.contains(&name.as_str()) {
+        if confine::is_hidden(&name) {
             continue;
         }
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
@@ -1308,7 +1344,7 @@ fn rename_path(
     let _authz = ec.disable_authz();
     let from = context.resolve(root, &text(parameters, "path"))?;
     let to = context.resolve(root, &text(parameters, "to"))?;
-    context.may_write(root, &from.relative)?;
+    context.may_take(root, &from)?;
     context.may_write(root, &to.relative)?;
     if !from.path.exists() {
         return Err(LibError::new(format!("{} is not there", from.relative)));
@@ -1345,7 +1381,7 @@ fn rename_path(
             )?
             .checked("mv")?;
     } else {
-        std::fs::rename(&from.path, &to.path).map_err(|err| LibError::new(err.to_string()))?;
+        std::fs::rename(&from.entry, &to.entry).map_err(|err| LibError::new(err.to_string()))?;
     }
     audit::record(
         &context.facade,
@@ -1386,6 +1422,16 @@ fn delete_path(
     Ok(out)
 }
 
+/// Delete the entry `resolved` names: a directory with all that is in it, and of a symlink the link alone.
+pub(crate) fn delete_entry(resolved: &confine::Resolved) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(&resolved.entry)?.is_dir() {
+        std::fs::remove_dir_all(&resolved.entry)
+    } else {
+        // a link to a directory is a directory of its own kind on Windows
+        std::fs::remove_file(&resolved.entry).or_else(|err| std::fs::remove_dir(&resolved.entry).map_err(|_| err))
+    }
+}
+
 /// `path` removed (a directory with all in it), with its audit row (`detail`, as a save's) and the reload that takes it
 /// out of the running server and the index. `base` is the hash the file must still have. Out: the reload's report.
 ///
@@ -1399,19 +1445,14 @@ pub(crate) fn remove_path(
     base: Option<&str>,
     detail: Option<serde_json::Value>,
 ) -> Result<Value, LibError> {
-    context.may_write(root, &resolved.relative)?;
+    context.may_take(root, resolved)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
     let before = std::fs::read(&resolved.path).ok().map(|bytes| sha256(&bytes));
     if base.is_some() && before.as_deref() != base {
         return Err(LibError::new("it changed meanwhile, so it was not deleted"));
     }
     context.confirm_conf(root, resolved)?;
-    if resolved.path.is_dir() {
-        std::fs::remove_dir_all(&resolved.path)
-    } else {
-        std::fs::remove_file(&resolved.path)
-    }
-    .map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
+    delete_entry(resolved).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
     audit::record(
         &context.facade,
         &Write {
@@ -1787,8 +1828,9 @@ fn store_credential(
         .unwrap_or_default();
     let url_prefix = crate::vcs::url_prefix(&remote).ok_or_else(|| {
         LibError::new(format!(
-            "a token is for an https remote; {} has none ({remote}): give the remote's URL",
-            found.label
+            "a token is for an https remote; {} has none ({}): give the remote's URL",
+            found.label,
+            crate::vcs::hide_logins(&remote)
         ))
     })?;
     let mut find = context.facade.find(CREDENTIAL)?.eq("rootId", Value::string(&root));

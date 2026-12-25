@@ -32,8 +32,8 @@ pub(in crate::service) fn register(
     Ok(())
 }
 
-/// `purge#SecretAccessLog`: delete the rows older than the retention (`purgedCount`); a page that fails is left for the
-/// next run.
+/// `purge#SecretAccessLog`: delete the rows older than the retention (`purgedCount`); a chunk that fails is left for the
+/// next run, and the call is an error.
 fn purge_secret_access_log(
     _parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -53,7 +53,8 @@ const AUDIT_LOG: &str = "moqui.entity.EntityAuditLog";
 /// `purge#EntityAuditLog`: delete the audit log rows of `entityNames` (comma separated) more than `daysToKeep` days old
 /// (`recordsRemoved`). Nothing without both. The log is create-only, so a script cannot delete from it; this is the one
 /// way, for the job with no user signed in or a holder of `ADMIN_OPERATION_MANAGE`, who may also set the job's
-/// parameters.
+/// parameters. What of one entity cannot be deleted is left for the next run, the others go on, and the call is an error
+/// that names it.
 fn purge_entity_audit_log(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -89,6 +90,7 @@ fn purge_entity_audit_log(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut count = 0_i64;
+    let mut failed = Vec::new();
     for name in names.split(',').map(str::trim).filter(|name| !name.is_empty()) {
         // a name with a mistake in it would keep everything without a word
         if facade.with_entity(name, |_, _, _| Ok(())).is_err() {
@@ -107,6 +109,19 @@ fn purge_entity_audit_log(
             );
         }
         count = count.saturating_add(purged.deleted);
+        if purged.failed_chunks > 0 {
+            failed.push(format!("{} chunks of {name}", purged.failed_chunks));
+        }
+    }
+    if !failed.is_empty() {
+        return Err(LibError::new(format!(
+            "The audit log was not purged of {} and they are left for the next run; {count} rows were deleted",
+            failed.join(", ")
+        )));
     }
     Ok(removed(count))
 }
+
+#[cfg(test)]
+#[path = "secret_access_tests.rs"]
+mod tests;

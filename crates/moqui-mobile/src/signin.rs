@@ -13,8 +13,9 @@
  */
 
 //! A sign-in to a known web site in a screen of the app's own (`moquiDesktop.siteSignIn(site)`, SiteSignIn.kt): the
-//! user signs in on the site's own page in a separate WebView, and the page that asked gets the site's session cookie,
-//! so its server can read the user's data on that site for them. Only the sites named here, only a server page
+//! app says which server gets the session, the user signs in on the site's own page in a separate WebView whose cookies
+//! are gone afterwards, and the page that asked gets the site's session cookie, so its server can read the user's data on
+//! that site for them. Only the sites named here, only a server page
 //! (`moqui-app`) in the main webview (`commands::site_sign_in`), and one sign-in at a time: a new one ends the one
 //! before, whose page hears none. The cookie goes only to the page that asked, as the answer of its command.
 

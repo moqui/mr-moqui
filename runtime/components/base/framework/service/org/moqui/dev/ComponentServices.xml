@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
             location="moqui_devkit::deploy::services::preview_component_deploy" allow-remote="false" outside-effect="resource">
         <description>Fetch a branch of a git URL (https or ssh) into a repository kept as storage (database: a db
             GitRepository; bare: a remote GitRepository mirror on disk; clone: a working clone, by the git command, in a
-            component directory), write its files to .staging-name beside where they go, and answer what deploying
+            component directory), write its files to a directory of their own beside where they go, and answer what deploying
             would do, as preview#ComponentLoad does. Needs the sealed COMPONENT_DEPLOY permission, and on a production
             instance moqui_conf__component_deploy__enabled=true.</description>
         <in-parameters>

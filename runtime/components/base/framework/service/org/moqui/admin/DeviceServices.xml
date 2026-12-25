@@ -72,7 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
             device stops when not seen for idleTimeoutMinutes (the route group's default, a week; 5 to 43200) or after
             lifetimeDays (365; at most 730), and may be held to ipAllowed. A retry with the same operationKey answers the
             first registration without a code. The registration is evidence in the audit log. The framework knows no
-            organization: the caller scopes the display account. Needs ADMIN_ACCESS_MANAGE.</description>
+            organization: the caller scopes the display account. Needs ADMIN_ACCESS_MANAGE and a sign-in in the last five
+            minutes (UserSecurityChecks.assertRecentAuth), which a retry does not.</description>
         <in-parameters>
             <parameter name="deviceName" required="true"/>
             <parameter name="routeGroupId" required="true"/>
@@ -106,7 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
             as it is shown: once, to the administrator who registered the device, within fifteen minutes of the
             registration, and kept only as its hash. Refused, as a reason, for another administrator's registration, a
             device already in use or ended, a code already shown, or a registration left too long. Showing it is evidence
-            in the audit log. Needs ADMIN_ACCESS_MANAGE.</description>
+            in the audit log. Needs ADMIN_ACCESS_MANAGE and a sign-in in the last five minutes.</description>
         <in-parameters>
             <parameter name="deviceId" required="true"/>
             <parameter name="codeMinutes" type="Integer"/>

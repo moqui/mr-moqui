@@ -601,7 +601,13 @@ fn volumes_and_networks_are_made_inspected_and_removed() {
     host.remove_volume("pg-main-data").unwrap();
     assert!(host.create_volume("../x", &[]).is_err());
 
-    host.create_network("moqui-prod", &json!({}), false).unwrap();
+    assert_eq!(host.network_labels("moqui-prod").unwrap(), None);
+    host.create_network("moqui-prod", &json!({ "moqui.environment": "prod" }), false)
+        .unwrap();
+    assert_eq!(
+        host.network_labels("moqui-prod").unwrap(),
+        Some([("moqui.environment".to_string(), "prod".to_string())].into())
+    );
     assert!(
         host.create_network("moqui-prod", &json!({}), false).is_err(),
         "there already"

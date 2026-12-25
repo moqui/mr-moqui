@@ -19,7 +19,8 @@ The code is taken on web pages only: the server's sign-in page and a PASS site's
   them cancels the recovery.
 - Using it takes the **password and the recovery's code**. They open one page: the setting up of a new authenticator app, for
   thirty minutes, in that session. The app's first code ends every earlier factor and printed code, the other sessions, the
-  login keys (apps, access tokens, MCP clients) and the app passwords, and signs the person in, in one transaction. SSH keys
+  login keys (apps, access tokens, MCP clients), the app passwords and, within a minute, the open SSH connections that were
+  signed in by the password, and signs the person in, in one transaction. SSH keys, with the connections they opened,
   and phones stay, as with "sign out everywhere"; end them on the User page if the lost device held them.
 - A code makes **one new factor**. Until then, and within its own time, the password and the same code open the page again,
   after a closed browser for example: with another secret, and the page before is worth nothing.

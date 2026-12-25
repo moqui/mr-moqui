@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="rotationDays"><default-field title="Rotation age"><display text="${rotationDays || 'none'}"/></default-field></field>
                     <field name="due"><default-field title="Due"><display text="${due ? 'Yes' : 'No'}"/></default-field></field>
                     <field name="how"><default-field title="How">
-                        <display text="${waitText ? waitText : rotatable ? (deposited ? 'By the manager, once a member takes it in' : 'By the manager') : byHand}"/>
+                        <display text="${waitText ? waitText : rotatable ? (deposited ? ec.l10n.localize('By the manager, once a member takes it in') : ec.l10n.localize('By the manager')) : byHand}"/>
                     </default-field></field>
                     <field name="rotate"><default-field title="">
                         <link url="requestRotation" text="Rotate" link-type="hidden-form"

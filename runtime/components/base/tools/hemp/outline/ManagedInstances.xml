@@ -49,7 +49,8 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="eu9z6" kind="button" label="Start, Stop, Restart, Remove">
             <shows>the state, health and version of the instance</shows>
-            <response>the host does it; a removal keeps the data unless its volumes are chosen too</response>
+            <response>the host does it; a removal keeps the data unless its volumes are chosen too, and has the database
+                user the instance leaves locked, which can be asked for again on its page</response>
             <link type="designs" ref="story/ManageInstances#a2q79"/>
             <link type="designs" ref="story/ManageInstances#ap1u6"/>
             <link type="designs" ref="framework:story/Operate#aei8g"/>
@@ -57,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Stop"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Restart"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Remove"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#LockDatabase"/>
             <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#InstanceState"/>
         </element>
         <element id="e9b8a" kind="form" label="Deploy">

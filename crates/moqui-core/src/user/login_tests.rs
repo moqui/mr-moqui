@@ -2807,6 +2807,59 @@ fn an_app_password_sign_in_holds_no_sealed_permission_but_its_routes() {
     assert_eq!(session::narrow_scope(), None);
 }
 
+/// Each piece of work of a session that signed in by an app password has the scope of it, and so has the work it starts;
+/// the work of a session with a whole sign-in has none.
+#[test]
+fn the_later_work_of_a_session_keeps_the_scope_of_its_sign_in() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    narrow_bed(&facade, "xmpp");
+    internal_login_scoped("ada", Some(XMPP_SCOPE)).unwrap();
+    assert!(session::narrow_credential());
+    assert_eq!(session::narrow_scope().as_deref(), Some(XMPP_SCOPE));
+    assert!(!crate::user::has_permission("CONF_EDIT").unwrap());
+    let origin = crate::service::pool::current_origin().expect("an origin for the work it starts");
+    assert_eq!(origin.floor_scope.as_deref(), Some(XMPP_SCOPE));
+    logout_local().unwrap();
+    for whole in [None, Some("")] {
+        let ctx = ctx.factory().new_context();
+        let _guard = ctx.enter();
+        internal_login_scoped("ada", whole).unwrap();
+        assert!(!session::narrow_credential());
+        assert!(crate::user::has_permission("CONF_EDIT").unwrap());
+    }
+}
+
+/// Work run as a user who is the caller is as narrow as the caller, and work run as another has that user's own rights.
+#[test]
+fn work_as_the_caller_keeps_the_scope_of_their_sign_in() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    narrow_bed(&facade, "dav");
+    create_user(&facade, "bob", "Secret2!", |_| {});
+    let work = || {
+        (
+            crate::user::withhold::floor_scope(),
+            crate::user::has_permission("CONF_EDIT").unwrap(),
+        )
+    };
+    let narrow = (Some("dav".to_string()), false);
+    internal_login_user("ada").unwrap();
+    assert_eq!(crate::user::as_user("ada", work), Some((None, true)));
+    // and as a row says it was asked for
+    let kept = crate::user::as_user("ada", || {
+        crate::user::withhold::set_narrowing(None, Some("dav"));
+        work()
+    });
+    assert_eq!(kept, Some(narrow.clone()));
+    logout_local().unwrap();
+    internal_login_scoped("ada", Some("dav")).unwrap();
+    assert_eq!(crate::user::as_user("ada", work), Some(narrow));
+    assert_eq!(crate::user::as_user("bob", work), Some((None, false)));
+    // what the account itself holds, however it is signed in
+    assert_eq!(crate::user::as_user_whole("ada", work), Some((None, true)));
+}
+
 /// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password of `scope`:
 /// the password it gives back.
 fn narrow_bed(facade: &EntityFacade, scope: &str) -> String {

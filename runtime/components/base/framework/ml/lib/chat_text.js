@@ -226,7 +226,14 @@ function reply(model, o, tools, ids, started, onToken) {
     const message = atem ? model.tok.token_to_id("<|message|>") : null
     let header = atem ? [] : null
     const schema_reply = !!o.schema
-    const schema_grammar = () => new ec.ml.Grammar(model.tok, {schema: o.schema})
+    const schema_grammar = () => {
+        try {
+            return new ec.ml.Grammar(model.tok, {schema: o.schema})
+        } catch (e) {
+            // the schema is the caller's
+            throw new Error("request refused: the response's schema: " + String((e && e.message) || e))
+        }
+    }
     const r = {
         // the reply's own grammar (a response schema), or a tool call's once the model opens one
         grammar: schema_reply && !thinking_now && !atem ? schema_grammar() : null,

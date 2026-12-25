@@ -126,6 +126,74 @@ fn parse_id(value: Option<&Value>) -> Option<ObjectId> {
     text(value).and_then(|hex| ObjectId::from_hex(hex.as_bytes()).ok())
 }
 
+/// The commits every ref of the repository pointed to before `update`.
+fn prior_tips(update: &EntityValue) -> Vec<ObjectId> {
+    text(update.get("priorTips"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|hex| ObjectId::from_hex(hex.as_bytes()).ok())
+        .collect()
+}
+
+/// The changes a user made whose note of who pushed what (`GitCommitPush`) is not whole, so who pushed is read from
+/// their refs, which [`GitProvider::gc_roots`] keeps for it: more commits than are noted, or the note failed
+/// (`pushersLeftOut` Y), or its events have not come to it, or failed before (no `pushersLeftOut` yet).
+pub(crate) fn pushers_not_noted() -> Condition {
+    Condition::and(vec![
+        Condition::is_not_null("userId"),
+        Condition::or(vec![
+            Condition::equals("pushersLeftOut", Value::string("Y")),
+            Condition::and(vec![
+                Condition::is_null("pushersLeftOut"),
+                Condition::is_in(
+                    "ecaStatus",
+                    ["recording", "pending", "running", "failed"]
+                        .map(Value::string)
+                        .to_vec(),
+                ),
+            ]),
+        ]),
+    ])
+}
+
+/// The commits `update` was the first to bring to its repository, however many, from its refs that were made or are being
+/// made.
+///
+/// # Errors
+///
+/// When the repository no longer has a commit one of them points to, or cannot be read.
+pub(crate) fn commits_brought(
+    provider: &GitProvider,
+    facade: &moqui_core::entity::EntityFacade,
+    update: &EntityValue,
+) -> Result<Vec<String>, Error> {
+    let refs = {
+        let _rows = rows_guard();
+        facade
+            .find(GIT_UPDATE_REF)?
+            .eq("updateId", update.get("updateId").cloned().unwrap_or(Value::Null))
+            .condition(Condition::is_in(
+                "result",
+                ["ok", "pending"].map(Value::string).to_vec(),
+            ))
+            .list()?
+    };
+    let repo = provider.repo(&text(update.get("repositoryId")).unwrap_or_default())?;
+    let store = repo.store.as_ref();
+    let mut tips = Vec::new();
+    for id in refs.iter().filter_map(|row| parse_id(row.get("newObjectId"))) {
+        if store.find(&id)?.is_none() {
+            return Err(Error::new(format!("{id} is not there")));
+        }
+        // a tag of something else than a commit brings none
+        tips.extend(peel_to_commit(store, &id)?);
+    }
+    Ok(revwalk::new_commits(store, &tips, &prior_tips(update))?
+        .iter()
+        .map(|commit| commit.id.to_string())
+        .collect())
+}
+
 fn now_millis() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
@@ -190,6 +258,9 @@ impl GitProvider {
                     // the rules after the change run in another context, which knows of the agent only by this
                     if let Some(agent_id) = moqui_core::user::withhold::agent_at_work() {
                         update.set("agentId", Value::string(agent_id));
+                    }
+                    if let Some(scope) = moqui_core::user::withhold::floor_scope() {
+                        update.set("narrowScope", Value::string(scope));
                     }
                     update.set("ecaStatus", Value::string(status));
                     update.create(&entity)?;
@@ -324,7 +395,7 @@ impl GitProvider {
 
     /// Keep who brought the commits a change is the first to bring (`GitCommitPush`, for `get#GitCommitPushers`):
     /// those its new refs reach and the refs before did not, at most `git-server` `eca-max-commits`. A commit a
-    /// change before this one brought keeps that change's user.
+    /// change before this one brought keeps that change's user. Whether all of them are kept.
     fn record_pushers(
         &self,
         update: &EntityValue,
@@ -332,26 +403,20 @@ impl GitProvider {
         user_id: &str,
         store: &dyn GitStore,
         made: &[RefUpdate],
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         const GIT_COMMIT_PUSH: &str = "moqui.resource.GitCommitPush";
         let entity = self.entity()?;
         if !entity.table_ready(GIT_COMMIT_PUSH) {
-            return Ok(());
+            return Ok(false);
         }
-        let tips: Vec<ObjectId> = made
-            .iter()
-            .filter_map(|reference| reference.new)
-            .filter_map(|id| peel_to_commit(store, &id).ok().flatten())
-            .collect();
+        let mut tips: Vec<ObjectId> = Vec::new();
+        for id in made.iter().filter_map(|reference| reference.new) {
+            tips.extend(peel_to_commit(store, &id)?);
+        }
         if tips.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
-        let hidden: Vec<ObjectId> = text(update.get("priorTips"))
-            .unwrap_or_default()
-            .split_whitespace()
-            .filter_map(|hex| ObjectId::from_hex(hex.as_bytes()).ok())
-            .collect();
-        let commits = revwalk::new_commits(store, &tips, &hidden)?;
+        let commits = revwalk::new_commits(store, &tips, &prior_tips(update))?;
         let ids: Vec<String> = commits
             .iter()
             .rev()
@@ -382,7 +447,7 @@ impl GitProvider {
                 row.create(&entity)?;
             }
         }
-        Ok(())
+        Ok(ids.len() == commits.len())
     }
 
     /// The heads of the current user's open merge requests pushed for review in a repository.
@@ -652,7 +717,8 @@ impl GitProvider {
         // the caller's transaction, and the caller's own context (a screen's Run again, a test) comes back when it is
         // dropped, a panic in a rule included, so the rest of the caller's request is never the pusher's; a pusher who
         // may not sign in, one whose account is gone, and an update with no user have the events run with no user,
-        // never as the caller (SEC-GIT-94); a change an agent made has them run as that agent's work
+        // never as the caller (SEC-GIT-94); a change an agent made has them run as that agent's work, and one made by a
+        // narrow credential (an app password, an access token) with what that credential may
         let run = || match self.run_post_events(&update, &refs) {
             Ok(errors) => errors,
             Err(err) => vec![err.message().to_string()],
@@ -660,14 +726,15 @@ impl GitProvider {
         let pusher = text(update.get("userId"));
         let caller = moqui_core::user::current_user_id().ok().flatten();
         let agent = text(update.get("agentId"));
+        let scope = text(update.get("narrowScope"));
         let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()));
         let errors = match factory {
-            Some(factory) if pusher.is_none() || pusher != caller || agent.is_some() => {
+            Some(factory) if pusher.is_none() || pusher != caller || agent.is_some() || scope.is_some() => {
                 let context = factory.new_context();
                 let _entered = context.enter();
                 match pusher.as_deref().map(|user_id| (user_id, username_of(entity, user_id))) {
                     Some((_, Some(username))) => {
-                        if let Err(err) = moqui_core::user::internal_login_user(&username) {
+                        if let Err(err) = moqui_core::user::internal_login_scoped(&username, scope.as_deref()) {
                             tracing::warn!(update = update_id, "git update events run with no user: {err}");
                         }
                     }
@@ -833,11 +900,20 @@ impl GitProvider {
                 change_type: text(row.get("changeType")).unwrap_or_default(),
             })
             .collect();
-        // who brought the new commits, whatever rules listen: one that fails is logged and the events still run
-        if let Some(user_id) = text(update.get("userId")) {
-            if let Err(err) = self.record_pushers(update, &repository_id, &user_id, store, &made) {
+        // who brought the new commits, whatever rules listen: one that fails is logged and the events still run. Once
+        // each is noted that stands: the tips may be collected before the events are run again
+        let noted = text(update.get("pushersLeftOut")).as_deref() == Some("N");
+        if let Some(user_id) = text(update.get("userId")).filter(|_| !noted) {
+            let kept = self.record_pushers(update, &repository_id, &user_id, store, &made);
+            if let Err(err) = &kept {
                 tracing::error!(repository = %repository_id, "the pushers of new commits were not kept: {err}");
             }
+            let left_out = if matches!(kept, Ok(true)) { "N" } else { "Y" };
+            let _rows = rows_guard();
+            self.entity()?
+                .find(GIT_UPDATE)?
+                .eq("updateId", update.get("updateId").cloned().unwrap_or(Value::Null))
+                .update_all([("pushersLeftOut".to_string(), Value::string(left_out))])?;
         }
         let entity = self.entity()?;
         let transactions = entity.transactions_for(GIT_UPDATE)?;
@@ -1072,11 +1148,7 @@ fn commits_by_ref<'a>(
     limit: usize,
     walk: &mut CommitWalk<'_>,
 ) -> (CommitsByRef<'a>, bool) {
-    let mut hidden: Vec<ObjectId> = text(update.get("priorTips"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .filter_map(|hex| ObjectId::from_hex(hex.as_bytes()).ok())
-        .collect();
+    let mut hidden = prior_tips(update);
     let mut order: Vec<&RefUpdate> = made.iter().filter(|reference| reference.new.is_some()).collect();
     order.sort_by_key(|reference| {
         (

@@ -773,8 +773,54 @@ fn people_at_a_record_are_told_who_comes_and_goes() {
         names(&[("a1", 1)]),
         "what did not reach it is told again"
     );
+    shows(&bob, 4, true, false);
+    shows(&bob, 4, true, true);
+    assert_eq!(
+        told(watches),
+        names(&[("a1", 1), ("a2", 1)]),
+        "he stopped and went on: who asked in between asks again"
+    );
+    assert!(told(watches).is_empty(), "once");
+    shows(&ada, 1, true, true);
+    shows(&ada, 1, true, false);
+    assert_eq!(told(watches), names(&[("b1", 1)]), "what one did oneself is no news");
+    for key in [&ada, &ada2] {
+        watches.people_not_told(&super::PeopleNews {
+            key: key.clone(),
+            socket: 1,
+            records: Vec::new(),
+        });
+    }
+    assert_eq!(
+        told(watches),
+        names(&[("a1", 1), ("a2", 1)]),
+        "neither tab was reached: that is no news of their user"
+    );
     watches.clear_tab(&bob);
     assert_eq!(told(watches), names(&[("a1", 0), ("a2", 0)]));
+}
+
+/// Past the most users that are told apart, one who comes and goes is among the many and no news.
+#[test]
+fn one_of_very_many_at_a_record_is_no_news() {
+    let facade = open();
+    let watches = facade.watches();
+    let users: Vec<TabKey> = (100..170).map(|at| tab(&format!("u{at}"), &format!("t{at}"))).collect();
+    for (socket, key) in (1..).zip(&users) {
+        at_record(watches, key, socket, true, false);
+    }
+    assert_eq!(told(watches).len(), 70);
+    let types_twice = |at: usize| {
+        for editing in [true, false] {
+            let mut live = live(&[("s1", 1)], 1);
+            live.editing = editing;
+            watches.show(users[at].clone(), session("S"), at as u64 + 1, live);
+        }
+    };
+    types_twice(69);
+    assert!(told(watches).is_empty(), "the last of 70");
+    types_twice(0);
+    assert_eq!(told(watches).len(), 69, "one of the first is news to all others");
 }
 
 /// The people of another member of the cluster are told as those here are, and it is told of these.
@@ -802,6 +848,12 @@ fn people_on_another_member_are_seen() {
     assert!(watchers
         .iter()
         .any(|one| &*one.key.user == "bob" && one.key.tab.is_empty() && one.editing));
+    for editing in [false, true] {
+        watches.people_elsewhere("other", vec![here(&[("ada", false), ("bob", editing)])]);
+    }
+    assert_eq!(told(watches), names(&[("a1", 1)]), "he stopped there and went on");
+    watches.people_elsewhere("other", vec![here(&[("ada", false), ("bob", true)])]);
+    assert!(told(watches).is_empty(), "told the same twice");
     watches.nobody_at("other");
     assert_eq!(told(watches), names(&[("a1", 0)]));
     watches.clear_tab(&ada);

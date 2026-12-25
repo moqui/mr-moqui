@@ -22,7 +22,7 @@
      Nav cards           │ ┌─ Changed last ───────────────────────────────────────────────────────────────────────┐ │ Chat Bridge Type                    17  ████████           │
  ◂ Home                  │ │ All enumerations                                                                     │ │ UOM Type                            16  ████████           │
                          │ │   Contrived        Example Type             <today> hh:mm                         │ │ Entity Comparison Opera…            14  ███████            │
-                         │ │   Inspired         Example Type             <today> hh:mm                         │ │ Agent Harness Driver                13  ██████             │
+                         │ │   Inspired         Example Type             <today> hh:mm                         │ │ Managed instance action             14  ███████            │
                          │ │   Made Up          Example Type             <today> hh:mm                         │ │ One series, one brand color; the table behind it is the    │
                          │ │   Real World       Example Type             <today> hh:mm                         │ │ List screen.                                               │
                          │ │   Approve device   Agent Code Access Action <today> hh:mm                         │ └────────────────────────────────────────────────────────────┘

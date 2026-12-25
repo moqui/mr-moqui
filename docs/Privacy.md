@@ -95,6 +95,9 @@ nothing of you.
   sends it to your server; with a UnifiedPush distributor app (such as ntfy), that app gets an endpoint for each
   account under a random name. Either way the messages are sealed to the account's own keys on this phone, so neither
   Google nor the distributor can read them.
+- **The picture of a sender from outside** (a message from another system, such as an XMPP or fediverse contact) is
+  fetched for its notification from the address the message names, so that host sees the phone's network address; it gets
+  no cookie and nothing about you. It is kept for a day, and goes when you sign the account out.
 - **Android's WebView** shows the server's pages. It sends Google no usage metrics of this app. Its Safe Browsing
   check, which Android keeps on, compares the addresses the pages load against a list on the phone that Google updates.
 - **No backup.** The app's data is not in Android's cloud backup. A phone with no screen lock lets whoever holds it
@@ -114,10 +117,11 @@ nothing of you.
   you can read.
 - **Chromium**, which shows the pages, reaches Google for two things: its component updater, which keeps the
   certificate revocation and Certificate Transparency lists current, and a spelling dictionary the first time a
-  language is checked. Its Safe Browsing is off.
+  language is checked. Its Safe Browsing is off, so neither the app's web tabs nor their downloads are checked against
+  its lists.
 - **Updates**, where a build has an update feed (the project's builds have none yet): when the release check finds a
   newer release, the app asks that feed for its update, and installs only one signed by the project's key, after you
-  choose "Install update …".
+  choose "Install update …". An app installed from a `.deb` or `.rpm` asks no feed: its item opens the release page.
 
 ## Removing your data
 

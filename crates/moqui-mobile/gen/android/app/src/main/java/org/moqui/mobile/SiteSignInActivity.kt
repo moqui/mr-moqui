@@ -10,27 +10,32 @@ import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * The screen of a site's sign-in ([SiteSignIn.start]): the site's own sign-in page in a WebView of its own, with a bar
- * to close it. It answers once, with the session cookie or with none.
+ * The screen of a site's sign-in ([SiteSignIn.start]): the app's words on what the server gets, and once the user goes
+ * on, the site's own sign-in page in a WebView of its own, with a bar to close it. It answers once, with the session
+ * cookie or with none.
  */
 class SiteSignInActivity : Activity() {
     companion object {
         const val SITE = "site"
+        const val SERVER = "server"
+        private const val AGREED = "agreed"
     }
 
     private var name = ""
     private var site: SiteSignIn.Site? = null
     private var answered = false
+    /** The user went on from the app's words to the site's page. */
+    private var agreed = false
     private var web: WebView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,8 +48,13 @@ class SiteSignInActivity : Activity() {
             return
         }
         site = known
-        // an old session of the site's would answer at once: the user signs in again
-        if (savedInstanceState == null) SiteSignIn.forget(known)
+        // Android ended the app meanwhile and made this screen again: the page that asked is gone
+        if (savedInstanceState != null && SiteSignIn.asked != name) {
+            answer("")
+            return
+        }
+        agreed = savedInstanceState?.getBoolean(AGREED) == true
+        val server = intent.getStringExtra(SERVER).orEmpty()
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -53,25 +63,81 @@ class SiteSignInActivity : Activity() {
             setPadding(dp(16), dp(8), dp(8), dp(8))
         }
         val title = TextView(this).apply {
-            text = "Sign in to " + known.title
+            text = getString(R.string.site_sign_in_title, known.title, server)
             setTextColor(Color.WHITE)
             textSize = 17f
         }
         val close = Button(this).apply {
-            text = "Close"
+            text = getString(R.string.site_sign_in_close)
             setOnClickListener { answer("") }
         }
         bar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(close)
 
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(24, 24, 27))
+        }
+        // edge to edge (Android 15+): keep the bar and the page clear of the system bars and the keyboard
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setContentView(root)
+        if (agreed) root.addView(page(known, savedInstanceState), rest())
+        else explain(root, known, server)
+    }
+
+    /** What is under the bar. */
+    private fun rest() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+
+    /** The app's own words before the site's page: who gets the session, and what it can do with it. */
+    private fun explain(root: LinearLayout, known: SiteSignIn.Site, server: String) {
+        val words = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        words.addView(TextView(this).apply {
+            text = getString(R.string.site_sign_in_text, server, known.title)
+            setTextColor(Color.WHITE)
+            textSize = 16f
+        })
+        val scroll = ScrollView(this).apply { addView(words) }
+        val go = Button(this).apply {
+            text = getString(R.string.ask_continue)
+            setOnClickListener {
+                if (agreed || answered) return@setOnClickListener
+                agreed = true
+                // an old session of the site's would answer at once: the user signs in again
+                SiteSignIn.forget(known) {
+                    if (answered || isDestroyed) return@forget
+                    root.removeView(scroll)
+                    root.addView(page(known, null), rest())
+                }
+            }
+        }
+        words.addView(go, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+        root.addView(scroll, rest())
+    }
+
+    /** The site's own page, from its start or as `saved` left it. */
+    private fun page(known: SiteSignIn.Site, saved: Bundle?): WebView {
         val view = WebView(this)
+        SiteSignIn.apart(view)
         web = view
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+        SiteSignIn.cookies().setAcceptCookie(true)
+        SiteSignIn.cookies().setAcceptThirdPartyCookies(view, true)
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
@@ -95,30 +161,14 @@ class SiteSignInActivity : Activity() {
                 return true
             }
         }
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(24, 24, 27))
-        }
-        // edge to edge (Android 15+): keep the bar and the page clear of the system bars and the keyboard
-        root.setOnApplyWindowInsetsListener { v, insets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                v.setPadding(i.left, i.top, i.right, i.bottom)
-            } else {
-                @Suppress("DEPRECATION")
-                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-            }
-            insets
-        }
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
-        if (savedInstanceState == null) view.loadUrl(known.start) else view.restoreState(savedInstanceState)
+        // a screen made again before its page had begun has nothing to go back to
+        if (saved == null || view.restoreState(saved) == null) view.loadUrl(known.start)
+        return view
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(AGREED, agreed)
         web?.saveState(outState)
     }
 
@@ -132,7 +182,10 @@ class SiteSignInActivity : Activity() {
     private fun answer(cookie: String) {
         if (answered) return
         answered = true
+        if (SiteSignIn.asked == name) SiteSignIn.asked = null
         Native.siteSignInDoneSafe(name, cookie)
+        web?.stopLoading()
+        site?.let { SiteSignIn.forget(it) }
         finish()
     }
 
@@ -147,6 +200,8 @@ class SiteSignInActivity : Activity() {
         if (!answered && isFinishing) answer("")
         web?.destroy()
         web = null
+        // what the page set between the answer and its end
+        if (isFinishing) site?.let { SiteSignIn.forget(it) }
         super.onDestroy()
     }
 }

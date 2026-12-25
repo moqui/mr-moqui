@@ -55,7 +55,7 @@ if [ "${1:-}" = "--inside" ]; then
         echo "FAIL: --print-setup of a binary its user could replace does not install a copy" >&2
         exit 1
     fi
-    echo "srv ALL=(root) NOPASSWD: $unsafe term-exec *" >/etc/sudoers.d/moqui-term-unsafe
+    echo "srv ALL=(root) NOPASSWD: $unsafe term-exec --run-as *" >/etc/sudoers.d/moqui-term-unsafe
     chmod 0440 /etc/sudoers.d/moqui-term-unsafe
     refused=$(sudo -u srv script -qec "sudo -n -- $unsafe term-exec --run-as $ACCOUNT --spec-file /nonexistent" /dev/null 2>&1 || true)
     rm /etc/sudoers.d/moqui-term-unsafe

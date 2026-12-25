@@ -306,7 +306,7 @@ route, call handling, voicemail, the pair room, recording and captions are the s
   number whose calls are by its bridge and only from that bridge's gateway. The leg rings (`session-info` ringing), and
   answering it sends `session-accept`. A call out proposes to `<outside>@<gateway>` (on a bridge's session, from the
   node that holds it), and the gateway's `proceed` gets the `session-initiate`; a proposal not taken up in a minute is
-  retracted. `transport-info` candidates join the session; `session-terminate` ends it either way; hold
+  retracted. `transport-info` candidates join the session (at most 32 addresses a call); `session-terminate` ends it either way; hold
   and resume are `session-info` with hold music, as for a trunk's caller.
 - **Media** (`src/sip/jingle_media.rs`): str0m as a full ICE agent with DTLS-SRTP on a socket from `sip-server@rtp-ports`
   (its host candidate the engine's public address), Opus, PCMU or PCMA, decoded and resampled to the room's 48 kHz. The
@@ -614,7 +614,8 @@ REGISTER is refused (403) without a challenge, so a phone pointed here is not bl
 **Phones and their credentials.** A user adds a phone in Comms, Settings, Desk and soft phones
 (`SipDeviceServices.create#SipDevice`). Its credentials are generated: a ten-digit username and a 22-character random
 password. They show once, with the domain, the port and the transport, each with a copy button; the password is never
-stored. What is kept (`SipDeviceVerifier`, encrypted) is a digest verifier per algorithm for `sip-server@domain`: HA1 =
+stored. Adding a phone, and a new password for one, ask a sign-in in the last five minutes
+([Recent-Auth](../security/Recent-Auth.md)). What is kept (`SipDeviceVerifier`, encrypted) is a digest verifier per algorithm for `sip-server@domain`: HA1 =
 H(username:realm:password), as RFC 7616 and RFC 8760 define it.
 
 - **Profiles.** A standard phone has a SHA-256 verifier only. The registrar challenges with SHA-256 first and MD5 second
@@ -732,6 +733,9 @@ gate.
 - **Caller ID is authorized per user.** A user presents only a number granted to them (`PhoneNumberUser`).
 - **Limits.**
   - Concurrent phone calls: 20 in all, 2 per user.
+  - Where the calls that come in on trunks go is decided for as many at once as a quarter of the request workers
+    (`tools@request-pool-max`, at least 2); the others wait their turn while their callers do. The calls of one paired
+    node have half of those places, and those of all paired nodes leave one.
   - Calls a day: 100 per user, 1,000 in all.
   - Each is a `VoicePolicy` value, and a user's own setting can lower its own, never raise it.
   - A user's calls count the numbers they forward to, add to a call or transfer a call to.

@@ -251,6 +251,10 @@ impl Running<Vec<String>> for TunnelsRun {
         self.ports.first().map(|port| port.address)
     }
 
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        self.ports.iter().map(|port| port.address).collect()
+    }
+
     /// The notes on the ports left off change with no port of its own changing.
     fn apply(&mut self, notes: &Vec<String>) {
         self.notes.clone_from(notes);

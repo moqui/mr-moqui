@@ -20,11 +20,15 @@ const make = (entityName, fields) => {
     row.create()
 }
 const rows = (entityName, conditions) => Array.from(ec.entity.find(entityName).condition(conditions).disableAuthz().list())
-function as(username, action) {
+// answered: as one who confirmed who they are, which an internal login does not
+function as(username, action, answered = true) {
     ec.user.internalLoginUser(username)
-    ec.artifactExecution.enableAuthz()
-    try {
+    const run = () => {
+        ec.artifactExecution.enableAuthz()
         return action()
+    }
+    try {
+        return answered ? UserSecurityChecks.recentAuthAnswered(run) : run()
     } finally {
         ec.message.clearErrors()
         ec.user.internalLoginUser("john.doe")
@@ -110,16 +114,19 @@ feature("a device is registered by an access administrator for a display account
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_DEV_UNREGISTERED", userId: wallId, fromDate: 0})
         out.group = as(registrar, () => invoke(S + "register#Device", parameters))
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", wallId).disableAuthz().deleteAll()
+        // the registrar confirms who they are for the registration, and not for its retry
+        out.asked = as(registrar, () => invoke(S + "register#Device", parameters), false)
         registered = as(registrar, () => invoke(S + "register#Device", Object.assign({operationKey: "spec-dev-1"}, parameters)))
-        out.again = as(registrar, () => invoke(S + "register#Device", Object.assign({operationKey: "spec-dev-1"}, parameters)))
+        out.again = as(registrar, () => invoke(S + "register#Device", Object.assign({operationKey: "spec-dev-1"}, parameters)), false)
         out.listed = as(registrar, () => invoke(S + "find#Devices", {displayUserId: wallId}))
         return out
     },
-    then({denied, person, noParameter, group, again, listed}) {
+    then({denied, person, noParameter, group, asked, again, listed}) {
         denied.error.includes("ADMIN_ACCESS_MANAGE")
         person.applied === false && person.reasonCode == "DISPLAY_ACCOUNT"
         noParameter.applied === false && noParameter.reasonCode == "PARAMETER_REQUIRED"
         group.applied === false && group.reasonCode == "DISPLAY_GROUP"
+        asked.error.includes("Confirm it is you")
         registered.error == "" && registered.applied === true
         ;/^[a-z2-9]{4}(-[a-z2-9]{4}){4}$/.test(registered.registrationCode)
         // a retry answers the first registration, with no code: it was shown once

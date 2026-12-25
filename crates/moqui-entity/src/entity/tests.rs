@@ -2357,8 +2357,13 @@ fn the_global_sequenced_id_prefix_is_put_in_front_of_bank_ids() {
         super::sequenced_id_primary(&facade, "SomeName", None, None).unwrap(),
         "G7"
     );
+    let sequence_form = |id: &str| super::sequence::is_sequence_form(&facade, id);
+    assert!(sequence_form("G7") && sequence_form("1000"));
+    assert!(!sequence_form("G") && !sequence_form("") && !sequence_form("G7-a"));
+    assert!(!sequence_form("0b9c6c4e-2f1d-4a8e-9a57-3f0f5f6a1c2b"));
     // An empty prefix is none, as the framework conf has it.
     let plain = crate::testing::open();
+    assert!(!super::sequence::is_sequence_form(&plain, "G7"));
     plain.temp_set_sequenced_id_primary("SomeName", 7, 10);
     assert_eq!(
         super::sequenced_id_primary(&plain, "SomeName", None, None).unwrap(),
@@ -2617,6 +2622,60 @@ fn an_accounts_identity_fields_are_found_by_origin() {
     assert!(!own.iter().any(|name| name == "userFullName"));
     // the password rule is unchanged by it
     assert!(super::sensitive::secret_fields(&facade, "spec.identity.UserLoginAgain").is_empty());
+}
+
+/// A view's fields read from an encrypted one are found through a column, complex, case or expression alias and views of
+/// views; the others are not.
+#[test]
+fn a_views_encrypted_fields_are_found_by_origin() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let dir = std::env::temp_dir().join(format!("moqui-encrypted-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("EncryptedViews.xml"),
+        r#"<entities>
+            <entity entity-name="Kept" package="spec.encrypted">
+                <field name="keptId" type="id" is-pk="true"/>
+                <field name="label" type="text-medium"/>
+                <field name="ownText" type="text-medium" encrypt="true"/>
+            </entity>
+            <view-entity entity-name="KeptView" package="spec.encrypted">
+                <member-entity entity-alias="KE" entity-name="spec.encrypted.Kept"/>
+                <alias name="keptId" entity-alias="KE"/>
+                <alias name="label" entity-alias="KE"/>
+                <alias name="plain" entity-alias="KE" field="ownText"/>
+                <alias name="joined" type="text-medium"><complex-alias operator="||">
+                    <complex-alias-field entity-alias="KE" field="label"/>
+                    <complex-alias-field entity-alias="KE" field="ownText"/></complex-alias></alias>
+                <alias name="raw" type="text-medium"><complex-alias expression="UPPER(KE.OWN_TEXT)"/></alias>
+                <alias name="rawLabel" type="text-medium"><complex-alias expression="UPPER(KE.LABEL)"/></alias>
+                <alias name="chosen" type="text-medium"><case><when expression="KE.LABEL IS NULL">
+                    <complex-alias><complex-alias-field entity-alias="KE" field="ownText"/></complex-alias></when>
+                    <else><complex-alias><complex-alias-field entity-alias="KE" field="label"/></complex-alias></else>
+                </case></alias>
+                <alias name="shown" pq-expression="label + joined"/>
+                <alias name="shownLabel" pq-expression="label + '!'"/>
+            </view-entity>
+            <view-entity entity-name="KeptAgain" package="spec.encrypted">
+                <member-entity entity-alias="KV" entity-name="spec.encrypted.KeptView"/>
+                <alias name="keptId" entity-alias="KV"/>
+                <alias name="again" entity-alias="KV" field="chosen"/>
+                <alias name="label" entity-alias="KV"/>
+            </view-entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_groups_with_components("logging", std::slice::from_ref(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    let encrypted = |name: &str| super::sensitive::encrypted_fields(&facade, name);
+    assert_eq!(encrypted("spec.encrypted.Kept"), ["ownText"]);
+    assert_eq!(
+        encrypted("spec.encrypted.KeptView"),
+        ["plain", "joined", "raw", "chosen", "shown"]
+    );
+    assert_eq!(encrypted("spec.encrypted.KeptAgain"), ["again"]);
 }
 
 /// Java's `DbViewEntity`: a view-entity built from its member, key map and alias rows on its first use, under its name

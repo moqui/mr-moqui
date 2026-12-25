@@ -139,6 +139,11 @@ uses Windows PowerShell, the system PDF renderer, GDI and the RAW spooler. Check
 driver before printing. Test Label uses 4 × 6 inches. Enable ZPL II only for a compatible raw queue.
 A carrier label that uses unsupported printer commands must be downloaded.
 
+Documents name no paper size: they are fitted to the default paper of the Main queue, so a Letter
+document on a queue set to A4 prints on A4. Set the queue's default to the paper that is loaded. A
+label prints at the size its label type names, such as `PDF_4x6`. `scripts/check-windows-print.ps1`
+checks the Windows adapter with queues that print to files.
+
 The node and a signed-in remote app window get `moquiDesktop.printing` with `settings`, `configure`,
 `setDestination` and `submit`. Only the active account can authorize a queue or automatic printing.
 The host fetches each allowed shipment file with the account's credentials. PNG needs the physical
@@ -347,7 +352,8 @@ bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (from `cargo tauri signer generate`) and `MOQUI_DESKTOP_UPDATER_ENDPOINT`
   (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. When
   the release check finds a newer release the feed is asked; installing stops the node first, replaces the app and its
-  sidecar, and restarts (`src/updates.rs`).
+  sidecar, and restarts (`src/updates.rs`). An app installed from a `.deb` or `.rpm` does not replace itself: it opens
+  the release page.
 - **The release check** is in every build: the tray's "Check for updates…" and "Check for updates daily" (on by
   default) compare the app's version with the latest `v*` tag of the release repository
   (`moqui_client::release_check`, [Privacy](../../docs/Privacy.md)). A newer release is notified once, and the tray

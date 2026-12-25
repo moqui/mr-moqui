@@ -148,6 +148,20 @@ class SimCallRulesTest {
         assertEquals("Ana", SimCallRules.shown(" Ana ", "+18015550142", "Unknown"))
         assertEquals("+18015550142", SimCallRules.shown("", "+18015550142", "Unknown"))
         assertEquals("Unknown", SimCallRules.shown(null, null, "Unknown"))
+        // a contact by name; else the number, with the network's name marked as the network's
+        val marked = { name: String -> "$name (network)" }
+        assertEquals("Ana", SimCallRules.who("Ana", "Bank", "+18015550142", "Unknown", marked))
+        assertEquals("+18015550142 · Bank (network)", SimCallRules.who(null, "Bank", "+18015550142", "Unknown", marked))
+        assertEquals("+18015550142", SimCallRules.who("", null, "+18015550142", "Unknown", marked))
+        assertEquals("Unknown · ACME (network)", SimCallRules.who(null, "ACME", "", "Unknown", marked))
+        assertEquals("+18015550142 · 555-0199 (network)", SimCallRules.who(null, "555-0199", "+18015550142", "Unknown", marked))
+        assertFalse("a name with the digits in it", SimCallRules.sameDigits("Bank 18015550142", "+18015550142"))
+        assertFalse(SimCallRules.sameDigits("ACME", ""))
+        assertEquals("AC ME", SimCallRules.networkName(" AC\n \u202eME ", 1, "+18015550142"))
+        assertEquals(null, SimCallRules.networkName("ACME", SimCallRules.PRESENTATION_RESTRICTED, ""))
+        assertEquals(null, SimCallRules.networkName("  ", 1, ""))
+        assertEquals("the number once", null, SimCallRules.networkName("+1 (801) 555-0142", 1, "+18015550142"))
+        assertEquals("555-0199", SimCallRules.networkName("555-0199", 1, "+18015550142"))
         assertTrue(SimCallRules.dtmf('#') && SimCallRules.dtmf('7'))
         assertFalse(SimCallRules.dtmf('+'))
     }

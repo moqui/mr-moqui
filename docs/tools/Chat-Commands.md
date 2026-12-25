@@ -63,7 +63,8 @@ comes back ([below](#admin-over-a-mesh)).
 - **In:** `args` (the words after the verb), `chatRoomId`, `bridged` (the line came through a bridge: keep the answer
   short and leave out any sealed value, a key, a password or a token), `commandLine` (the command line's commands are
   open to the user here, for `help`). **Out:** `text`, plain text. An error message is the answer.
-- **It runs as the user,** with authorization on, under the service's own authorization: the registration adds no right.
+- **It runs as the user,** with authorization on, under the service's own authorization: the registration adds no right,
+  and a line sent by a narrow credential (an app password, an access token) is run with what that credential may do.
   A user calls the service as they would anywhere else, so the component's setup data grants it (the framework's own are
   granted to `ALL_USERS` and check their permission themselves). A refusal before the call (no grant of the service) is
   the vague answer.
@@ -272,7 +273,9 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 **Around them.**
 
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
-  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
+  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead. One that changes what the radio follows and is
+  older than its last, with a timestamp more than an hour before the server's clock, is not taken either, and the radio is
+  told once a day that its clock is behind.
 - **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
   taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works. A session that is open stays open.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
@@ -302,10 +305,14 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
   session. A cut answer ends with what is left and the whole answer's size, `(more: 1200 of 5200 chars)`, at a line end
   where there is one.
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
-  whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept.
+  whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept. From a bridge it
+  gives only what was asked from the same radio. Of the command line's commands it gives the rest only where one would
+  run now: over a bridge inside an unlocked admin session, in a local session where the command line is open to the user.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
-- What a command read is shown in the room, and goes to a network or radio the room is mapped to as its other messages
-  do: run a command whose answer should stay here in a room that has no such link. The node's answers are sent
+- **An answer goes where its line came from.** A command sent from the web or an app is answered in the room alone, and
+  neither the line nor the answer goes to a radio that follows the room; one that came over a radio is answered on
+  that radio, by its follow of the room, and shown in the room. So does what an `assist` run says, by the line that
+  started it (`append#Event` `answersEventSeq`). The node's answers are sent
   with `send#Message`'s `privateText`, so the room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
   preview or links list.
 

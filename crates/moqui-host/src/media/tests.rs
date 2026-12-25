@@ -29,7 +29,7 @@ use moqui_media::proto::{
     ClientHello, Command, FrameAt, FromHelper, ImageFormat, Preset, Thumbnailed, TranscodeParams,
 };
 
-use super::jobdir::JobDir;
+use super::jobdir::{JobDir, JobFiles};
 use super::jobs::{Jobs, SourceInput};
 use super::memory::ResidentMemory;
 use super::pool::{Availability, JobError, Pool, PoolConfig};
@@ -162,6 +162,8 @@ fn jobs<'a>(pool: &'a Pool, scratch: &'a Path) -> Jobs<'a> {
         base: scratch,
         max_input: 1024 * 1024,
         queue_wait: Duration::from_secs(5),
+        who: None,
+        max_output: None,
         progress: None,
         free: |_| None,
     }
@@ -295,6 +297,7 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
     assert!(probe.input.starts_with(&probe.dirs.inputs[0]));
     assert!(!probe.input.starts_with(&*source.parent().unwrap().to_string_lossy()));
     assert_eq!(probe.dirs.max_input_bytes, Some(1024 * 1024));
+    assert!(probe.dirs.max_output_bytes.is_some());
     assert_eq!(scratch.jobs_left(), 0);
 }
 
@@ -553,17 +556,20 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
             Some("helper")
         );
         // the readiness check names it under Needs attention
-        let (state, reason, message) = readiness_of(&MediaStatus {
-            built: true,
-            enabled: true,
-            program: "moqui-gpl-helper".to_string(),
-            pool: Some(PoolStatusView {
-                state: status.state.clone(),
-                reason: status.reason.clone(),
-                ..PoolStatusView::default()
-            }),
-            settings: None,
-        });
+        let (state, reason, message) = readiness_of(
+            &MediaStatus {
+                built: true,
+                enabled: true,
+                program: "moqui-gpl-helper".to_string(),
+                pool: Some(PoolStatusView {
+                    state: status.state.clone(),
+                    reason: status.reason.clone(),
+                    ..PoolStatusView::default()
+                }),
+                settings: None,
+            },
+            true,
+        );
         assert_eq!((state, reason), ("warning", Some("NO_HELPER")));
         assert!(message.contains("no media helper answers"), "{message}");
     }
@@ -578,8 +584,208 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
             enabled,
             ..MediaStatus::default()
         };
-        assert_eq!(readiness_of(&status).0, "ready");
+        assert_eq!(readiness_of(&status, true).0, "ready");
     }
+}
+
+/// A server that stops waits for no job that waits for a helper: its service worker is free within seconds, however long
+/// the job may wait.
+#[test]
+fn a_stop_waits_for_no_job_that_waits_for_a_helper() {
+    use moqui_core::context::ExecutionContextFactory;
+    let scratch = Scratch::new("stop-waits");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let first = {
+        let (pool, base) = (Arc::clone(&pool), base(&scratch));
+        let source = scratch.source("one.webm");
+        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+    };
+    wait_for("the first job runs", || pool.status().running == 1);
+    let conf = r#"<moqui-conf><tools worker-pool-max="2"/><service-facade scheduled-job-check-time="0"/></moqui-conf>"#;
+    let pools = moqui_core::service::start_pools(conf).unwrap();
+    let context = ExecutionContextFactory::test_context_in(conf, pools, PathBuf::from("."));
+    let outcome = Arc::new(std::sync::Mutex::new(None));
+    {
+        let (pool, base, outcome) = (Arc::clone(&pool), base(&scratch), Arc::clone(&outcome));
+        context.factory().service_pools().spawn("the job that waits", move || {
+            let made = |root: &Path| Ok((JobDir::new(root, 1024)?, Command::Shutdown));
+            let ended = pool.run(Duration::from_secs(600), &base, made, None).map(|_| ());
+            *outcome.lock().unwrap() = Some(ended);
+            Ok(())
+        });
+    }
+    wait_for("the second waits", || pool.status().queued == 1);
+    let started = Instant::now();
+    context.factory().shutdown();
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    let ended = outcome.lock().unwrap().take();
+    assert!(matches!(ended, Some(Err(JobError::NotAvailable(_)))), "{ended:?}");
+    pool.close();
+    assert!(first.join().unwrap().is_err());
+}
+
+/// What does not hold the helper goes from its hello to the readiness check: told anywhere, and in production to attend to.
+#[test]
+fn what_does_not_hold_the_helper_is_a_warning_in_production() {
+    let fake = fake(|config| config.missing = vec!["not held to its roots by Landlock".to_string()]);
+    let pool = start(&fake, config());
+    assert_eq!(pool.settle(WAIT), Availability::Ready);
+    let status = |missing: bool| {
+        let mut view = super::view(pool.status());
+        if !missing {
+            view.missing.clear();
+        }
+        MediaStatus {
+            built: true,
+            enabled: true,
+            pool: Some(view),
+            ..MediaStatus::default()
+        }
+    };
+    for (missing, production, expected) in [
+        (true, true, ("warning", Some("HELPER_NOT_HELD"))),
+        (true, false, ("ready", None)),
+        (false, true, ("ready", None)),
+    ] {
+        let (state, reason, message) = readiness_of(&status(missing), production);
+        assert_eq!((state, reason), expected);
+        assert_eq!(message.contains("by Landlock"), missing, "{message}");
+    }
+}
+
+/// A job writes at most what its source's size allows: past it a running one is ended, and a finished one's file is not
+/// taken, in a way that says the file cannot be made so.
+#[test]
+fn a_job_writes_at_most_what_its_kind_allows() {
+    let scratch = Scratch::new("most");
+    let dir = JobDir::new(&base(&scratch), 1024).unwrap().writing_at_most(1024);
+    let watch = dir.output_watch().unwrap();
+    let asked = dir.output("output", "webm");
+    std::fs::write(&asked, vec![0; 1024]).unwrap();
+    assert_eq!(watch.over(), None);
+    assert!(dir.take_output(&asked, &asked).is_ok());
+    std::fs::write(&asked, vec![0; 1025]).unwrap();
+    assert_eq!(watch.over().map(|why| why.reason_code()), Some("unsupported"));
+    assert_eq!(
+        dir.take_output(&asked, &asked).unwrap_err().reason_code(),
+        "unsupported"
+    );
+
+    let fake = fake(|config| {
+        config.progress = 200;
+        config.step = Duration::from_millis(50);
+    });
+    let pool = start(&fake, config());
+    ready(&pool);
+    let started = Instant::now();
+    let outcome = pool.run(
+        Duration::from_secs(5),
+        &base(&scratch),
+        |root| {
+            let dir = JobDir::new(root, 1024)?.writing_at_most(8);
+            std::fs::write(dir.output("part", "webm"), b"longer than eight").unwrap();
+            let probe = moqui_media::proto::Probe {
+                dirs: dir.dirs(),
+                input: dir.output("input", "webm"),
+            };
+            Ok((dir, Command::Probe(probe)))
+        },
+        None,
+    );
+    assert_eq!(outcome.map(|_| ()).unwrap_err().reason_code(), "unsupported");
+    assert!(started.elapsed() < Duration::from_secs(8), "ended while it ran");
+    pool.close();
+}
+
+/// One user's jobs take half of the queue, and the rest of them wait outside it, so another's still find room; a wait that
+/// ends there is answered busy.
+#[test]
+fn a_users_jobs_take_at_most_half_of_the_queue() {
+    let scratch = Scratch::new("share");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let mut asked = vec![ask_as(&pool, &scratch, "ann", 10_000)];
+    wait_for("the first job runs", || pool.status().running == 1);
+    for waiting in 1..=5 {
+        asked.push(ask_as(&pool, &scratch, "ann", 10_000));
+        wait_for("it waits", || pool.status().queued == waiting);
+    }
+    assert_eq!(ask_as(&pool, &scratch, "ann", 100).join().unwrap(), Err(JobError::Busy));
+    // two of the four places are left, and the third of others is refused as the queue is full
+    for (waiting, who) in [(6, "bob"), (7, "")] {
+        asked.push(ask_as(&pool, &scratch, who, 10_000));
+        wait_for("another's waits", || pool.status().queued == waiting);
+    }
+    assert_eq!(
+        ask_as(&pool, &scratch, "cy", 10_000).join().unwrap(),
+        Err(JobError::Busy)
+    );
+    pool.close();
+    for job in asked {
+        assert!(job.join().unwrap().is_err());
+    }
+}
+
+/// Every job of one user who sends more at once than their share is done, and those of no user beside them.
+#[test]
+fn more_jobs_of_one_user_than_their_share_are_all_done() {
+    let scratch = Scratch::new("many");
+    let fake = fake(|config| {
+        config.progress = 1;
+        config.step = Duration::from_millis(10);
+    });
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let mut asked: Vec<_> = (0..12)
+        .map(|n| ask_as(&pool, &scratch, if n % 2 == 0 { "ann" } else { "" }, 30_000))
+        .collect();
+    for job in asked.drain(..) {
+        assert_eq!(job.join().unwrap(), Ok(()));
+    }
+    assert_eq!((pool.status().queued, pool.status().failed), (0, 0));
+    pool.close();
+}
+
+/// A probe for `who` on a thread of its own, which waits `wait_ms` for its turn.
+fn ask_as(
+    pool: &Arc<Pool>,
+    scratch: &Scratch,
+    who: &str,
+    wait_ms: u64,
+) -> std::thread::JoinHandle<Result<(), JobError>> {
+    let (pool, base, who) = (Arc::clone(pool), base(scratch), who.to_string());
+    let source = scratch.source("one.webm");
+    std::thread::spawn(move || {
+        let jobs = Jobs {
+            who: Some(who),
+            queue_wait: Duration::from_millis(wait_ms),
+            ..jobs(&pool, &base)
+        };
+        jobs.probe(SourceInput::File(source)).map(|_| ())
+    })
+}
+
+/// An administrator's preset may say the most it makes.
+#[test]
+fn an_admin_preset_may_name_the_most_it_makes() {
+    let limits = super::settings::preset_limits(
+        r#"<moqui-conf><media><preset name="lossless" container="matroska" max-output-mb="20000"/>
+            <preset name="small" container="webm"/><preset name="none" container="webm" max-output-mb="0"/></media></moqui-conf>"#,
+    );
+    assert_eq!(
+        limits.into_iter().collect::<Vec<_>>(),
+        [("lossless".to_string(), 20_000 * 1024 * 1024)]
+    );
+}
+
+#[test]
+fn a_thumbnail_is_made_in_a_few_sizes() {
+    let made: std::collections::BTreeSet<u32> = (0..=5000).map(super::thumbnail_side).collect();
+    assert_eq!(made.into_iter().collect::<Vec<_>>(), super::THUMBNAIL_SIDES);
+    assert_eq!((super::thumbnail_side(320), super::thumbnail_side(321)), (320, 480));
 }
 
 #[test]

@@ -171,7 +171,7 @@ test("empty-field exclusion preserves whitespace, zero, false, and multiple valu
 
 test("a notification's link is a path or a web, mail or phone address", () => {
     for (const link of ["/apps/x?id=1", "//example.com/a", "https://example.com/a", "mailto:a@example.com", "tel:+18015550100"]) assert.equal(u.followableLink(link), link);
-    for (const link of ["javascript:alert(1)", " java\tscript:alert(1)", "\u0001JavaScript:alert(1)", "data:text/html,x", "vbscript:x", "", null, undefined]) assert.equal(u.followableLink(link), null);
+    for (const link of ["javascript:alert(1)", " java\tscript:alert(1)", "\u0001JavaScript:alert(1)", "/apps\t/x", "/apps/x\n", "https://example.com/\u007f", "data:text/html,x", "vbscript:x", "", null, undefined]) assert.equal(u.followableLink(link), null);
 });
 
 test("a scan's outcome, its intent and a scanner's Tab follow the qvt client's rules", () => {

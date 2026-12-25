@@ -85,6 +85,32 @@ impl XmlFragment {
 pub struct Actions {
     pub xml: Arc<str>,
     prepared: crate::script::PreparedActions,
+    /// The out-maps of service-calls that a condition, a loop or an earlier return may skip ([`Actions::of_screen`]).
+    skippable: Arc<[String]>,
+}
+
+/// The out-map names, but `context`, of the service-calls that `actions` may pass by: those below its elements, and those
+/// after an element that holds a `return`.
+fn skippable_out_maps(actions: &MNode) -> Vec<String> {
+    fn collect(node: &MNode, passed_by: bool, out: &mut BTreeSet<String>) -> bool {
+        if passed_by && node.name() == "service-call" {
+            out.extend(
+                node.attribute("out-map")
+                    .filter(|name| !name.is_empty() && name != "context"),
+            );
+        }
+        let mut returns = node.name() == "return";
+        for child in node.children() {
+            returns |= collect(&child, true, out);
+        }
+        returns
+    }
+    let mut out = BTreeSet::new();
+    let mut returned = false;
+    for child in actions.children() {
+        returned |= collect(&child, returned, &mut out);
+    }
+    out.into_iter().collect()
 }
 
 impl Actions {
@@ -93,6 +119,16 @@ impl Actions {
         let copy = node.deep_copy();
         copy.set_name("actions");
         Self::from_xml(copy.write_string(), label)
+    }
+
+    /// [`Actions::from_node`] for the actions of a screen or a section: a service-call's out-map is the screen's name, so
+    /// what the request sent under one that the actions may pass by is no value of it. It is null from their start.
+    pub(super) fn of_screen(node: &MNode, label: &str) -> Result<Self, Error> {
+        let actions = Self::from_node(node, label)?;
+        Ok(Self {
+            skippable: skippable_out_maps(node).into(),
+            ..actions
+        })
     }
 
     pub(super) fn from_xml(xml: String, label: &str) -> Result<Self, Error> {
@@ -105,6 +141,7 @@ impl Actions {
         Self {
             xml: xml.into(),
             prepared: crate::script::PreparedActions::default(),
+            skippable: Arc::default(),
         }
     }
 
@@ -121,6 +158,9 @@ impl Actions {
         }
         let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
         let _preview = crate::script::preview::enter()?;
+        for name in self.skippable.iter() {
+            crate::script::drop_request_values(name, |_| Vec::new())?;
+        }
         self.prepared.run(&self.xml, None)
     }
 
@@ -1035,7 +1075,7 @@ impl SectionDef {
         }
         let element = node.first_named("actions");
         let actions = match &element {
-            Some(actions) => Some(Actions::from_node(actions, &format!("{label} actions"))?),
+            Some(actions) => Some(Actions::of_screen(actions, &format!("{label} actions"))?),
             None => None,
         };
         Ok(Self {
@@ -1492,12 +1532,12 @@ impl ScreenDef {
 
         let always_element = node.first_named("always-actions");
         let always_actions = match &always_element {
-            Some(actions) => Some(Actions::from_node(actions, &format!("{location} always-actions"))?),
+            Some(actions) => Some(Actions::of_screen(actions, &format!("{location} always-actions"))?),
             None => None,
         };
         let pre_element = node.first_named("pre-actions");
         let pre_actions = match &pre_element {
-            Some(actions) => Some(Actions::from_node(actions, &format!("{location} pre-actions"))?),
+            Some(actions) => Some(Actions::of_screen(actions, &format!("{location} pre-actions"))?),
             None => None,
         };
 

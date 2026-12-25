@@ -488,6 +488,51 @@ fn a_changed_link_key_is_told_at_its_commit() {
     assert_eq!(state(), "revoked");
 }
 
+/// A removed instance's link key is no link's, its code pairs nothing and its link is told to close; that key is not taken
+/// again once the instance is wanted running again, whose new container pairs with one of its own.
+#[test]
+fn a_removed_instances_link_key_is_never_taken_again() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let (environment, _) = rows(&facade, "gone");
+    instance(&facade, "gone-a", &environment, "token-gone", 60_000);
+    let bundle_key = [7; moqui_vault::hpke::PUBLIC_LEN];
+    sys(|| link::pair(&facade, "token-gone", "fp-gone", &bundle_key)).unwrap();
+    let code = sys(|| link::make_pairing_code(&facade, "gone-a")).unwrap();
+    let known = || {
+        sys(|| {
+            (
+                link::linked(&facade, "fp-gone").unwrap().is_some(),
+                link::is_pinned(&facade, "gone-a", "fp-gone").unwrap(),
+                link::note_linked(&facade, "gone-a", "fp-gone", "sealed", "10.0.0.7"),
+                link::pinned_keys(&facade).unwrap().contains(&"fp-gone".to_string()),
+            )
+        })
+    };
+    assert_eq!(known(), (true, true, true, true));
+
+    sys(|| link::close_removed(&facade, "gone-a")).unwrap();
+    assert_eq!(known(), (false, false, false, false));
+    let state = |name: &str| field_of(&facade, INSTANCE, "appInstanceId", "gone-a", name);
+    assert_eq!(
+        (state("linkState"), state("pairingTokenHash")),
+        ("down".into(), "".into())
+    );
+    assert!(sys(|| link::pair(&facade, &code, "fp-other", &bundle_key)).is_err());
+    let refused = sys(|| link::make_pairing_code(&facade, "gone-a")).unwrap_err();
+    assert!(refused.message().contains("is removed"), "{refused}");
+
+    super::set_instance(
+        &facade,
+        "gone-a",
+        &[("desiredStateEnumId", moqui_lib::object::Value::string("IdsRunning"))],
+    );
+    assert_eq!(known(), (false, false, false, false));
+    for name in ["linkKeyHash", "linkBundleKey", "linkSignPublic", "unsealProofKey"] {
+        assert_eq!(state(name), "", "{name}");
+    }
+}
+
 /// A confirmation of a move that no link used holds for the hours of `manage@address-confirm-hours`, or without an end
 /// at 0.
 #[test]

@@ -12,8 +12,9 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- One provider call, with its request and response when content logging was on (redacted): shown only for the
-    viewer's own call, or with AgentAudit, each such read logged in AgentAuditLog (get#LlmCallContent). -->
+<!-- One provider call, with its request and response when content logging was on (redacted), and the provider's words of an
+    error, which may quote the request: shown only for the viewer's own call, or with AgentAudit, each such read logged in
+    AgentAuditLog (get#LlmCallContent). The error's class, the HTTP status and the finish reason are every reader's. -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Call" default-menu-index="2" default-menu-include="false">
@@ -25,8 +26,12 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <entity-find-one entity-name="moqui.llm.LlmCall" value-field="llmCall"/>
         <!-- the content comes only through the service, which checks who may read it -->
-        <script>if (llmCall) { llmCall.requestJson = null; llmCall.responseJson = null }</script>
+        <script>
+            const errorText = llmCall?.errorText
+            if (llmCall) { llmCall.requestJson = null; llmCall.responseJson = null; llmCall.errorText = null }
+        </script>
         <service-call name="org.moqui.agent.AgentAdminServices.get#LlmCallContent" in-map="{callId:callId}" out-map="callContent"/>
+        <script>if (errorText &amp;&amp; callContent?.contentShown === true) llmCall.errorText = errorText</script>
     </actions>
     <widgets>
         <container-box><box-header title="Call ${callId ?? ''}"/><box-toolbar>
@@ -42,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-layout>
                     <field-row><field-ref name="callId"/><field-ref name="startDate"/></field-row>
                     <field-row><field-ref name="userId"/><field-ref name="source"/></field-row>
-                    <field-row><field-ref name="featureId"/><field-ref name="agentRunId"/></field-row>
+                    <field-row><field-ref name="featureId"/><field-ref name="agentRunId"/><field-ref name="pairedNodeId"/></field-row>
                     <field-row><field-ref name="modelId"/><field-ref name="llmEndpointId"/><field-ref name="helperId"/></field-row>
                     <field-row><field-ref name="providerModel"/><field-ref name="protocol"/></field-row>
                     <field-row><field-ref name="httpStatus"/><field-ref name="finishReason"/></field-row>

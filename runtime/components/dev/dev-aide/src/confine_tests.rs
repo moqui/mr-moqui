@@ -106,6 +106,25 @@ fn a_symlink_inside_the_root_resolves_to_where_it_leads() {
     );
 }
 
+/// A repository's own directory is not opened by any of the names a file system takes for it; a file whose name only
+/// begins so is.
+#[test]
+fn a_repositorys_directory_is_known_by_each_of_its_names() {
+    let (_scratch, root, runtime) = scratch("dot-git");
+    for path in [
+        ".git/config",
+        ".GIT/config",
+        "service/.Git",
+        ".git./config",
+        "GIT~1/config",
+    ] {
+        assert!(resolve(&root, &runtime, &[], path).is_err(), "{path}");
+    }
+    for path in [".gitignore", ".github/ci.yml", "service/a.git"] {
+        assert!(resolve(&root, &runtime, &[], path).is_ok(), "{path}");
+    }
+}
+
 #[test]
 fn a_runtime_root_does_not_reach_the_denied_directories() {
     let (_scratch, _root, runtime) = scratch("runtime");
@@ -120,6 +139,9 @@ fn a_runtime_root_does_not_reach_the_denied_directories() {
         "tmp/x",
         "save/copy/db",
         "sftp/x",
+        "terminal/recordings/ANN/x.cast",
+        "git/one/config",
+        "drive-export/x.zip",
         "install/x",
         "opensearch/config/x",
         ".env.bak",

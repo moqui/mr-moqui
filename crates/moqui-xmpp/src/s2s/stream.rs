@@ -41,7 +41,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::TlsConnector;
 
 use super::dialback::{self, Dialback, Kind};
-use super::limits::Lists;
+use super::limits::{self, Lists, Source};
 use super::pool::{Cmd, Queued};
 use super::{cert, resolve, Counters, S2s};
 use crate::conn::ByteStream;
@@ -270,6 +270,24 @@ pub async fn accept<S>(s2s: Arc<S2s>, stream: S, peer: SocketAddr, direct: bool)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    accept_from(s2s, stream, peer, peer.ip().into(), direct, None).await;
+}
+
+/// What a stream holds until a domain is authenticated on it, given back by its drop.
+pub type Unproven = Box<dyn std::any::Any + Send>;
+
+/// [`accept`] of a stream whose limits are `source`'s: those of a trusted load balancer at `peer` are of the many servers
+/// behind it. `unproven` is dropped once a domain is authenticated, or with the stream.
+pub async fn accept_from<S>(
+    s2s: Arc<S2s>,
+    stream: S,
+    peer: SocketAddr,
+    source: Source,
+    direct: bool,
+    unproven: Option<Unproven>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let stream: Box<dyn ByteStream> = Box::new(stream);
     let io = if direct {
         match tokio::time::timeout(HANDSHAKE, s2s.tls.acceptor.accept(stream)).await {
@@ -289,6 +307,7 @@ where
         xml: Xml::new(io, s2s.config.max_stanza_bytes.min(framing::UNAUTHENTICATED_MAX)),
         s2s: Arc::clone(&s2s),
         peer,
+        source,
         awaiting_header: true,
         header_sent: false,
         stream_id: String::new(),
@@ -298,6 +317,8 @@ where
         authed: HashSet::new(),
         pending: HashSet::new(),
         closed: false,
+        unproven,
+        places: Vec::new(),
     };
     inbound.run().await;
     s2s.counters.inbound_open.fetch_sub(1, Ordering::Relaxed);
@@ -314,6 +335,8 @@ struct Inbound {
     s2s: Arc<S2s>,
     xml: Xml,
     peer: SocketAddr,
+    /// Whose limits hold for it.
+    source: Source,
     /// The certificates the peer presented, once TLS is on.
     peer_certs: Vec<CertificateDer<'static>>,
     /// A stream header is due: at the start, and after STARTTLS and SASL.
@@ -330,6 +353,9 @@ struct Inbound {
     /// The remote domains whose dialback request waits for its authoritative server.
     pending: HashSet<String>,
     closed: bool,
+    unproven: Option<Unproven>,
+    /// Through a load balancer: its places among the streams of the domains authenticated on it.
+    places: Vec<limits::Place>,
 }
 
 impl Inbound {
@@ -421,10 +447,29 @@ impl Inbound {
         cert::valid_for(domain, &self.peer_certs, &self.s2s.tls.roots)
     }
 
+    /// Whether `domain` may be authenticated on this stream: through a load balancer, which no limit of one source holds
+    /// for, while its server has a place for one more ([`limits::Limits::place`]).
+    fn has_place(&mut self, domain: &str) -> bool {
+        if self.source != Source::Many || self.places.iter().any(|place| place.is_of(domain)) {
+            return true;
+        }
+        let place = self.s2s.limits.place(domain);
+        let has_one = place.is_some();
+        self.places.extend(place);
+        if !has_one {
+            tracing::debug!(
+                "XMPP s2s: a stream of {domain} from {} refused: too many of its server's are open",
+                self.peer
+            );
+        }
+        has_one
+    }
+
     /// `domain` is authenticated on this stream, whose stanzas may be as long as the setting from now on; false when it
     /// was before.
     fn authenticated(&mut self, domain: String) -> bool {
         self.xml.set_max(self.s2s.config.max_stanza_bytes);
+        self.unproven = None;
         self.authed.insert(domain)
     }
 
@@ -587,6 +632,11 @@ impl Inbound {
         if !self.cert_proves(&remote) || self.is_refused(&remote) {
             return self.send(&sasl_failure("not-authorized")).await;
         }
+        if !self.has_place(&remote) {
+            return self
+                .fail("resource-constraint", Some("too many streams of this server are open"))
+                .await;
+        }
         if !self.xml.send(&E::new("success", ns::SASL).build()).await {
             self.closed = true;
             return;
@@ -628,6 +678,11 @@ impl Inbound {
                 .await;
         }
         if self.cert_proves(&originating) {
+            if !self.has_place(&originating) {
+                return self
+                    .send(&dialback::result_error(&receiving, &originating, "resource-constraint"))
+                    .await;
+            }
             Counters::add(&self.s2s.counters.inbound_by_cert);
             self.authenticated(originating.clone());
             return self
@@ -652,7 +707,7 @@ impl Inbound {
         let s2s = Arc::clone(&self.s2s);
         let stream_id = self.stream_id.clone();
         let verdicts = verdicts.clone();
-        let source = self.peer.ip();
+        let source = self.source;
         tokio::spawn(async move {
             let valid = s2s
                 .verify_key(source, &receiving, &originating, &stream_id, &request.key)
@@ -669,6 +724,15 @@ impl Inbound {
 
     async fn on_verdict(&mut self, verdict: Verdict) {
         self.pending.remove(&verdict.originating);
+        if verdict.valid && !self.has_place(&verdict.originating) {
+            return self
+                .send(&dialback::result_error(
+                    &verdict.receiving,
+                    &verdict.originating,
+                    "resource-constraint",
+                ))
+                .await;
+        }
         if verdict.valid && self.authenticated(verdict.originating.clone()) {
             Counters::add(&self.s2s.counters.inbound_by_dialback);
         }
@@ -701,7 +765,7 @@ impl Inbound {
     /// meanwhile, so what its server sends waits there. False when it is dropped: its turn is not within [`PAST_RATE`]
     /// (the domain keeps more streams busy than its rate serves), its domain was blocked meanwhile, or federation stopped.
     async fn within_rates(&mut self, domain: &str) -> bool {
-        let source = self.peer.ip();
+        let source = self.source;
         let Some(mut wait) = self.s2s.limits.wait(domain, source, Instant::now()) else {
             return true;
         };

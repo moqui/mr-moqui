@@ -300,7 +300,7 @@ impl Disk for Pipeline<'_> {
             }
             None => {
                 crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
-                std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(err.to_string()))?;
+                crate::workspace::delete_entry(&resolved).map_err(|err| LibError::new(err.to_string()))?;
                 audit::record(
                     &context.facade,
                     &Write {
@@ -363,7 +363,7 @@ impl Disk for Pipeline<'_> {
         let resolved = context.resolve(root, &file.relative)?;
         match &file.before {
             Some(bytes) => crate::workspace::write_atomic(&resolved.path, bytes)?,
-            None => std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(err.to_string()))?,
+            None => crate::workspace::delete_entry(&resolved).map_err(|err| LibError::new(err.to_string()))?,
         }
         let hash = file.before.as_deref().map(sha256);
         audit::record(

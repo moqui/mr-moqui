@@ -215,6 +215,46 @@ fn a_page_that_does_not_answer_or_moved_on_is_said_with_what_to_do_instead() {
     );
     assert_eq!(read.matches("</untrusted>").count(), 1, "{read}");
 
+    // the user has agreed to nothing until they write after that
+    let agreed = || crate::tools::page::agreed_to_lose(&bed.facade, "PG4");
+    assert!(!agreed() && !crate::tools::page::agreed_to_lose(&bed.facade, "PG1"));
+    let add = |entity: &str, date: &str, fields: &[(&str, &str)]| {
+        let mut value = bed.facade.make_value(entity).unwrap();
+        value.set_sequenced_id_primary(&bed.facade).unwrap();
+        for (field, text) in fields {
+            value.set(*field, Value::string(*text));
+        }
+        value.set(date, stamp(now_millis()));
+        value.create(&bed.facade).unwrap();
+    };
+    // a message sent before that, which the run took in only then, is no agreement
+    let taken_in = [
+        ("conversationId", "PG4"),
+        ("agentRunId", run_id.as_str()),
+        ("role", "user"),
+    ];
+    add(MESSAGE, "createdDate", &taken_in);
+    assert!(!agreed());
+    fake::script(&bed.endpoint, vec![fake::Reply::text("I go.")]);
+    let answered = StartRequest {
+        conversation_id: Some("PG4".to_string()),
+        surface: Surface::Drawer,
+        ..super::request("Yes, leave it")
+    };
+    let run_id = start_run(&bed.factory, &answered).unwrap().run_id;
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(agreed());
+    // and a go that left the page used it up
+    let went = json!({"name": "page", "parameters": {"action": "go", "path": "/qapps", "discard": true}}).to_string();
+    let call = [
+        ("agentRunId", run_id.as_str()),
+        ("toolName", "run_tool"),
+        ("argumentsJson", went.as_str()),
+        ("statusId", "AgtcDone"),
+    ];
+    add(TOOL_CALL, "endedDate", &call);
+    assert!(!agreed());
+
     // no tab follows: nothing is asked
     let run_id = asked(&bed, "PG3", "", &json!({"action": "read"}));
     assert_eq!(ended(&bed, &run_id), RunState::Completed);

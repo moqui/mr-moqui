@@ -256,6 +256,8 @@ pub struct PoolStatusView {
     pub encoders: Vec<String>,
     pub hwaccels: Vec<String>,
     pub presets: Vec<String>,
+    /// What of its limits on itself does not hold on this system.
+    pub missing: Vec<String>,
     /// It puts a transcode's `tags` into the output.
     pub tags: bool,
     pub workers: usize,

@@ -580,45 +580,54 @@ verifies and is set up there.
 Choose **Web tabs…** from the tray (the menu bar icon on macOS) to enter an address for a first tab or to
 open the settings. With tabs open, ＋ opens another and ⋯ opens the same settings.
 
-A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab
-of the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why:
-the tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
-browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet.
-The strip over the tabs is the app's own: the tabs, ＋
-for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
-beside the page as a column, the counts of the app (each opens the column on its tray tab; mail and messages are one
-count where the app has both, which opens the inbox; in a window under 880 px, with no room for the column, a count
-brings the app in front) and the call you are in, with its microphone and Leave. When the column closes, the app goes
-back to the screen a count took it from. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
-the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
-Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
-the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What
-you browse stays on this computer (`browser/` in the app's config folder, the tabs' own Chromium profile `web-<id>`).
+A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab of
+the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why: the
+tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
+browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet. The strip
+over the tabs is the app's own: the tabs, ＋ for a new one, the address line (an address, never a search), back, forward,
+reload, a bookmark, ◧ to show the app beside the page as a column, the counts of the app (each opens the column on its
+tray tab; mail and messages are one count where the app has both, which opens the inbox; in a window under 880 px, with
+no room for the column, a count brings the app in front) and the call you are in, with its microphone and Leave. When
+the column closes, the app goes back to the screen a count took it from. The menu has a new or private tab (one that
+keeps nothing after it closes), the bookmarks, the history with its search and Clear, the page's Open in the system
+browser, Print and zoom, the settings, and the Chromium version. A site asks for nothing it gets: the camera,
+microphone, location and notifications are refused and the strip says what was asked; a certificate that does not
+validate stops the page. A new window opens as a tab when you did something in the page for it. A mail address or phone
+number you follow in a page asks first, naming the site and whom it writes to or calls; Open shows the app's Compose or
+Dialer filled in, and you send or call there. In the app's own node it opens through the page you are on, so a call goes
+on. Downloads ask where to save. Neither the pages of a tab nor its downloads are checked against a list of harmful
+sites (Safe Browsing), as your regular browser may check them. What you browse stays on this computer (`browser/` in the
+app's config folder, the tabs' own Chromium profile `web-<id>`).
 
 A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
-scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
-node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
-`src/browser/`). Where Chromium runs without its sandbox (Windows and some Linux AppImages), or the user turned them off, there are
-no tabs and links open in the system browser.
+scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, and on
+this computer every TCP port the node in process listens on, or a sidecar's web address; the app does not know a
+sidecar's other listeners or the port of the node's database), and its label in no capability ([Autofill-Tools
+§3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab), `src/browser/`). Where Chromium runs without its
+sandbox (Windows and some Linux AppImages), or the user turned them off, there are no tabs and links open in the system
+browser.
 
 ### Filling a sign-in
 
-🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window
-with the sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site),
-and one fills the username and password. An http site is marked not secure. When nothing is for the site, the list
-offers your sign-ins to add the site to: a change you see in the vault, then it fills; there is no fill for a site an
-item does not name. A locked vault opens in Quick access. After a sign-in with a code, 🔢 Code fills the one-time code.
-In a vault you share, a fill or a copy is in the vault's events; in one only you hold, it is not sent.
+🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window with the
+sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site, nor one the
+site keeps in a sandbox because others wrote it), and one fills the username and password. An http site is marked not
+secure. When nothing is for the site, the list offers your sign-ins to add the site to: a change you see in the vault,
+then it fills; there is no fill for a site an item does not name. A locked vault opens in Quick access. After a sign-in
+with a code, 🔢 Code fills the one-time code. In a vault you share, a fill or a copy is in the vault's events; in one
+only you hold, it is not sent.
 
 On a form of your details or a card the same 🔑 offers your identities and private contacts, or your cards: each field
 the form names (name, email, phone, the address's parts, the card's name, number, expiry and code) takes the item's
-value, a country or month in a list chosen. A card fills only an https page. "From a contact…" fills the same form
-from your own details or a contact the server's apps let you see (in IronStone, Commons' contacts), with the vault
-locked too: the app asks the server (`/rest/s1/moqui/fill/sources`, the `fill-source` hook), lists each by its name and a
-line of its email, phone and city, and reads the one you pick again before it fills; its country goes to a `country`
-field as its code and to a `country-name` field as its name. On a form with a password, Save this
-sign-in keeps it as a new sign-in in a vault you choose, or updates the password of the sign-in that matches the site;
-on a sign-up, Generate a password types a new 20-character one into its password fields first.
+value, a country or month in a list chosen. It fills only the fields you can see: one that is transparent, cut off, off
+the page or under something else gets nothing. The list names what the form asks for before you pick, and says when the
+page is http. A card fills only an https page. "From a contact…" fills the same form from your own details or a contact
+the server's apps let you see (in IronStone, Commons' contacts), with the vault locked too: the app asks the server
+(`/rest/s1/moqui/fill/sources`, the `fill-source` hook), lists each by its name and a line of its email, phone and city,
+and reads the one you pick again before it fills; its country goes to a `country` field as its code and to a
+`country-name` field as its name. On a form with a password, Save this sign-in keeps it as a new sign-in in a vault you
+choose, or updates the password of the sign-in that matches the site; on a sign-up, Generate a password types a new
+20-character one into its password fields first.
 
 ### Keeping a page
 
@@ -632,13 +641,14 @@ in its notes. In the app's own node, the first keep asks you to sign in once in 
 ## Quick access
 
 The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small
-window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this
-computer's memory of it, or a vault's own password), search by name, site or username, and copy the username, the
-password or the one-time code. A copied value leaves the clipboard after 30 seconds; a password shows only while you
-hold Show; the window is left out of screen shares and closes after a minute with no input. With the app's own node,
-the first use asks you to sign in to the node once, which adds the app to your devices. Websites in Commons › Vault say
-how they match a site: its site with any subdomain (the default), this host only, this exact address and port, pages
-that start with it, or never.
+window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this computer's
+memory of it, or a vault's own password), search by name, site or username, and copy the username, the password or the
+one-time code. A copied value is marked as a secret, which clipboard managers and the system's clipboard history are to
+leave out, and leaves the clipboard after 30 seconds; a clipboard manager that ignores the mark may keep it; a password
+shows only while you hold Show; the window is left out of screen shares and closes after a minute with no input. With
+the app's own node, the first use asks you to sign in to the node once, which adds the app to your devices. Websites in
+Commons › Vault say how they match a site: its site with any subdomain (the default), this host only, this exact address
+and port, pages that start with it, or never.
 
 ## Calls
 
@@ -728,19 +738,31 @@ reaches its server on a local address, with everything working as online; the br
 page cannot pin a key.
 
 - **What the account learns.** The client config (`/qapps/clientConfig`, `server.features.lan`, given only to a
-  request signed in by a device key) gives the pin of the key the server presents on a local address (SHA-256 of the
-  SubjectPublicKeyInfo of its `edge@link-key`) and its local addresses (`client-lan@addresses`, then its interfaces'
+  request signed in by a device key) gives the pins of the keys the server presents on a local address (SHA-256 of the
+  SubjectPublicKeyInfo of its `edge@link-key`, one for each member of a cluster) and its local addresses (`client-lan@addresses`, then its interfaces'
   own when that is set or DNS-SD is on). The app takes them at sign-in and at each answer of the client config over the
   public name, which WebPKI checks; an account added before this was built learns them at its next online sync. Over a
-  local address only the addresses are taken, never a new pin. An account keeps up to eight pins, the last learned
-  first, as the nodes behind a load balancer may each answer with their own key; a new pin leaves the remembered
-  addresses alone. An account with no pin never uses a local
-  address. Each account in `accounts.json` keeps `pins`, `localAddresses` (entered by the user, for a routed network
-  with no multicast; `Client::set_local_addresses`), `serverLocal` (announced) and `rememberedLocal` (those that
-  answered with a pinned key, the last first), all absent in a file of an earlier app. A client config with no `lan`
-  at all changes nothing; the server answers an app `lan: {}` when its path is off, and the pins are dropped. Giving the
+  local address only the addresses are taken, never a pin. The account keeps exactly the pins of the last list
+  (`lan.pins`; the nodes behind a load balancer may each answer with their own key), and each is good for 30 days
+  after the server last named it: an app that did not reach the public name for longer uses that name alone until it
+  answers again. From a server that names its own pin and no list the pin is added to those still good. New pins leave
+  the remembered addresses alone. An account with no good pin never uses a local
+  address. Each account in `accounts.json` keeps `pins` with `pinDates`, `localAddresses` (entered by the user, for a
+  routed network with no multicast; `Client::set_local_addresses`), `serverLocal` (announced), `meshLocal` (said by the
+  server's radio since then; only addresses of the private, link-local and unique local ranges are tried) and
+  `rememberedLocal` (those that answered with a pinned key, the last first), all absent in a file of an earlier app. A
+  client config with no `lan` at all, or with an empty list, changes no pin; the server answers an app `lan: {}` when
+  its path is off, and the pins are dropped. Giving the
   addresses to device keys alone keeps them out of the browsers' and other clients' answers, but it is not access
   control: anyone with a password can sign in an app and get a device key, and the pin is a public key's digest.
+- **Ending a key.** After a copy of a server's `edge@link-key` may have got out, replace the key
+  ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)) and restart the server, each node with a key of its own
+  that is concerned. The next client config each app gets over the public name lists the new pin and no longer the old
+  one, which ends the old key for it: an app left open asks for it once a day, and within a minute after its connection
+  comes back after a break. An app that does not come online ends the key by itself 30 days after its last one. In a cluster, a member's
+  key stays listed for a while after the member went (ten of the cluster's liveness windows after it was last heard), so
+  the old key of a member that was replaced goes from the list, and from the apps, only after that.
+  For a single lost device sign the device out instead: its own key is what the server takes.
 - **The order.** A request and a socket go to the configured address first. On a failure to connect (no answer, a
   name that does not resolve, a TLS failure; not an HTTP error) the app scans the local addresses: the remembered ones,
   then those entered, then those announced, probed a quarter second apart (the earlier win when several answer), and
@@ -837,7 +859,9 @@ shell's account menu, Mesh radio.
   room, for the command MAC), and in an encrypted room that it is not carried on the mesh.
 - **Status.** The shell's header shows "By mesh" beside Offline while the radio is linked and connected, its tooltip
   the radio's battery and when the server's radio was last heard; "On the local network" stays the LAN's. The Mesh
-  radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key.
+  radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key. It also says
+  when a message to the radio was left out, and what to do: the radio did not give its contacts (`contactsError`), or
+  two of them could have sent it (`sharedPrefixMs`). The phone's shell shows the same dialog.
 - **Which path is down** (plan §4.8, CM15; `mesh::path_down`, the status's `down`). While neither the configured
   address nor a local one answers and the radio is linked and connected: the network, when the server's radio was
   heard in the last 10 minutes (the server is up and the network to it is down), else the server (no network reaches
@@ -906,10 +930,12 @@ The app compares its version with the latest `v*` tag of the release repository 
 day away, unless the tray's "Check for updates daily" is off, and whenever the tray's "Check for updates…" is chosen. It
 is git's own `ls-refs` request for `refs/tags/v`, carrying nothing of the user ([Privacy](../Privacy.md)). A newer
 release is notified once, and the tray item becomes "MR Moqui <version> is available…", which opens the release's page;
-with an update feed, the feed is asked next and the item installs the update (`src/updates.rs`). As a client, the
-account menu's Updates (`moquiDesktop.release`, the command `client_release`) shows the app's version, the latest
-release and the last check, with the daily switch, Check now and the release page. A build of another's names its own
-repository with `MOQUI_RELEASE_REPO` at build time, or turns the check off with an empty value.
+with an update feed, the feed is asked next and the item installs the update (`src/updates.rs`): the AppImage and the
+macOS app. An app installed from a `.deb` or `.rpm` opens the release page instead, whatever feed it was built with, and
+you install the new package with the system's own tools. As a client, the account menu's Updates
+(`moquiDesktop.release`, the command `client_release`) shows the app's version, the latest release and the last check,
+with the daily switch, Check now and the release page. A build of another's names its own repository with
+`MOQUI_RELEASE_REPO` at build time, or turns the check off with an empty value.
 
 ## Notifications
 

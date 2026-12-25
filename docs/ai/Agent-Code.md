@@ -67,7 +67,12 @@ characters, and a user gives it at most 100 tags; more is `invalid_command`.
 
 Work that must not run in the transaction (a title from a model, later a git push) is an effect: a row the effect worker
 runs after the commit. The worker runs each minute (`run_AgentCodeEffects_frequent`) and when a command commits. A
-failed effect tries again after 5 seconds, doubled each time, up to 8 tries.
+failed effect tries again after 5 seconds, doubled each time, up to 8 tries; the row of one that failed for good is kept
+30 days. An effect is queued only when the server has a handler for it: no model writes titles yet, so
+`metadata.update` with `regenerateTitle` is `invalid_command`.
+
+`thread.create` takes a `threadId` of the client's own, so that it can go on before the answer: a UUID or another plain id
+of at most 40 characters, but no number, which is what the server gives itself.
 
 ## The socket
 

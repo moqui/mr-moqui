@@ -513,7 +513,10 @@ function jmpNumberPassed(before, deleted) {
   const out = ec.resource.script(JMP).execute('numberPassed', { phoneNumber: before.phoneNumber, fromUserId,
     chatBridgeId: before.messagingBridgeId, deleted: deleted === true })
   if (out && out.ended && !deleted) {
-    ec.message.addMessage(ec.l10n.localize('The number\'s texts went through its last person\'s own JMP account, which is disconnected now: its next person connects theirs in Settings, Chat'), 'warning')
+    // it may stay with its person, and text through another bridge or none
+    ec.message.addMessage(ec.l10n.localize(passed
+      ? 'The number\'s texts went through its last person\'s own JMP account, which is disconnected now: its next person connects theirs in Settings, Chat'
+      : 'The number\'s texts went through a person\'s own JMP account, which is disconnected now: the number keeps its route, and no longer texts through that account'), 'warning')
   }
 }
 

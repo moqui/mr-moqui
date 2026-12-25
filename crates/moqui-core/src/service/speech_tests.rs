@@ -110,12 +110,19 @@ fn a_stream_stops_the_model_when_its_client_goes_away_or_stalls() {
 
 #[test]
 fn the_streams_at_once_are_bounded() {
-    let take = || Place::take(&STREAMS, MAX_STREAMS);
-    let places: Vec<Place> = std::iter::from_fn(take).take(MAX_STREAMS + 1).collect();
-    assert!(places.len() <= MAX_STREAMS);
-    assert!(take().is_none());
-    drop(places);
-    assert!(take().is_some(), "a place is given back when its stream ends");
+    let of = |user: &str| std::iter::from_fn(|| STREAMS.take(user).ok()).collect::<Vec<Place>>();
+    // a user's own bound leaves room for the others, until the server's
+    let first = of("SPEECH_A");
+    assert_eq!(first.len(), MAX_STREAMS_EACH);
+    assert_eq!(STREAMS.take("SPEECH_A").err(), Some(Full::User));
+    let others = [of("SPEECH_B"), of("SPEECH_C")];
+    assert!(!others[0].is_empty());
+    assert_eq!(STREAMS.take("SPEECH_D").err(), Some(Full::Server));
+    drop((first, others));
+    assert!(
+        STREAMS.take("SPEECH_A").is_ok(),
+        "a place is given back when its stream ends"
+    );
 }
 
 #[test]

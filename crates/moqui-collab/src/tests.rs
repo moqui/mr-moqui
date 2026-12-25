@@ -22,7 +22,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use yrs::types::xml::{XmlElementPrelim, XmlFragment, XmlTextPrelim};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
@@ -280,6 +280,13 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
 /// Another server's editor types `words` into its room, which it stores (a flush), and the update it relays here is
 /// lost on the way.
 fn another_server_types(facade: &EntityFacade, key: &str, words: &str) {
+    another_server_stores(facade, key, |doc| {
+        type_paragraph(doc, words);
+    });
+}
+
+/// Another server stores the document as `change` makes it there, and the update it relays here is lost on the way.
+fn another_server_stores(facade: &EntityFacade, key: &str, change: impl FnOnce(&Doc)) {
     // a stamp of its own, as another server's write has
     std::thread::sleep(std::time::Duration::from_millis(5));
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -294,7 +301,7 @@ fn another_server_types(facade: &EntityFacade, key: &str, words: &str) {
     doc.transact_mut()
         .apply_update(Update::decode_v1(&super::bytes_of(&row, "stateData")).unwrap())
         .unwrap();
-    type_paragraph(&doc, words);
+    change(&doc);
     let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
     row.set("stateData", Value::Bytes(state));
     row.update(facade).unwrap();
@@ -309,6 +316,72 @@ fn updates_for(key: &str) -> Vec<Vec<u8>> {
             _ => None,
         })
         .collect()
+}
+
+/// yrs may take a part of an update and stop at what does not fit. The update is refused, and the part is the room's: its
+/// clients are told, and its writer is among those whose changes the next version has.
+#[test]
+fn the_part_of_a_refused_update_that_went_in_is_told_and_its_writers() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "dora");
+    login("dora");
+    let space = [
+        ("wikiSpaceId", Value::string("PART")),
+        ("description", Value::string("Part")),
+    ];
+    call("org.moqui.resource.WikiServices.create#WikiSpace", &space);
+    let page = call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        &[
+            ("wikiSpaceId", Value::string("PART")),
+            ("pageName", Value::string("Plan")),
+            ("pageText", Value::string("First.\n\nLast.\n")),
+        ],
+    );
+    let key = format!("WikiPage:{}", to_plain_string(page.get("wikiPageId").unwrap()));
+    let joined = super::join(&key, "dora", &[]).unwrap();
+    let copy = Doc::with_client_id(77);
+    copy.transact_mut()
+        .apply_update(Update::decode_v1(&joined.update).unwrap())
+        .unwrap();
+    let state = copy.transact().state_vector();
+    let fragment = copy.get_or_insert_xml_fragment(super::markdown::FRAGMENT);
+    let write = |at: u32, words: &str| {
+        let mut txn = copy.transact_mut();
+        let paragraph = fragment.insert(&mut txn, at, XmlElementPrelim::empty("paragraph"));
+        paragraph.push_back(&mut txn, XmlTextPrelim::new(words));
+    };
+    // a paragraph, its text and the 14 characters are 0, 1 and 2 to 15; the next paragraph's are 16, 17 and 18 on
+    write(0, "Written first.");
+    let end = fragment.len(&copy.transact());
+    write(end, "Written last.");
+    let mut update = copy.transact().encode_state_as_update_v1(&state);
+    // the last characters are put under one of the first's, which holds nothing
+    let within = |clock: u8| [0, 77, clock];
+    let at = update.windows(3).position(|part| part == within(17)).unwrap();
+    update[at..at + 3].copy_from_slice(&within(5));
+    let _ = super::take_events();
+
+    let refused = super::apply(&key, "dora", &update).unwrap_err();
+    assert_eq!(refused.code, 400, "{}", refused.message);
+    let told = updates_for(&key);
+    assert_eq!(told.len(), 1, "{}", refused.message);
+    let room = super::room_of(&key).unwrap();
+    assert!(super::lock(&room).unsaved.contains("dora"));
+    // one who had the document before shows with what was told what one who joins now does
+    let held = |doc: &Doc| {
+        doc.get_or_insert_xml_fragment(super::markdown::FRAGMENT)
+            .get_string(&doc.transact())
+    };
+    let before = client(&joined);
+    before
+        .transact_mut()
+        .apply_update(Update::decode_v1(&told[0]).unwrap())
+        .unwrap();
+    assert!(held(&before).contains("Written first."), "{}", held(&before));
+    assert_eq!(held(&before), held(&client(&super::join(&key, "dora", &[]).unwrap())));
 }
 
 /// HL-018: an update relayed from another server that has the document open is lost, and that server stored it. The
@@ -545,6 +618,7 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
     past.extend_from_slice(&plain[at + marker.len()..]);
     // a quarter of a release worker's stack: yrs, built optimized and not incremental as a dependency from git, takes
     // about 2 KiB a level to read its 128 levels, so 256 KiB is not enough; 100,000 levels would need far more
+    let sent = plain.clone();
     let applied = {
         let key = key.clone();
         std::thread::Builder::new()
@@ -560,7 +634,8 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
             .join()
             .expect("no stack overflow")
     };
-    assert_eq!(applied, (Err(400), Err(400), Ok(())));
+    assert_eq!((applied.0, applied.1), (Err(400), Err(400)));
+    assert_eq!(applied.2.as_deref(), Ok(&sent[..]), "all of it was new");
     // the room is written and closed, as each test leaves the shared rooms
     super::leave(&key);
     super::tick();
@@ -982,6 +1057,21 @@ fn a_meeting_grant_is_answered_in_memory_and_asked_again_when_the_call_changes()
     let document = client(&joined);
     assert!(super::meeting_allows(&key, &actor, false));
     assert!(super::meeting_allows(&key, &actor, true));
+    // answered, and a member's leave taken, while the room is held over an update
+    let room = super::room_of(&key).unwrap();
+    let held = super::lock(&room);
+    let (tell, told) = std::sync::mpsc::channel();
+    let (doc, who) = (key.clone(), actor.clone());
+    std::thread::spawn(move || {
+        let allows = super::meeting_allows(&doc, &who, true);
+        super::follows(&doc, true);
+        super::follows(&doc, false);
+        super::leave_as(&doc, Some("nobody"));
+        let _ = tell.send(allows);
+    });
+    assert_eq!(told.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+    super::lock(&held.present).members += 1;
+    drop(held);
     assert!(
         !super::meeting_allows(&key, "\0meeting/OTHER/LEG1", false),
         "no grant, no frames"
@@ -1101,6 +1191,100 @@ fn a_board_holds_its_update_and_document_limits_and_survives_a_malformed_update(
         "the next good update is taken"
     );
     super::leave_as(&key, Some("limiter"));
+    super::tick();
+    let _ = super::take_events();
+}
+
+/// Board updates that each wait for one the server never got show nothing, and are kept for when it comes: they count
+/// against board@max-document-bytes too, are written with the board, and their editor is among its writers.
+#[test]
+fn board_updates_that_wait_for_another_count_against_the_documents_limit() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "waiter");
+    login("waiter");
+    let key = board_page("WAITING", &json!({"type":"excalidraw","elements":[],"files":{}}));
+    let document = client(&super::join(&key, "waiter", &[]).unwrap());
+    let mut drawn = (0..12).map(|n| {
+        // each value of one setting takes the place of the one before it, so it waits for that
+        let background = format!("{}{n}", "x".repeat(1000));
+        let scene = json!({"type":"excalidraw","elements":[],"appState":{"viewBackgroundColor":background}});
+        board_edit(&document, &scene)
+    });
+    let _never_sent = drawn.next();
+    let before = room_render(&key);
+    let setting = moqui_core::context::conf_env::env_name_of("board@max-document-bytes");
+    moqui_lib::env::set_property(&setting, "8192");
+    let codes: Vec<u16> = drawn
+        .map(|update| super::apply(&key, "waiter", &update).map_or_else(|refusal| refusal.code, |_| 200))
+        .collect();
+    moqui_lib::env::clear_property(&setting);
+    assert_eq!((codes[0], codes[codes.len() - 1]), (200, 413), "{codes:?}");
+    assert_eq!(room_render(&key), before, "nothing of them shows");
+    let room = super::room_of(&key).unwrap();
+    {
+        let room = super::lock(&room);
+        assert!(room.dirty.is_some() && room.unsaved.contains("waiter"));
+    }
+    super::leave_as(&key, Some("waiter"));
+    super::tick();
+    let _ = super::take_events();
+}
+
+/// A client that joins again and sends all it has, which the document holds, changes nothing: no byte more is counted, the
+/// room is not to be written for it, and it makes no one a writer of the next version.
+#[test]
+fn an_update_the_board_holds_already_counts_for_nothing() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "again");
+    login("again");
+    let key = board_page("AGAIN", &json!({"type":"excalidraw","elements":[],"files":{}}));
+    let document = client(&super::join(&key, "again", &[]).unwrap());
+    let scene =
+        json!({"type":"excalidraw","elements":[{"id":"a","type":"text","text":"Once","index":"a0","version":1}]});
+    assert!(!super::apply(&key, "again", &board_edit(&document, &scene))
+        .unwrap()
+        .is_empty());
+    let room = super::room_of(&key).unwrap();
+    let counted = {
+        let mut room = super::lock(&room);
+        room.unsaved.clear();
+        room.dirty = None;
+        room.state_bytes
+    };
+    let whole = document.transact().encode_state_as_update_v1(&StateVector::default());
+    assert!(super::apply(&key, "again", &whole).unwrap().is_empty());
+    {
+        let room = super::lock(&room);
+        assert!(room.unsaved.is_empty() && room.dirty.is_none());
+        assert_eq!(room.state_bytes, counted);
+    }
+    // the same of one that waits for another: it counts once, and one more that waits counts too
+    let drawn = ["one", "two", "six"].map(|background| {
+        let scene = json!({"type":"excalidraw","elements":[],"appState":{"viewBackgroundColor":background}});
+        board_edit(&document, &scene)
+    });
+    let counts = |update: &[u8]| {
+        assert!(super::apply(&key, "again", update).unwrap().is_empty());
+        let mut room = super::lock(&room);
+        let marked = (
+            room.dirty.take().is_some(),
+            !std::mem::take(&mut room.unsaved).is_empty(),
+        );
+        assert_eq!(marked.0, marked.1);
+        marked.0
+    };
+    assert_eq!(
+        [1, 1, 2, 2, 1].map(|at| counts(&drawn[at])),
+        [true, false, true, false, false]
+    );
+    super::lock(&room).touched();
+    super::leave_as(&key, Some("again"));
     super::tick();
     let _ = super::take_events();
 }

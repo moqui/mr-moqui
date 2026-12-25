@@ -66,8 +66,7 @@ pub(crate) fn connect(
     path: &str,
     headers: &[(String, String)],
     origin: Option<&str>,
-    insecure: bool,
-    timeout: Duration,
+    dial: super::raw::Dial,
 ) -> Result<Connected, String> {
     let http_url = server.join(path);
     let ws_url = if let Some(rest) = http_url.strip_prefix("https://") {
@@ -102,7 +101,7 @@ pub(crate) fn connect(
     } else {
         None
     };
-    let (stream, tcp) = super::raw::connect(named.as_ref().unwrap_or(server), insecure, timeout)?;
+    let (stream, tcp) = super::raw::connect(named.as_ref().unwrap_or(server), dial)?;
     match tungstenite::client(request, stream) {
         Ok((socket, response)) => Ok(Connected {
             status: response.status().as_u16(),
@@ -299,9 +298,12 @@ mod tests {
     fn a_full_url_connects_to_its_own_server_and_a_path_to_the_runs() {
         let session = Session::default();
         let status = |server: &Server, path: &str| {
-            connect(server, &session, path, &[], None, false, Duration::from_secs(5))
-                .unwrap()
-                .status
+            let dial = crate::test_client::raw::Dial {
+                insecure: false,
+                in_server: false,
+                timeout: Duration::from_secs(5),
+            };
+            connect(server, &session, path, &[], None, dial).unwrap().status
         };
         let (own, own_thread) = answering("401 Unauthorized");
         let (other, other_thread) = answering("404 Not Found");

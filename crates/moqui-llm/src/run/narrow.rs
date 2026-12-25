@@ -114,6 +114,22 @@ pub fn started_narrowed(facade: &EntityFacade, user_id: &str) -> Option<String> 
     narrowing.then_some(current)
 }
 
+/// Input of `user_id` for the open run `run_id` drives it no wider than a run started from the current context would be
+/// ([`started_narrowed`], [`started_scope`]): what narrows the context narrows the run from its next step on.
+///
+/// # Errors
+///
+/// Returns an error when the run cannot be read or written.
+pub fn narrow_by_input(facade: &EntityFacade, run_id: &str, user_id: &str) -> Result<(), Error> {
+    if let Some(narrowed) = started_narrowed(facade, user_id) {
+        mark_queued(facade, run_id, &narrowed)?;
+    }
+    if let Some(scope) = started_scope(user_id) {
+        mark_scope(facade, run_id, &scope)?;
+    }
+    Ok(())
+}
+
 /// Mark the active run `run_id`, which a message from a narrowed context was queued into, as narrowed by `user_id`'s
 /// settings from its next step on (when it is not marked already).
 ///
@@ -128,6 +144,42 @@ pub fn mark_queued(facade: &EntityFacade, run_id: &str, user_id: &str) -> Result
         .disable_authz()
         .update_all([("narrowUserId".to_string(), Value::string(user_id))])?;
     Ok(())
+}
+
+/// Add the credential scope `scope` to those the active run `run_id` keeps from its next step on.
+fn mark_scope(facade: &EntityFacade, run_id: &str, scope: &str) -> Result<(), Error> {
+    let run = facade
+        .find(super::RUN)?
+        .eq("agentRunId", Value::string(run_id))
+        .for_update(true)
+        .disable_authz()
+        .one()?;
+    let Some(mut run) = run else {
+        return Ok(());
+    };
+    let kept = crate::text_of(&run, "narrowScope");
+    let joined = join_scopes(kept.as_deref(), scope);
+    if kept.as_deref() != Some(joined.as_str()) {
+        run.set("narrowScope", Value::string(joined));
+        run.update(facade)?;
+    }
+    Ok(())
+}
+
+/// The scopes `kept` with those of `scope` added, separated by commas: a run holds the sealed permissions that every one
+/// of them holds (`moqui_core::user::signin_core::narrow_allows`).
+pub(super) fn join_scopes(kept: Option<&str>, scope: &str) -> String {
+    let mut scopes: Vec<&str> = kept
+        .unwrap_or_default()
+        .split(',')
+        .filter(|one| !one.is_empty())
+        .collect();
+    for one in scope.split(',') {
+        if !one.is_empty() && !scopes.contains(&one) {
+            scopes.push(one);
+        }
+    }
+    scopes.join(",")
 }
 
 /// The narrowing of the run `run_id` ([`for_run`]); none for no such run.
@@ -171,6 +223,8 @@ pub fn on_own_context<T: Send>(
 ) -> Result<T, Error> {
     // what may only read goes on only reading on its own thread
     let firm = moqui_core::entity::fence::firm_label();
+    // and what a narrow credential asks for is as narrow
+    let floor_scope = withhold::floor_scope();
     std::thread::scope(|scope| {
         scope
             .spawn(framework_thread(|| {
@@ -181,9 +235,7 @@ pub fn on_own_context<T: Send>(
                     let _authz = context.disable_authz();
                     moqui_core::user::internal_login_user(username).map_err(Error::from)?;
                 }
-                if withheld.is_some() {
-                    withhold::set_withheld(withheld);
-                }
+                withhold::set_narrowing(withheld, floor_scope.as_deref());
                 Ok(body())
             }))
             .join()

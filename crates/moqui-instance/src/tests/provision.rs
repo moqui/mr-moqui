@@ -945,6 +945,150 @@ fn a_waiting_action_starts_once_its_request_commits_and_runs_as_who_asked() {
     );
 }
 
+/// The instances of two environments share no network on a host, however alike the environments' ids are.
+#[test]
+fn an_environment_has_a_network_of_its_own() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "net.a", FakeEngine::docker());
+    login(&fleet.vault.maker.user);
+    let registry = lease::registry(ctx.factory());
+    create(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        json!({ "environmentId": "env-net_a", "environmentTypeEnumId": "IetDemo", "vaultId": fleet.vault.vault_id }),
+    );
+    let postgres = |environment: &str, name: &str| {
+        let given = NewInstance {
+            instance_image_id: "Postgres18".to_string(),
+            instance_name: name.to_string(),
+            environment_id: environment.to_string(),
+            instance_host_id: fleet.host.clone(),
+            ..NewInstance::default()
+        };
+        sys(|| create_instance(&facade, &given)).unwrap()
+    };
+    let network = |id: &str| field_of(&facade, INSTANCE, "appInstanceId", id, "networkName");
+    let first = postgres("env-net.a", "pg-net1");
+    let second = postgres("env-net_a", "pg-net2");
+    assert_eq!(network(&first), "moqui-env_net_a");
+    assert!(network(&second).starts_with("moqui-env_net_a-"), "{}", network(&second));
+    let other = postgres("env-net.a", "pg-net3");
+    assert_eq!(network(&other), network(&first));
+    assert_eq!(network(&postgres("env-net_a", "pg-net4")), network(&second));
+    for id in [&first, &second] {
+        crate::provision::provision(&facade, &registry, id, None).unwrap();
+    }
+    assert!(fleet
+        .engine
+        .networks()
+        .is_superset(&[network(&first), network(&second)].into()));
+    // a network the host has already is taken only when it is the environment's own
+    let third = postgres("env-net_a", "pg-net5");
+    let taken = network(&first);
+    super::set_instance(&facade, &third, &[("networkName", Value::string(&taken))]);
+    let refused = crate::provision::provision(&facade, &registry, &third, None).unwrap_err();
+    assert!(refused.message().contains("networkTaken"), "{refused}");
+    // an environment stays on the network its instances have, also once the plain name is free
+    super::set_instance(&facade, &third, &[("networkName", Value::string(network(&second)))]);
+    for id in [&first, &other] {
+        super::set_instance(&facade, id, &[("networkName", Value::string("moqui-elsewhere"))]);
+    }
+    assert_eq!(network(&postgres("env-net_a", "pg-net6")), network(&second));
+}
+
+/// A removal asks for the lock of the database user its provision made, and never waits for it: an approver opens the
+/// lease of the server's admin login, or the environment's machine access does at once.
+#[test]
+fn a_removed_instances_database_user_is_locked() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "lock", FakeEngine::docker());
+    let app = on_database_host(&facade, &mut fleet, "lock", "app-lock", "lock.db.test");
+    let second = on_database_host(&facade, &mut fleet, "lock", "app-lock2", "lock.db.test");
+    let registry = lease::registry(ctx.factory());
+    for id in [&app, &second] {
+        let lease_id = approved_lease(&facade, &mut fleet, &registry, id);
+        crate::provision::provision(&facade, &registry, id, Some(&lease_id)).unwrap();
+    }
+    let locked = |user: &str| {
+        recorded_for("lock.db.test:5432")
+            .sql
+            .iter()
+            .any(|sql| sql == &format!("ALTER ROLE {user} NOLOGIN"))
+    };
+    let lock_action = |id: &str| {
+        let found: Vec<_> = sys(|| {
+            crate::common::rows(&facade, ACTION, "appInstanceId", id)
+                .unwrap()
+                .into_iter()
+                .filter(|row| crate::common::field(row, "actionEnumId") == "IatLockDatabase")
+                .collect()
+        });
+        let row = found.first().expect("a lock was asked for");
+        (
+            crate::common::field(row, "instanceActionId"),
+            crate::common::field(row, "leaseId"),
+        )
+    };
+    // an instance that is there keeps its user
+    let refused = crate::actions::request(ctx.factory(), &facade, &registry, &app, "lock-database", false).unwrap_err();
+    assert!(refused.message().contains("is not removed"), "{refused}");
+
+    let user = field_of(&facade, INSTANCE, "appInstanceId", &app, "databaseUser");
+    let outcome = sys(|| crate::lifecycle::act(&facade, &registry, &app, "remove", None, false)).unwrap();
+    assert_eq!(
+        field_of(&facade, INSTANCE, "appInstanceId", &app, "desiredStateEnumId"),
+        "IdsRemoved"
+    );
+    let (action, lease_id) = lock_action(&app);
+    assert!(
+        outcome.report.iter().any(|line| line.contains(&lease_id)),
+        "{:?}",
+        outcome.report
+    );
+    assert!(!locked(&user), "its lease is not open yet");
+    fleet.vault.approve(&lease_id);
+    login(&fleet.vault.maker.user);
+    let status = || field_of(&facade, ACTION, "instanceActionId", &action, "statusId");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while (status() == crate::actions::WAITING || status() == crate::actions::RUNNING)
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(status(), crate::actions::DONE);
+    assert!(locked(&user));
+
+    // under machine access it is locked with the removal
+    let binding = "DatabaseHost:dbhost-lock:admin".to_string();
+    let grant = moqui_vault_server::machine::ask_grant(
+        &registry,
+        &facade,
+        &fleet.environment,
+        &fleet.vault.vault_id,
+        std::slice::from_ref(&binding),
+    )
+    .unwrap();
+    fleet.vault.approve(&grant.lease_id);
+    login(&fleet.vault.maker.user);
+    moqui_vault_server::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        "environmentId",
+        &fleet.environment,
+        &[("machineAccess", "Y")],
+    );
+    let user = field_of(&facade, INSTANCE, "appInstanceId", &second, "databaseUser");
+    sys(|| crate::lifecycle::act(&facade, &registry, &second, "remove", None, false)).unwrap();
+    assert!(locked(&user));
+    assert_eq!(
+        field_of(&facade, ACTION, "instanceActionId", &lock_action(&second).0, "statusId"),
+        crate::actions::DONE
+    );
+}
+
 #[test]
 fn stop_start_and_remove_go_through_the_host_type_and_the_reconcile_job_observes() {
     let (ctx, facade) = setup();
@@ -993,6 +1137,131 @@ fn stop_start_and_remove_go_through_the_host_type_and_the_reconcile_job_observes
     for verb in ["IatProvision", "IatStop", "IatStart", "IatRemove"] {
         assert!(verbs.contains(&verb.to_string()), "{verbs:?}");
     }
+}
+
+/// A removal that stopped once the container was gone is finished by asking for it again. What it kept is named when the
+/// instance is provisioned again, which takes none of it, pins nothing of the old container, and leaves it removed when it
+/// fails.
+#[test]
+fn a_removed_instance_is_provisioned_again_as_a_new_one() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "again", FakeEngine::docker());
+    create(
+        &facade,
+        "moqui.server.instance.InstanceImage",
+        json!({ "instanceImageId": "BrokenPg", "instanceKindId": "postgres", "imageName": "broken" }),
+    );
+    let pg = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_image_id: "Postgres18".to_string(),
+            instance_name: "pg-again".to_string(),
+            ..NewInstance::default()
+        },
+    );
+    login(&fleet.vault.maker.user);
+    let registry = lease::registry(ctx.factory());
+    let of = |name: &str| field_of(&facade, INSTANCE, "appInstanceId", &pg, name);
+    crate::provision::provision(&facade, &registry, &pg, None).unwrap();
+
+    // as a removal that failed after the container went leaves it
+    let container = of("instanceUuid");
+    fleet.engine.host().remove_container(&container, false).unwrap();
+    super::set_instance(
+        &facade,
+        &pg,
+        &[("instanceUuid", Value::Null), ("linkKeyHash", Value::string("fp-old"))],
+    );
+    sys(|| crate::lifecycle::act(&facade, &registry, &pg, "remove", None, false)).unwrap();
+    assert_eq!(
+        (of("desiredStateEnumId"), of("linkKeyHash")),
+        ("IdsRemoved".into(), String::new())
+    );
+
+    let refused = || {
+        let refused = crate::provision::provision(&facade, &registry, &pg, None).unwrap_err();
+        assert_eq!(of("desiredStateEnumId"), "IdsRemoved");
+        refused.message().to_string()
+    };
+    assert!(refused().contains("depositKept"), "{}", refused());
+    sys(|| {
+        for item in crate::common::rows(
+            &facade,
+            "moqui.security.vault.VaultItem",
+            "vaultId",
+            &fleet.vault.vault_id,
+        )
+        .unwrap()
+        {
+            item.delete(&facade).unwrap();
+        }
+    });
+    assert!(refused().contains("volumeKept"), "{}", refused());
+    for (volume, _) in fleet.engine.volumes() {
+        fleet.engine.host().remove_volume(&volume).unwrap();
+    }
+    set_row(
+        &facade,
+        INSTANCE,
+        "appInstanceId",
+        &pg,
+        &[("instanceImageId", "BrokenPg")],
+    );
+    // what the removed one deposited stays noted: by it the database user it left is found
+    let deposited_at = || {
+        let secret = "moqui.server.instance.AppInstanceSecret";
+        field_of(&facade, secret, "appInstanceId", &pg, "depositedDate")
+    };
+    let before = deposited_at();
+    assert!(!before.is_empty());
+    assert!(refused().contains("unwell"), "{}", refused());
+    assert_eq!(deposited_at(), before);
+
+    set_row(
+        &facade,
+        INSTANCE,
+        "appInstanceId",
+        &pg,
+        &[("instanceImageId", "Postgres18")],
+    );
+    super::set_instance(&facade, &pg, &[("linkKeyHash", Value::string("fp-old"))]);
+    crate::provision::provision(&facade, &registry, &pg, None).unwrap();
+    assert_eq!(
+        (of("desiredStateEnumId"), of("linkKeyHash")),
+        ("IdsRunning".into(), String::new())
+    );
+}
+
+/// An action whose lease is over, with nothing left that waits for it, is marked failed by the reconcile job, and one
+/// whose lease has time goes on waiting.
+#[test]
+fn an_action_that_nothing_waits_for_any_more_is_marked_failed() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "left", FakeEngine::docker());
+    let now = moqui_core::user::now_millis();
+    let waiting = |lease: &str, expires: i64| {
+        create(
+            &facade,
+            "moqui.security.vault.VaultLease",
+            json!({ "leaseId": lease, "vaultId": fleet.vault.vault_id, "expireMillis": expires }),
+        );
+        create(
+            &facade,
+            ACTION,
+            json!({ "instanceActionId": format!("A-{lease}"), "appInstanceId": "any", "actionEnumId": "IatLockDatabase",
+                    "statusId": crate::actions::WAITING, "leaseId": lease, "startDate": now }),
+        );
+    };
+    waiting("lease-over", now - 3_600_000);
+    waiting("lease-open", now + 3_600_000);
+    sys(|| crate::reconcile::reconcile(&facade)).unwrap();
+    let of = |lease: &str, name: &str| field_of(&facade, ACTION, "instanceActionId", &format!("A-{lease}"), name);
+    assert_eq!(of("lease-over", "statusId"), crate::actions::FAILED);
+    assert!(of("lease-over", "report").contains("Ask for the action again"));
+    assert!(!of("lease-over", "endDate").is_empty());
+    assert_eq!(of("lease-open", "statusId"), crate::actions::WAITING);
 }
 
 #[test]

@@ -178,6 +178,7 @@ fn apply_hunks(ec: &ExecutionContext, parameters: &Parameters, how: HunkWrite) -
     let root = crate::vcs::git_write_root(&context, parameters, "stages and discards")?;
     let path = context.resolve(root, &text(parameters, "path"))?.relative;
     if how == HunkWrite::Discard {
+        crate::worktree::may_discard(root)?;
         context.may_write(root, &path)?;
     }
     // the diff is of the file as it lies there: what its filter takes out of it would be staged with a hunk
@@ -1010,7 +1011,8 @@ fn clone_repository(
             ..Write::default()
         },
     );
-    let output = output.checked("clone")?;
+    let mut output = output.checked("clone")?;
+    output.stderr = crate::vcs::hide_logins(&output.stderr);
     // a clone is another's repository: its AGENTS.md is not followed by itself once it loads as a component, until an
     // administrator says so
     crate::roots::not_followed(&context.facade, &parent.join(&name))?;

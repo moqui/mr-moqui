@@ -18,13 +18,15 @@
 //! says how to read on: `artifact A12 (312 rows, 48,210 chars): data artifact=A12 offset=40, or grep=text`. The run
 //! writes it after the tool returns, outside the read fence. `data` reads an artifact back by lines ([`lines_of`],
 //! [`read_lines`]), only one of the same conversation: a page fits the result cap, so reading an artifact never makes
-//! another one.
+//! another one. The untrusted parts of a result are stored with their markers, and what a preview or a page gives of them
+//! is marked again ([`Marked`]).
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::Value as Json;
 
 use super::format;
+use crate::marks::{self, Marked};
 use moqui_core::context::ResourceFacade;
 use moqui_core::entity::EntityFacade;
 
@@ -163,7 +165,12 @@ pub fn lines_of(text: &str) -> Vec<String> {
 
 /// The preview of `text` within `cap` characters, for the artifact `artifact`.
 pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
-    let lines = lines_of(text);
+    let marked = Marked::of(text);
+    let lines = marked.lines(lines_of(&marked.text));
+    marked.within(cap, |room| preview_of(&marked.text, &lines, room, artifact))
+}
+
+fn preview_of(text: &str, lines: &[String], cap: usize, artifact: &str) -> String {
     let chars = text.chars().count();
     let footer_of = |offset: usize| {
         format!(
@@ -175,12 +182,12 @@ pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
     let budget = cap.saturating_sub(footer_of(lines.len()).chars().count() + 1).max(200);
     // JSON with a text of several lines (a file's) previews as the lines it is read by, any other shrinks by values
     if let Some((None, value)) = compact_json(text).filter(|(_, value)| !has_lines(value)) {
-        return format!("{}\n{}", format::shrink(&value, budget), footer_of(0));
+        return format!("{}\n{}", marks::closed(format::shrink(&value, budget)), footer_of(0));
     }
     let mut kept: Vec<String> = Vec::new();
     let mut used = 0;
-    for line in &lines {
-        let size = line.chars().count() + 1;
+    for line in lines {
+        let size = marks::size(line) + 1;
         if used + size > budget {
             if kept.is_empty() {
                 kept.push(format::cut(line, budget.saturating_sub(20)));
@@ -191,7 +198,7 @@ pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
         kept.push(line.clone());
     }
     let shown = kept.len();
-    format!("{}\n{}", kept.join("\n"), footer_of(shown))
+    format!("{}\n{}", marks::closed(kept.join("\n")), footer_of(shown))
 }
 
 /// A result to be stored as a call's artifact: where, and the whole text. The run writes it with the result, in the
@@ -295,6 +302,16 @@ pub struct Page<'a> {
     pub budget: usize,
 }
 
+/// A page of the artifact `artifact`, whose stored text is `text`: [`read_lines`] of its [`lines_of`], its untrusted parts
+/// marked.
+pub fn read_page(text: &str, artifact: &str, page: &Page<'_>) -> String {
+    let marked = Marked::of(text);
+    let lines = marked.lines(lines_of(&marked.text));
+    marked.within(page.budget, |budget| {
+        read_lines(&lines, artifact, &Page { budget, ..*page })
+    })
+}
+
 /// A page of an artifact's `lines`: those from `offset`, or the lines that hold `grep` from the `offset`th match with
 /// their numbers (from 0, as `offset` counts them, so a read from one shows what is around it), as many as the limit
 /// and the budget allow, with how to read on. A table's header line comes first when the lines start past it.
@@ -327,7 +344,7 @@ pub fn read_lines(lines: &[String], artifact: &str, page: &Page<'_>) -> String {
     let header = lines.iter().take(3).find(|line| line.contains(" | "));
     if let Some(header) = header {
         let starts = matches.get(page.offset).copied();
-        let size = header.chars().count() + 1;
+        let size = marks::size(header) + 1;
         // a header that would crowd out the rows is left out
         if starts.is_some_and(|at| at > 0 && lines[at] != *header) && size <= left / 4 {
             left -= size;
@@ -340,11 +357,11 @@ pub fn read_lines(lines: &[String], artifact: &str, page: &Page<'_>) -> String {
             Some(_) => format!("{at}: {}", lines[at]),
             None => lines[at].clone(),
         };
-        let size = line.chars().count() + 1;
+        let size = marks::size(&line) + 1;
         if size > left {
             if shown == 0 {
                 // a budget too small for one line: some of it, rather than the same page again and again
-                given.push(format::cut(&line, left.saturating_sub(20)));
+                given.push(marks::closed(format::cut(&line, left.saturating_sub(20))));
                 shown = 1;
             }
             break;

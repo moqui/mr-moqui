@@ -65,9 +65,9 @@ org.moqui.dev.DatabaseServices: open#SqlRunner
 org.moqui.dev.DevToolsServices: rebuild#ArtifactIndex
 org.moqui.dev.EtlServices: copy#EtlMapping delete#EtlMapping delete#EtlValueMap match#EtlFields store#EtlMapping store#EtlValueMap
 org.moqui.dev.InstanceLinkServices: approve#InstanceUnseal confirm#InstanceLinkAddress confirm#InstanceRecoveryShare confirm#InstanceUnsealProofKey create#InstancePairingCode forget#InstanceUnsealProofKey revoke#InstanceLink update#InstanceApprovers
-org.moqui.dev.InstanceServices: approve#InstanceDeploy cancel#InstanceRecovery cleanup#RunsFake create#AppInstance deposit#MlHelperRecovery prepare#GitDeployment remove#RunFake request#InstanceAction request#InstanceDeploy request#InstanceRotation start#RunFake store#DatabaseHost store#InstanceCluster store#InstanceEnvironment store#InstanceHost store#InstanceImage
+org.moqui.dev.InstanceServices: approve#InstanceDeploy approve#InstanceEnvironmentChange cancel#InstanceEnvironmentChange cancel#InstanceRecovery cleanup#RunsFake create#AppInstance deposit#MlHelperRecovery prepare#GitDeployment remove#RunFake request#InstanceAction request#InstanceDeploy request#InstanceRotation start#RunFake store#DatabaseHost store#InstanceCluster store#InstanceEnvironment store#InstanceHost store#InstanceImage
 org.moqui.dev.SimServices: run#Steps
-org.moqui.edge.EdgeServices: add#EdgeHost add#EdgePort approve#EdgeMember clear#EdgeTakeover create#PairingCode deliver#ItemsAgain drain#EdgeMember enqueue#Item forget#EdgeMember hold#NewMembers pause#QueueDelivery receive#EdgeEcho recheck#ReplicaConflicts remove#EdgeHost remove#EdgePort resume#EdgeClient resync#Replication revoke#EdgeClient update#EdgeClient
+org.moqui.edge.EdgeServices: add#EdgeHost add#EdgePort approve#EdgeMember cancel#PairingCode clear#EdgeTakeover create#PairingCode deliver#ItemsAgain drain#EdgeMember enqueue#Item forget#EdgeMember hold#NewMembers pause#QueueDelivery receive#EdgeEcho recheck#ReplicaConflicts remove#EdgeHost remove#EdgePort resume#EdgeClient resync#Replication revoke#EdgeClient update#EdgeClient
 org.moqui.impl.EntityServices: rewrap#EncryptedFields send#DataDocumentNotifications
 org.moqui.impl.ExpressionServices: evaluate#DecimalExpression
 org.moqui.impl.ImageServices: convert#Image

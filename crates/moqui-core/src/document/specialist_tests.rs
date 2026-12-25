@@ -50,8 +50,11 @@ fn sqlite_restricts_rows_to_an_enumerated_table_and_omits_blobs() {
         .join(format!("sample-document-{}.sqlite", std::process::id()));
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "CREATE TABLE prices (item TEXT, photo BLOB);
+        "CREATE TABLE prices (item TEXT, photo BLOB, upper TEXT GENERATED ALWAYS AS (upper(item)) VIRTUAL,
+                          size INTEGER GENERATED ALWAYS AS (length(item)) STORED);
                       INSERT INTO prices VALUES ('first',NULL),('second',X'0001');
+                      CREATE TABLE scans (page INTEGER, picture BLOB, words TEXT);
+                      INSERT INTO scans VALUES (1, zeroblob(3000000), 'short'), (2, NULL, printf('%.*c', 3000000, 'w'));
                       CREATE VIEW summary AS SELECT item FROM prices;
                       CREATE VIEW pragma_table_list AS SELECT 'main' AS schema, 'summary' AS name, 'table' AS type;",
     )
@@ -60,11 +63,28 @@ fn sqlite_restricts_rows_to_an_enumerated_table_and_omits_blobs() {
     let bytes = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     let result = read_parts("price.sqlite", &bytes, json!({"op":"info"})).unwrap();
-    assert_eq!(result.result["outline"], json!([{"table":"prices"}]));
+    assert_eq!(result.result["outline"], json!([{"table":"prices"},{"table":"scans"}]));
     let result = read_parts("price.sqlite", &bytes, json!({"range":{"table":"prices","rows":[2,2]}})).unwrap();
     assert_eq!(
         result.result["parts"][0]["rows"],
-        json!([{"item":"second","photo":"[blob omitted]"}])
+        json!([{"item":"second","photo":"[blob omitted]","size":6}])
+    );
+    assert!(
+        result.result["warnings"].to_string().contains("left out: upper"),
+        "{:?}",
+        result.result
+    );
+    // a value too long to show leaves the rest of its row
+    let result = read_parts("price.sqlite", &bytes, json!({"range":{"table":"scans","rows":[1,2]}})).unwrap();
+    let rows: Vec<_> = result.result["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|part| part["rows"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(
+        json!(rows),
+        json!([{"page":1,"picture":"[blob omitted]","words":"short"},{"page":2,"picture":null,"words":"[blob omitted]"}])
     );
     for table in ["summary", "unknown", "sqlite_schema"] {
         assert_eq!(

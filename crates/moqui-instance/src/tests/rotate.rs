@@ -478,7 +478,7 @@ fn a_failed_check_puts_the_old_value_back() {
     let _guard = ctx.enter();
     let mut fleet = fleet(&facade, "back", FakeEngine::docker());
     let registry = lease::registry(ctx.factory());
-    let (_pg, app) = provisioned(&facade, &mut fleet, &registry, "back");
+    let (pg, app) = provisioned(&facade, &mut fleet, &registry, "back");
     let binding = format!("AppInstance:{app}:dbPassword");
     let old = opened(&mut fleet, &facade, &binding)["password"]
         .as_str()
@@ -500,6 +500,27 @@ fn a_failed_check_puts_the_old_value_back() {
     );
     assert!(shots(&fleet.engine, "password.sql").is_empty());
     assert!(sealed.puts.borrow().is_empty());
+
+    // nor on a server with no certificate on its row, which is given no login: no new value is staged
+    let certificate = field_of(
+        &facade,
+        crate::common::APP_INSTANCE,
+        "appInstanceId",
+        &pg,
+        "tlsCertificate",
+    );
+    super::set_instance(&facade, &pg, &[("tlsCertificate", Value::Null)]);
+    let bare = sys(|| rotate::plan(&facade, &fleet.environment, std::slice::from_ref(&binding))).unwrap();
+    let lease_id = approved(&mut fleet.vault, &facade, &registry, &bare);
+    let up = FakeInstances::new(&facade, &fleet.engine, &binding);
+    let outcome = sys(|| rotate::run(&facade, &registry, &up, &bare, Some(&lease_id), &options)).unwrap();
+    assert!(outcome.failed[0].1.contains("noCertificate"), "{:?}", outcome.failed);
+    assert_eq!(
+        field_of(&facade, PENDING, "bindingKey", &binding, "pendingId"),
+        "",
+        "nothing is staged"
+    );
+    super::set_instance(&facade, &pg, &[("tlsCertificate", Value::string(certificate))]);
 
     // it does not come back after the restart: the old value goes back to the source and to the instance
     let lease_id = approved(&mut fleet.vault, &facade, &registry, &plan);
@@ -546,10 +567,11 @@ fn a_failed_check_puts_the_old_value_back() {
         "the staged value is dropped once the old one is back"
     );
     let failed = actions(&facade, &app);
-    assert_eq!(failed.len(), 2);
+    assert_eq!(failed.len(), 3);
     assert!(failed.iter().all(|(status, _, _)| status == "IasFailed"), "{failed:?}");
-    assert!(failed[1].1.contains("put the old value of"), "{}", failed[1].1);
-    assert!(!failed[1].1.contains(&new) && !failed[1].1.contains(&old));
+    let report = &failed[2].1;
+    assert!(report.contains("put the old value of"), "{report}");
+    assert!(!report.contains(&new) && !report.contains(&old));
 }
 
 /// An item past its age shows on the fleet screen and in the rotation list, with what the manager rotates and what is

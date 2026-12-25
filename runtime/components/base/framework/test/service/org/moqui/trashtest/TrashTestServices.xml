@@ -12,8 +12,9 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- For the ResourceTrash spec only: the owner's restore service a records-drive trash row names (restoreServiceName),
-    which FileServices.restore#Resource calls in place of its own restore. -->
+<!-- For the ResourceTrash spec: the owner's restore service a records-drive trash row names (restoreServiceName),
+    which FileServices.restore#Resource calls in place of its own restore. For the RecordsDrive spec: the service that says
+    which records a user sees. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
     <service verb="restore" noun="Owned" allow-remote="false">
         <description>Answers the row's drive and path with an owner's mark, and restores nothing, so the spec sees it was called.</description>
@@ -24,5 +25,18 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="driveId" from="trash.driveId"/>
             <set field="path" from="'owner:' + trash.path"/>
         </actions>
+    </service>
+    <service verb="check" noun="Visible" authz-action="view">
+        <description>A record whose id begins with OPEN is visible to all, with a file rule: none but a name that begins with
+            KEPT.</description>
+        <in-parameters>
+            <parameter name="recordEntityName"/><parameter name="recordId"/><parameter name="recordFile"/>
+            <parameter name="checkOnly" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordVisible" type="Boolean"/><parameter name="fileRule" type="Boolean"/></out-parameters>
+        <actions><script>
+            recordVisible = String(recordId).startsWith('OPEN') &amp;&amp; !String(recordFile || '').startsWith('KEPT')
+            fileRule = true
+        </script></actions>
     </service>
 </services>

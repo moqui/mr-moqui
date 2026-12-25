@@ -301,6 +301,10 @@ impl Proxy {
             .iter()
             .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
             .collect();
+        // one a cache kept says when it was made, not what time it is
+        if let (Some(date), None) = (header(&answered, "date"), header(&answered, "age")) {
+            self.routes.answered_at(base, date, crate::store::now_ms());
+        }
         Ok(Upstream {
             status,
             headers: response_headers(&answered, base, origin),

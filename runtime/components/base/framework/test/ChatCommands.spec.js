@@ -132,10 +132,26 @@ feature("registered commands from any session; the command line closed to a line
         const room = sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", shared.room).one())
         const last = sys(() => ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", shared.room).condition("senderUserId", NODE)
             .orderBy("-eventSeq").limit(1).list()[0])
+        const audit = auditOf(shared.room)
+        // the room followed from another network: a line of a local session and its answer stay here
+        const linked = sys(() => {
+            const mapping = ec.entity.makeValue("moqui.chat.ChatRoomBridge")
+            mapping.setSequencedIdPrimary()
+            mapping.setFields({chatRoomId: shared.room, chatBridgeId: BRIDGE, externalRoomId: "follow:spec", directionEnumId: "CrbBoth",
+                fromDate: new Date()}, true, null, null).create()
+            return mapping
+        })
+        say("john.doe", shared.room, "status")
+        const sent = sys(() => {
+            const count = ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", shared.room).count()
+            linked.delete()
+            return Number(count)
+        })
         return {help, status, js, shell, unknown, snippet: room.lastMessageSnippet, content: JSON.parse(last.contentJson || "{}"),
-            audit: auditOf(shared.room)}
+            audit, sent}
     },
-    then({help, status, js, shell, unknown, snippet, content, audit}) {
+    then({help, status, js, shell, unknown, snippet, content, audit, sent}) {
+        sent === 0
         help.includes("status: the server, the instance, and you")
         help.includes("jobs [failed]")
         !help.includes("service <name> [json]")

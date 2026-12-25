@@ -132,6 +132,49 @@ fn a_mutation_body_becomes_flat_request_parameters() {
 }
 
 #[test]
+fn a_canvas_write_is_confirmed_with_its_hidden_characters_marked() {
+    let held = |path: &str, parameters: &[(&str, &str)]| write::HeldMutation {
+        artifact_id: "C1".to_string(),
+        version: 1,
+        statement: "save".to_string(),
+        method: "POST".to_string(),
+        path: path.to_string(),
+        parameters: parameters
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
+        held: json!({"argsHash": "H1", "transition": "update"}),
+    };
+    // a zero width space and an order override each have a mark, and are counted
+    let write = held("/apps/x/update", &[("note", "pay\u{200b}ee"), ("to\u{202e}", "a")]);
+    let confirm = write.confirm();
+    assert_eq!(
+        (&confirm["hidden"]["count"], &confirm["argsHash"]),
+        (&json!(2), &json!("H1"))
+    );
+    let shown = confirm.to_string();
+    assert!(!shown.contains(['\u{200b}', '\u{202e}']), "{shown}");
+    assert_eq!(write.parameters["note"], "pay\u{200b}ee", "the write is as it was");
+    // a text of a right to left language and an emoji are as they were written
+    let plain = held(
+        "/apps/x/update",
+        &[("note", "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{1f44d}\u{1f3fd}")],
+    )
+    .confirm();
+    assert_eq!(plain["hidden"], serde_json::Value::Null);
+    assert_eq!(
+        plain["parameters"]["note"],
+        "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{1f44d}\u{1f3fd}"
+    );
+    // the names an address gives are read as the request's own are
+    assert_eq!(
+        write::names_in("/apps/x/~orderId=1/update?partyId=2&new%50assword=3"),
+        ["orderId", "partyId", "newPassword"]
+    );
+    assert!(crate::tools::data::secret_name("newPassword"));
+}
+
+#[test]
 fn a_streaming_write_ui_gives_the_program_as_it_grows() {
     let mut programs = StreamingPrograms::default();
     programs.start(0, "write_ui");

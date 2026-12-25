@@ -79,9 +79,10 @@ along with this software (see the LICENSE.md file). If not, see
         inbox-source provider's operation features answers, merged in: internalSendRef, mailChangesUncovered; and placeRef
         (Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline: plans/archive/Maps-Offline.md
         §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
-        app's web request and media relay); and lan {pin, addresses} (get#ClientLan), what an app pins to reach this
+        app's web request and media relay); and lan {pins, pin, addresses} (get#ClientLan), what an app pins to reach this
         server on a local address when its public name cannot be reached (plans/archive/Chat-Mesh.md §4.8), for a request signed in
-        by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path; and mesh
+        by a device's key (the apps') alone, absent otherwise and while nothing is known of it; {} to the apps when the
+        server's LAN path is off; and mesh
         (MeshServices.get#ClientMesh, plans/archive/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
@@ -142,12 +143,16 @@ along with this software (see the LICENSE.md file). If not, see
                         && (!clients[0].userId || String(clients[0].userId) === String(ec.user.userId))
                 }
                 features.speech = { gateway, requireClient, browserDictation: confOn('llm-facade/assist@browser-dictation') }
-                // the LAN path's pin and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
+                // the LAN path's pins and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
                 // name, and never uses a local address without them; the service answers a device key's request alone
                 const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}
-                if (lan.pin) features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
-                // an app's own request to a server with the path off: said so, and the app drops its pins
-                else if (ec.user.loginKeyKind === 'device') features.lan = {}
+                if (ec.message.hasError()) { ec.logger.warn(`Client config LAN path: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                else if (lan.pin) {
+                    features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
+                    if (lan.pins) features.lan.pins = Array.from(lan.pins).map(String)
+                }
+                // the server's own word that the path is off: the app drops its pins. Anything else says nothing of them
+                else if (lan.off) features.lan = {}
                 // an app's own radio (plans/archive/Chat-Mesh.md §4.7): to the apps alone, as the LAN path's
                 if (ec.user.loginKeyKind === 'device') {
                     const mesh = ec.service.sync().name('org.moqui.chat.MeshServices.get#ClientMesh').disableAuthz().call()?.mesh

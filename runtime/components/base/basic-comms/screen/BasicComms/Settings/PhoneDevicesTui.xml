@@ -14,13 +14,15 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The terminal twin of PhoneDevices (style-guide §4.8): the user's desk and soft phones with their live registrations,
     Add a phone, New password and Remove (org.moqui.call.SipDeviceServices). A new phone's or a new password's credentials
-    show once, after the redirect and kept from agents (ai-opt-out); they are not kept. -->
+    show once, after the redirect and kept from agents (ai-opt-out); they are not kept. Both ask a sign-in in the last five
+    minutes, which Confirm it is you gives. -->
 <!-- hemp: basic-comms:outline/CallHandling -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Desk and soft phones" default-menu-include="false">
 
     <transition name="add" method="post">
         <actions><script><![CDATA[
+            if (!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').requireNewTransaction(true).call()?.recent) return
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.create#SipDevice').parameters({name: name || null,
                 deviceProfile: deviceProfile === 'legacy' ? 'legacy' : 'standard'}).requireNewTransaction(true).disableAuthz().call() || {}
             if (!ec.message.hasError()) ec.web.sessionAttributes.newSipCredentials = ec.resource.expand('Set up the phone with these; the password is shown only now. Username ${u}, password ${p}, domain ${d}, port ${port} (${tr}).', '',
@@ -31,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="newPassword" method="post">
         <actions><script><![CDATA[
+            if (!ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').requireNewTransaction(true).call()?.recent) return
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.rotate#SipDeviceCredential').parameter('sipDeviceId', sipDeviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
             if (!ec.message.hasError()) ec.web.sessionAttributes.newSipCredentials = ec.resource.expand('The old password no longer works. Username ${u}, new password ${p}; it is shown only now.', '',
@@ -49,6 +52,8 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
 
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+
     <actions><script><![CDATA[
         const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.find#SipDevices').requireNewTransaction(true).disableAuthz().call() || {}
         ec.message.clearErrors()
@@ -64,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
     ]]></script></actions>
 
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <label type="p" text="Desk and soft phones that register with this server and ring with your calls." style="m-muted"/>
         <section name="NewCredentials" condition="newCredentials"><widgets>
             <section name="NewCredentialsShown" ai-opt-out="true"><widgets><label type="p" text="${newCredentials}" style="text-positive"/></widgets></section>
@@ -80,14 +86,14 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="registeredText"><default-field title="Registered"><display/></default-field></field>
             <field name="lastSeenText"><default-field title="Last seen"><display/></default-field></field>
             <field name="actions"><default-field title="">
-                <link url="newPassword" text="New password" icon="sym_o_key" confirmation="Make a new password? The phone stops working until you enter it.">
+                <link url="newPassword" text="New password" icon="sym_o_key" recent-auth="true" confirmation="Make a new password? The phone stops working until you enter it.">
                     <parameter name="sipDeviceId"/></link>
                 <link url="remove" text="Remove" icon="sym_o_delete" confirmation="Remove this phone? It stops ringing and cannot register again.">
                     <parameter name="sipDeviceId"/></link>
             </default-field></field>
         </form-list>
         <!-- hemp: basic-comms:outline/CallHandling#e7ebv -->
-        <form-single name="AddDevice" transition="add">
+        <form-single name="AddDevice" transition="add" recent-auth="true">
             <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
             <field name="deviceProfile"><default-field title="Profile"><drop-down no-current-selected-key="standard">
                 <list-options list="profileOptions" key="${key}" text="${text}"/></drop-down></default-field></field>

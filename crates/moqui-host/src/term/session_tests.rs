@@ -18,7 +18,7 @@ use std::time::Duration;
 use moqui_tui::Window;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
-use super::{spawn, Attached, Joining, Kind, Out, Program, Spec, HIGH_WATER};
+use super::{spawn, Account, Attached, Joining, Kind, Out, Program, Spec, HIGH_WATER};
 use crate::term::registry::Registry;
 use crate::term::Ended;
 
@@ -58,7 +58,7 @@ fn session(kind: Kind, replay: usize, detached_for: Duration) -> (Arc<Registry>,
     };
     let spec = Spec {
         id: "s1".to_string(),
-        username: "dev".to_string(),
+        user: account("dev"),
         kind,
         profile: String::new(),
         title: "test".to_string(),
@@ -130,7 +130,7 @@ async fn a_client_that_comes_back_inside_the_ring_gets_nothing_twice() {
     );
     assert_eq!(bytes, b"while away\n");
     // the client's input reaches the program
-    assert!(session.write(&session.username, b"ls\r".to_vec()).await);
+    assert!(session.write(&session.user_id, b"ls\r".to_vec()).await);
     let mut typed = [0u8; 3];
     fake.program.read_exact(&mut typed).await.unwrap();
     assert_eq!(&typed, b"ls\r");
@@ -183,7 +183,7 @@ async fn a_session_is_told_whether_its_user_sees_it() {
     session.detach(first.client).await;
     assert_eq!(told(Window::Gone).await, [Window::Shown, Window::Gone]);
     // someone the session is shared with who only watches is not its user
-    session.share("bob", false);
+    session.share(&account("bob"), false);
     let _bob = session.attach_as(None, 80, 24, joining("bob", true)).await.unwrap();
     let _again = session.attach(None, 80, 24).await.unwrap();
     assert_eq!(told(Window::Shown).await, [Window::Shown]);
@@ -281,10 +281,19 @@ async fn the_screen_reads_as_text_after_output_a_resize_and_the_alternate_screen
     assert!(apps.screen(Scope::Visible, false).await.is_none());
 }
 
-fn joining(username: &str, observe: bool) -> Joining {
+/// An account whose username is not its id, which decides.
+fn account(id: &str) -> Account {
+    Account {
+        id: id.to_string(),
+        name: format!("{id}-name"),
+        scope: None,
+    }
+}
+
+fn joining(user_id: &str, observe: bool) -> Joining {
     Joining {
         observe,
-        username: username.to_string(),
+        user: account(user_id),
         max_history: None,
     }
 }
@@ -305,7 +314,7 @@ async fn closed(attached: &mut Attached) -> String {
 async fn viewers_watch_beside_the_writer_and_a_second_writer_makes_the_first_a_viewer() {
     let (_registry, session, mut fake) = session(Kind::Command, 1 << 20, Duration::from_secs(60));
     let mut writer = session.attach(None, 100, 30).await.unwrap();
-    session.share("bob", false);
+    session.share(&account("bob"), false);
     let mut viewer = session.attach_as(None, 40, 10, joining("bob", true)).await.unwrap();
     assert!(viewer.viewer && !writer.viewer);
     fake.program.write_all(b"for both\n").await.unwrap();
@@ -315,7 +324,7 @@ async fn viewers_watch_beside_the_writer_and_a_second_writer_makes_the_first_a_v
         texts[0].contains(r#""viewer":true"#) && texts[0].contains(r#""cols":100"#),
         "{texts:?}"
     );
-    assert_eq!(session.info().viewers, ["bob"]);
+    assert_eq!(session.info().viewers, ["bob-name"]);
     // a viewer's size is not the session's
     session.resize(viewer.client, 50, 20).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -342,7 +351,7 @@ async fn viewers_watch_beside_the_writer_and_a_second_writer_makes_the_first_a_v
 #[tokio::test]
 async fn a_viewer_far_behind_is_let_go_and_a_revoked_share_closes_its_windows() {
     let (_registry, session, mut fake) = session(Kind::Command, 4 << 20, Duration::from_secs(60));
-    session.share("bob", false);
+    session.share(&account("bob"), false);
     let mut slow = session.attach_as(None, 80, 24, joining("bob", true)).await.unwrap();
     // it never acknowledges: past the high water it is let go, and the program is never held up for it
     let chunk = vec![b'x'; 64 * 1024];
@@ -369,12 +378,12 @@ async fn a_viewer_far_behind_is_let_go_and_a_revoked_share_closes_its_windows() 
 #[tokio::test]
 async fn a_share_made_one_to_watch_holds_for_the_open_window() {
     let (_registry, session, mut fake) = session(Kind::Command, 1 << 20, Duration::from_secs(60));
-    session.share("bob", true);
+    session.share(&account("bob"), true);
     let mut bobs = session.attach_as(None, 80, 24, joining("bob", false)).await.unwrap();
     assert!(!bobs.viewer);
     assert!(session.write("bob", b"one\r".to_vec()).await);
     assert_eq!(typed_to(&mut fake).await, "one\r");
-    session.share("bob", false);
+    session.share(&account("bob"), false);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         match tokio::time::timeout_at(deadline, bobs.out.recv()).await {
@@ -384,7 +393,7 @@ async fn a_share_made_one_to_watch_holds_for_the_open_window() {
         }
     }
     assert!(session.write("bob", b"two\r".to_vec()).await);
-    assert!(session.write(&session.username, b"three\r".to_vec()).await);
+    assert!(session.write(&session.user_id, b"three\r".to_vec()).await);
     assert_eq!(typed_to(&mut fake).await, "three\r");
     fake.program.write_all(b"still shown\n").await.unwrap();
     read_until(&mut bobs, "still shown").await;
@@ -397,7 +406,7 @@ async fn a_share_made_one_to_watch_holds_for_the_open_window() {
             .viewer
     );
     assert!(session.attach_as(None, 80, 24, joining("carol", true)).await.is_none());
-    session.share("bob", true);
+    session.share(&account("bob"), true);
     assert!(
         !session
             .attach_as(None, 80, 24, joining("bob", false))
@@ -407,10 +416,53 @@ async fn a_share_made_one_to_watch_holds_for_the_open_window() {
     );
 }
 
+/// A session, its shares and a ticket are an account's, by its id: a username given to another account brings none.
+#[tokio::test]
+async fn a_session_and_its_shares_are_an_accounts_whatever_its_username() {
+    let (registry, session, _fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    session.share(&account("bob"), true);
+    let renamed = |id: &str, name: &str| Joining {
+        observe: false,
+        user: Account {
+            id: id.to_string(),
+            name: name.to_string(),
+            scope: None,
+        },
+        max_history: None,
+    };
+    for (id, of, may_type) in [
+        ("dev", 1, true),
+        ("bob", 0, true),
+        ("dev-name", 0, false),
+        ("bob-name", 0, false),
+    ] {
+        assert_eq!(registry.find("s1", id).is_some(), of == 1, "{id}");
+        assert_eq!(registry.list(id).len(), of, "{id}");
+        assert_eq!(registry.find_for("s1", id).is_some(), may_type, "{id}");
+        assert_eq!(session.may_type(id), may_type, "{id}");
+    }
+    assert_eq!(registry.shared_with("bob").len(), 1);
+    assert!(registry.shared_with("bob-name").is_empty());
+    // the owner under another username is its owner; another account under the owner's is nobody to it
+    assert!(session
+        .attach_as(None, 80, 24, renamed("dev", "dev-new"))
+        .await
+        .is_some());
+    assert!(session
+        .attach_as(None, 80, 24, renamed("new", "dev-name"))
+        .await
+        .is_none());
+    let ticket = registry.ticket("dev").unwrap();
+    assert!(registry.ticket_holds(&ticket, "dev", 60_000));
+    assert!(!registry.ticket_holds(&ticket, "dev-name", 60_000));
+    // a session whose user is not known is nobody's
+    assert!(!session.is_of("") && registry.list("").is_empty());
+}
+
 #[tokio::test]
 async fn another_users_viewer_keeps_no_session_alive() {
     let (registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_millis(150));
-    session.share("bob", false);
+    session.share(&account("bob"), false);
     let _viewer = session.attach_as(None, 80, 24, joining("bob", true)).await.unwrap();
     // the detach timeout closes the program's input, as with no window at all
     let mut rest = Vec::new();

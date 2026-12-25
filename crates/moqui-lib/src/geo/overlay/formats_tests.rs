@@ -286,6 +286,27 @@ fn delimited_rows_take_their_names_from_the_header_columns() {
     );
 }
 
+/// The elements above a geometry are asked once for it, however many lists of positions it has and however deep they are.
+#[test]
+fn gml_the_elements_above_a_geometry_are_asked_once() {
+    let asked = |members: usize| {
+        let line =
+            r#"<gml:curveMember><gml:LineString><gml:posList>1 2 3 4</gml:posList></gml:LineString></gml:curveMember>"#;
+        let open = "<gml:curveMember><gml:CompositeCurve>".repeat(20);
+        let close = "</gml:CompositeCurve></gml:curveMember>".repeat(20);
+        let text = format!(
+            r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml/3.2"><gml:member><way>
+                <gml:MultiCurve srsName="EPSG:4326">{open}{}{close}</gml:MultiCurve></way></gml:member></gml:FeatureCollection>"#,
+            line.repeat(members)
+        );
+        let before = super::gml::ASKED.get();
+        let overlay = read(text.as_bytes(), OverlayFormat::Gml);
+        assert_eq!(overlay.features.len(), 1);
+        super::gml::ASKED.get() - before
+    };
+    assert_eq!(asked(1), asked(200));
+}
+
 #[test]
 fn gml_features_axis_order_and_crs() {
     let text = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -320,6 +341,29 @@ fn gml_features_axis_order_and_crs() {
     let notes = notes(&overlay);
     assert!(notes.contains("a GML curve segment that is not read (Arc)"), "{notes}");
     assert!(notes.contains("another CRS"), "{notes}");
+    // the ordinates of a position by the list, by its geometry and by an element above it, the nearest first
+    let gml3 = r#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml/3.2" srsDimension="3">
+  <gml:member><way><gml:LineString srsName="EPSG:4326"><gml:posList>1 2 9 3 4 9</gml:posList></gml:LineString></way></gml:member>
+  <gml:member><way><gml:Polygon srsName="EPSG:4326" srsDimension="2"><gml:exterior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 0</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></way></gml:member>
+  <gml:member><way><gml:MultiCurve srsName="EPSG:4326" srsDimension="2">
+    <gml:curveMember><gml:LineString><gml:posList>5 6 7 8</gml:posList></gml:LineString></gml:curveMember>
+    <gml:curveMember><gml:Curve srsDimension="4"><gml:segments><gml:LineStringSegment><gml:posList>1 2 9 9 3 4 9 9</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve></gml:curveMember>
+  </gml:MultiCurve></way></gml:member>
+</gml:FeatureCollection>"#;
+    let overlay = read(gml3.as_bytes(), OverlayFormat::Gml);
+    let coordinates: Vec<&Value> = overlay
+        .features
+        .iter()
+        .map(|feature| &feature["geometry"]["coordinates"])
+        .collect();
+    assert_eq!(
+        coordinates,
+        [
+            &json!([[1.0, 2.0], [3.0, 4.0]]),
+            &json!([[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]]),
+            &json!([[[5.0, 6.0], [7.0, 8.0]], [[1.0, 2.0], [3.0, 4.0]]]),
+        ]
+    );
     // GML 2 coordinates, a geometry root, no srsName
     let gml2 = r#"<gml:LineString xmlns:gml="http://www.opengis.net/gml"><gml:coordinates>1,2 3,4</gml:coordinates></gml:LineString>"#;
     let line = read(gml2.as_bytes(), OverlayFormat::Gml);

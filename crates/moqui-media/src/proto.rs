@@ -63,6 +63,9 @@ pub const MAX_PATH: usize = 4096;
 pub const MAX_DIRS: usize = 16;
 /// The most codecs a hello lists, of each of decoders and encoders.
 pub const MAX_CODECS: usize = 256;
+/// The entries of a hello's `missing`, and the bytes of each.
+pub const MAX_MISSING: usize = 16;
+pub const MAX_MISSING_TEXT: usize = 200;
 /// The most presets or hardware accelerations a hello lists, and the most admin presets.
 pub const MAX_PRESETS: usize = 64;
 /// The most options of an admin's preset.
@@ -279,6 +282,10 @@ pub struct JobDirs {
     /// The most bytes an input may be (`media@max-input-mb`): the helper refuses a larger one. None: no limit said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input_bytes: Option<u64>,
+    /// The most bytes the job's output may have: the helper writes none past them and answers `unsupported`. None: no
+    /// limit said. A helper that does not know it writes on, and the server ends the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_bytes: Option<u64>,
 }
 
 impl JobDirs {
@@ -689,6 +696,10 @@ pub struct HelperHello {
     /// The presets it makes, by their names on the line: the built-ins and the admin's it accepted.
     #[serde(default)]
     pub presets: Vec<String>,
+    /// What of its limits on itself does not hold on this system, in the helper's words (no Landlock, no seccomp filter,
+    /// core dumps not off, no memory limit). Empty also from a helper that does not tell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 impl HelperHello {
@@ -1275,7 +1286,8 @@ impl Check for HelperHello {
         names(&self.decoders, MAX_CODECS, MAX_CODEC)?;
         names(&self.encoders, MAX_CODECS, MAX_CODEC)?;
         names(&self.hwaccels, MAX_PRESETS, MAX_NAME)?;
-        names(&self.presets, MAX_PRESETS, MAX_NAME + ADMIN_PREFIX.len())
+        names(&self.presets, MAX_PRESETS, MAX_NAME + ADMIN_PREFIX.len())?;
+        names(&self.missing, MAX_MISSING, MAX_MISSING_TEXT)
     }
 }
 

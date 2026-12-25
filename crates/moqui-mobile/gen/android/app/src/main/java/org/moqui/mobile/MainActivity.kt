@@ -112,6 +112,7 @@ class MainActivity : TauriActivity() {
     // screenshots blocked while a reason holds it (a view-once photo open): kept over a new activity
     ScreenSecurity.attach(this)
     networkWatch.register(applicationContext)
+    SiteSignIn.appStarted()
     // the native code's library and context, then push (FCM, when the build has Firebase)
     Native.work {
       Native.ensure(applicationContext)
@@ -211,6 +212,7 @@ class MainActivity : TauriActivity() {
     PhoneBook.check(this)
     // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/archive/Comms-Messaging2.md §4)
     ContactsSync.onFront(this)
+    ContactsSync.askHeld(this)
     askForCallsOnce()
     tellForceStopOnce()
   }
@@ -364,6 +366,14 @@ class MainActivity : TauriActivity() {
 
   /** A server page's media plays in the background ([MediaPlayback]): the webview is not paused with the activity. */
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active
+
+  /** A file another app answered a page's file field with goes to the page as a share's does ([SharedFiles.taken]). */
+  override fun takesPicked(uri: android.net.Uri): Boolean = SharedFiles.taken(this, uri, picked = true)
+
+  /** Some of the files of one pick were not taken: said once. */
+  override fun pickedRefused() {
+    android.widget.Toast.makeText(this, R.string.picked_refused, android.widget.Toast.LENGTH_LONG).show()
+  }
 
   @Deprecated("Android's back, past the webview's own history")
   override fun onBackPressed() {

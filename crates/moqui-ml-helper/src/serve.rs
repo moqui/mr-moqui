@@ -164,9 +164,7 @@ pub fn serve(input: impl Read + Send + 'static, output: impl Write + Send + 'sta
         }
     };
     let spill = configure.spill.clone();
-    if options.confine {
-        confine(&configure);
-    }
+    let held = options.confine.then(|| confine(&configure));
     let (out, writer) = Out::start(output, spill.clone());
     let hooks = options.hooks.unwrap_or_else(|| own_hooks(&out));
     // a probe of a GPU against the CPU is kept for this build's revision (plans/Candle-Vulkan.md VK4)
@@ -184,6 +182,7 @@ pub fn serve(input: impl Read + Send + 'static, output: impl Write + Send + 'sta
         engine,
         out,
         devices,
+        held,
         lost_gpu: options.lost_gpu,
         steps: steps.clone(),
         sessions: Mutex::new(HashMap::new()),
@@ -255,17 +254,30 @@ pub fn serve(input: impl Read + Send + 'static, output: impl Write + Send + 'sta
     code
 }
 
-/// Holds the process to the configure's directories and to the sockets it has, saying how.
-fn confine(configure: &Configure) {
-    match crate::sandbox::confine(configure) {
-        Ok((true, how)) => tracing::info!("held to its directories by Landlock: {how}"),
-        Ok((false, how)) => tracing::warn!("not held to its directories by Landlock: {how}"),
-        Err(error) => tracing::warn!("not held to its directories by Landlock: {error}"),
-    }
-    match crate::sandbox::no_new_sockets() {
-        Ok(()) => tracing::info!("no new socket (seccomp)"),
-        Err(error) => tracing::warn!("new sockets are not refused (seccomp): {error}"),
-    }
+/// Holds the process to the configure's directories and to the sockets it has; how, logged and for the status.
+fn confine(configure: &Configure) -> String {
+    let directories = match crate::sandbox::confine(configure) {
+        Ok((true, how)) => {
+            let said = format!("held to its directories by Landlock: {how}");
+            tracing::info!("{said}");
+            said
+        }
+        Ok((false, how)) => not_held(format!("not held to its directories by Landlock: {how}")),
+        Err(error) => not_held(format!("not held to its directories by Landlock: {error}")),
+    };
+    let sockets = match crate::sandbox::no_new_sockets() {
+        Ok(()) => {
+            tracing::info!("no new socket (seccomp)");
+            "no new socket (seccomp)".to_string()
+        }
+        Err(error) => not_held(format!("new sockets are not refused (seccomp): {error}")),
+    };
+    format!("{directories}; {sockets}")
+}
+
+fn not_held(said: String) -> String {
+    tracing::warn!("{said}");
+    said
 }
 
 /// The helper's own hooks: a script's log lines to the server; the host's memory.
@@ -522,6 +534,8 @@ struct Served {
     engine: Engine,
     out: Out,
     devices: Vec<DeviceInfo>,
+    /// How the process holds itself ([`confine`]); none where it was told not to.
+    held: Option<String>,
     /// [`Options::lost_gpu`].
     lost_gpu: fn() -> Option<String>,
     steps: SyncSender<Step>,
@@ -880,6 +894,7 @@ impl Served {
             // as admission reads it: less the mapped weights of loaded models
             memory: self.engine.host_memory(),
             devices: self.devices(),
+            held: self.held.clone(),
         }
     }
 

@@ -143,9 +143,47 @@ pub(crate) fn visited(entries: &mut Vec<Value>, url: &str, title: &str, at: u64)
     entries.truncate(HISTORY_MAX);
 }
 
-pub(crate) fn record_visit(root: &Path, profile: &str, url: &str, title: &str, at: u64) {
-    let mut entries = list(root, profile, "history.json");
-    visited(&mut entries, url, title, at);
+/// A page a tab showed, on its way to its profile's history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Visit {
+    /// The tab's label.
+    pub(crate) tab: String,
+    pub(crate) profile: String,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) at: u64,
+}
+
+/// Note `visit` among those waiting for the file: the tab's last one again, at the same address, takes its title. At
+/// most [`HISTORY_MAX`] wait, as many as a profile keeps.
+pub(crate) fn note_visit(waiting: &mut Vec<Visit>, visit: Visit) {
+    if let Some(last) = waiting.iter_mut().rev().find(|last| last.tab == visit.tab) {
+        if last.url == visit.url {
+            *last = visit;
+            return;
+        }
+    }
+    if waiting.len() >= HISTORY_MAX {
+        waiting.remove(0);
+    }
+    waiting.push(visit);
+}
+
+/// Write `visits` to their profiles' histories, each file once.
+pub(crate) fn record_visits(root: &Path, mut visits: Vec<Visit>) {
+    while let Some(profile) = visits.first().map(|visit| visit.profile.clone()) {
+        let (of_profile, others): (Vec<Visit>, Vec<Visit>) =
+            visits.into_iter().partition(|visit| visit.profile == profile);
+        visits = others;
+        let mut entries = list(root, &profile, "history.json");
+        for visit in &of_profile {
+            visited(&mut entries, &visit.url, &visit.title, visit.at);
+        }
+        write_history(root, &profile, entries);
+    }
+}
+
+fn write_history(root: &Path, profile: &str, entries: Vec<Value>) {
     write(&root.join(profile).join("history.json"), &Value::Array(entries));
 }
 

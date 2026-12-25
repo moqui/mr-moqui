@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Desktop printing (plans/Layout-Print.md, P1–2). A page identifies an authorized shipment file.
+//! Desktop printing (plans/archive/Layout-Print.md, P1–2). A page identifies an authorized shipment file.
 //! Only the host selects the queue, fetches the data and builds the native spool request.
 
 use serde_json::Value;

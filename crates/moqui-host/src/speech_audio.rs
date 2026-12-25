@@ -338,7 +338,7 @@ impl Ops for HostOps<'_> {
 
 /// `prepare#SpeechAudio`: `location` (from a caller with authorization disabled, which checked who may read it) as
 /// `audioLocation` and `mediaType`, `temporary` when the helper made it, within `calls/transcript@max-file-mb` and
-/// `maxSeconds`; else `reasonCode` and `errorText`, no error.
+/// `maxSeconds`; else `reasonCode` (`notAllowed` for any other caller) and `errorText`, no error.
 fn prepare_speech_audio(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -350,6 +350,17 @@ fn prepare_speech_audio(
             .map(to_plain_string)
             .unwrap_or_default()
     };
+    if !moqui_core::context::ExecutionContext::with_current(|ec| ec.authz_disabled()).unwrap_or(false) {
+        return Ok(BTreeMap::from([
+            ("reasonCode".to_string(), Value::string("notAllowed")),
+            (
+                "errorText".to_string(),
+                Value::string(
+                    "A file's audio is prepared only for a caller that checked who may read it (authorization disabled)",
+                ),
+            ),
+        ]));
+    }
     let location = text("location");
     if location.is_empty() {
         return Err(LibError::new("prepare#SpeechAudio needs a location"));

@@ -101,14 +101,17 @@ function screensNow() {
   return frames.length ? JSON.stringify(frames) : null
 }
 
+/** The scope of the narrow credential this request signed in by, null for a whole sign-in (get#CallerScope). */
+const callerScope = () => (ec.service.sync().name(SERVICES + 'get#CallerScope').disableAuthz().call() || {}).narrowScope || null
+
 /**
- * A ChatServices service run as userId at the job's time (run#AsSender): {state: ok | closed | locked, reasonCode
+ * A ChatServices service run as userId at the job's time (run#AsSender), as `row` was made: {state: ok | closed | locked, reasonCode
  * (noAccess: the app's grant is gone), result, errors}. The account's sign-in checks do not apply (a password change);
  * a sign-in lock is `locked`, which waits.
  */
-function asSender(userId, service, parameters, screenPathJson) {
+function asSender(userId, service, parameters, row) {
   const out = ec.service.sync().name(SERVICES + 'run#AsSender').parameters({ userId, serviceName: CHAT + service, parameters,
-    screenList: parseList(screenPathJson), nowMillis: String(now()) }).disableAuthz().call() || {}
+    screenList: parseList(row.screenPathJson), narrowScope: row.narrowScope, nowMillis: String(now()) }).disableAuthz().call() || {}
   return { state: out.accountState || 'closed', reasonCode: out.reasonCode || null, result: out.result || {}, errors: out.errors || '' }
 }
 
@@ -191,7 +194,7 @@ function schedule(p) {
   row.setSequencedIdPrimary()
   const fields = { chatRoomId: p.chatRoomId, senderUserId: me, sendDate: new Date(sendAt), statusId: 'CsmScheduled', attemptCount: 0,
     replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null, createdDate: ec.user.nowTimestamp,
-    screenPathJson: screensNow() }
+    screenPathJson: screensNow(), narrowScope: callerScope() }
   const ids = Array.from(new Set(Array.from(p.chatAttachmentIdList || []).map((id) => String(id || '').trim()).filter((id) => id)))
   if (encrypted) {
     // the sender's own device keeps the draft and sends it: the server keeps no text
@@ -275,6 +278,8 @@ function update(p) {
     // the cards follow the text
     row.set('recordsJson', recordsJsonOf(p.recordList))
   }
+  const scope = callerScope()
+  if (scope) row.set('narrowScope', scope)
   row.update()
   told(row.senderUserId, row.chatRoomId, 'scheduled')
   return { scheduled: listed(row, {}) }
@@ -344,7 +349,7 @@ function deliver(p) {
     ec.message.addError(text || ec.l10n.localize(REASONS[code] || REASONS.failed))
     return { reasonCode: code, lastError: text || null }
   }
-  const access = asSender(row.senderUserId, 'get#RoomAccess', { chatRoomId: row.chatRoomId }, row.screenPathJson)
+  const access = asSender(row.senderUserId, 'get#RoomAccess', { chatRoomId: row.chatRoomId }, row)
   if (access.state === 'locked') return { waiting: true }
   if (access.state !== 'ok') return refused('accountDisabled')
   if (access.reasonCode === 'noAccess') return refused('noAccess')
@@ -360,7 +365,7 @@ function deliver(p) {
     replyToEventSeq: row.replyToEventSeq != null ? Number(row.replyToEventSeq) : null,
     threadRootEventSeq: row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null,
     chatAttachmentIdList: files, recordList: parseList(row.recordsJson), roomUrl: roomLink(row.chatRoomId), clientRef: 'sched:' + row.chatScheduledMessageId },
-  row.screenPathJson)
+  row)
   if (sent.state === 'locked') return { waiting: true }
   if (sent.errors || sent.result.eventSeq == null) return refused(sent.result.reasonCode || 'sendRefused', sent.errors || null)
   done(row, { statusId: 'CsmSent', sentEventSeq: sent.result.eventSeq, sentDate: ec.user.nowTimestamp, attemptCount: Number(row.attemptCount || 0) + 1, lastAttemptDate: ec.user.nowTimestamp,
@@ -695,7 +700,7 @@ function fire(p) {
   // a disappearing message past its time is gone though the expiry has not deleted it yet (phase 16)
   if (event.expireDate != null && String(event.expireDate) !== '' && Number(event.expireDate) <= now()) return drop('messageGone')
   // its user's access now: the account, the app's screens, the room
-  const access = asSender(row.userId, 'get#RoomAccess', { chatRoomId: row.chatRoomId }, row.screenPathJson)
+  const access = asSender(row.userId, 'get#RoomAccess', { chatRoomId: row.chatRoomId }, { screenPathJson: row.screenPathJson })
   if (access.state === 'locked') return { waiting: true }
   if (access.state !== 'ok') return drop('accountDisabled')
   if (access.reasonCode === 'noAccess' || !access.result.canRead) return drop('noAccess')

@@ -22,6 +22,11 @@ import kotlin.concurrent.thread
  * main thread.
  */
 class SimSentReceiver : BroadcastReceiver() {
+    private companion object {
+        /** The largest MMS read, as Rust's (src/pdu/mod.rs MAX_PDU): one over it is not taken into memory. */
+        const val MAX_PDU = 2L * 1024 * 1024
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val code = resultCode
         val app = context.applicationContext
@@ -117,6 +122,11 @@ class SimSentReceiver : BroadcastReceiver() {
         try {
             if (code != Activity.RESULT_OK || !file.exists()) {
                 failed(context, rowId, 192, subId, notified, byHand)
+                return
+            }
+            if (file.length() > MAX_PDU) {
+                Log.w(SimSmsNative.TAG, "A fetched MMS of ${file.length()} bytes is larger than one is read")
+                failed(context, rowId, 224, subId, notified, byHand)
                 return
             }
             val fetched = JSONObject(SimSmsNative.mmsDownloaded(file.readBytes()) ?: "{}")

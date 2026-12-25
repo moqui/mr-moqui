@@ -79,6 +79,7 @@ function start(m, messages, opts, onToken) {
     const drafts = pick("drafts", o, {}, m.drafts)
     if (!Number.isInteger(drafts) || drafts < 0 || drafts > 15) throw new Error("Expected 0 to 15 DFlash-2 proposals")
     const prompt = V.prompt(m, messages, o, tools, level)
+    V.in_time(m, prompt.images, o.time_ms, Date.now() - started)
     const ids = Array.from(prompt.ids)
     const room = Math.min(pick("max_tokens", o, c.generate || {}, 1024), m.context - ids.length)
     if (room <= 0) {

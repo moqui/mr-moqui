@@ -1102,12 +1102,25 @@ pub(super) struct EntityShape {
     pub alias_function: HashMap<String, String>,
     /// The view's `pq-expression` aliases with `default-display="true"`, which the auto fields show after the others.
     pub pq_display: Vec<String>,
-    /// The fields the auto fields leave out: the encrypted ones and the password fields (by name, on any entity), which a
-    /// screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92),
-    /// and the json ones.
+    /// The fields the auto fields leave out: the encrypted ones and the password fields (by name on any entity, and a
+    /// view's alias that reads one, whatever its name: `leave_out`), which a screen's own find would show decrypted or as
+    /// the stored hash, as generic access never answers them (SEC-DAT-92), and the json ones.
     pub hidden: Vec<String>,
     /// The data tools leave these out of auto fields. Existing application forms keep them.
     deprecated: Vec<String>,
+}
+
+impl EntityShape {
+    /// Leaves `secrets` (`sensitive::secret_fields`) out of the auto fields.
+    fn leave_out(mut self, secrets: Vec<String>) -> Self {
+        self.pq_display.retain(|name| !secrets.contains(name));
+        for name in secrets {
+            if !self.hidden.contains(&name) {
+                self.hidden.push(name);
+            }
+        }
+        self
+    }
 }
 
 /// The shapes made so far, by entity name, for the model they were read from. A form-list row and an option item ask
@@ -1118,7 +1131,12 @@ struct EntityShapes {
 }
 
 impl EntityShapes {
-    fn get(&self, model: &EntityModel, entity_name: &str) -> Result<Arc<EntityShape>, moqui_lib::error::Error> {
+    fn get(
+        &self,
+        facade: &crate::entity::EntityFacade,
+        model: &EntityModel,
+        entity_name: &str,
+    ) -> Result<Arc<EntityShape>, moqui_lib::error::Error> {
         // The model's address tells a replaced entity facade apart, so its shapes are not reused.
         let model_key = std::ptr::from_ref(model) as usize;
         {
@@ -1129,7 +1147,8 @@ impl EntityShapes {
                 }
             }
         }
-        let shape = Arc::new(read_entity_shape(model, entity_name)?);
+        let secrets = crate::entity::sensitive::secret_fields(facade, entity_name);
+        let shape = Arc::new(read_entity_shape(model, entity_name)?.leave_out(secrets));
         let mut guard = moqui_lib::sync::write(&self.by_name);
         if guard.0 != model_key {
             *guard = (model_key, HashMap::new());
@@ -1152,12 +1171,14 @@ pub(super) fn entity_shape(entity_name: &str) -> Result<Arc<EntityShape>, Error>
     // A definition built at runtime (a DB view entity, `DataDocument.<id>`) changes with its rows, so its shape is read
     // each time rather than kept with the model's.
     if facade.with_model(|model| model.entity(entity_name).is_err()) {
+        let secrets = crate::entity::sensitive::secret_fields(&facade, entity_name);
         return facade
-            .with_entity(entity_name, |entity, _, _| Ok(Arc::new(entity_shape_of(entity))))
+            .with_entity(entity_name, |entity, _, _| Ok(entity_shape_of(entity)))
+            .map(|shape| Arc::new(shape.leave_out(secrets)))
             .map_err(Error::from);
     }
     facade
-        .with_model(|model| shapes.get(model, entity_name))
+        .with_model(|model| shapes.get(&facade, model, entity_name))
         .map_err(Error::from)
 }
 

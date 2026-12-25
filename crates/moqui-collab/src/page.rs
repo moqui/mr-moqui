@@ -726,14 +726,14 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
     unsaved.insert(editor.clone());
     // what the call comes to, made on the document as it is once what others stored is in it
     let mut made: Result<(PageEdit, Vec<u8>), Refusal> = Err(Refusal::new(500, "the page was not read"));
+    // what the document took of a change that it stopped part way into
+    let mut part = Vec::new();
     let room = &mut *guard;
     let written = {
         let codec = room.target.codec;
         let mut edit = |doc: &Doc, nesting: &mut nesting::Nesting| {
-            made = change_text(codec, (doc, nesting), &mut *work, |text| match working {
-                Some(working) => working.check(text),
-                None => Ok(()),
-            });
+            let check = |text: &str| working.map_or(Ok(()), |working| working.check(text));
+            made = change_text(codec, (doc, nesting), &mut *work, check, &mut part);
             matches!(&made, Ok((_, update)) if !update.is_empty())
         };
         write_row(
@@ -755,18 +755,23 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
             wrote(key, room, written);
             true
         }
-        // the document has it all the same, and is stored by the next tick
-        Err(err) if update.is_some() => {
+        // the document has it all the same, or a part of it, and is stored by the next tick
+        Err(err) if update.is_some() || !part.is_empty() => {
             tracing::error!("co-edited {key}: an edit is not stored yet: {}", err.message());
             false
         }
         Err(err) => return Err(err.into()),
     };
-    if update.is_some() {
+    if update.is_some() || !part.is_empty() {
         room.touched();
-        if stored {
+        if stored && part.is_empty() {
             room.dirty = None;
+        } else {
+            // counted by the row's write once that is made
+            let more = update.as_ref().map_or(part.len(), Vec::len);
+            room.state_bytes = room.state_bytes.saturating_add(more);
         }
+        tell_taken(key, part);
         room.unsaved = unsaved;
         room.last_editor = Some(editor);
         room.held_until = Some(Instant::now() + HOLD);
@@ -802,12 +807,13 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
 }
 
 /// Make the change `work` in the document, once all of it holds. Out: what came of it, and the update for its clients, empty when
-/// it has none.
+/// it has none; in `part` what the document took of one it stopped part way into.
 fn change_text(
     codec: Codec,
     (doc, nesting): (&Doc, &mut nesting::Nesting),
     work: Work<'_>,
     check: impl Fn(&str) -> Result<(), Refusal>,
+    part: &mut Vec<u8>,
 ) -> Result<(PageEdit, Vec<u8>), Refusal> {
     let text = codec.render(doc).map_err(|why| Refusal::new(413, why))?;
     let wanted = match work(&text)? {
@@ -821,7 +827,7 @@ fn change_text(
     let update = if wanted == present {
         Vec::new()
     } else {
-        rewritten(codec, (doc, nesting), &wanted)?
+        rewritten(codec, (doc, nesting), &wanted, part)?
     };
     let now = codec.render(doc).map_err(|why| Refusal::new(413, why))?;
     let edit = PageEdit::Written {
@@ -833,8 +839,13 @@ fn change_text(
     Ok((edit, update))
 }
 
-/// Make the document `text`, tried on a copy first. Out: the update that did it.
-fn rewritten(codec: Codec, (doc, nesting): (&Doc, &mut nesting::Nesting), text: &str) -> Result<Vec<u8>, Refusal> {
+/// Make the document `text`, tried on a copy first. Out: the update that did it, or in `part` what the document took of it.
+fn rewritten(
+    codec: Codec,
+    (doc, nesting): (&Doc, &mut nesting::Nesting),
+    text: &str,
+    part: &mut Vec<u8>,
+) -> Result<Vec<u8>, Refusal> {
     let too_large = || Refusal::new(413, format!("the document is larger than {} bytes", max_state_bytes()));
     if text.len() > max_state_bytes() {
         return Err(too_large());
@@ -864,8 +875,9 @@ fn rewritten(codec: Codec, (doc, nesting): (&Doc, &mut nesting::Nesting), text: 
         .check(doc, codec.shape(), &update)
         .map_err(|(status, why)| Refusal::new(status, why))?;
     nesting
-        .apply(doc, checked)
+        .apply_taken(doc, checked, part)
         .map_err(|(status, why)| Refusal::new(status, why))?;
+    part.clear();
     Ok(update)
 }
 

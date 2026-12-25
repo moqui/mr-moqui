@@ -341,8 +341,8 @@ fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) 
     let text = crate::run::quietly(|| spill::read(resources, &facade, &run.conversation_id, artifact))
         .map_err(|error| ToolError::new("read_failed", format!("The artifact could not be read: {error}")))?
         .ok_or_else(missing)?;
-    Ok(spill::read_lines(
-        &spill::lines_of(&text),
+    Ok(spill::read_page(
+        &text,
         &spill::artifact_id(spill::tool_call_of(artifact)),
         page,
     ))
@@ -1268,15 +1268,16 @@ fn not_permitted(screen: &str) -> ToolError {
 
 fn not_permitted_text(screen: &str, note: Option<&super::discover::Access>) -> ToolError {
     use super::discover::Access;
+    let key = super::discover::key_note();
     let instruction = match note {
         Some(Access::Off(what)) => format!(
             "The user turned off {what} for agents in Assist settings, so {screen} is closed to you. Tell the user they \
              can turn it back on there; do not work around it."
         ),
         Some(Access::Needs(grants)) if !grants.is_empty() => format!(
-            "The user may not view {screen}; {grants} would grant it. That is the answer about permission; tell the user."
+            "The user may not view {screen}; {grants} would grant it{key}. That is the answer about permission; tell the user."
         ),
-        _ => format!("The user may not view {screen}. That is the answer about permission; tell the user."),
+        _ => format!("The user may not view {screen}{key}. That is the answer about permission; tell the user."),
     };
     ToolError::new("not_permitted", instruction)
 }

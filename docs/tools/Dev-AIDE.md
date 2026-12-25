@@ -444,11 +444,14 @@ is the page.
 
 - The **roots** are the repositories and directories of the loaded components, and any directory added in Settings ›
   Add a directory. A root that is not a git repository has the same layout with version control off and a "Not a git
-  repository" chip. A root may be read only (Settings › Roots).
+  repository" chip. A root may be read only (Settings › Roots): no file of it is saved, made, moved or deleted from
+  here, a change of it is not discarded, and git goes on (stage, commit, switch a branch, pull and push, which change
+  files too).
 - A root's **AGENTS.md** at its top is followed by the agents of Dev Assist as the repository owner's instructions when
   Settings › Roots says AGENTS.md Followed. An administrator sets it: Followed, Information, or As found, the default,
   which follows a repository of the loaded components (the instance found it itself) and not a root added in Settings,
-  whether it is developed here or not. A worktree has its main tree's. See [Dev Assist](#dev-assist).
+  whether it is developed here or not. A worktree has its main tree's. Followed now, beside it, names the branch whose text
+  that is. See [Dev Assist](#dev-assist).
 - The rail switches the side panel: **Files** (the tree with each file's git status), **Search**, **Tasks** and
   **Reloads** (the reload log: what each save or outside edit reloaded, and its problems).
   Drag the divider beside the tree, or focus it and press Left or Right. Double-click it or press Enter to
@@ -718,8 +721,17 @@ committed at the head of the root's main tree (never a working tree's, which an 
 `<repository-instructions root="…">` block that no text of the file can close, cut at `agents-file-max-chars` (16,000,
 for all followed roots together, shared out alike) with where to read on; or, when the model's window is under
 `agents-file-min-window` (100,000 tokens), a line naming it to read before changing files; a later step on a model of the
-other kind is told it again its way. Another root's is a line that
-it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
+other kind is told it again its way. While the main tree holds a merge request that was checked out (its branch
+`mr/<number>`, or the ref `refs/moqui/merge-requests/<number>/<commit>` that Check out keeps, with commits the default branch
+has not), the text followed is the default branch's, and the merge request's own is named as information. A Fetch and a Check
+out ask the server of the merge requests kept and delete the refs of those that went into the default branch, and of those
+that were closed or went into another branch once no branch here holds them. After a squash or a rebase the default branch
+has none of the merge request's own commits: delete the local `mr/<number>` then, for the owner's text to be followed in a
+branch made from it. The same is so of a repository developed in a branch that is not its default: with `main` the default
+and work in `develop`, a merge request that went into `develop` has commits `main` has not, so `main`'s text is followed until
+`main` has them. Where `develop` is the branch the owner keeps, make it the default branch on the server. Settings › Roots
+says beside AGENTS.md (Followed now) which branch's text is followed and why. Another root's is
+a line that it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
 An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
 conversation, by the same rule, and in what `propose_edit` wrote in such a folder; that it was named is kept in a row
 (`DevAideAgentsFileNamed`), so it holds after a restart and on any node, and is swept with its conversation.
@@ -753,7 +765,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   long answer comes in parts that fit the model's result cap. Plain Assist has none of these tools, and its `discover`
   names Dev Assist for them.
 - **`propose_edit`** is the one write: a **change set** of files (XML operations, exact replacements, a whole text, or the
-  file deleted, whose text the card shows), each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`"),
+  file deleted, whose text the card shows), each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`",
+  "service update#Order: its script changed"): of an XML file each part that differs, of another file its count of lines,
   with titles you may reword, and **Preview** (the app page rendered with the proposal in place, under a read fence),
   **Accept all**, **Review** and **Reject**. Review opens the change set in the Workspace, each file a merge of the
   disk's text and the proposal with Accept and Reject on each chunk; Save accepted saves them. An upstream edit while

@@ -387,6 +387,27 @@ fn a_mask_with_nothing_allowed_leaves_the_logits_as_they_are() {
     assert!(!g.accept(0));
 }
 
+/// A vocabulary may have a very long token (a run of spaces): it is allowed where its text is, as any other.
+#[test]
+fn a_very_long_token_is_walked_as_any_other() {
+    let long = "a".repeat(300_000);
+    let tokens: Vec<Option<Box<[u8]>>> = [
+        long.clone(),
+        format!("{long}\""),
+        format!("{long}\"]"),
+        "\"".to_string(),
+    ]
+    .iter()
+    .map(|text| Some(text.as_bytes().into()))
+    .collect();
+    let vocab = Arc::new(Vocab::new(tokens.into()));
+    let mut g = Grammar::new(&Spec::Schema(json!({"type": "string"})), Arc::clone(&vocab)).unwrap();
+    assert_eq!(g.allowed(), [false, false, false, true]);
+    assert!(g.accept(3));
+    assert_eq!(g.allowed(), [true, true, false, true]);
+    assert!(g.accept(0) && g.accept(1));
+}
+
 /// The mask's cost on a vocabulary of Qwen's size (151,646 tokens, byte-level BPE's 256 bytes and pieces of text, code
 /// and JSON) in the places a reply spends its steps: a bound that catches a walk of the whole trie, not a benchmark.
 #[test]

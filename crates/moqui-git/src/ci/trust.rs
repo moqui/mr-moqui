@@ -45,7 +45,7 @@ pub struct Origin<'a> {
 /// account has none.
 pub(crate) fn has_update(repository_id: &str, user_id: &str) -> bool {
     let id = repository_id.to_string();
-    moqui_core::user::as_user(user_id, move || crate::server::permitted(&id, "update")).unwrap_or(false)
+    moqui_core::user::as_user_whole(user_id, move || crate::server::permitted(&id, "update")).unwrap_or(false)
 }
 
 /// Whether a run of `event` from `origin` is trusted. A schedule run of the default branch or a protected one is: it

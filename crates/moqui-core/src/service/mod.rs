@@ -28,7 +28,7 @@ pub mod bucket;
 pub mod call;
 mod call_media;
 mod chat;
-pub use chat::outside_rooms as chat_outside_rooms;
+pub use chat::{contact_name as chat_contact_name, outside_rooms as chat_outside_rooms};
 pub mod chat_bridge;
 pub mod chat_command;
 pub mod chat_expiry;
@@ -118,8 +118,8 @@ pub(crate) mod web_push;
 
 pub use call::is_service_defined;
 pub use call::{
-    async_call, call, call_future, register_callback, register_on_end, start_future, sync, OnEnd, ServiceCallback,
-    ServiceFuture,
+    async_call, call, call_future, hold_call, register_callback, register_on_end, start_future, sync, HeldCall, OnEnd,
+    ServiceCallback, ServiceFuture,
 };
 pub use define::load_definitions;
 pub use define::{
@@ -136,7 +136,7 @@ pub use jobs::job_time_zone;
 #[cfg(test)]
 pub(crate) use jobs::send_job_error_notification;
 pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
-pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
+pub use pool::{start_pools, HeldEnd, PoolStatus, RunnerStats, ServicePools};
 pub use recent_auth::{
     ask_for_sign_in, asks_a_person, assert_opened_tool, assert_person_confirmed, require_opened_tool,
     require_recent_auth, undefined_recent_auth_jobs, Answered, OpenedTool, SavedSql,

@@ -171,7 +171,7 @@
         const value = name => pick(o[name], c[name], model.generation[name], SAMPLING[name])
         const voice = String(pick(o.voice, c.voice, model.default_voice)).toLowerCase()
         if (!own(model.spk_id, voice)) {
-            throw new Error(`qwen3_tts: no voice '${voice}' (the voices are ${Object.keys(model.spk_id).join(", ")})`)
+            throw new Error(`request refused: the model has no voice '${voice}' (the voices are ${Object.keys(model.spk_id).join(", ")})`)
         }
         // a name of the model's (`english`), or an ISO code with or without a region (`en`, `en-US`, as a page's locale
         // gives it); any other is logged and the model tells the language from the text, as qwen3_asr detects it
@@ -216,7 +216,7 @@
         const words = all.slice(3, all.length - 5)
         if (words.length > o.max_text_tokens) {
             throw new Error(
-                `qwen3_tts: the text is ${words.length} tokens, over max_text_tokens (${o.max_text_tokens}): speak it in parts`
+                `request refused: the text is ${words.length} tokens, over max_text_tokens (${o.max_text_tokens}): speak it in parts`
             )
         }
         const s = model.special

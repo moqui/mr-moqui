@@ -1231,6 +1231,167 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
 /// A user with no right on any repository.
 const OUTSIDER: &str = "git.outsider";
 
+/// With `excludePusherApprovals` the approval of who pushed commits to a merge request counts once another reviewer has
+/// approved these commits; without it, as any.
+#[test]
+fn an_approval_of_who_pushed_counts_once_another_covers_the_commits() {
+    const SECOND: &str = "git.second";
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let fixture = fixture_in("hosting-pushers", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    framework_rules(&fixture);
+    define(&fixture, "review", "db");
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        for name in [APPROVER, SECOND] {
+            user(&fixture.entity, name);
+            let mut row = EntityValue::make(&fixture.entity, "moqui.security.UserGroupMember").unwrap();
+            row.set("userId", s(name));
+            row.set("userGroupId", s("GIT_WRITERS"));
+            row.set(
+                "fromDate",
+                moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+            );
+            row.create(&fixture.entity).unwrap();
+        }
+    }
+    let base = http_server(fixture.context.factory());
+    let work = Work::clone(&fixture, &base, "review", WRITER);
+    work.commit(&[("a.txt", BASE)], "First");
+    work.ok(&["push", "origin", "main"]);
+    work.ok(&["checkout", "-b", "topic"]);
+    work.commit(&[("t.txt", "topic\n")], "Topic work");
+    work.ok(&["push", "origin", "topic"]);
+    settled(&fixture);
+    let rule = |more: &[(&str, Value)]| {
+        let mut parameters = vec![
+            ("repositoryId", s("review")),
+            ("refPattern", s("main")),
+            ("requiredApprovals", Value::I64(1)),
+        ];
+        parameters.extend(more.iter().cloned());
+        let stored = ok(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitServices.store#GitBranchRule",
+            &parameters,
+        );
+        get(&stored, "branchRuleId").to_string()
+    };
+    let rule_id = rule(&[]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("review")),
+            ("sourceRef", s("topic")),
+            ("title", s("Topic work")),
+        ],
+    );
+    let mr_id = get(&created, "mergeRequestId").to_string();
+    // another person adds to the author's branch
+    let theirs = Work::clone(&fixture, &base, "review", APPROVER);
+    theirs.ok(&["checkout", "topic"]);
+    theirs.commit(&[("more.txt", "more\n")], "More of it");
+    theirs.ok(&["push", "origin", "topic"]);
+    settled(&fixture);
+    let head = theirs.head();
+    let approve = |who: &str| {
+        ok(
+            &fixture,
+            who,
+            "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
+            &[
+                ("mergeRequestId", s(&mr_id)),
+                ("decision", s("approve")),
+                ("expectedHeadCommitId", s(&head)),
+            ],
+        );
+    };
+    let counted = || {
+        let out = ok(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+            &[("mergeRequestId", s(&mr_id))],
+        );
+        let names = |name: &str| list(&out, name).iter().map(text_of).collect::<Vec<String>>();
+        (names("approverUserIdList"), names("pusherUserIdList"))
+    };
+    let none: Vec<String> = Vec::new();
+    approve(APPROVER);
+    assert_eq!(counted(), (vec![APPROVER.to_string()], none.clone()), "the rule is off");
+    rule(&[("branchRuleId", s(&rule_id)), ("excludePusherApprovals", s("Y"))]);
+    // a change of the rule that does not name the setting keeps it
+    rule(&[("branchRuleId", s(&rule_id)), ("allowDelete", s("Y"))]);
+    let left_out = (none.clone(), vec![APPROVER.to_string()]);
+    assert_eq!(counted(), left_out);
+    // a change whose note is not whole (more commits than are noted, or one that failed) is read from its refs; without
+    // that the commits are nobody's, as a mirror's are
+    let change = |fields: &[(&str, Value)]| {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let theirs = fixture
+            .entity
+            .find("moqui.resource.GitUpdate")
+            .unwrap()
+            .eq("repositoryId", s("review"))
+            .eq("userId", s(APPROVER));
+        let fields = fields.iter().map(|(name, value)| (name.to_string(), value.clone()));
+        assert_eq!(theirs.update_all(fields).unwrap(), 1);
+    };
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let noted = fixture.entity.find("moqui.resource.GitCommitPush").unwrap();
+        assert!(noted.eq("userId", s(APPROVER)).delete_all().unwrap() > 0);
+    }
+    // the note was whole, whatever became of the rules after it
+    let not_theirs = (vec![APPROVER.to_string()], none.clone());
+    assert_eq!(counted(), not_theirs);
+    change(&[("ecaStatus", s("failed"))]);
+    assert_eq!(counted(), not_theirs);
+    change(&[("ecaStatus", s("done")), ("pushersLeftOut", s("Y"))]);
+    assert_eq!(counted(), left_out);
+    change(&[("pushersLeftOut", Value::Null), ("ecaStatus", s("failed"))]);
+    assert_eq!(counted(), left_out);
+    let shown = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.get#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    let reviewer = &list(&shown, "reviewerList")[0];
+    let Value::Map(reviewer) = reviewer else {
+        panic!("{reviewer:?}")
+    };
+    assert_eq!(
+        reviewer.get("pushedUncovered"),
+        Some(&Value::Bool(true)),
+        "{reviewer:?}"
+    );
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.merge#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    assert!(errors.contains("0 of 1 approvals"), "{errors}");
+    approve(SECOND);
+    assert_eq!(counted(), (vec![APPROVER.to_string(), SECOND.to_string()], none));
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.merge#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+}
+
 /// The reviewer rows of a merge request, by user.
 fn reviewers_of(fixture: &Fixture, mr_id: &str) -> Vec<String> {
     let _entered = fixture.context.enter();

@@ -26,7 +26,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- hemp: framework:process/RecordCall -->
     <service verb="start" noun="Captions">
-        <description>Turn on a call's captions, as someone in it. Every leg is told they are on and who transcribes. When
+        <description>Turn on a call's captions, as someone in it who is no outside person (EXTERNAL_USER: notAllowed; they
+            read them, and may turn them off). Every leg is told they are on and who transcribes. When
             they are on already, the notice goes out again (repeated).</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>

@@ -25,6 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::host::HostAccess;
 use crate::term::access;
+use crate::term::record::Copies;
 use crate::term::registry::Registry;
 use crate::term::session::{Kind, Out, Session};
 
@@ -36,13 +37,13 @@ const DETACH: u8 = 0x1c;
 const RESET_MODES: &[u8] = b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1l\x1b>";
 
 /// The user's session that `id` names: the whole id, or the start of one id only. `Err` says why there is none.
-pub(super) fn find(factory: &Arc<ExecutionContextFactory>, id: &str, username: &str) -> Result<Arc<Session>, String> {
+pub(super) fn find(factory: &Arc<ExecutionContextFactory>, id: &str, user_id: &str) -> Result<Arc<Session>, String> {
     let registry = Registry::of(factory);
-    if let Some(session) = registry.find(id, username) {
+    if let Some(session) = registry.find(id, user_id) {
         return Ok(session);
     }
     let mut starting: Vec<Arc<Session>> = registry
-        .list(username)
+        .list(user_id)
         .into_iter()
         .filter(|session| !id.is_empty() && session.id.starts_with(id))
         .collect();
@@ -54,12 +55,12 @@ pub(super) fn find(factory: &Arc<ExecutionContextFactory>, id: &str, username: &
 }
 
 /// The ids `attach` completes.
-pub(crate) fn session_ids(factory: &Weak<ExecutionContextFactory>, username: &str) -> Vec<String> {
+pub(crate) fn session_ids(factory: &Weak<ExecutionContextFactory>, user: &super::PromptUser) -> Vec<String> {
     factory
         .upgrade()
         .map(|factory| {
             Registry::of(&factory)
-                .list(username)
+                .list(user.user_id())
                 .iter()
                 .map(|session| session.id.clone())
                 .collect()
@@ -78,11 +79,11 @@ pub(super) async fn may_join(access: &HostAccess, kind: Kind, viewer: bool) -> R
     if kind == Kind::Apps {
         return Ok(());
     }
-    let username = access.username.clone();
+    let user = access.user.clone();
     let facts = access.facts.clone();
     let signed_in = access.signed_in;
     let checked = crate::worker::on_pool(&access.factory, move |factory| {
-        moqui_core::user::internal_login_user(&username)?;
+        user.log_in()?;
         let permitted = |permission: &str| viewer || moqui_core::user::has_permission(permission).unwrap_or(false);
         // the SSH sign-in is the recent one while it is recent, as for `sh` (SEC-FIL-97)
         let recent = |millis: i64| crate::command::host::signed_in_within(signed_in, millis);
@@ -120,18 +121,19 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     if id.is_empty() {
         return "attach: which session? sessions lists them".to_string();
     }
+    let user_id = access.user.user_id().to_string();
     let Some(factory) = access.factory.upgrade() else {
         return String::new();
     };
     // a session the holder kept from the server before is found once it is taken back
-    if Registry::of(&factory).find(id, &access.username).is_none() {
+    if Registry::of(&factory).find(id, &user_id).is_none() {
         crate::term::held::Holder::of(&factory)
             .adopt(Arc::downgrade(&factory))
             .await;
     }
-    let kept = match find(&factory, id, &access.username) {
+    let kept = match find(&factory, id, &user_id) {
         Ok(kept) => kept,
-        Err(reason) => match Registry::of(&factory).find_for(id, &access.username) {
+        Err(reason) => match Registry::of(&factory).find_for(id, &user_id) {
             // a session shared with the user, by its whole id
             Some((shared, write)) => {
                 viewer |= !write;
@@ -145,19 +147,27 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         return "attach: an apps session cannot be watched".to_string();
     }
     if let Err(reason) = may_join(access, kept.kind, viewer).await {
-        tracing::info!("attach {} by {} over SSH refused: {reason}", kept.id, access.username);
+        tracing::info!(
+            "attach {} by {} over SSH refused: {reason}",
+            kept.id,
+            access.user.username
+        );
         return format!("attach: {reason}");
     }
     let (cols, rows) = *access.size.borrow_and_update();
     let joining = crate::term::session::Joining {
         observe: viewer,
-        username: access.username.clone(),
+        user: crate::term::session::Account {
+            id: user_id.clone(),
+            name: access.user.username.clone(),
+            scope: access.user.scope().map(str::to_string),
+        },
         max_history: None,
     };
     let Some(attached) = kept.attach_as(None, cols, rows, joining).await else {
         return format!("attach: {} has ended", kept.id);
     };
-    tracing::info!("{} attached {} over SSH", access.username, kept.id);
+    tracing::info!("{} attached {} over SSH", access.user.username, kept.id);
     let client = attached.client;
     let mut viewer = attached.viewer;
     let mut out = attached.out;
@@ -168,11 +178,28 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     let mut detached = false;
     let mut from_stream = [0u8; 4096];
     let mut sizing = true;
+    // a window that watches keeps its user's clipboard: what the program copies is the typing window's
+    let mut copies = Copies::default();
+    let mut check = tokio::time::interval(crate::recheck::every());
+    check.tick().await;
     loop {
         tokio::select! {
+            // as the browser's window is asked (`termws`): one that only watches needs no permission of the kind
+            _ = check.tick() => {
+                if !viewer && kept.kind != Kind::Apps && !super::host::still_allowed(access, kept.kind).await {
+                    tracing::info!("attach {} by {}: detached, they may no longer open it", kept.id, access.user.username);
+                    reason = access::Refusal::NotAvailable.message().to_string();
+                    break;
+                }
+            }
             next = out.recv() => match next {
                 Some(Out::Bytes(bytes)) => {
-                    if stream.write_all(&bytes).await.is_err() {
+                    let written = if viewer {
+                        stream.write_all(&copies.without(&bytes)).await
+                    } else {
+                        stream.write_all(&bytes).await
+                    };
+                    if written.is_err() {
                         break;
                     }
                     drawn += bytes.len() as u64;
@@ -209,7 +236,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
                     };
                     if !before.is_empty() && !viewer {
                         // the program no longer reads: its end comes through `out`
-                        let _ = kept.write(&access.username, before.to_vec()).await;
+                        let _ = kept.write(&user_id, before.to_vec()).await;
                     }
                     if detach {
                         detached = true;

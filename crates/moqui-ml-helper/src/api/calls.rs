@@ -364,16 +364,20 @@ fn server_error(message: &str) -> ApiError {
 /// 503 `model_not_available`, a call past its time 504; the rest 500. Its detail (which may name the model's files) is
 /// logged, not answered.
 fn engine_error(error: &SessionError) -> ApiError {
-    if let Some(why) = image::refusal(&error.to_string()) {
+    let refused = error.refusal_line().unwrap_or_default();
+    if let Some(why) = error.request_refusal() {
+        return ApiError::invalid(None, "invalid_value", why);
+    }
+    if let Some(why) = image::refusal(refused) {
         return bad_image(why, "messages");
     }
-    if let Some(why) = image::making_refusal(&error.to_string()) {
+    if let Some(why) = image::making_refusal(refused) {
         return ApiError::invalid(Some("size"), "invalid_value", why);
     }
-    if error.to_string().contains(image::BUSY) {
+    if refused.contains(image::BUSY) {
         return ApiError::new(503, "server_error", Some("model_busy"), None, image::BUSY);
     }
-    tracing::warn!(model = %error.model, "a call failed: {error:?}");
+    tracing::warn!(model = %error.model, "a call failed: {error}");
     let model = &error.model;
     match &error.kind {
         ErrorKind::Busy(why) => ApiError::new(
@@ -504,8 +508,12 @@ pub(super) fn chat_info(model: &Offered, session: &Session) -> ChatInfo {
             *super::lock(&model.info) = Some(info.clone());
             info
         }
-        other => {
-            tracing::warn!(model = %model.spec.id, "the chat script's info did not answer: {other:?}");
+        Ok(other) => {
+            tracing::warn!(model = %model.spec.id, "the chat script's info answered with {}", other.kind());
+            ChatInfo::default()
+        }
+        Err(error) => {
+            tracing::warn!(model = %model.spec.id, "the chat script's info did not answer: {error}");
             ChatInfo::default()
         }
     }
@@ -698,7 +706,7 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
         }
         Ok(other) => answer.fail(&unexpected(model, &other), reply),
         Err(error) => {
-            let refused = match image::refusal(&error.to_string()) {
+            let refused = match error.refusal_line().and_then(image::refusal) {
                 Some(why) => bad_image(why, field),
                 None => engine_error(&error),
             };
@@ -708,7 +716,7 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
 }
 
 fn unexpected(model: &Offered, response: &Response) -> ApiError {
-    tracing::warn!(model = %model.spec.id, "the model answered {response:?}");
+    tracing::warn!(model = %model.spec.id, "the model answered with {}", response.kind());
     server_error(&format!("model {} gave an answer of another kind", model.spec.id))
 }
 
@@ -944,8 +952,8 @@ fn image_call(state: &State, model: &Offered, request: &api_request::Request, ca
 
 /// [`engine_error`] of an image, naming the image to edit when that is what was refused.
 fn image_error(error: &SessionError) -> ApiError {
-    let text = error.to_string();
-    match (image::refusal(&text), image::making_refusal(&text)) {
+    let refused = error.refusal_line().unwrap_or_default();
+    match (image::refusal(refused), image::making_refusal(refused)) {
         (Some(why), _) => bad_image(why, "image"),
         (_, Some(why)) if why.contains("images") => ApiError::invalid(Some("image"), "invalid_value", why),
         _ => engine_error(error),

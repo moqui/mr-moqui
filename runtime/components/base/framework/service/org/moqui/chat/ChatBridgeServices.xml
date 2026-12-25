@@ -30,8 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
     taken out of the text and kept in the mapping's metadata; one that holds this server's mark is an echo, and one that
     began in an external room this room takes in directly (on a bridge that is not disabled) is a duplicate, both kept so
     a repeat and their edits change nothing. An edit, reaction or delete whose target has no mapping yet waits
-    (CbiWaiting) and is worked again when later input maps it, so an edit stays behind its send; one older than a day is
-    rejected (targetMissing). An edit older than the last one applied is stale.
+    (CbiWaiting) and is worked again when later input maps it, so an edit stays behind its send; one older than a day, or
+    than its own waitMinutes, is rejected (targetMissing). An edit older than the last one applied is stale.
     Accepted items go through ChatServices' shared send, edit, reaction and redaction logic as the external actor
     (senderActorId), so unread counts, threads and agent dispatch work as for local events, and nothing goes back to the bridge
     it came from.
@@ -52,7 +52,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Take a batch of events from a bridge's network. token is the bridge's inbound token (check#BridgeToken).
             itemList: up to 200 items of {itemId (the item's name in the outcomes), type (message, edit, reaction or
             redaction), externalRoomId, externalEventId, externalUserId, displayName, avatarUrl, text (plain), originDate
-            (millis), relatesToExternalEventId (an edit's, reaction's or delete's target), key (a reaction), replyToExternalEventId,
+            (millis), relatesToExternalEventId (an edit's, reaction's or delete's target), waitMinutes (how long it waits for
+            that target, a day when empty and at most), key (a reaction), replyToExternalEventId,
             metadata (a map kept beside the event), mentions (['@room'] only: the text's first @all or @everyone mentions
             the room), media (a message's files, up to 10: [{url, contentType, fileName, size}], each
             fetched by the bridge's adapter when the item is worked, store#BridgeMedia), filesLater (true: the sender named the
@@ -61,7 +62,9 @@ along with this software (see the LICENSE.md file). If not, see
             bridge's owner sent from another app of theirs, or their edit or delete of one there, stored as that owner's; only with transportVerified on a bridge
             with an ownerUserId, else localIdentity), backfill (true: an old message the bridge brings in, a SIM import or a
             text the phone held, kept at its originDate as the event's sentDate and notifying nobody; only with
-            transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
+            transportVerified, else notVerified), archived (true: a message the network's archive gave after an outage, kept
+            at its originDate as the event's sentDate and unread as any other; one of more than a day ago gives no push; only
+            with transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
             posted and the server keeps (SimServices.receive#SimItems), only with transportVerified, else notVerified.
             transportVerified: the bridge's adapter
             checked the request's signature itself (its webhook, ChatBridgeAdapter::webhook), so no token is needed; honored
@@ -119,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the bridge's own transport (a SIM bridge's phone, checked by SimServices.receive#SimItems)
             const serverFile = (file) => file && typeof file === 'object' && /^sim:/.test(String(file.url || ''))
             if (transportVerified !== true && items.some((item) => item && typeof item === 'object' && ((item.backfill != null && item.backfill !== false)
+                    || (item.archived != null && item.archived !== false)
                     || (item.media != null && Array.from(item.media || []).some(serverFile))))) {
                 refuse('notVerified', 'Only a bridge\'s own transport sends this'); return }
 
@@ -220,7 +224,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="process" noun="Inbound" allow-remote="false" transaction="ignore">
         <description>Internal: work the items of a stored batch that have no final outcome yet, in order, each in a transaction
             of its own (process#InboundItem; one that fails is rejected with its error and the rest go on), passing again
-            while a pass maps something a waiting item needs. A waiting item older than a day is rejected (targetMissing). The
+            while a pass maps something a waiting item needs. A waiting item older than a day, or than its waitMinutes unless
+            what it is about waits for its files, is rejected (targetMissing). The
             outcomes are kept on the batch, which is done when nothing waits. A message's files are fetched before its
             transaction (store#BridgeMedia), within a time and a size for all of them; one that is not fetched is named in the
             message. Files of an item with filesLater are fetched only with fetchFiles (chat_bridge_files.rs, the threads for
@@ -284,6 +289,18 @@ along with this software (see the LICENSE.md file). If not, see
             const sourceOf = (item) => String(item.externalUserId || '').replace(/^.*@/, '').toLowerCase().slice(0, 100)
             const later = new Set()
             let filesSource = null
+            const DAY_MS = 86400000
+            const waitOf = (item) => Number(item?.waitMinutes) > 0 ? Math.min(Number(item.waitMinutes) * 60000, DAY_MS) : DAY_MS
+            // whether what an item is about is in a batch of the same source that waits for its files
+            const waitsForFiles = (item) => item?.relatesToExternalEventId && Array.from(ec.entity.find('moqui.chat.ChatBridgeInbound')
+                    .condition('chatBridgeId', chatBridgeId).condition('filesSource', sourceOf(item)).condition('filesDate', 'is-not-null', null)
+                    .selectField('batchJson').limit(100).list()).some((batch) => parse(batch.batchJson, []).some((other) => other
+                        && String(other.externalRoomId) === String(item.externalRoomId) && String(other.externalEventId) === String(item.relatesToExternalEventId)))
+            // whether an item has waited as long as it may, asked before it is worked: its target may come meanwhile
+            const isOver = (item) => {
+                const waited = now - Number(row.receivedDate)
+                return waited > waitOf(item) && (waited > DAY_MS || !waitsForFiles(item))
+            }
             for (let pass = 0; pass < 3; pass++) {
                 let mapped = 0, waiting = 0
                 items.forEach((item, index) => {
@@ -291,9 +308,10 @@ along with this software (see the LICENSE.md file). If not, see
                     const before = outcomes[name]
                     if (before && before.outcome !== 'waiting') return
                     if (later.has(name)) { waiting++; return }
-                    let result = null
+                    let result = null, over = false
                     ec.message.pushErrors()
                     try {
+                        over = isOver(item)
                         result = work(item, null)
                         if (!ec.message.hasError() && result?.outcome === 'waiting' && result.reasonCode === 'files') {
                             const state = item.filesLater !== true || fetchFiles === true ? 'now' : ec.service.sync()
@@ -312,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                     result = {outcome: result?.outcome || 'rejected', reasonCode: result?.reasonCode ?? null, message: result?.message ?? null,
                         eventSeq: result?.eventSeq ?? null}
                     if (result.outcome === 'rejected') ec.logger.warn(`Chat bridge ${chatBridgeId} transaction ${transactionId} item ${name}: ${result.reasonCode} ${result.message || ''}`)
-                    if (result.outcome === 'waiting' && result.reasonCode !== 'files' && now - Number(row.receivedDate) > 86400000)
+                    if (result.outcome === 'waiting' && result.reasonCode !== 'files' && over)
                         result = {outcome: 'rejected', reasonCode: 'targetMissing', message: 'What it is about never arrived', eventSeq: null}
                     if (result.outcome === 'accepted') { mapped++; acceptedCount++ }
                     if (result.outcome === 'waiting') waiting++
@@ -377,10 +395,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="process" noun="PendingInbound" allow-remote="false" transaction="ignore">
         <description>Internal: work the batches that wait (CbiWaiting) and those stored but never worked a minute after they
-            came (CbiReceived: the server stopped while working them), oldest first, each on its own (one that fails is logged);
+            came (CbiReceived: the server stopped while working them), these first, each oldest first and on its own (one that
+            fails is logged);
             a disabled bridge's wait until it is enabled, and one that waits for its files is left to their threads.
-            The delivery worker calls it each round and at start; process#Inbound after it mapped something. chatBridgeId
-            keeps one bridge's; waitingOnly leaves out the batches never worked.</description>
+            The delivery worker calls it each round and at start; process#Inbound after it mapped something. At most 200 a
+            call, shared out among the bridges that have some, what one does not need among the others. chatBridgeId keeps one bridge's; waitingOnly leaves out the
+            batches never worked.</description>
         <in-parameters>
             <parameter name="chatBridgeId"/>
             <parameter name="excludeTransactionId"/>
@@ -396,19 +416,44 @@ along with this software (see the LICENSE.md file). If not, see
             try {
             const now = nowMillis != null ? Number(nowMillis) : Number(ec.user.nowTimestamp)
             const cf = ec.entity.conditionFactory
-            let find = ec.entity.find('moqui.chat.ChatBridgeInbound')
-            if (waitingOnly) find = find.condition('statusId', 'CbiWaiting')
-            else find = find.condition(cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiWaiting'),
-                cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiReceived'),
-                    cf.makeCondition('receivedDate', 'less', new Date(now - 60000))], 'and')], 'or'))
-            if (chatBridgeId) find = find.condition('chatBridgeId', chatBridgeId)
-            const rows = Array.from(find.condition('filesDate', null).selectField('chatBridgeId').selectField('transactionId').orderBy('receivedDate').limit(200).list())
+            const pending = () => {
+                const find = ec.entity.find('moqui.chat.ChatBridgeInbound').condition('filesDate', null)
+                return waitingOnly ? find.condition('statusId', 'CbiWaiting')
+                    : find.condition(cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiWaiting'),
+                        cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiReceived'),
+                            cf.makeCondition('receivedDate', 'less', new Date(now - 60000))], 'and')], 'or'))
+            }
             // a disabled bridge takes no input: its batches wait until it is enabled again
             const disabled = new Set(Array.from(ec.entity.find('moqui.chat.ChatBridge').condition('statusId', 'CbsDisabled').selectField('chatBridgeId')
                     .list()).map((bridge) => bridge.chatBridgeId))
+            // each bridge has its part, so what waits on one leaves the others' theirs, and what some leave of it goes to the rest
+            const shareOut = (ids, total, take) => {
+                const parts = {}
+                let open = ids, left = total
+                while (open.length && left > 0) {
+                    const more = Math.max(Math.floor(left / open.length), 1)
+                    const full = []
+                    for (const id of open) {
+                        const had = parts[id] ? parts[id].length : 0
+                        parts[id] = take(id, had + more)
+                        left -= parts[id].length - had
+                        if (parts[id].length === had + more) full.push(id)
+                    }
+                    open = full
+                }
+                for (const id of ids) parts[id] = parts[id] || []
+                return parts
+            }
+            const bridgeIds = (chatBridgeId ? [chatBridgeId] : Array.from(pending().selectField('chatBridgeId').distinct(true).list())
+                .map((row) => row.chatBridgeId)).filter((id) => !disabled.has(id))
+            // those never worked before those that wait (CbiReceived, CbiWaiting)
+            const oldest = (id, limit) => Array.from(pending().condition('chatBridgeId', id).selectField('chatBridgeId')
+                .selectField('transactionId').selectField('statusId').selectField('receivedDate').orderBy('statusId').orderBy('receivedDate')
+                .limit(limit).list())
+            const parts = shareOut(bridgeIds, 200, oldest)
+            const rows = bridgeIds.flatMap((id) => parts[id])
             for (const row of rows) {
                 if (excludeTransactionId && row.chatBridgeId === chatBridgeId && row.transactionId === excludeTransactionId) continue
-                if (disabled.has(row.chatBridgeId)) continue
                 ec.message.pushErrors()
                 try {
                     ec.service.sync().name('org.moqui.chat.ChatBridgeServices.process#Inbound').parameters({chatBridgeId: row.chatBridgeId,
@@ -490,12 +535,15 @@ along with this software (see the LICENSE.md file). If not, see
             if (media.some((file) => !file || typeof file !== 'object' || !addressOk(String(file.url || '')))) {
                 reject('malformed', 'A file names its address'); return }
             if (item.backfill != null && typeof item.backfill !== 'boolean') { reject('malformed', 'backfill is true or false'); return }
+            if (item.archived != null && typeof item.archived !== 'boolean') { reject('malformed', 'archived is true or false'); return }
             if (type === 'edit' && !(text && text.trim())) { reject('malformed', 'A message or edit has text'); return }
             if (type === 'message' && !(text && text.trim()) && !media.length) { reject('malformed', 'A message or edit has text'); return }
             if (type !== 'message' && !relatesTo) { reject('malformed', 'An edit, reaction or redaction names what it is about'); return }
             if (type === 'reaction' && (!key || Array.from(key).length > 32 || /[<>]/.test(key))) { reject('malformed', 'A reaction is an emoji or a short word'); return }
             const originMillis = item.originDate != null && !Number.isNaN(Number(item.originDate)) ? Number(item.originDate) : null
             const now = ec.user.nowTimestamp
+            // an old message, or one an archive gave (ingest#Event let it in): kept at its own time
+            const ownMillis = item.backfill === true || item.archived === true ? originMillis : null
 
             const mapping = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatBridgeId', chatBridgeId)
                     .condition('externalRoomId', externalRoomId).condition('thruDate', null).list())[0]
@@ -587,16 +635,19 @@ along with this software (see the LICENSE.md file). If not, see
             let actor = ownerActorId ? {chatActorId: ownerActorId} : null
             if (!actor) {
                 const people = ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js')
+                // who changes a message of theirs is a member since they wrote it: an edit or delete makes no one a member
+                const changes = type === 'edit' || type === 'redaction'
                 actor = people.execute('externalActor', {chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
                     avatarUrl: avatarUrl})
                 const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
                 if (!room) { reject('noMapping', 'The mapped room is gone'); return }
                 if (room.archivedDate) { reject('archived', 'The room is archived'); return }
                 const member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
+                if (!member && changes) { reject('notOwn', `Only its sender ${type === 'edit' ? 'edits' : 'deletes'} a message`); return }
                 const joined = member ? {removed: !!member.leftDate} : people.execute('ensureMember', {chatRoomId: chatRoomId, chatActorId: actor.chatActorId,
                         chatBridgeId: chatBridgeId,
-                        // an old message's sender joins at its time, so a backfill does not date the room now
-                        sentDate: item.backfill === true && originMillis != null ? originMillis : null})
+                        // the sender of a message with its own time joins at that time, so it does not date the room now
+                        sentDate: ownMillis})
                 if (joined.removed) { reject('notMember', 'The sender was taken out of the room'); return }
                 if (ec.message.hasError()) return
             }
@@ -632,11 +683,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (missed.length) bodyText = (bodyText ? bodyText + '\n' : '') + `[${missed.length === 1 ? 'A file' : missed.length + ' files'} not received: ${missed.join(', ')}]`
                 let body = bodyText.trim() ? htmlOf(bodyText) : null
                 if (body && mentions.includes('@room')) body = body.replace(/(^|[^\w@])(@(?:all|everyone))(?![\w])/i, '$1<span data-mention-id="@room">$2</span>')
-                // an old message (ingest#Event let it in): kept at its own time, notifying nobody
-                const backfill = item.backfill === true
+                // one an archive gave is no news after a day
+                const noNotices = item.archived === true && ownMillis != null && Number(now) - ownMillis > 86400000
                 out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters(Object.assign({body: body,
                     replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds, ownerEcho: !!ownerActorId,
-                    sentDate: backfill && originMillis != null ? originMillis : null, backfill: backfill}, common)).disableAuthz().call()
+                    sentDate: ownMillis, backfill: item.backfill === true, noNotices: noNotices}, common)).disableAuthz().call()
                 if (ec.message.hasError()) return
                 eventSeq = out.eventSeq
                 // not back into the room it began in; nowhere once it has passed the most servers. append#Event wrote the
@@ -706,6 +757,9 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (eventSeq != null) { external.set('eventSeq', eventSeq); external.update() }
             outcome = 'accepted'
+            // an occupant's change of a room open to other XMPP servers goes to its occupants there
+            if (item.passOn && chatBridgeId === 'XMPP_FEDERATION' && (type === 'edit' || type === 'redaction'))
+                ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('passOnChange', {chatRoomId: chatRoomId, item: item})
         ]]></script></actions>
     </service>
 

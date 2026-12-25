@@ -152,8 +152,9 @@ const OWN_TOOLS: [&str; 3] = ["remember", "save_skill", "ask"];
 
 /// Whether a call that keeps something for the user (`remember`, `save_skill`) must be confirmed by the user first: on a
 /// surface where the request may not be the user's own (chat, a job, A2A, MCP), or when the conversation's active
-/// window holds any tool's output or a summary of compacted turns, as that text (an email, a note, a page) can ask for
-/// it and stays in the model's context after the user writes again (SEC-AI-93). A read that fails counts as read.
+/// window holds any tool's output, a summary of compacted turns, or a message that came with a web page or a file
+/// ([`came_with_outside_text`]), as that text (an email, a note, a page) can ask for it and stays in the model's context
+/// after the user writes again (SEC-AI-93). A read that fails counts as read.
 pub fn needs_confirmation(ctx: &crate::run::context::TurnContext<'_>) -> bool {
     if !matches!(
         ctx.surface,
@@ -181,6 +182,9 @@ pub fn needs_confirmation(ctx: &crate::run::context::TurnContext<'_>) -> bool {
             return Ok(true);
         }
         let through = conversation.as_ref().and_then(|row| int_of(row, "compactedThroughSeq"));
+        if came_with_outside_text(&facade, &run.conversation_id, through)? {
+            return Ok(true);
+        }
         let results: Vec<Value> = facade
             .find("moqui.agent.AgentMessage")?
             .condition(crate::window::active_messages(&run.conversation_id, through))
@@ -230,6 +234,43 @@ pub fn needs_confirmation(ctx: &crate::run::context::TurnContext<'_>) -> bool {
             true
         }
     }
+}
+
+/// Whether an active message of the user's came with text that is not theirs: a web page they handed over
+/// (`webContext`) or a file or picture they attached.
+fn came_with_outside_text(facade: &EntityFacade, conversation_id: &str, through: Option<i64>) -> Result<bool, Error> {
+    let messages = facade
+        .find("moqui.agent.AgentMessage")?
+        .condition(crate::window::active_messages(conversation_id, through))
+        .eq("role", Value::string("user"))
+        .select_field("agentMessageId")
+        .select_field("metadataJson")
+        .disable_authz()
+        .list()?;
+    let web = |row: &EntityValue| {
+        text_of(row, "metadataJson")
+            .and_then(|text| serde_json::from_str::<Json>(&text).ok())
+            .and_then(|metadata| metadata.get("tail").and_then(Json::as_str).map(str::to_string))
+            .is_some_and(|tail| tail.contains(crate::assist::write::WEB_MARK))
+    };
+    if messages.values().iter().any(web) {
+        return Ok(true);
+    }
+    let ids: Vec<Value> = messages
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "agentMessageId").map(Value::string))
+        .collect();
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let files = facade
+        .find("moqui.agent.AgentMessagePart")?
+        .condition(Condition::is_in("agentMessageId", ids))
+        .eq("partKindEnumId", Value::string("AgpkFile"))
+        .disable_authz()
+        .count()?;
+    Ok(files > 0)
 }
 
 /// A fact as stored: one line, at most [`FACT_CHARS`].
@@ -695,6 +736,59 @@ pub fn delete_own_lesson(facade: &EntityFacade, user_id: &str, lesson_id: &str) 
             Ok(deleted > 0)
         })
     })
+}
+
+/// Take back what the lessons of `conversations`, which become private, have of them: one that no administrator approved
+/// goes, and an approved one, which is the site's, keeps its text and not what happened that taught it.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be written.
+pub(crate) fn withdraw_lessons(facade: &EntityFacade, conversations: &[String]) -> Result<(), Error> {
+    let of_them = || Condition::is_in("conversationId", conversations.iter().map(Value::string).collect());
+    facade
+        .find(LESSON)?
+        .condition(of_them())
+        .eq("statusId", Value::string("AglApproved"))
+        .disable_authz()
+        .update_all([("triggerText".to_string(), Value::Null)])?;
+    facade
+        .find(LESSON)?
+        .condition(of_them())
+        .condition(Condition::not_in("statusId", vec![Value::string("AglApproved")]))
+        .disable_authz()
+        .delete_all()?;
+    Ok(())
+}
+
+/// What stays of a private conversation from before it was private, for its user to know: their active memories from it,
+/// which they can forget, and the lessons an administrator approved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub memories: i64,
+    pub lessons: i64,
+}
+
+/// What stays of the conversation `conversation_id` of `user_id` ([`Kept`]).
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn kept_of(facade: &EntityFacade, user_id: &str, conversation_id: &str) -> Result<Kept, Error> {
+    let memories = facade
+        .find(MEMORY)?
+        .eq("userId", Value::string(user_id))
+        .eq("sourceConversationId", Value::string(conversation_id))
+        .eq("statusId", Value::string("AgmActive"))
+        .disable_authz()
+        .count()?;
+    let lessons = facade
+        .find(LESSON)?
+        .eq("conversationId", Value::string(conversation_id))
+        .eq("statusId", Value::string("AglApproved"))
+        .disable_authz()
+        .count()?;
+    Ok(Kept { memories, lessons })
 }
 
 /// Review a lesson (an admin): approve it for every user (AglApproved), reject it, or withdraw an approved one

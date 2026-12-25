@@ -69,6 +69,8 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.devaide.ScreenServices.get#ScreenChildren" out-map="found" in-map="{location: location, path: path}"/>
         <set field="screens" from="found.children || []"/>
         <set field="shownPath" from="path || '/qapps'"/>
+        <!-- where the subscreens' files are, where the screen shown is a file: each one's file, and the folder of its name beside it -->
+        <set field="screenFolder" from="parentPath ? parentPath.replace(/\.xml$/, '') + '/' : null"/>
         <set field="screenOptions" from="screens.filter((item) => item.relativePath).map((item) => ({ key: item.relativePath, text: item.name }))"/>
         <set field="nameOptions" from="screens.map((item) => ({ key: item.name, text: item.menuTitle + ' (' + item.name + ')' }))"/>
     </actions>
@@ -139,8 +141,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="location"><default-field><hidden/></default-field></field>
                     <field name="path"><default-field><hidden/></default-field></field>
                     <field name="screenPath"><default-field title="Remove"><drop-down><list-options list="screenOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
-                    <field name="confirm"><default-field title="Even when something references it"><check><option key="true" text=" "/></check></default-field></field>
-                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the screen's file and its subscreens?"/></default-field></field>
+                    <field name="confirm"><default-field title="Even when something references it, or a file of it is in no commit"><check><option key="true" text=" "/></check></default-field></field>
+                    <field name="submitButton">
+                        <conditional-field condition="screenFolder" title="Remove"><submit confirmation="Remove the screen's file and its folder in ${screenFolder}, with all the files in it?"/></conditional-field>
+                        <default-field title="Remove"><submit confirmation="Remove the screen's file and its folder, with all the files in it?"/></default-field></field>
                 </form-single>
                 <!-- hemp: dev-aide:outline/ScreenTree#exet4 -->
                 <form-single name="NewSubscreen" transition="createSubscreen">

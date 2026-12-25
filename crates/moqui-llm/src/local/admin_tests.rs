@@ -391,6 +391,9 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
         matches!(&refused, LocalError::NotBuiltIn(why) if why.contains("is not confirmed")),
         "{refused}"
     );
+    // its user is not told where the file is, and the Built-in page is
+    assert!(!refused.message().contains("run.js"), "{refused}");
+    assert!(crate::local::engine::last_failure("tiny").unwrap().contains("run.js"));
     assert!(engine.status(&model).built_in && engine.status(&model).downloaded);
 
     // a hash that is not the file's is refused; the file's confirms it, and it runs
@@ -452,6 +455,10 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
     let refused = engine.embed(&model, &texts, EmbedKind::Document, &within).unwrap_err();
     assert!(
         matches!(&refused, LocalError::NotBuiltIn(why) if why.contains("changed since it was confirmed")),
+        "{refused}"
+    );
+    assert!(
+        !refused.message().contains("run.js") && !refused.message().contains("SHA-256"),
         "{refused}"
     );
 

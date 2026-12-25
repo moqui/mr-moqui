@@ -34,6 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="builtIn" type="Boolean"/>
             <parameter name="running" type="Boolean"/>
             <parameter name="engineText"/>
+            <parameter name="heldText"><description>How the system holds the running helper to its directories and from new
+                sockets; none while no helper runs, or from an older one.</description></parameter>
             <parameter name="downloadPolicy"/>
             <parameter name="modelsLocation"/>
             <parameter name="modelRootsText"/>

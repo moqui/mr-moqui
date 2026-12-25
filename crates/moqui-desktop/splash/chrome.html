@@ -106,7 +106,7 @@
         <ul id="matches"></ul>
         <!-- a one-time-code field: the codes found in the user's texts of the last minutes (§3.7), from the server -->
         <div id="textCodeBox" style="display:none"><h2>A code from a text</h2><ul id="textCodes"></ul></div>
-        <div id="profileBox" style="display:none"><h2>Your details</h2><ul id="profiles"></ul>
+        <div id="profileBox" style="display:none"><h2>Your details</h2><p class="about" id="profileNote"></p><ul id="profiles"></ul>
             <!-- "Fill from a contact" (§3.8): the user's own and the contacts the apps let them see, read by the host from the
                 server's fill sources; only a label and a line of each shows here, and the host reads the one picked again -->
             <div class="row"><input id="contactQuery" type="text" placeholder="From a contact…" aria-label="From a contact"></div>
@@ -408,7 +408,8 @@
     }
     function renderAsks() {
         const asks = state.asks || { permissions: [], auths: [] };
-        const all = (asks.permissions || []).length + (asks.auths || []).length + (asks.passkeys || []).length;
+        const all = (asks.permissions || []).length + (asks.auths || []).length + (asks.passkeys || []).length
+            + (asks.links || []).length;
         const key = JSON.stringify(asks);
         $("asks").style.display = all ? "" : "none";
         // the asks cover the page until they are answered
@@ -431,6 +432,23 @@
             const block = el("button", one.private ? "Don't allow" : "Block on this site");
             block.addEventListener("click", () => answer("block"));
             row.append(once, always, block);
+            card.append(line, row);
+            box.appendChild(card);
+        }
+        // a link the user followed that opens in the app: the site named, and whom it writes to or calls
+        for (const one of asks.links || []) {
+            const card = el("div", null, "ask");
+            const line = el("p");
+            line.append(...siteName(one), el("span", (one.mail ? " asks to write an email" + (one.to ? " to " + one.to : "")
+                : " asks to call " + one.to) + " in the app. Nothing is sent or called before you say so there."));
+            const row = el("div", null, "row");
+            const answer = (open) => ask("browser_link", { id: one.id, open }).then(() => null,
+                (err) => { $("menuError").textContent = message(err); });
+            const yes = el("button", "Open");
+            yes.addEventListener("click", () => answer(true));
+            const no = el("button", "Don't open");
+            no.addEventListener("click", () => answer(false));
+            row.append(yes, no);
             card.append(line, row);
             box.appendChild(card);
         }
@@ -508,6 +526,12 @@
     let picking = null;
     let codeFor = null;
     let cardConfirm = null;
+    // a form's fields by their autocomplete tokens (fill.rs PROFILE), as the picker names them
+    const TOKEN_TEXT = { "name": "full name", "given-name": "first name", "family-name": "last name", "organization": "organization",
+        "email": "email", "tel": "phone", "street-address": "street address", "address-line1": "address line 1", "address-line2": "address line 2",
+        "address-level2": "city", "address-level1": "state or province", "postal-code": "postal code", "country": "country", "country-name": "country",
+        "cc-name": "name on the card", "cc-type": "card type", "cc-number": "card number", "cc-exp": "expiry", "cc-exp-month": "expiry",
+        "cc-exp-year": "expiry", "cc-csc": "security code" };
     function renderPicker() {
         const on = !!(picking && state.expanded);
         $("picker").style.display = on ? "" : "none";
@@ -546,16 +570,20 @@
             if (!items.length) box.appendChild(el("li", "None in your vault", "u"));
         };
         const tokens = fields.tokens || [];
+        // what a pick fills, said before it: each field the form shows, by what it asks for
+        const asksFor = (card) => "The form asks for: " + Array.from(new Set(tokens.filter((token) => token.startsWith("cc-") === card)
+            .map((token) => TOKEN_TEXT[token] || token))).join(", ") + ". ";
         const wantsProfile = tokens.some((token) => !token.startsWith("cc-"));
         const wantsCard = tokens.some((token) => token.startsWith("cc-"));
         $("profileBox").style.display = p.found && wantsProfile ? "" : "none";
         $("profiles").style.display = p.locked ? "none" : "";
         $("cardBox").style.display = !p.locked && wantsCard ? "" : "none";
+        $("profileNote").textContent = asksFor(false) + (p.cardSecure ? "" : "Not secure (http): what you fill can be read on the way.");
         if (!p.locked) listOf($("profiles"), p.profiles || [], false);
         listOf($("cards"), p.cards || [], !p.cardSecure);
         const names = (site) => site.unicode + (site.ascii !== site.unicode ? " (" + site.ascii + ")" : "");
         const whose = p.cardFrame ? "The card form is " + names(p.cardFrame.frame) + "'s, in a frame of " + names(p.cardFrame.top) + "'s page." : "";
-        $("cardNote").textContent = (!p.cardSecure ? "A card fills only a secure (https) page. " : "") + whose;
+        $("cardNote").textContent = asksFor(true) + (!p.cardSecure ? "A card fills only a secure (https) page. " : "") + whose;
         // the form's sign-in saved, or a matching item's password changed; the generator on a new password field
         const canSave = !p.locked && p.found && (fields.pass || fields.fresh > 0);
         $("saveBox").style.display = canSave ? "" : "none";

@@ -32,7 +32,7 @@
 //! cancel read then. Both read whatever location they are given, so they are no group's and not remote: MapPackages.js
 //! calls them after its check of the package's owner.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -278,7 +278,13 @@ struct Finder<'a> {
     header: &'a Header,
     content: &'a str,
     near: HashMap<u64, Arc<Vec<Entry>>>,
+    /// The entries of `near`'s directories, together
+    near_entries: usize,
 }
+
+/// The directories, and the entries in them together (24 bytes each), a [`Finder`] keeps at most.
+const NEAR_MAX: usize = 64;
+const NEAR_ENTRIES_MAX: usize = 1_000_000;
 
 impl<'a> Finder<'a> {
     fn new(source: &'a dyn ByteSource, header: &'a Header, content: &'a str) -> Self {
@@ -287,6 +293,7 @@ impl<'a> Finder<'a> {
             header,
             content,
             near: HashMap::new(),
+            near_entries: 0,
         }
     }
 
@@ -301,14 +308,17 @@ impl<'a> Finder<'a> {
         let internal = self.header.internal_compression;
         for id in bbox_tile_ids(bbox, z)? {
             let (source, content, near) = (self.source, self.content, &mut self.near);
+            let near_entries = &mut self.near_entries;
             let at = locate_tile(self.header, id, |offset, length| {
                 if let Some(entries) = near.get(&offset) {
                     return Ok(Arc::clone(entries));
                 }
                 let entries = archive_directory(source, content, internal, offset, length)?;
-                if near.len() >= 64 {
+                if near.len() >= NEAR_MAX || *near_entries + entries.len() > NEAR_ENTRIES_MAX {
                     near.clear();
+                    *near_entries = 0;
                 }
+                *near_entries += entries.len();
                 near.insert(offset, Arc::clone(&entries));
                 Ok(entries)
             })?;
@@ -460,8 +470,8 @@ struct Cutter<W: Write> {
     writer: ArchiveWriter<W>,
     pending: Vec<Located>,
     batch: Option<Batch>,
-    /// The contents of the batch, by their offset
-    in_batch: HashSet<u64>,
+    /// The contents of the batch: the length of each, by its offset
+    in_batch: HashMap<u64, u32>,
     reads: u64,
 }
 
@@ -480,8 +490,17 @@ impl<W: Write> Cutter<W> {
                 tile.length
             )));
         }
-        let shared = self.in_batch.contains(&tile.offset) || self.writer.has_key(tile.offset);
-        if !shared {
+        // the content the tile shares with an earlier one, known by its offset
+        let shared = self.in_batch.get(&tile.offset).copied();
+        let shared = shared.or_else(|| self.writer.length_of(tile.offset));
+        if shared.is_some_and(|length| length != tile.length) {
+            return Err(LibError::new(format!(
+                "the map archive gives the tile data at {} two lengths: it is damaged, or not a PMTiles archive as one is \
+                 written",
+                tile.offset
+            )));
+        }
+        if shared.is_none() {
             let end = tile.offset + u64::from(tile.length);
             let fits = self.batch.as_ref().is_some_and(|range| {
                 tile.offset >= range.end && tile.offset - range.end <= BATCH_GAP && end - range.start <= BATCH_MAX
@@ -498,7 +517,7 @@ impl<W: Write> Cutter<W> {
                     })
                 }
             }
-            self.in_batch.insert(tile.offset);
+            self.in_batch.insert(tile.offset, tile.length);
         }
         self.pending.push(tile);
         if self.batch.is_none() && self.pending.len() >= PENDING_MAX {
@@ -521,7 +540,7 @@ impl<W: Write> Cutter<W> {
             None => (Vec::new(), 0),
         };
         for tile in std::mem::take(&mut self.pending) {
-            if self.in_batch.contains(&tile.offset) {
+            if self.in_batch.contains_key(&tile.offset) {
                 let from = usize::try_from(tile.offset - start).map_err(|_| LibError::new("a tile's offset"))?;
                 let to = from + tile.length as usize;
                 self.writer.add_keyed(tile.tile_id, tile.offset, &bytes[from..to])?;
@@ -601,7 +620,7 @@ pub(crate) fn extract(
         writer: ArchiveWriter::new(std::io::BufWriter::new(data)),
         pending: Vec::new(),
         batch: None,
-        in_batch: HashSet::new(),
+        in_batch: HashMap::new(),
         reads: 0,
     };
 

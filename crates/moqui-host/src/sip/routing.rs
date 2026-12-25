@@ -21,13 +21,15 @@
 //! control that names a leg the engine does not know yet (its user answered or hung up before the engine had it).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use moqui_core::edge::owner::Owner;
+use moqui_lib::sync::lock;
 use moqui_xmpp::framing;
 use moqui_xmpp::jingle::Jingle;
 use moqui_xmpp::minidom::Element;
 use serde_json::Value as Json;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::jingle::Via;
 use super::text;
@@ -41,6 +43,66 @@ const LATER: usize = 32;
 const LATER_BYTES: usize = 256 * 1024;
 /// The controls kept.
 const CONTROLS: usize = 256;
+
+/// The places of the trunks' calls whose route is asked at once ([`moqui_core::comms::work_at_once`]); the others wait,
+/// as long as their callers do. A paired node's calls are asked down its link, and one that answers slowly holds each
+/// place longer: the calls of all paired nodes leave one to the server's own, and those of one node have at most half of
+/// them while there are others.
+pub(super) struct Places {
+    all: Arc<Semaphore>,
+    paired: Arc<Semaphore>,
+    of_node: usize,
+    nodes: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+/// A call's place, until it is dropped.
+pub(super) struct Placed {
+    _permits: Vec<OwnedSemaphorePermit>,
+}
+
+impl Places {
+    /// `most` places, at least 2.
+    fn new(most: usize) -> Places {
+        let most = most.max(2);
+        Places {
+            all: Arc::new(Semaphore::new(most)),
+            paired: Arc::new(Semaphore::new(most - 1)),
+            of_node: most / 2,
+            nodes: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// A place to ask whose a call is, which this server answers itself.
+    pub(super) async fn to_ask(&self) -> Placed {
+        Placed {
+            _permits: permit(&self.all).await.into_iter().collect(),
+        }
+    }
+
+    /// A place for a call of `owner`, once there is one: its node's share first, unless that node is `alone` paired, so a
+    /// call that waits for that holds nothing others wait for.
+    pub(super) async fn of(&self, owner: &Owner, alone: bool) -> Placed {
+        let mut permits = Vec::with_capacity(3);
+        if let Some(node) = owner.node() {
+            if !alone {
+                let node = Arc::clone(
+                    lock(&self.nodes)
+                        .entry(node.to_string())
+                        .or_insert_with(|| Arc::new(Semaphore::new(self.of_node))),
+                );
+                permits.extend(permit(&node).await);
+            }
+            permits.extend(permit(&self.paired).await);
+        }
+        permits.extend(permit(&self.all).await);
+        Placed { _permits: permits }
+    }
+}
+
+/// The next permit of `places`, which are never closed.
+async fn permit(places: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
+    Arc::clone(places).acquire_owned().await.ok()
+}
 
 /// A Jingle session: its id, which is its peer's own, the peer's bare JID, and the way its stanzas go.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -71,9 +133,7 @@ pub(super) struct Waited {
 }
 
 pub(super) struct Routing {
-    /// The places of the trunks' calls whose route is asked at once ([`moqui_core::comms::work_at_once`]); the others
-    /// wait, as long as their callers do.
-    pub(super) places: Arc<Semaphore>,
+    pub(super) places: Arc<Places>,
     /// The trunks' calls on their way.
     calls: usize,
     sessions: HashMap<SessionKey, Later>,
@@ -85,7 +145,7 @@ pub(super) struct Routing {
 impl Default for Routing {
     fn default() -> Routing {
         Routing {
-            places: Arc::new(Semaphore::new(moqui_core::comms::work_at_once())),
+            places: Arc::new(Places::new(moqui_core::comms::work_at_once())),
             calls: 0,
             sessions: HashMap::new(),
             dials: HashSet::new(),
@@ -114,6 +174,11 @@ impl Routing {
     /// The outbound Jingle calls on their way.
     pub(super) fn dials(&self) -> usize {
         self.dials.len()
+    }
+
+    /// Whether the calls with a leg (`legs`) and those being dialed are `most` or more; 0 is no limit.
+    pub(super) fn is_full(&self, legs: usize, most: usize) -> bool {
+        most > 0 && legs + self.dials() >= most
     }
 
     /// The call of session `key` is being routed, its peer on `domain`; false when as many as may are already.
@@ -194,3 +259,7 @@ impl Routing {
         std::mem::take(&mut self.controls)
     }
 }
+
+#[cfg(test)]
+#[path = "routing_tests.rs"]
+mod tests;

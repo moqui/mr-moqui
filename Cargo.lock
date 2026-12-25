@@ -5666,6 +5666,7 @@ dependencies = [
  "sha2 0.11.3",
  "tar",
  "tracing",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

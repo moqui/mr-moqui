@@ -174,6 +174,58 @@ fn an_allowed_project_is_read_anywhere_and_its_stamp_follows_its_files() {
     clean(&root);
 }
 
+/// A project's directory is shown as a reader may know it wherever a path begins with it, also at the end of a text, and
+/// the same letters in a URL, a location or a longer name stay, however short the directory is.
+#[test]
+fn a_projects_directories_are_shown_only_where_a_path_begins() {
+    let places = super::Places::of(
+        [
+            ("/app", ""),
+            ("/app/runtime", "runtime"),
+            ("/app/runtime/components/shop", "component://shop"),
+        ]
+        .into_iter()
+        .map(|(directory, shown)| (std::path::PathBuf::from(directory), shown.to_string())),
+    );
+    for (text, shown) in [
+        ("/app", "."),
+        ("/app/runtime", "runtime"),
+        ("/app/runtime/components/shop", "component://shop"),
+        (
+            "/app/runtime/components/shop/entity/A.xml",
+            "component://shop/entity/A.xml",
+        ),
+        (
+            "/app/runtime/components/shop-extra/B.xml",
+            "runtime/components/shop-extra/B.xml",
+        ),
+        (
+            "not read: /app/pom.xml: no such file",
+            "not read: pom.xml: no such file",
+        ),
+        (
+            "in \"/app\", at:/app/a and (/app/b) file=/app/c",
+            "in \".\", at:a and (b) file=c",
+        ),
+        ("<path>/app/a</path>,/app/b;/app/c", "<path>a</path>,b;c"),
+        ("file:///app/d.xml is under /app.", "file://d.xml is under .."),
+    ] {
+        assert_eq!(places.shown_in(text).as_deref(), Some(shown), "{text}");
+    }
+    for text in [
+        "https://example.com/app/x",
+        "https://app/x",
+        "component://shop/app/x.xml",
+        "/apple/x",
+        "/app.old/x",
+        "/app-2",
+        "/qapps/app/find",
+        "",
+    ] {
+        assert_eq!(places.shown_in(text), None, "{text}");
+    }
+}
+
 /// A project's data records are read with its entity model: a nested record is of its relationship's related entity by
 /// the full name, also when the framework has an entity of the same short name (`Enumeration`).
 #[test]

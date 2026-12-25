@@ -31,17 +31,15 @@
 //! nothing costs this one a known amount.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use minidom::Element;
-use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
 use tokio::sync::{mpsc, oneshot};
 
-use super::limits::parent;
+use super::limits::{parent, Source};
 use super::S2s;
 use crate::session::xml::attr;
 use crate::{framing, jids};
@@ -53,6 +51,10 @@ pub const QUEUE: usize = 2048;
 const QUEUE_BYTES: usize = 16 * 1024 * 1024;
 /// The same for every remote domain together; once half of it is taken, the domains of one parent have a quarter.
 const ALL_BYTES: usize = 128 * 1024 * 1024;
+/// What of [`ALL_BYTES`] only a domain with at most [`LITTLE_BYTES`] waiting may take, so that servers that take nothing
+/// leave room for the others.
+const KEPT_BYTES: usize = ALL_BYTES / 8;
+const LITTLE_BYTES: usize = 512 * 1024;
 
 /// The memory of the stanzas that wait, for one domain or for all.
 type Waiting = Arc<AtomicUsize>;
@@ -108,7 +110,7 @@ pub(crate) enum Cmd {
         from: String,
         id: String,
         key: String,
-        source: IpAddr,
+        source: Source,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -120,8 +122,8 @@ struct Handle {
     _kept: oneshot::Sender<()>,
     /// When it was last given something to do.
     used: Instant,
-    /// The source address that had it started to verify a key, until it carries a stanza.
-    verifying: Option<IpAddr>,
+    /// The source that had it started to verify a key, until it carries a stanza.
+    verifying: Option<Source>,
     /// The bare JID of ours whose stanza started it; none for one started to verify a key.
     starter: Option<String>,
     /// The memory of the stanzas waiting for it.
@@ -147,12 +149,30 @@ fn verify_share(max_domains: usize) -> usize {
     (share(max_domains) / 8).max(1)
 }
 
+/// The streams that all the servers behind a trusted load balancer may have started only to verify: most of the share of
+/// those that verify, so a server that comes to this one itself has a place too.
+fn balancer_share(max_domains: usize) -> usize {
+    (share(max_domains) * 3 / 4).max(1)
+}
+
 /// The bare JID of ours a stanza is from.
 fn starter(cmd: &Cmd) -> Option<String> {
     match cmd {
         Cmd::Stanza(queued) => jids::parse(&attr(&queued.stanza, "from")).map(|from| from.bare()),
         Cmd::Verify { .. } => None,
     }
+}
+
+/// Whether `bytes` more may wait for a domain that has `theirs` waiting while all have `all`.
+fn has_room(theirs: usize, all: usize, bytes: usize) -> bool {
+    // one stanza always fits a queue with nothing in it
+    let fits = theirs == 0 || theirs + bytes <= QUEUE_BYTES;
+    let most = if theirs + bytes <= LITTLE_BYTES {
+        ALL_BYTES
+    } else {
+        ALL_BYTES - KEPT_BYTES
+    };
+    fits && all + bytes <= most
 }
 
 /// Whether the domains of `domain`'s parent have room for `bytes` more waiting for their `streams`, while all have
@@ -175,7 +195,7 @@ fn family_has_room(streams: &HashMap<String, Handle>, domain: &str, bytes: usize
 fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max_domains: usize) -> Result<(), String> {
     let family = parent(domain);
     if let Cmd::Verify { source, .. } = cmd {
-        let source = source_key(*source);
+        let source = source.key();
         let (mut all, mut from_source, mut of_family) = (0, 0, 0);
         for (other, handle) in streams.iter() {
             let Some(asked_by) = handle.verifying else {
@@ -186,7 +206,11 @@ fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max
             of_family += usize::from(parent(other) == family);
         }
         let most = verify_share(max_domains);
-        if all >= share(max_domains) || from_source >= most || of_family >= most {
+        let of_source = match source {
+            Source::Of(_) => most,
+            Source::Many => balancer_share(max_domains),
+        };
+        if all >= share(max_domains) || from_source >= of_source || of_family >= most {
             return Err(format!(
                 "{domain} not asked: {all} streams verify other domains ({from_source} for the same source, \
                  {of_family} of the same parent domain)"
@@ -230,9 +254,7 @@ impl Pool {
             queued.held = None;
             let bytes = framing::weight(&queued.stanza);
             let (theirs, all) = (waiting.load(Ordering::Relaxed), self.waiting.load(Ordering::Relaxed));
-            // one stanza always fits a queue with nothing in it
-            let fits = theirs == 0 || theirs + bytes <= QUEUE_BYTES;
-            if !fits || all + bytes > ALL_BYTES || !family_has_room(&streams, domain, bytes, all) {
+            if !has_room(theirs, all, bytes) || !family_has_room(&streams, domain, bytes, all) {
                 return Err(format!("too much waits for {domain}"));
             }
             queued.held = Some(Held::new(bytes, [Arc::clone(&waiting), Arc::clone(&self.waiting)]));
@@ -259,7 +281,7 @@ impl Pool {
         };
         make_room(&mut streams, domain, &cmd, s2s.config.max_domains)?;
         let verifying = match &cmd {
-            Cmd::Verify { source, .. } => Some(source_key(*source)),
+            Cmd::Verify { source, .. } => Some(source.key()),
             Cmd::Stanza(..) => None,
         };
         let starter = starter(&cmd);

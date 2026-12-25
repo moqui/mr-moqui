@@ -187,8 +187,22 @@ holds its own parameters.
 
 This is what the `<service-call>` element does. A script that calls a service takes the answer as it is, or merges it into
 a map of its own (`report = null` first, as the Accounting reports of mr-boss do; `found = Object.assign({}, found || {},
-answer)` alone keeps the request's `found`); and a call that the actions skip changes no name, so set the name to null
-before the condition.
+answer)` alone keeps the request's `found`).
+
+A call that a condition, a loop or an earlier `<return>` passes by sets nothing. In the `actions`, `always-actions` and
+`pre-actions` of a screen and the `actions` of a section, two kinds of `<service-call>` may be passed by: one within
+another element, and one after an element that holds a `<return>`. The `out-map` name (not `context`) of such a call is null
+from their start when it is still what the request sent, so `<if condition="detail == null">` reads for a page that no
+parent screen gave `detail`. Declare a `<parameter>` for a name that the request is to give. In a transition's actions such a
+name keeps the request's value: set it to null before the condition.
+
+This holds for the names of the element's own calls, from when it starts, and for the screens and widgets after it:
+
+- A screen on the path runs its `always-actions` before those of its subscreens. A name that only a subscreen's call
+  sets is therefore still the request's in the parent's `always-actions`, and one that the parent's call may set is the
+  parent's (its answer or null) in every subscreen.
+- A `<set>`, an `<entity-find>` or an `<entity-find-one>` that a condition passes by leaves its name as it is, the request's
+  value too. Set the name to null before the condition where the page reads it as its own.
 
 Declare as `<parameter>` what a screen takes under the name of a result that one of its calls may leave out.
 
@@ -234,7 +248,7 @@ it uses the fields of the context; `auto-field-map` may also be an expression fo
 | `<limit-view view-index view-size/>` | `.offset((index - 1) * size).limit(size)` |
 | `<use-iterator/>` | `.iterator()` in place of `.list()`, unless the find is cached |
 | `<nearest field text-from vector-from limit min-score score-list/>` | `.nearest("field", {text, vector, limit, minScore})`: the rows nearest to the text or vector by a `type="vector"` field, nearest first ([Vector-Search.md](../data/Vector-Search.md)); `score-list` names a list set to `find.nearestScores()` after the run. One of `text-from` and `vector-from`; not with `order-by`, `limit-range`, `limit-view`, `use-iterator`, `search-form-inputs` or `cache="true"` |
-| `<search-form-inputs input-fields-map default-order-by skip-fields paginate require-parameters>` | `.searchFormMap(inputMap, defaults, skipFields, defaultOrderBy, paginate, genericInput)`, the input map being the context when not given, `genericInput` true when the `entity-find`'s `entity-name` is expanded (`${aen}`). `<default-parameters>` gives the defaults |
+| `<search-form-inputs input-fields-map default-order-by skip-fields paginate require-parameters>` | `.searchFormMap(inputMap, defaults, skipFields, defaultOrderBy, paginate, genericInput)`, the input map being the context when not given, `genericInput` true when the `entity-find`'s `entity-name` is expanded (`${aen}`). `skip-fields` and `default-order-by` are expanded when the find runs, so what a list skips can go by who reads it (`skip-fields="note${costShown ? '' : ',cost'}"`): a skipped field takes no condition in any form (`_op`, `_from` and the others) and no order. The default order is the list's own and may name any field, so a request's order goes in the input map, never in it. `<default-parameters>` gives the defaults |
 
 A find with `search-form-inputs` that paginates also sets `<list>Count`, `<list>PageIndex`, `<list>PageSize`,
 `<list>PageMaxIndex`, `<list>PageRangeLow` and `<list>PageRangeHigh`, which a form-list's pagination reads.

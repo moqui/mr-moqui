@@ -34,6 +34,8 @@ const VOICE_MAX_MS: u64 = IN_PROCESS_SECONDS as u64 * 1000;
 /// The resources and media jobs the steps use.
 pub(crate) trait Ops {
     fn read(&self, location: &str) -> Option<Vec<u8>>;
+    /// The bytes of a file, without reading it.
+    fn size(&self, location: &str) -> Option<u64>;
     fn write(&self, location: &str, bytes: &[u8]) -> Result<(), String>;
     fn delete(&self, location: &str);
     fn probe(&self, location: &str) -> Result<ProbeResult, JobError>;
@@ -247,8 +249,7 @@ fn voice_as_ogg(ops: &dyn Ops, file: &File, bytes: &[u8]) -> Option<(Derived, Ve
 /// A copy beside the chat file of `stored` (a poster or a variant under `media@variant-location`), named
 /// `<file name>.<suffix>.<its extension>`, when it fits in `left`.
 fn copy_beside(ops: &dyn Ops, file: &File, stored: &StoredMedia, suffix: &str, left: Option<u64>) -> Option<Derived> {
-    let bytes = ops.read(&stored.location)?;
-    let size = bytes.len() as u64;
+    let size = ops.size(&stored.location)?;
     if left.is_some_and(|left| size > left) {
         tracing::warn!(
             "Chat file {}: its {suffix} of {size} bytes is past the {} left of the day's limit",
@@ -257,6 +258,7 @@ fn copy_beside(ops: &dyn Ops, file: &File, stored: &StoredMedia, suffix: &str, l
         );
         return None;
     }
+    let bytes = ops.read(&stored.location)?;
     let extension = extension(&stored.location);
     let name = &file.file_name;
     let location = format!("{}/{name}.{suffix}.{extension}", file.folder);
@@ -301,6 +303,8 @@ pub(crate) fn process(ops: &dyn Ops, file: &File, left: Option<u64>) -> Media {
             }
         }
         let in_process = bytes.as_deref().map(|bytes| ops.waveform(bytes, PEAK_COUNT));
+        // the helper reads the file itself: its job waits with none of it held here
+        drop(bytes);
         match in_process {
             Some(Ok((peaks, duration_ms))) => {
                 media.peaks = peaks_text(&peaks);

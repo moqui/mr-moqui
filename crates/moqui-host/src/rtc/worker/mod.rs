@@ -217,12 +217,14 @@ pub(crate) fn url_options(url: &str) -> Result<Map<String, Json>, &'static str> 
 pub(crate) type Resolve = Box<dyn FnOnce(&Options) -> Result<Arc<dyn Voices>, SpeechError> + Send>;
 
 /// The leg a worker serves, as `startAgent` names it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Leg {
     /// The call's `callSessionId`: the `LlmCall` rows' client, `call-agent:<call>`.
     pub call: String,
     /// Whom its model calls count against: the agent user, else the call's host; none for a paired node's call.
     pub user: Option<String>,
+    /// Whose call it is: this server's own, or a paired node's.
+    pub owner: moqui_core::edge::owner::Owner,
 }
 
 /// The bounds of a node's built-in workers.
@@ -324,7 +326,9 @@ pub(crate) fn open(
             let meter = speech::FactoryMeter {
                 factory,
                 user: leg.user,
+                owner: leg.owner,
                 client: format!("call-agent:{}", leg.call),
+                write: moqui_llm::speech::record_speech_call,
             };
             Ok(Arc::new(bound.with_meter(Arc::new(meter))) as Arc<dyn Voices>)
         }),

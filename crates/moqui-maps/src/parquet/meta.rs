@@ -179,6 +179,13 @@ const MAX_SCHEMA_DEPTH: usize = 32;
 /// The longest leaf path, its names' bytes together: each leaf keeps its own.
 const MAX_PATH_BYTES: usize = 1024;
 
+/// The most row groups a footer may have, and the column chunks kept of them all (an Overture file has a few hundred
+/// groups, of which about fifteen columns are read).
+const MAX_ROW_GROUPS: usize = 50_000;
+const MAX_CHUNKS: usize = 200_000;
+/// The most key-value pairs a footer may have (a writer has a handful).
+const MAX_KEY_VALUES: usize = 10_000;
+
 fn element(reader: &mut Reader<'_>) -> Result<Element, Error> {
     let mut out = Element::default();
     reader.read_struct(&mut |r, id, kind| {
@@ -341,6 +348,9 @@ fn column_meta(
             (3, thrift::LIST) => {
                 let mut path = Vec::new();
                 r.read_list(&mut |r, _| {
+                    if path.len() >= MAX_SCHEMA_DEPTH {
+                        return Err(Error::new("a Parquet column chunk nested deeper than a schema may be"));
+                    }
                     path.push(r.string()?);
                     Ok(())
                 })?;
@@ -369,6 +379,7 @@ pub fn parse(bytes: &[u8], wanted: &dyn Fn(&[String]) -> Option<bool>) -> Result
     let mut out = FileMeta::default();
     let mut elements = Vec::new();
     let mut groups: Vec<(i64, Vec<RawChunk>)> = Vec::new();
+    let mut kept = 0usize;
     reader.read_struct(&mut |r, id, kind| {
         match (id, kind) {
             (2, thrift::LIST) => r.read_list(&mut |r, _| {
@@ -380,6 +391,11 @@ pub fn parse(bytes: &[u8], wanted: &dyn Fn(&[String]) -> Option<bool>) -> Result
             })?,
             (3, thrift::I64) => out.num_rows = r.i64()?,
             (4, thrift::LIST) => r.read_list(&mut |r, _| {
+                if groups.len() >= MAX_ROW_GROUPS {
+                    return Err(Error::new(format!(
+                        "a Parquet footer of more than {MAX_ROW_GROUPS} row groups"
+                    )));
+                }
                 let mut num_rows = 0;
                 let mut chunks = Vec::new();
                 r.read_struct(&mut |r, id, kind| {
@@ -398,6 +414,12 @@ pub fn parse(bytes: &[u8], wanted: &dyn Fn(&[String]) -> Option<bool>) -> Result
                                 Ok(true)
                             })?;
                             if wanted(&chunk.path).is_some() {
+                                kept += 1;
+                                if kept > MAX_CHUNKS {
+                                    return Err(Error::new(format!(
+                                        "a Parquet footer of more than {MAX_CHUNKS} chunks of the columns read"
+                                    )));
+                                }
                                 chunks.push(chunk);
                             }
                             Ok(())
@@ -411,6 +433,11 @@ pub fn parse(bytes: &[u8], wanted: &dyn Fn(&[String]) -> Option<bool>) -> Result
                 Ok(())
             })?,
             (5, thrift::LIST) => r.read_list(&mut |r, _| {
+                if out.key_values.len() >= MAX_KEY_VALUES {
+                    return Err(Error::new(format!(
+                        "a Parquet footer of more than {MAX_KEY_VALUES} key-value pairs"
+                    )));
+                }
                 let (mut key, mut value) = (String::new(), String::new());
                 r.read_struct(&mut |r, id, kind| {
                     match (id, kind) {

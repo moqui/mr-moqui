@@ -6,6 +6,7 @@ package {{package}}
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
@@ -158,6 +159,13 @@ abstract class WryActivity : AppCompatActivity() {
     // MR Moqui patch: the page went with its renderer (RustWebViewClient.onRenderProcessGone), before the activity is
     // made again or ends; the app does what the page no longer can
     open fun onRendererGone() { }
+
+    // MR Moqui patch: whether a file another app answered a page's file field with goes to the page, which reads it with
+    // the app's own rights; the app's MainActivity says
+    open fun takesPicked(uri: Uri): Boolean = true
+
+    // MR Moqui patch: some of the files of one pick were refused by takesPicked
+    open fun pickedRefused() { }
 
     override fun onPause() {
         super.onPause()

@@ -1143,6 +1143,135 @@ fn async_work_of_a_narrowed_run_keeps_the_narrowing() {
     }
 }
 
+/// The id of a call of `inline#Probe`, who it ran as, and the scope of their credential.
+type Ran = (String, Option<String>, Option<String>);
+
+struct RanAs(std::sync::Mutex<Vec<Ran>>);
+
+impl super::ServiceCallback for RanAs {
+    fn receive_result(&self, context: &BTreeMap<String, Value>, _result: &BTreeMap<String, Value>) {
+        let id = context
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if id.starts_with("HELD-") {
+            let user = crate::user::current_username().unwrap();
+            let floor = crate::user::withhold::floor_scope();
+            self.0.lock().unwrap().push((id, user, floor));
+        }
+    }
+    fn receive_error(&self, _context: &BTreeMap<String, Value>, _error: &moqui_lib::error::Error) {}
+}
+
+/// Submit `held` on a thread where `user` is signed in, which may run it too, and what came of it as it was told.
+fn submitted_by(
+    factory: &std::sync::Arc<ExecutionContextFactory>,
+    user: &str,
+    held: super::HeldCall,
+) -> std::sync::mpsc::Receiver<super::HeldEnd> {
+    let (told, ends) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            crate::user::internal_login_user(user).unwrap();
+            held.submit(move |end| told.send(end).unwrap()).unwrap();
+        });
+    });
+    ends
+}
+
+/// A call held by a service that runs is its caller's whenever and by whomever it is submitted: their name, what was
+/// withheld from them there, and the scope of their credential. One held with no user, by work that needs no
+/// authorization, runs with none.
+#[test]
+fn a_held_call_runs_as_who_held_it() {
+    let (facade, ctx) = prober_context();
+    let _entered = ctx.enter();
+    {
+        let _authz = ctx.disable_authz();
+        let mut other = facade.make_value("moqui.security.UserAccount").unwrap();
+        other.set("userId", Value::string("other"));
+        other.set("username", Value::string("other"));
+        other.create(&facade).unwrap();
+    }
+    let ran = std::sync::Arc::new(RanAs(std::sync::Mutex::new(Vec::new())));
+    super::register_callback("inline#Probe", ran.clone());
+    let hold = |id: &str| super::hold_call("inline#Probe", &probe(id)).unwrap().unwrap();
+    crate::user::internal_login_user("prober").unwrap();
+    let whole = hold("HELD-1");
+    crate::user::withhold::set_withheld(Some(probe_withheld()));
+    ctx.push_sync_service(
+        "inline#Mark",
+        "all",
+        crate::context::Authz::NotRequired,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let narrowed = hold("HELD-2");
+    crate::user::withhold::set_credential_floor("dav");
+    let floored = hold("HELD-3");
+    ctx.pop().unwrap();
+    crate::user::logout().unwrap();
+    let of_nobody = {
+        let _authz = ctx.disable_authz();
+        hold("HELD-4")
+    };
+    assert_eq!(ctx.factory().service_pools().pending(), 0, "none is queued yet");
+    for held in [whole, narrowed, floored, of_nobody] {
+        let ends = submitted_by(ctx.factory(), "other", held);
+        ctx.factory().run_pending();
+        assert_eq!(ends.try_recv(), Ok(super::HeldEnd::Ran));
+    }
+    let prober = || Some("prober".to_string());
+    assert_eq!(
+        *ran.0.lock().unwrap(),
+        [
+            ("HELD-1".to_string(), prober(), None),
+            ("HELD-2".to_string(), prober(), None),
+            ("HELD-3".to_string(), prober(), Some("dav".to_string())),
+            ("HELD-4".to_string(), None, None),
+        ]
+    );
+    let _authz = ctx.disable_authz();
+    let seen = ["HELD-1", "HELD-2", "HELD-3", "HELD-4"].map(|id| medium(&facade, id).unwrap_or_default());
+    assert_eq!(seen, ["Y", "N", "N", "N"]);
+}
+
+/// A held call is checked again when it runs: one whose account was disabled since, or whose grant was taken away, is
+/// refused, and what submitted it hears that. One that is never submitted is told of nowhere.
+#[test]
+fn a_held_call_is_refused_once_its_caller_may_not_run_it() {
+    for disable in [true, false] {
+        let (facade, ctx) = authz_context();
+        let _entered = ctx.enter();
+        crate::user::internal_login_user("asyncok").unwrap();
+        let hold = || super::hold_call("authz#Whoami", &whoami("HELD")).unwrap().unwrap();
+        let held = hold();
+        drop(hold());
+        crate::user::logout().unwrap();
+        crate::user::internal_login_user("asyncplain").unwrap();
+        assert!(super::hold_call("authz#Whoami", &whoami("NONE")).is_err());
+        crate::user::logout().unwrap();
+        let _authz = ctx.disable_authz();
+        if disable {
+            let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+            account.set("userId", Value::string("asyncok"));
+            account.set("disabled", Value::string("Y"));
+            account.update(&facade).unwrap();
+        } else {
+            let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+            grant.set("artifactAuthzId", Value::string("ASYNC_ALLOW"));
+            grant.delete(&facade).unwrap();
+        }
+        let ends = submitted_by(ctx.factory(), "asyncplain", held);
+        ctx.factory().run_pending();
+        assert_eq!(ends.try_recv(), Ok(super::HeldEnd::Failed), "disabled: {disable}");
+        assert_eq!(medium(&facade, "HELD"), None);
+    }
+}
+
 /// Work started with no user or as another user, in a scope of a narrowed caller or after their logout, signs the caller in
 /// as narrow as they were there (user/session.rs `set_user`): a queued call and a future.
 #[test]

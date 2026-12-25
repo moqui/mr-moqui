@@ -643,7 +643,8 @@ fn creator_without_right(row: &EntityValue, repository_id: &str) -> Option<Strin
         return None;
     }
     let creator = credential_owner(row)?;
-    let may = moqui_core::user::as_user(&creator, || crate::server::permitted(repository_id, RIGHT)).unwrap_or(false);
+    let may =
+        moqui_core::user::as_user_whole(&creator, || crate::server::permitted(repository_id, RIGHT)).unwrap_or(false);
     (!may).then(|| {
         let why = if moqui_core::user::user_account_closed(&creator).unwrap_or(false) {
             "has no open account".to_string()

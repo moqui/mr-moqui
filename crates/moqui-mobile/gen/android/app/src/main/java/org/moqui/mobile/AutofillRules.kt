@@ -51,8 +51,11 @@ object AutofillRules {
     fun site(domain: String?, scheme: String?): Site? =
         domain?.trim()?.takeIf { it.isNotEmpty() }?.let { Site(it.lowercase(), scheme?.lowercase()) }
 
-    /** A field of a screen: its [kind], the site of its own page (null in an app's own screen), and what is read of it. */
-    class Field<T>(val kind: String, val site: Site?, val focused: Boolean, val value: T)
+    /**
+     * A field of a screen: its [kind], the site of its own page (null in an app's own screen), what is read of it, and
+     * whether it is a web page's ([web]), its site named or not.
+     */
+    class Field<T>(val kind: String, val site: Site?, val focused: Boolean, val value: T, val web: Boolean = false)
 
     /**
      * The fields of the page the person is in: those of the site of the field in focus, else of the first field, so a
@@ -72,10 +75,10 @@ object AutofillRules {
     }
 
     /**
-     * A sign-in a save request holds: its username ("" for none), its password, a char array the caller clears, and the
-     * site it was typed in.
+     * A sign-in a save request holds: its username ("" for none), its password, a char array the caller clears, the
+     * site it was typed in, and whether that was a web page.
      */
-    class Picked(val username: String, val password: CharArray, val site: Site?)
+    class Picked(val username: String, val password: CharArray, val site: Site?, val web: Boolean = false)
 
     /** The most characters of a username and a password a save takes (src/autofill.rs clips and refuses past these). */
     const val USERNAME_MAX = 300
@@ -96,7 +99,7 @@ object AutofillRules {
             if (password.length > PASSWORD_MAX) return null
             val before = screens.subList(0, at).flatten().filter { typedIn(it) && goesOn(it.site, typed.site) }
             val username = (before + page).lastOrNull { it.kind == USERNAME }?.value?.toString()?.trim()?.take(USERNAME_MAX) ?: ""
-            return Picked(username, CharArray(password.length) { password[it] }, typed.site)
+            return Picked(username, CharArray(password.length) { password[it] }, typed.site, typed.web)
         }
         return null
     }

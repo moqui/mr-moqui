@@ -29,7 +29,6 @@
 //! prompt or an image: there is no content filter, which the documents say.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,7 +39,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::{RustServiceFn, SpeechError};
 use moqui_core::rust_service;
 use moqui_core::service::model_image::{self, Pixels, RenderError};
-use moqui_core::web::made::{self, send_chunk, Chunk, MadeSource, Place};
+use moqui_core::web::made::{self, send_chunk, Chunk, Full, MadeSource, Places};
 use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_ml_api::making::{self, image_tokens, Making, Mark};
@@ -236,7 +235,10 @@ fn make_at_endpoint(target: &Target, making: &Making<'_>, call: &Call<'_>) -> Re
     crate::provider::check_address(target).map_err(failed)?;
     let now = Instant::now();
     let deadline = call.deadline.unwrap_or(now + DEFAULT_TIMEOUT);
-    let limits = pump::Limits::new(deadline.saturating_duration_since(now), Some(deadline));
+    let mut limits = pump::Limits::new(deadline.saturating_duration_since(now), Some(deadline));
+    if let Some(opened) = call.opened {
+        limits = limits.telling(&opened.sent);
+    }
     let none = CancelToken::default();
     let (cancel, max) = (call.cancel.unwrap_or(&none), crate::provider::MAX_JSON_BODY);
     let url = |api: &str| crate::embed::api_url(&target.endpoint, api);
@@ -771,9 +773,10 @@ fn generate_image(parameters: &Parameters, _facade: &EntityFacade) -> Result<Par
     })
 }
 
-/// The images streamed at once, process-wide.
+/// The images streamed at once, process-wide, and of one user.
 const MAX_STREAMS: usize = 4;
-static STREAMS: AtomicUsize = AtomicUsize::new(0);
+const MAX_STREAMS_EACH: usize = 2;
+static STREAMS: Places = Places::new(MAX_STREAMS, MAX_STREAMS_EACH);
 /// The lines held between the model and a slow client.
 const STREAM_LINES: usize = 32;
 /// How long a stream waits for a client that takes nothing before it stops the model.
@@ -804,11 +807,15 @@ fn stream_image(parameters: &Parameters, _facade: &EntityFacade) -> Result<Param
     let gone = CancelToken::new();
     let (sender, receiver) = std::sync::mpsc::sync_channel::<Chunk<String>>(STREAM_LINES);
     let started = Asked::read(parameters, "stream#Image").and_then(|asked| {
-        let place = Place::take(&STREAMS, MAX_STREAMS).ok_or_else(|| {
-            SpeechError::new(
-                "busy",
-                "the server is making as many images as it takes: try again shortly",
-            )
+        let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+        let place = STREAMS.take(&user).map_err(|full| {
+            let said = match full {
+                Full::Server => "the server is making as many images as it takes: try again shortly".to_string(),
+                Full::User => {
+                    format!("you have {MAX_STREAMS_EACH} images being made already: stop one, or wait until it ends")
+                }
+            };
+            SpeechError::new("busy", said)
         })?;
         let (sender, gone) = (sender.clone(), gone.clone());
         std::thread::Builder::new()

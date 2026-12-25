@@ -285,8 +285,26 @@ async fn with_valid_certificates_required_a_self_signed_server_is_federated_with
 /// A raw peer over direct TLS to `server`, presenting `cert`, with its stream open from `from` to `to`; the
 /// features that came back.
 async fn raw(server: &Arc<S2s>, cert: &str, from: &str, to: &str) -> (Xml, Option<Element>) {
+    raw_from(server, cert, from, to, peer().ip().into()).await
+}
+
+/// [`raw`] with the limits of `source`.
+async fn raw_from(
+    server: &Arc<S2s>,
+    cert: &str,
+    from: &str,
+    to: &str,
+    source: super::limits::Source,
+) -> (Xml, Option<Element>) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
-    tokio::spawn(stream::accept(Arc::clone(server), theirs, peer(), true));
+    tokio::spawn(stream::accept_from(
+        Arc::clone(server),
+        theirs,
+        peer(),
+        source,
+        true,
+        None,
+    ));
     let ours: Box<dyn ByteStream> = Box::new(ours);
     let io = stream::tls_connect(&tls(cert).direct, to, ours).await.expect("TLS");
     let mut xml = Xml::new(io, 1024 * 1024);
@@ -318,6 +336,26 @@ async fn external(xml: &mut Xml, from: &str, to: &str) {
     assert!(answer.is("success", ns::SASL), "EXTERNAL succeeds: {answer:?}");
     xml.reset();
     assert!(open(xml, from, to).await.is_some());
+}
+
+/// Through a trusted load balancer a server has as many authenticated streams as one source has; the next is refused,
+/// and taken once one of them ended.
+#[tokio::test]
+async fn a_server_has_so_many_streams_through_a_balancer() {
+    use super::limits::Source;
+    let net = Arc::<Net>::default();
+    let b = node(&net, "b.example", "b", |_| {});
+    let limits = &b.s2s.limits;
+    let mut others: Vec<_> = (1..20).map(|_| limits.place("a.example").expect("a place")).collect();
+    let (mut first, _) = raw_from(&b.s2s, "a", "a.example", "b.example", Source::Many).await;
+    external(&mut first, "a.example", "b.example").await;
+    let (mut next, _) = raw_from(&b.s2s, "a", "a.example", "b.example", Source::Many).await;
+    let auth = E::new("auth", ns::SASL).a("mechanism", "EXTERNAL").t("=").build();
+    assert!(next.send(&auth).await);
+    assert_eq!(stream_error(&mut next).await, "resource-constraint");
+    others.pop();
+    let (mut again, _) = raw_from(&b.s2s, "a", "a.example", "b.example", Source::Many).await;
+    external(&mut again, "a.example", "b.example").await;
 }
 
 /// The condition of the stream error that comes next, and the stream's end after it.
@@ -801,4 +839,26 @@ async fn the_domains_served_change_while_it_runs() {
     // an empty list keeps the domains served
     a.s2s.set_domains(Vec::new());
     assert_eq!(a.s2s.primary(), "c.example");
+}
+
+/// The senders of what is not returned are counted by server, and told of in one log line each few minutes.
+#[test]
+fn what_is_not_returned_is_logged_now_and_then_with_its_count() {
+    let mut unreturned = super::NowAndThen::default();
+    let now = std::time::Instant::now();
+    assert_eq!(unreturned.count("a.example", now), Some(1));
+    for _ in 0..5 {
+        assert_eq!(unreturned.count("a.example", now), None);
+    }
+    assert_eq!(
+        unreturned.count("b.example", now),
+        Some(1),
+        "another server has its own line"
+    );
+    let later = now + super::LOG_EVERY;
+    assert_eq!(unreturned.count("a.example", later), Some(6));
+    for n in 0..2 * super::LOGGED_DOMAINS {
+        unreturned.count(&format!("s{n}.example"), later);
+    }
+    assert!(unreturned.0.len() <= super::LOGGED_DOMAINS + 1);
 }

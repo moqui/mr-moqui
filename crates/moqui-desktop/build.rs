@@ -144,6 +144,7 @@ fn main() {
         "browser_share",
         "browser_assist",
         "browser_passkey",
+        "browser_link",
         "browser_fill_add_site",
         "browser_fill_unlock",
         "browser_fill_profile",

@@ -31,8 +31,13 @@
 //!   JMP-Chat2 JC1). An error answering a sent text fails its delivery.
 //! - **Catch-up**: the account's archive (XEP-0313) after the last archive id taken, kept on the bot room's mapping
 //!   (`ChatRoomBridge.syncCursor`, `JmpServices.store#SyncCursor`), so it holds across a restart; with none, since the
-//!   stream dropped. Pages of [`CATCH_UP_MAX`], at most [`CATCH_UP_PAGES`].
-//! - **Out**: the `sms-jmp` adapter's message, from the bound JID; its files through the account's HTTP upload
+//!   stream dropped, and for a session that starts since the bridge's last status date (the person's account was closed,
+//!   or the server down). Pages of [`CATCH_UP_MAX`], [`CATCH_UP_PAGES`] of them at once and the next ones after
+//!   [`CATCH_UP_PAUSE`]. An archived text has the archive's time, and an old one notifies nobody. Until the archive has no
+//!   more, only what came from it moves the kept id on ([`Cursor`]), so a session that ends before leaves the rest for
+//!   the next.
+//! - **Out**: the `sms-jmp` adapter's message, from the bound JID, accepted once it is written to the stream ([`Text`]);
+//!   one still waiting when the session ends is tried again. Its files through the account's HTTP upload
 //!   (XEP-0363), as this server's own file addresses need not be public.
 //! - **Requests** ([`request`]): an iq sent on a connected session and its answer waited for (JMP's account commands,
 //!   `jmp_commands`, and the upload's).
@@ -74,12 +79,18 @@ const LEASE_FOR: Duration = Duration::from_secs(60);
 const PASS_EVERY: Duration = Duration::from_secs(15);
 /// The waits between a session's reconnects: doubling to the last.
 const BACKOFF: [u64; 5] = [2, 5, 15, 30, 60];
-/// How many archived messages a catch-up's page reads, and how many pages it reads at most.
+/// How many archived messages a catch-up's page reads, how many pages it reads one after the other, and how long it waits
+/// then, or when the archive asks to be left alone for now.
 const CATCH_UP_MAX: u32 = 200;
 const CATCH_UP_PAGES: u32 = 5;
+const CATCH_UP_PAUSE: Duration = Duration::from_secs(60);
 /// How long an upload's slot and its PUT may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(20);
 const UPLOAD_PUT: Duration = Duration::from_secs(120);
+/// How long a text waits for the session to write it before it is tried again later.
+const TEXT_WAIT: Duration = Duration::from_secs(15);
+/// How long the account's server may take to take a stanza; past it the session ends.
+const WRITE_WAIT: Duration = Duration::from_secs(30);
 /// How long one service of the account's server may take to say what it is.
 const SERVICE_WAIT: Duration = Duration::from_secs(5);
 
@@ -201,9 +212,115 @@ fn redact(element: &mut Element) {
     }
 }
 
+/// Where a text handed to a session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handed {
+    /// In the session's outbox.
+    Waiting,
+    /// The session writes it.
+    Writing,
+    /// Whoever sent it waits no more: it is not written.
+    GivenUp,
+}
+
+/// What became of a text the session took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Written {
+    Whole,
+    /// Its first stanza did not go.
+    Not,
+    /// Some of its stanzas went.
+    Part,
+}
+
+/// A text for a session to write, with its files' links, and who waits to hear of it.
+struct Text {
+    stanzas: Vec<Element>,
+    handed: Arc<Mutex<Handed>>,
+    written: std::sync::mpsc::Sender<Written>,
+}
+
+/// Move `handed` from waiting to `next`; false when it no longer waits.
+fn hand(handed: &Mutex<Handed>, next: Handed) -> bool {
+    let mut now = lock(handed);
+    let waits = *now == Handed::Waiting;
+    if waits {
+        *now = next;
+    }
+    waits
+}
+
+/// Give `stanzas` to the session of `outbox` and wait until it wrote them; the outcome of delivery `id`.
+fn send_text(outbox: &mpsc::UnboundedSender<Text>, stanzas: Vec<Element>, id: &str) -> DeliveryOutcome {
+    use std::sync::mpsc::RecvTimeoutError;
+    let retry = |error: &str| DeliveryOutcome::Retry {
+        error: error.to_string(),
+        not_connected: true,
+    };
+    let (written, outcome) = std::sync::mpsc::channel();
+    let handed = Arc::new(Mutex::new(Handed::Waiting));
+    let text = Text {
+        stanzas,
+        handed: Arc::clone(&handed),
+        written,
+    };
+    if outbox.send(text).is_err() {
+        return retry("the account's session stopped");
+    }
+    let mut heard = outcome.recv_timeout(TEXT_WAIT);
+    if heard == Err(RecvTimeoutError::Timeout) {
+        if hand(&handed, Handed::GivenUp) {
+            return retry("the account's session is busy");
+        }
+        heard = outcome.recv_timeout(WRITE_WAIT);
+    }
+    match heard {
+        Ok(Written::Whole) => DeliveryOutcome::Accepted {
+            remote_event_id: id.to_string(),
+        },
+        Ok(Written::Not) => retry("the account's session ended before the text went"),
+        // the session ended with it in its outbox
+        Err(RecvTimeoutError::Disconnected) if *lock(&handed) == Handed::Waiting => {
+            retry("the account's session ended before the text went")
+        }
+        Ok(Written::Part) | Err(_) => DeliveryOutcome::Uncertain {
+            error: "the account's session ended while the text went".to_string(),
+        },
+    }
+}
+
+/// Write `stanza`, within [`WRITE_WAIT`].
+async fn write<S>(writer: &mut client::ClientWriter<S>, stanza: &Element) -> Result<(), ClientError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WRITE_WAIT, writer.send(stanza))
+        .await
+        .unwrap_or_else(|_| Err(ClientError::Io("the account's server takes nothing".to_string())))
+}
+
+/// Write `text`, unless its sender gave it up, and tell them what became of it.
+async fn write_text<S>(writer: &mut client::ClientWriter<S>, text: Text) -> Result<(), ClientError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    if !hand(&text.handed, Handed::Writing) {
+        return Ok(());
+    }
+    for (index, stanza) in text.stanzas.iter().enumerate() {
+        trace("out", stanza);
+        if let Err(error) = write(writer, stanza).await {
+            let _ = text.written.send(if index == 0 { Written::Not } else { Written::Part });
+            return Err(error);
+        }
+    }
+    let _ = text.written.send(Written::Whole);
+    Ok(())
+}
+
 /// A running session's handle: its outbox and its stop.
 struct Running {
-    outbox: mpsc::UnboundedSender<Element>,
+    outbox: mpsc::UnboundedSender<Text>,
     stop: Arc<AtomicBool>,
     /// Whether it is signed in now: only then does it take a text.
     connected: Arc<AtomicBool>,
@@ -313,6 +430,11 @@ impl ChatBridgeAdapter for JmpClientAdapter {
         true
     }
 
+    /// The session's: signed in, or why not.
+    fn keeps_status(&self) -> bool {
+        true
+    }
+
     /// Check the config, and run this node's coordinator, which takes the bridge's lease and its session.
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
         Login::of(bridge)?;
@@ -345,22 +467,13 @@ impl ChatBridgeAdapter for JmpClientAdapter {
                     not_connected: true,
                 };
             };
-            for stanza in stanzas {
-                let Ok(element) = stanza.parse::<Element>() else {
-                    return DeliveryOutcome::Failed {
-                        reason_code: "bridgeUnsupported".to_string(),
-                        error: "a stanza that is not well formed".to_string(),
-                    };
-                };
-                if outbox.send(element).is_err() {
-                    return DeliveryOutcome::Retry {
-                        error: "the account's session stopped".to_string(),
-                        not_connected: true,
-                    };
-                }
-            }
-            DeliveryOutcome::Accepted {
-                remote_event_id: id.to_string(),
+            let parsed: Result<Vec<Element>, _> = stanzas.iter().map(|stanza| stanza.parse::<Element>()).collect();
+            match parsed {
+                Ok(stanzas) => send_text(outbox, stanzas, id),
+                Err(_) => DeliveryOutcome::Failed {
+                    reason_code: "bridgeUnsupported".to_string(),
+                    error: "a stanza that is not well formed".to_string(),
+                },
             }
         })
     }
@@ -565,25 +678,36 @@ struct SessionState {
 async fn session_loop(
     bridge: BridgeInfo,
     login: Login,
-    mut inbox: mpsc::UnboundedReceiver<Element>,
+    mut inbox: mpsc::UnboundedReceiver<Text>,
     state: SessionState,
     weak: Weak<ExecutionContextFactory>,
 ) {
     let SessionState { stop, connected } = state;
     let mut failures = 0usize;
-    let mut dropped_at: Option<jiff::Timestamp> = None;
+    // when the stream dropped, until the archive gave what came since: for the first session, when the bridge's status last
+    // changed (its person's account was closed, or an earlier session ended), and the bridge's row keeps it as that
+    let mut dropped_at = with_context(&weak, |facade| status_date(facade, &bridge)).flatten();
+    // the failure its status says
+    let mut noted = String::new();
     while !stop.load(Ordering::SeqCst) {
-        let run = run_once(&bridge, &login, &mut inbox, (&stop, &connected), &weak, dropped_at).await;
-        connected.store(false, Ordering::SeqCst);
-        match run {
-            Ok(()) => failures = 0,
-            Err(error) => {
-                tracing::warn!("JMP client bridge {}: {error}", bridge.chat_bridge_id);
-                note_status(&weak, &bridge, false, Some(&error.to_string()));
-                failures += 1;
-            }
+        let run = run_once(&bridge, &login, &mut inbox, (&stop, &connected), &weak, &mut dropped_at).await;
+        if connected.swap(false, Ordering::SeqCst) {
+            dropped_at.get_or_insert_with(jiff::Timestamp::now);
+            failures = 0;
+            noted.clear();
         }
-        dropped_at = Some(jiff::Timestamp::now());
+        // what it did not write is tried again by whoever sent it, who hears now
+        while inbox.try_recv().is_ok() {}
+        if let Err(error) = run {
+            let error = error.to_string();
+            // the same failure again is not written again: its status keeps the time the stream dropped
+            if error != noted {
+                tracing::warn!("JMP client bridge {}: {error}", bridge.chat_bridge_id);
+                note_status(&weak, &bridge, false, Some(&error), dropped_at);
+                noted = error;
+            }
+            failures += 1;
+        }
         let wait = BACKOFF[failures.min(BACKOFF.len() - 1)];
         let until = Instant::now() + Duration::from_secs(wait);
         while Instant::now() < until && !stop.load(Ordering::SeqCst) {
@@ -592,15 +716,17 @@ async fn session_loop(
     }
 }
 
-/// One session: until it drops (an error) or is stopped (`Ok`).
+/// One session: until it drops (an error) or is stopped (`Ok`). `dropped_at`, when the one before dropped, is none once
+/// the archive gave what came since.
 async fn run_once(
     bridge: &BridgeInfo,
     login: &Login,
-    inbox: &mut mpsc::UnboundedReceiver<Element>,
+    inbox: &mut mpsc::UnboundedReceiver<Text>,
     (stop, connected): (&AtomicBool, &AtomicBool),
     weak: &Weak<ExecutionContextFactory>,
-    since: Option<jiff::Timestamp>,
+    dropped_at: &mut Option<jiff::Timestamp>,
 ) -> Result<(), ClientError> {
+    let since = *dropped_at;
     let config = ClientConfig {
         jid: login.jid.clone(),
         password: login.password.clone(),
@@ -634,7 +760,7 @@ async fn run_once(
         bridge.chat_bridge_id,
         session.bound
     );
-    note_status(weak, bridge, true, None);
+    note_status(weak, bridge, true, None, since);
     let (mut reader, mut writer) = (session.reader, session.writer);
     // reachable from other threads while connected: its requests' answers come back on this stream
     let (outbox, mut requests) = mpsc::unbounded_channel();
@@ -654,10 +780,10 @@ async fn run_once(
     // what came while the stream was down, from the account's archive: after the last archive id taken, else since the
     // stream dropped
     let mut catch_up = CatchUp::default();
-    let cursor = with_context(weak, |_| sync_cursor(bridge)).flatten();
-    if cursor.is_some() || since.is_some() {
+    let mut cursor = Cursor::of(with_context(weak, |_| sync_cursor(bridge)).flatten());
+    if cursor.kept.is_some() || since.is_some() {
         let (query, query_id) = client::mam_query(
-            cursor.as_deref(),
+            cursor.kept.as_deref(),
             since.map(|since| since.to_string()).as_deref(),
             CATCH_UP_MAX,
         );
@@ -665,19 +791,20 @@ async fn run_once(
             iq: attr(&query, "id"),
             query: query_id,
             since,
-            by_cursor: cursor.is_some(),
+            by_cursor: cursor.kept.is_some(),
             pages: 1,
+            ..CatchUp::default()
         };
+        cursor.catching_up = true;
         trace("out", &query);
-        writer.send(&query).await?;
+        write(&mut writer, &query).await?;
     }
-    let mut cursor = cursor;
     loop {
         if stop.load(Ordering::SeqCst) {
             // the texts it took go before it ends
             connected.store(false, Ordering::SeqCst);
-            while let Ok(out) = inbox.try_recv() {
-                writer.send(&out).await?;
+            while let Ok(text) = inbox.try_recv() {
+                write_text(&mut writer, text).await?;
             }
             writer.close().await;
             return Ok(());
@@ -693,40 +820,99 @@ async fn run_once(
                 if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.jid, &login.account, &stanza) {
                     if let Some(answer) = answer {
                         trace("out", &answer);
-                        writer.send(&answer).await?;
+                        write(&mut writer, &answer).await?;
                     }
                     continue;
                 }
-                // the catch-up's end: its next page, or done
+                // the end of a catch-up's page: its next page, a pause, or done
                 if !catch_up.iq.is_empty() && stanza.name() == "iq" && attr(&stanza, "id") == catch_up.iq {
-                    if let Some(next) = catch_up.next(&stanza, cursor.as_deref()) {
+                    if let Some(next) = catch_up.next(&stanza, cursor.kept.as_deref()) {
                         trace("out", &next);
-                        writer.send(&next).await?;
+                        write(&mut writer, &next).await?;
+                    } else if catch_up.again.is_none() {
+                        if let Some(id) = cursor.caught_up() {
+                            with_context(weak, |_| store_sync_cursor(bridge, &id));
+                        }
+                        // one the archive refused is asked again from the same time at the next start
+                        if !catch_up.is_refused && dropped_at.take().is_some() {
+                            note_caught_up(weak, bridge);
+                        }
                     }
                     continue;
                 }
                 let taken = take(weak, bridge, login, &session.bound, &stanza, &catch_up.query);
                 if let Some(answer) = taken.answer {
                     trace("out", &answer);
-                    writer.send(&answer).await?;
+                    write(&mut writer, &answer).await?;
                 }
-                if let Some(id) = taken.cursor.filter(|id| cursor.as_deref() != Some(id.as_str())) {
+                if let Some(id) = taken.cursor.and_then(|id| cursor.took(id, taken.archived)) {
                     with_context(weak, |_| store_sync_cursor(bridge, &id));
-                    cursor = Some(id);
+                    // the archive goes on after this one from now on, also after a restart
+                    if taken.archived && cursor.catching_up && !catch_up.has_taken {
+                        catch_up.has_taken = true;
+                        if dropped_at.take().is_some() {
+                            note_caught_up(weak, bridge);
+                        }
+                    }
                 }
             }
             out = inbox.recv() => {
-                let Some(out) = out else { return Ok(()) };
-                trace("out", &out);
-                writer.send(&out).await?;
+                let Some(text) = out else { return Ok(()) };
+                write_text(&mut writer, text).await?;
             }
             out = requests.recv() => {
                 if let Some(out) = out {
-                    writer.send(&out).await?;
+                    write(&mut writer, &out).await?;
                 }
             }
-            () = tokio::time::sleep(Duration::from_millis(500)) => {}
+            () = tokio::time::sleep(Duration::from_millis(500)) => {
+                if let Some(next) = catch_up.resume(Instant::now()) {
+                    trace("out", &next);
+                    write(&mut writer, &next).await?;
+                }
+            }
         }
+    }
+}
+
+/// The last archive id taken, as it is kept: while a catch-up goes on what the archive gives moves it on, and what comes
+/// live waits for the catch-up's end, as the texts between are not here yet.
+#[derive(Default)]
+struct Cursor {
+    kept: Option<String>,
+    catching_up: bool,
+    live: Option<String>,
+}
+
+impl Cursor {
+    fn of(kept: Option<String>) -> Self {
+        Self {
+            kept,
+            ..Self::default()
+        }
+    }
+
+    /// A message with archive id `id` was taken, from the archive or live: the id to keep now, if it moved on.
+    fn took(&mut self, id: String, archived: bool) -> Option<String> {
+        if self.catching_up && !archived {
+            self.live = Some(id);
+            return None;
+        }
+        self.keep(id)
+    }
+
+    /// The archive has no more: the last live one's id, if any came meanwhile.
+    fn caught_up(&mut self) -> Option<String> {
+        self.catching_up = false;
+        self.live.take().and_then(|id| self.keep(id))
+    }
+
+    fn keep(&mut self, id: String) -> Option<String> {
+        if self.kept.as_deref() == Some(id.as_str()) {
+            return None;
+        }
+        self.kept = Some(id.clone());
+        Some(id)
     }
 }
 
@@ -747,24 +933,38 @@ impl Drop for Registered {
     }
 }
 
-/// A catch-up in progress: its iq's id, its query's id, and how it started.
+/// A catch-up in progress: its iq's id, its query's id, how it started, and whether it gave a message yet.
 #[derive(Default)]
 struct CatchUp {
     iq: String,
     query: String,
     since: Option<jiff::Timestamp>,
     by_cursor: bool,
+    has_taken: bool,
+    /// The archive refused it.
+    is_refused: bool,
     pages: u32,
+    /// The query to go on with, and when: the catch-up pauses.
+    again: Option<(Instant, Element, String)>,
 }
 
 impl CatchUp {
     /// The archive's answer to the catch-up's iq: the next page's query while the archive has more (after the last id
-    /// taken), or by the time the stream dropped when the cursor was not known to it; `None` when done.
+    /// taken), or by the time the stream dropped when the cursor was not known to it; `None` when it pauses
+    /// ([`Self::resume`]) or is done. An id kept before is one the archive did not know, while it is asked by the time and
+    /// gave nothing yet.
     fn next(&mut self, answer: &Element, cursor: Option<&str>) -> Option<Element> {
+        let cursor = cursor.filter(|_| self.by_cursor || self.has_taken);
         let query = if attr(answer, "type") == "error" {
+            let error = answer.get_child("error", moqui_xmpp::ns::CLIENT);
+            if error.is_some_and(|error| attr(error, "type") == "wait") {
+                let since = self.since.map(|since| since.to_string());
+                return self.pause(client::mam_query(cursor, since.as_deref(), CATCH_UP_MAX));
+            }
             // a cursor the archive no longer has: since the stream dropped, if known
             if !self.by_cursor {
                 tracing::warn!("JMP client: the account's archive refused the catch-up");
+                self.is_refused = true;
                 return self.done();
             }
             let Some(since) = self.since else {
@@ -776,7 +976,7 @@ impl CatchUp {
         } else {
             let fin = answer.get_child("fin", moqui_xmpp::ns::MAM);
             let complete = fin.is_none_or(|fin| attr(fin, "complete") == "true");
-            if complete || self.pages >= CATCH_UP_PAGES {
+            if complete {
                 return self.done();
             }
             let last = fin
@@ -785,13 +985,34 @@ impl CatchUp {
                 .map(Element::text)
                 .or_else(|| cursor.map(str::to_string));
             let Some(last) = last else { return self.done() };
+            let query = client::mam_query(Some(&last), None, CATCH_UP_MAX);
+            if self.pages >= CATCH_UP_PAGES {
+                return self.pause(query);
+            }
             self.pages += 1;
-            client::mam_query(Some(&last), None, CATCH_UP_MAX)
+            query
         };
-        let (iq, query_id) = query;
+        Some(self.ask(query))
+    }
+
+    fn ask(&mut self, (iq, query_id): (Element, String)) -> Element {
         self.iq = attr(&iq, "id");
         self.query = query_id;
-        Some(iq)
+        iq
+    }
+
+    /// Go on with `query` after a pause.
+    fn pause(&mut self, (iq, query_id): (Element, String)) -> Option<Element> {
+        self.iq.clear();
+        self.again = Some((Instant::now() + CATCH_UP_PAUSE, iq, query_id));
+        None
+    }
+
+    /// The query to go on with, once the pause is over at `now`.
+    fn resume(&mut self, now: Instant) -> Option<Element> {
+        let (_, iq, query_id) = self.again.take_if(|(at, ..)| now >= *at)?;
+        self.pages = 1;
+        Some(self.ask((iq, query_id)))
     }
 
     fn done(&mut self) -> Option<Element> {
@@ -808,6 +1029,27 @@ fn with_context<T>(weak: &Weak<ExecutionContextFactory>, work: impl FnOnce(&Enti
     let _entered = context.enter();
     let _authz = context.disable_authz();
     Some(work(&facade))
+}
+
+/// When the status of bridge `bridge` last changed.
+fn status_date(facade: &EntityFacade, bridge: &BridgeInfo) -> Option<jiff::Timestamp> {
+    let row = facade.find("moqui.chat.ChatBridge").and_then(|find| {
+        find.eq("chatBridgeId", Value::string(&bridge.chat_bridge_id))
+            .disable_authz()
+            .one()
+    });
+    match row {
+        Ok(row) => row
+            .and_then(|row| row.get("lastStatusDate").and_then(moqui_core::user::value_millis))
+            .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok()),
+        Err(error) => {
+            tracing::warn!(
+                "JMP client bridge {}: when its status changed was not read: {error}",
+                bridge.chat_bridge_id
+            );
+            None
+        }
+    }
 }
 
 /// The last archive id taken, kept on the bot room's mapping (`JmpServices.ensure#BotRoom`).
@@ -916,11 +1158,13 @@ pub(crate) fn jingle_of(
     }
 }
 
-/// What a stanza of the account's stream gave: an answer to send (a ping's), and the archive id of a message taken.
+/// What a stanza of the account's stream gave: an answer to send (a ping's), and the archive id of a message taken, with
+/// whether the archive gave it.
 #[derive(Default)]
 struct Taken {
     answer: Option<Element>,
     cursor: Option<String>,
+    archived: bool,
 }
 
 /// What a stanza of the account's stream is: a message to take (with its archive id) or nothing of the bridge's.
@@ -965,6 +1209,10 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
     } else {
         (stanza.clone(), live_id(), false)
     };
+    // when it was sent, by the archive
+    let origin_millis = client::mam_stamp(stanza, query_id, login_jid)
+        .and_then(|stamp| stamp.parse::<jiff::Timestamp>().ok())
+        .map(jiff::Timestamp::as_millisecond);
     let parsed = if sent {
         // the outside number's (or the gateway's) JID it went to stands as its from
         if attr(&message, "type") == "error" {
@@ -988,7 +1236,14 @@ pub(crate) fn read(login_jid: &str, bound: &str, stanza: &Element, query_id: &st
     };
     match parsed {
         Some(parsed) if parsed.owner_echo && parsed.body.is_empty() && parsed.links.is_empty() => Read::Other,
-        Some(parsed) => Read::Message(Box::new(parsed), archive_id),
+        Some(mut parsed) => {
+            parsed.origin_millis = origin_millis;
+            // one with no id of its own is the same message live and from the archive by its archive id
+            if parsed.id.is_empty() {
+                parsed.id = archive_id.clone().unwrap_or_default();
+            }
+            Read::Message(Box::new(parsed), archive_id)
+        }
         None => Read::Other,
     }
 }
@@ -1005,7 +1260,7 @@ fn take(
     match read(&login.jid, bound, stanza, query_id) {
         Read::Ping => Taken {
             answer: Some(moqui_xmpp::session::xml::iq_result(stanza).build()),
-            cursor: None,
+            ..Taken::default()
         },
         Read::Other => Taken::default(),
         Read::Message(parsed, archive_id) => {
@@ -1022,6 +1277,7 @@ fn take(
             Taken {
                 answer: None,
                 cursor: archive_id,
+                archived: parsed.origin_millis.is_some() || stanza.has_child("result", moqui_xmpp::ns::MAM),
             }
         }
     }
@@ -1158,16 +1414,43 @@ pub(crate) fn stanza_of(message: &Element) -> Option<Stanza> {
         addresses,
         error,
         owner_echo: false,
+        origin_millis: None,
     })
 }
 
-fn note_status(weak: &Weak<ExecutionContextFactory>, bridge: &BridgeInfo, connected: bool, error: Option<&str>) {
+/// Keep the bridge's status; while `dropped_at` is known, as of then: a restart catches up from there.
+fn note_status(
+    weak: &Weak<ExecutionContextFactory>,
+    bridge: &BridgeInfo,
+    connected: bool,
+    error: Option<&str>,
+    dropped_at: Option<jiff::Timestamp>,
+) {
     let Some(factory) = weak.upgrade() else { return };
     let Some(facade) = factory.entity() else { return };
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
-    moqui_core::service::chat_bridge::note_status(&facade, &bridge.chat_bridge_id, connected, error);
+    let as_of = dropped_at.map(jiff::Timestamp::as_millisecond);
+    moqui_core::service::chat_bridge::note_status_as_of(&facade, &bridge.chat_bridge_id, connected, error, as_of);
+}
+
+/// The catch-up has an id to go on after, or is done: the bridge is connected as of now.
+fn note_caught_up(weak: &Weak<ExecutionContextFactory>, bridge: &BridgeInfo) {
+    let written = with_context(weak, |facade| {
+        facade
+            .find("moqui.chat.ChatBridge")?
+            .eq("chatBridgeId", Value::string(&bridge.chat_bridge_id))
+            .eq("statusId", Value::string("CbsConnected"))
+            .disable_authz()
+            .update_all([("lastStatusDate".to_string(), moqui_core::user::now_value())])
+    });
+    if let Some(Err(error)) = written {
+        tracing::warn!(
+            "JMP client bridge {}: since when it is connected was not written: {error}",
+            bridge.chat_bridge_id
+        );
+    }
 }
 
 /// SRV lookups by the system's resolver (hickory with the system's configuration), built for the session's runtime.

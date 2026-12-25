@@ -449,6 +449,34 @@ fn split_form_location(posted: &str, screen_location: &str) -> Option<FormLocati
     })
 }
 
+/// The names a `skip-fields` text has as written. Those of a `${}` part are not among them: which it skips goes by who
+/// reads the list, so the find asks when it runs, for each reader of a shared find.
+fn written_names(text: &str) -> Vec<String> {
+    let mut written = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        written.push_str(&rest[..start]);
+        let expression = &rest[start + 1..];
+        let mut depth = 0_u32;
+        let end = expression.find(|ch: char| {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        rest = end.map_or("", |end| &expression[end + 1..]);
+    }
+    written.push_str(rest);
+    written
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The fields of a form-list a saved find records, as `makeFormListFindFields`: each field (not the header submit, nor
 /// a `skip-fields` one) with a value, an operator, a period, or a from or thru value in the context.
 fn find_fields(form: &moqui_lib::node::MNode) -> Vec<moqui_lib::object::ValueMap> {
@@ -456,7 +484,7 @@ fn find_fields(form: &moqui_lib::node::MNode) -> Vec<moqui_lib::object::ValueMap
         .first_named("entity-find")
         .and_then(|find| find.first_named("search-form-inputs"))
         .and_then(|inputs| inputs.attribute("skip-fields"))
-        .map(|text| text.split(',').map(|name| name.trim().to_string()).collect())
+        .map(|text| written_names(&text))
         .unwrap_or_default();
     let mut out = Vec::new();
     for field in form.named_iter("field") {
@@ -1349,4 +1377,21 @@ pub(crate) fn screen_document(screen_location: &str) -> Result<ScreenDocument, E
     let rendered = crate::script::template::TemplateRegistry::of(&factory)
         .render_location_default(&factory, &location, None, "")?;
     Ok(ScreenDocument::Text(rendered))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::written_names;
+
+    #[test]
+    fn the_names_a_list_skips_for_everyone_are_those_written_out() {
+        assert_eq!(written_names("expiry, onlyOnHand"), ["expiry", "onlyOnHand"]);
+        assert_eq!(
+            written_names("expiry,onlyOnHand${shown ? '' : ',cost,amount'}"),
+            ["expiry", "onlyOnHand"]
+        );
+        assert_eq!(written_names("${of({a: 1}) ? '' : 'cost'},note"), ["note"]);
+        assert!(written_names("${skipFields}").is_empty());
+        assert!(written_names("").is_empty());
+    }
 }

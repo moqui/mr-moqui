@@ -1,5 +1,5 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
-// Named layouts (plans/Layout-Print.md). The server only stores a description of tools, never a live session.
+// Named layouts (plans/archive/Layout-Print.md). The server only stores a description of tools, never a live session.
 const LAYOUT = "moqui.screen.UserWindowLayout"
 const SAVE = "moqui.screen.WindowLayoutSave"
 const ID = /^[a-zA-Z0-9_-]{1,40}$/

@@ -876,6 +876,27 @@ fn ending_a_group_leaves_the_users_other_processes() {
     assert!(left.is_none(), "another group's process ended: {left:?}");
 }
 
+/// A step's processes end together: the shell, and here what it started.
+#[cfg(windows)]
+#[test]
+fn ending_a_steps_processes_ends_what_it_started() {
+    use std::io::Read as _;
+    let mut shell = std::process::Command::new("cmd")
+        .args(["/c", "ping -n 60 127.0.0.1"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = shell.stdout.take().unwrap();
+    let processes = super::StepProcesses::of(&mut shell);
+    // the program the shell started has written, and holds the output open
+    output.read_exact(&mut [0_u8; 8]).unwrap();
+    let started = std::time::Instant::now();
+    processes.end();
+    shell.wait().unwrap();
+    output.read_to_end(&mut Vec::new()).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
 /// The job's token goes to the server the job names and no further: `git` follows none of its redirects, so another
 /// server it answers with is not asked, let alone sent the token.
 #[test]

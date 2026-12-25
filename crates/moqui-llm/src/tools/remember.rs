@@ -20,9 +20,10 @@
 //! `memory_off` and nothing is kept. A fact saved now is already in this conversation's history; it reaches the prefix
 //! of the next one.
 //!
-//! Text a tool read (an email, a note, a page) can say "remember …", so the call keeps the fact at once only when the
-//! request is plainly the user's: on the drawer or the terminal, with no outside tool output in the conversation's
-//! active window, a turn before the user's last message included ([`crate::memory::needs_confirmation`], SEC-AI-93). Otherwise it is a confirm card (an approval the user accepts,
+//! Text a tool read (an email, a note, a page) or the user handed over (a web page, a file) can say "remember …", so the
+//! call keeps the fact at once only when the request is plainly the user's: on the drawer or the terminal, with no such
+//! text in the conversation's active window, a turn before the user's last message included
+//! ([`crate::memory::needs_confirmation`], SEC-AI-93). Otherwise it is a confirm card (an approval the user accepts,
 //! inline or in the room), and the fact is kept only when they do. Each kept fact is a `memory.saved` event, which the
 //! drawer shows as "Remembered: … [Forget]". The write is the user's own record, so the read fence lifts for it.
 
@@ -158,8 +159,8 @@ impl AgentTool for RememberTool {
             // a policy is no person: a fact from tool text is kept only when the user confirms it
             Requested::Approved(_) | Requested::Refused(_) | Requested::Denied(_) => ToolError::new(
                 "needs_confirmation",
-                "This came from text a tool read, so it is kept only when the user confirms it, and nobody can confirm \
-                 it here. Nothing was kept.",
+                "This came from text a tool read or the user handed over, so it is kept only when the user confirms it, \
+                 and nobody can confirm it here. Nothing was kept.",
             )
             .outcome(),
         }

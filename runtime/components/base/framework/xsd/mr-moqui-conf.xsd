@@ -2628,7 +2628,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="threads" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The
                 threads a job may use; 0 is FFmpeg's own count.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue" type="non-neg-int-expandable" default="32"><xs:annotation><xs:documentation>The
-                jobs that may wait for a helper; past it a job is refused busy.</xs:documentation></xs:annotation></xs:attribute>
+                jobs that may wait for a helper; past it a job is refused busy. One user's take at most half of it, and the
+                rest of theirs wait beside it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="job-timeout-seconds" type="non-neg-int-expandable" default="1800"><xs:annotation><xs:documentation>A
                 job's time limit, and the longest it waits in the queue; past it the helper is ended and started again.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="memory-limit-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>A
@@ -2664,6 +2665,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="options" type="xs:string"><xs:annotation><xs:documentation>FFmpeg options as name=value pairs
                 apart by spaces (crf=40 b:v=0), applied through its typed option calls.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="filter" type="xs:string"><xs:annotation><xs:documentation>A filter graph (at most 1,024 bytes).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-output-mb" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The
+                most a job of it writes, for a preset that makes files larger than their source (lossless video); 0 is what
+                every other preset has, four times the source and 1 GiB.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2932,6 +2936,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="runner-max-requests-per-minute" type="non-neg-int-expandable" default="1200"><xs:annotation><xs:documentation>Runner REST requests of one job, or one registered runner, in a minute.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="runner-max-registrations-per-minute" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>Runner registrations of one pool (its pool token found good) in a minute; past it 429. Counted by each cluster member for the requests it serves (in memory), so a cluster of n members allows up to n times it; max-runners-per-pool is the cap across the cluster.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-runners-per-pool" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>The most active runners a pool of registered runners holds; a registration past it is refused (409) until one is revoked, so a pool token that leaked mints only so many runner tokens. Counted under the pool's lease, across the cluster. 0 is no cap.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-unowned-jobs-per-pool" type="xs:string" default=""><xs:annotation><xs:documentation>The most jobs of runs without an owner a pool runs at once; the others wait. Empty: half the pool's maxConcurrent, one at least, on a server with a run-check-service, and no limit on one without; 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="runner-command" type="xs:string" default="moqui ci-run"><xs:annotation><xs:documentation>The command of a job's container, split at spaces.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="start-inline" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Start a run's jobs soon after it is queued; false leaves them to the start job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="container-user" type="xs:string" default="1000:1000"><xs:annotation><xs:documentation>The user of a job's container and its services; image for the image's own, which is then inspected before the container starts and refused unless its USER is a numeric uid other than 0 (no USER, uid 0, root, or a name, which the image may map to uid 0). Never root.</xs:documentation></xs:annotation></xs:attribute>
@@ -3100,11 +3105,12 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md): an app
             that cannot reach this server by its public name connects to one of its local addresses with the ALPN
             moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
-            /qapps/clientConfig (server.features.lan: the pin and these addresses). The browser has no part. Read when the
-            HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
+            /qapps/clientConfig (server.features.lan: the pins of the nodes behind this name, which an app keeps as last
+            listed, each for 30 days after it was last named, and these addresses). The browser has no part. Read when
+            the HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>The LAN
-                path: true (the link key's certificate for moqui-lan/1, the pin and addresses in the client config) or
+                path: true (the link key's certificate for moqui-lan/1, the pins and addresses in the client config) or
                 false (none: an app stays on the public name).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="discovery" type="switch" default="dev"><xs:annotation><xs:documentation>The DNS-SD
                 responder for _moqui._tcp on the LAN, with this server's name and its link key's fingerprint in TXT: dev

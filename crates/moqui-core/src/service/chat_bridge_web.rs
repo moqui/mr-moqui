@@ -281,72 +281,20 @@ pub struct FetchedMedia {
 /// A request to `/channels/{chatBridgeId}/webhook`, in the current context (the host's request worker): the bridge's
 /// adapter answers it. See the module notes.
 pub fn webhook(factory: &ExecutionContextFactory, bridge_id: &str, request: &WebhookRequest) -> WebhookResponse {
-    // a queued request's digest of its query's secret is the edge queue's alone: never taken from the network's request
-    let stripped;
-    let request = if request.header(QUERY_DIGEST_HEADER).is_some() {
-        stripped = WebhookRequest {
-            headers: request
-                .headers
-                .iter()
-                .filter(|(name, _)| name != QUERY_DIGEST_HEADER)
-                .cloned()
-                .collect(),
-            ..request.clone()
-        };
-        &stripped
-    } else {
-        request
-    };
+    let request = &*without_digest(request);
     let Some(facade) = factory.entity() else {
         return WebhookResponse::text(503, "the server is starting");
     };
-    let settings = crate::edge::settings(factory);
-    // an edge node checks the signature with its local node's replicated bridge and queues the request for it
-    if settings.edge_node() {
-        return super::edge::webhook(factory, &facade, bridge_id, request);
-    }
-    let row = facade
-        .find(BRIDGE)
-        .and_then(|find| find.eq("chatBridgeId", Value::string(bridge_id)).disable_authz().one());
-    let row = match row {
-        Ok(row) => row,
-        Err(error) => {
-            tracing::error!("chat bridge {bridge_id}: its webhook could not read the bridge: {error}");
-            return WebhookResponse::text(500, "the bridge could not be read");
+    let (row, info, adapter) = match taker(factory, &facade, bridge_id, request) {
+        Taker::Own(row, info, adapter) => (row, info, adapter),
+        Taker::Paired(node, fields) => {
+            return super::edge::paired_webhook(factory, &facade, bridge_id, request, &node, &fields)
         }
-    };
-    // an all-in-one node (plans/archive/Edge-Node.md §10): the server's own bridge, else a paired node's copy, never both
-    if settings.all_in_one() {
-        match super::edge::bridge_owner(&facade, bridge_id, row.is_some(), request) {
-            Ok(super::edge::BridgeOwner::Paired(node, fields)) => {
-                return super::edge::paired_webhook(factory, &facade, bridge_id, request, &node, &fields)
-            }
-            Ok(super::edge::BridgeOwner::Both(node)) => return super::edge::both_refused(bridge_id, &node),
-            Ok(_) => {}
-            Err(error) => {
-                tracing::error!(
-                    "chat bridge {bridge_id}: its webhook could not read the paired nodes' bridges: {error}"
-                );
-                return WebhookResponse::text(503, "try again later");
-            }
-        }
-    }
-    // an unknown bridge, one with no adapter here, and a disabled one before its network's signature all answer as an
-    // unsigned request does, so bridge ids cannot be probed
-    let Some(row) = row else {
-        return WebhookResponse::not_signed();
-    };
-    let info = bridge_info(&row);
-    let Some(adapter) = adapter_of(factory, &facade, &info) else {
-        return WebhookResponse::not_signed();
+        Taker::Nobody(answer) => return answer,
     };
     if super::is_stopped(factory, &facade, &row) {
-        let verified = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.verify_webhook(&info, request)));
-        return match verified {
-            Ok(None) => WebhookResponse::text(503, "the bridge is disabled"),
-            Ok(Some(refused)) => refused,
-            Err(_) => WebhookResponse::not_signed(),
-        };
+        return refused_by(adapter.as_ref(), &info, request)
+            .unwrap_or_else(|| WebhookResponse::text(503, "the bridge is disabled"));
     }
     let answer = marked(bridge_id, || {
         std::panic::catch_unwind(AssertUnwindSafe(|| adapter.webhook(&info, request)))
@@ -360,6 +308,116 @@ pub fn webhook(factory: &ExecutionContextFactory, bridge_id: &str, request: &Web
             );
             WebhookResponse::text(500, "the request failed")
         }
+    }
+}
+
+/// The signature step of [`webhook`] alone, in the current context: the answer to a request that is not the network's,
+/// none for one that goes on to [`webhook`], which checks it again. The host asks it before a request takes one of its
+/// bridge's places. A request whose signature only a paired node checks goes on: an edge node bounds those by their own
+/// rates.
+pub fn webhook_refused(
+    factory: &ExecutionContextFactory,
+    bridge_id: &str,
+    request: &WebhookRequest,
+) -> Option<WebhookResponse> {
+    let request = &*without_digest(request);
+    let Some(facade) = factory.entity() else {
+        return Some(WebhookResponse::text(503, "the server is starting"));
+    };
+    match taker(factory, &facade, bridge_id, request) {
+        Taker::Own(_, info, adapter) => refused_by(adapter.as_ref(), &info, request),
+        Taker::Paired(node, fields) => {
+            super::edge::paired_refused(factory, &facade, bridge_id, request, &node, &fields)
+        }
+        Taker::Nobody(answer) => Some(answer),
+    }
+}
+
+/// `request` with no digest of its query's secret, which is the edge queue's alone: never taken from the network's
+/// request.
+fn without_digest(request: &WebhookRequest) -> std::borrow::Cow<'_, WebhookRequest> {
+    if request.header(QUERY_DIGEST_HEADER).is_none() {
+        return std::borrow::Cow::Borrowed(request);
+    }
+    std::borrow::Cow::Owned(WebhookRequest {
+        headers: request
+            .headers
+            .iter()
+            .filter(|(name, _)| name != QUERY_DIGEST_HEADER)
+            .cloned()
+            .collect(),
+        ..request.clone()
+    })
+}
+
+/// The adapter's refusal of a request that is not its network's.
+fn refused_by(
+    adapter: &dyn super::ChatBridgeAdapter,
+    info: &super::BridgeInfo,
+    request: &WebhookRequest,
+) -> Option<WebhookResponse> {
+    std::panic::catch_unwind(AssertUnwindSafe(|| adapter.verify_webhook(info, request)))
+        .unwrap_or_else(|_| Some(WebhookResponse::not_signed()))
+}
+
+/// Who takes a bridge's webhook.
+enum Taker {
+    /// This server's own bridge.
+    Own(
+        Box<crate::entity::EntityValue>,
+        super::BridgeInfo,
+        std::sync::Arc<dyn super::ChatBridgeAdapter>,
+    ),
+    /// A paired node's, by its replicated copy.
+    Paired(String, serde_json::Value),
+    /// Nobody: the answer.
+    Nobody(WebhookResponse),
+}
+
+fn taker(factory: &ExecutionContextFactory, facade: &EntityFacade, bridge_id: &str, request: &WebhookRequest) -> Taker {
+    let settings = crate::edge::settings(factory);
+    // an edge node checks the signature with its local node's replicated bridge and queues the request for it
+    if settings.edge_node() {
+        return match super::edge::paired_bridge(facade, bridge_id, request) {
+            Ok((node, fields)) => Taker::Paired(node, fields),
+            Err(answer) => Taker::Nobody(answer),
+        };
+    }
+    let row = facade
+        .find(BRIDGE)
+        .and_then(|find| find.eq("chatBridgeId", Value::string(bridge_id)).disable_authz().one());
+    let row = match row {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!("chat bridge {bridge_id}: its webhook could not read the bridge: {error}");
+            return Taker::Nobody(WebhookResponse::text(500, "the bridge could not be read"));
+        }
+    };
+    // an all-in-one node (plans/archive/Edge-Node.md §10): the server's own bridge, else a paired node's copy, never both
+    if settings.all_in_one() {
+        match super::edge::bridge_owner(facade, bridge_id, row.is_some(), request) {
+            Ok(super::edge::BridgeOwner::Paired(node, fields)) => return Taker::Paired(node, fields),
+            Ok(super::edge::BridgeOwner::Both(node)) => {
+                return Taker::Nobody(super::edge::both_refused(bridge_id, &node))
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(
+                    "chat bridge {bridge_id}: its webhook could not read the paired nodes' bridges: {error}"
+                );
+                return Taker::Nobody(WebhookResponse::text(503, "try again later"));
+            }
+        }
+    }
+    // an unknown bridge, one with no adapter here, and a disabled one before its network's signature all answer as an
+    // unsigned request does, so bridge ids cannot be probed
+    let Some(row) = row else {
+        return Taker::Nobody(WebhookResponse::not_signed());
+    };
+    let info = bridge_info(&row);
+    match adapter_of(factory, facade, &info) {
+        Some(adapter) => Taker::Own(Box::new(row), info, adapter),
+        None => Taker::Nobody(WebhookResponse::not_signed()),
     }
 }
 

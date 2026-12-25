@@ -27,6 +27,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::service::chat_bridge::{
     register_adapter, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, Encryption,
 };
+use moqui_core::service::mesh_admin;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_mesh::fake::{FakeMesh, FakeRadio, FakeRadioConfig};
 use moqui_mesh::link::TcpConnector;
@@ -286,6 +287,21 @@ fn bed_with(conf: &str) -> Bed {
 }
 
 impl Bed {
+    /// Ann's radio, linked to no one, added to the room by alice.
+    fn outside(&self) -> BTreeMap<String, Value> {
+        self.grant("ChatBridgeAdmin");
+        login("alice");
+        ok(
+            &format!("{MESH}.add#ExternalMember"),
+            &[
+                ("chatBridgeId", text(BRIDGE)),
+                ("externalKey", text(&key_of(&self.ann).to_hex())),
+                ("displayName", text("Ann outside")),
+                ("chatRoomId", text(&self.room)),
+            ],
+        )
+    }
+
     /// The radio's session, opened as the coordinator's worker opens it, stepped until it is connected.
     fn open(&self) {
         let _authz = self.ctx.disable_authz();
@@ -325,6 +341,18 @@ impl Bed {
             assert!(Instant::now() < until, "HQ heard {line:?}");
             self.step();
         }
+    }
+
+    /// `line` as HQ hears it from Ann's radio with the time `sent_at` on it, worked; the answers.
+    fn hears_at(&self, sent_at: u32, line: &str) -> Vec<String> {
+        let before = self.directs();
+        self.hq.queue_direct_from(&self.ann.public_key(), sent_at, line);
+        let until = Instant::now() + WAIT;
+        while self.directs() == before {
+            assert!(Instant::now() < until, "HQ heard {line:?}");
+            self.step();
+        }
+        self.heard()
     }
 
     /// What Ann's radio received since last asked, in order.
@@ -770,6 +798,192 @@ fn a_prefix_two_contacts_share_is_refused() {
 }
 
 #[test]
+fn a_line_that_changes_what_a_radio_follows_is_taken_once_and_in_order() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.link();
+    let sent = u32::try_from(now() / 1000).unwrap();
+    let hears = |sent_at: u32, line: &str| bed.hears_at(sent_at, line);
+    assert_eq!(hears(sent, "follow ops"), vec!["1 Ops"]);
+    assert_eq!(hears(sent + 1, "unfollow 1"), vec!["Unfollowed 1 Ops"]);
+    let none: Vec<String> = Vec::new();
+    assert_eq!(hears(sent, "follow ops"), none, "heard again");
+    assert_eq!(hears(sent - 60, "follow ops"), none, "older than the last");
+    assert_eq!(
+        bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]),
+        0,
+        "still not followed"
+    );
+    assert_eq!(hears(sent + 2, "follow ops"), vec!["1 Ops"]);
+    // a clock far behind is told once a day, one ahead each time, and neither line is taken
+    assert_eq!(hears(sent - 7200, "unfollow 1"), vec![mesh_admin::CLOCK_BEHIND]);
+    assert_eq!(hears(sent - 7190, "unfollow 1"), none, "told already");
+    assert_eq!(hears(sent + 3600, "unfollow 1"), vec![mesh_admin::CLOCK_AHEAD]);
+    assert_eq!(bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]), 1);
+}
+
+/// A timestamp ahead of the server's clock, kept with a line of the address, is no last one for the lines after it; and
+/// the radio of someone with no account, in a room, has the same checks.
+#[test]
+fn the_order_of_a_radio_s_lines_goes_by_times_that_can_be() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.link();
+    let sent = u32::try_from(now() / 1000).unwrap();
+    let address = bed.field(
+        "moqui.chat.ChatAddress",
+        "externalKey",
+        &key_of(&bed.ann).to_hex(),
+        "chatAddressId",
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.MeshAdminLine",
+        &[
+            ("lineHash", text("ahead")),
+            ("chatAddressId", text(&address)),
+            ("senderStamp", Value::I64(i64::from(sent) + 86_400)),
+            ("acceptedDate", Value::I64(now())),
+            ("expireDate", Value::I64(now() + 86_400_000)),
+        ],
+    );
+    assert_eq!(bed.hears_at(sent, "follow ops"), vec!["1 Ops"]);
+}
+
+#[test]
+fn a_radio_linked_to_no_one_changes_what_it_follows_once_and_in_order() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.outside();
+    let sent = u32::try_from(now() / 1000).unwrap();
+    let none: Vec<String> = Vec::new();
+    assert_eq!(bed.hears_at(sent, "quiet 1h"), vec!["Quiet for 1 h"]);
+    assert_eq!(bed.hears_at(sent + 1, "quiet off"), vec!["Quiet off"]);
+    assert_eq!(bed.hears_at(sent, "quiet 1h"), none, "heard again");
+    assert_eq!(bed.hears_at(sent + 3600, "quiet 1h"), vec![mesh_admin::CLOCK_AHEAD]);
+    assert_eq!(bed.hears_at(sent + 2, "quiet 2h"), vec!["Quiet for 2 h"]);
+}
+
+#[test]
+fn the_names_of_a_channel_past_a_day_s_new_ones_are_one_person_and_the_text_says_which() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
+    for number in 0..crate::mesh::inbound::NEW_NAMES_A_DAY {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatExternalUser",
+            &[
+                ("chatExternalUserId", text(&format!("XU{number}"))),
+                ("chatBridgeId", text(BRIDGE)),
+                ("externalUserId", text(&format!("name:n{number}"))),
+                ("displayName", text(&format!("n{number}"))),
+                ("createdDate", Value::I64(now())),
+            ],
+        );
+    }
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.session.borrow_mut().as_mut().unwrap().refresh(&bed.facade);
+    }
+    let secret = hashtag_secret("#ops");
+    let sent = u32::try_from(now() / 1000).unwrap();
+    for (at, line) in ["n3: known", "Zoe: new here", "Yan: and me"].iter().enumerate() {
+        assert!(bed.hq.queue_channel_message(&secret, sent, line));
+        let until = Instant::now() + WAIT;
+        while bed.messages(&bed.room).len() <= at {
+            assert!(Instant::now() < until, "{line} came");
+            bed.step();
+        }
+    }
+    let texts: Vec<String> = bed.messages(&bed.room).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, vec!["known", "Zoe: new here", "Yan: and me"]);
+    let people = usize::try_from(crate::mesh::inbound::NEW_NAMES_A_DAY).unwrap() + 1;
+    assert_eq!(
+        bed.count("moqui.chat.ChatExternalUser", &[]),
+        people,
+        "one more for both"
+    );
+}
+
+/// The bed's room mapped to a channel of its radio, until `thru`.
+fn channel_mapping(bed: &Bed, id: &str, channel: &str, thru: Option<i64>) {
+    let mut fields = vec![
+        ("chatRoomBridgeId", text(id)),
+        ("chatRoomId", text(&bed.room)),
+        ("chatBridgeId", text(BRIDGE)),
+        ("externalRoomId", text(channel)),
+        ("directionEnumId", text("CrbBoth")),
+        ("fromDate", Value::I64(now() - 60_000)),
+    ];
+    if let Some(thru) = thru {
+        fields.push(("thruDate", Value::I64(thru)));
+    }
+    row(&bed.facade, "moqui.chat.ChatRoomBridge", &fields);
+}
+
+#[test]
+fn a_channel_ended_while_the_server_was_down_is_cleared_and_another_s_left_alone() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    *bed.session.borrow_mut() = None;
+    bed.hq.set_channel(1, "#old", hashtag_secret("#old"));
+    bed.hq.set_channel(2, "#mine", hashtag_secret("#mine"));
+    // one of the name of a channel the bridge had, with a secret of its person's; one that ended long before the radio's
+    // last session
+    bed.hq.set_channel(3, "#old", [7; 16]);
+    bed.hq.set_channel(4, "#long", hashtag_secret("#long"));
+    channel_mapping(&bed, "MRB_LONG", "ch:#long", Some(now() - 2 * 86_400_000));
+    channel_mapping(&bed, "MRB_OLD", "ch:#old", Some(now() - 1_000));
+    channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
+    bed.open();
+    let names = || {
+        let mut names: Vec<String> = (1..8).map(|slot| bed.hq.channel_name(slot)).collect();
+        names.sort();
+        names.retain(|name| !name.is_empty());
+        names
+    };
+    let until = Instant::now() + WAIT;
+    while names() != ["#long", "#mine", "#old", "#ops"] || bed.hq.channel_name(1) == "#old" {
+        assert!(Instant::now() < until, "{:?}", names());
+        bed.step();
+    }
+}
+
+#[test]
+fn a_channel_the_radio_has_no_slot_for_is_said_on_the_bridges_row_until_one_is_free() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    *bed.session.borrow_mut() = None;
+    for slot in 1..8 {
+        bed.hq.set_channel(slot, &format!("own {slot}"), [slot; 16]);
+    }
+    channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
+    bed.open();
+    let said = |bed: &Bed| bed.field("moqui.chat.ChatBridge", "chatBridgeId", BRIDGE, "lastError");
+    let until = Instant::now() + WAIT;
+    while !said(&bed).starts_with("No slot is left on the radio for channel #ops: remove a channel") {
+        assert!(Instant::now() < until, "{:?}", said(&bed));
+        bed.step();
+    }
+    assert_eq!(
+        bed.field("moqui.chat.ChatBridge", "chatBridgeId", BRIDGE, "statusId"),
+        "CbsConnected"
+    );
+    let names = || (1..8).map(|slot| bed.hq.channel_name(slot)).collect::<Vec<String>>();
+    assert_eq!(names(), (1..8).map(|slot| format!("own {slot}")).collect::<Vec<_>>());
+    // its person removed one with the radio's own app
+    *bed.session.borrow_mut() = None;
+    bed.hq.set_channel(3, "", [0; 16]);
+    bed.open();
+    let until = Instant::now() + WAIT;
+    while bed.hq.channel_name(3) != "#ops" || !said(&bed).is_empty() {
+        assert!(Instant::now() < until, "{:?} {:?}", names(), said(&bed));
+        bed.step();
+    }
+}
+
+#[test]
 fn a_stranger_is_answered_once_a_day_when_the_radio_says_so_and_silence_otherwise() {
     let bed = bed();
     let _entered = bed.ctx.enter();
@@ -933,24 +1147,20 @@ fn to_reaches_only_a_person_the_sender_could_find() {
         bed.messages(&direct),
         vec![("alice".to_string(), "are you there".to_string())]
     );
+    // the same line heard again once the room is followed no more: nothing is followed or said again
+    let sent = u32::try_from(now() / 1000).unwrap() + 5;
+    assert_eq!(bed.hears_at(sent, "to bob on my way"), Vec::<String>::new());
+    assert_eq!(bed.hears_at(sent + 1, "unfollow 1"), vec!["Unfollowed 1 Bob Brown"]);
+    assert_eq!(bed.hears_at(sent, "to bob on my way"), Vec::<String>::new());
+    assert_eq!(bed.messages(&direct).len(), 2);
+    assert_eq!(bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]), 0);
 }
 
 #[test]
 fn a_radio_linked_to_no_one_in_a_room_has_neither_commands_nor_to() {
     let bed = bed();
     let _entered = bed.ctx.enter();
-    bed.grant("ChatBridgeAdmin");
-    login("alice");
-    let added = ok(
-        &format!("{MESH}.add#ExternalMember"),
-        &[
-            ("chatBridgeId", text(BRIDGE)),
-            ("externalKey", text(&key_of(&bed.ann).to_hex())),
-            ("displayName", text("Ann outside")),
-            ("chatRoomId", text(&bed.room)),
-        ],
-    );
-    assert_eq!(out_text(&added, "tagNum"), "1");
+    assert_eq!(out_text(&bed.outside(), "tagNum"), "1");
     bed.say("rooms");
     assert_eq!(bed.heard(), vec!["1 Ops"]);
     bed.say("!status");
@@ -1163,12 +1373,23 @@ fn link_codes_and_more_are_limited() {
         "another radio reads its codes"
     );
     // more: the rest of a room's message only while the room is followed
-    inner.keep_more("k3", Some("the rest".to_string()), Some("R1"));
-    assert_eq!(inner.take_more("k3", &["R2".to_string()]), None);
-    inner.keep_more("k3", Some("the rest".to_string()), Some("R1"));
-    assert_eq!(inner.take_more("k3", &["R1".to_string()]).as_deref(), Some("the rest"));
-    inner.keep_more("k3", None, None);
-    assert_eq!(inner.take_more("k3", &[]), None, "a message not cut keeps nothing");
+    inner.keep_more("b1", "k3", Some("the rest".to_string()), Some("R1"));
+    assert_eq!(inner.take_more("b1", "k3", &["R2".to_string()]), None);
+    inner.keep_more("b1", "k3", Some("the rest".to_string()), Some("R1"));
+    // the same key through another bridge has its own
+    inner.keep_more("b2", "k3", Some("the other rest".to_string()), None);
+    inner.drop_more("b2", "k4");
+    assert_eq!(
+        inner.take_more("b1", "k3", &["R1".to_string()]).as_deref(),
+        Some("the rest")
+    );
+    assert_eq!(inner.take_more("b2", "k3", &[]).as_deref(), Some("the other rest"));
+    inner.keep_more("b1", "k3", None, None);
+    assert_eq!(
+        inner.take_more("b1", "k3", &[]),
+        None,
+        "a message not cut keeps nothing"
+    );
 }
 
 #[test]

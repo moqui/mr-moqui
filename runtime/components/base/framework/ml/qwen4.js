@@ -643,13 +643,14 @@ function lay_out(model, job) {
 }
 
 // Refuses a call whose images the tower, on a CPU, would not be done with in the time the call has (`time_ms`): told now,
-// not when that time has passed.
+// not when that time has passed. One image is always tried, and its time is what the next are told by.
 function in_time(model, job) {
     if (!model.q.vision_seconds || !given(job.o.time_ms)) return
     const ahead = job.images.filter(i => i.start >= job.common)
+    if (ahead.length < 2) return
     const takes = ahead.reduce((sum, i) => sum + (model.q.vision_seconds(i.image.tokens) || 0), 0)
     const left = (job.o.time_ms - (Date.now() - job.started)) / 1000
-    if (takes > left)
+    if (takes > Math.max(0, left))
         throw refused(
             `${ahead.length} images take about ${Math.ceil(takes)} s here, where the vision tower runs on the CPU, and the ` +
                 `call has ${Math.max(0, Math.floor(left))} s left: send fewer or smaller ones`

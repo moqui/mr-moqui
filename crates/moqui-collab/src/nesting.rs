@@ -287,12 +287,29 @@ impl Nesting {
     /// The update was not applied. yrs may have taken its blocks before the one it stopped at: the depths kept are
     /// dropped then, and read from the document again when they are next needed.
     pub(crate) fn apply(&mut self, doc: &Doc, checked: Checked<'_>) -> Result<(), Refused> {
+        self.apply_with(doc, checked, None)
+    }
+
+    /// [`Self::apply`], and in `taken` the update as the document encodes what it took: for a block that overlaps a known
+    /// one, or one that is not applied to its end, this can differ from the bytes given. Empty when it took nothing.
+    pub(crate) fn apply_taken(&mut self, doc: &Doc, checked: Checked<'_>, taken: &mut Vec<u8>) -> Result<(), Refused> {
+        self.apply_with(doc, checked, Some(taken))
+    }
+
+    fn apply_with(&mut self, doc: &Doc, checked: Checked<'_>, taken: Option<&mut Vec<u8>>) -> Result<(), Refused> {
         let update = Update::decode_v1(&checked.update).map_err(|err| (400, format!("not a Yjs update: {err}")))?;
         let mut txn = doc.transact_mut();
         let mut applied = txn.apply_update(update).map_err(|err| err.to_string());
         if applied.is_ok() && checked.whole && txn.store().pending_update().is_some() {
             txn.prune_pending();
             applied = Err("part of it waits for an item this document does not have".into());
+        }
+        if let Some(taken) = taken {
+            txn.commit();
+            *taken = txn.encode_update_v1();
+            if taken[..] == [0, 0] {
+                taken.clear();
+            }
         }
         drop(txn);
         if let Err(err) = applied {
@@ -441,6 +458,15 @@ impl Nesting {
             Err((_, error)) => tracing::error!("co-edited document state does not read for its nesting: {error}"),
         }
     }
+}
+
+/// What `doc` keeps waiting for an update it did not get, written out: items, and deletions of items it does not have. They
+/// are in memory and in its state as it is written, and an update that only adds to them changes nothing one sees.
+pub(crate) fn waiting(doc: &Doc) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let txn = doc.transact();
+    let store = txn.store();
+    let items = store.pending_update().map(|pending| pending.update.encode_v1());
+    (items, store.pending_ds().map(Encode::encode_v1))
 }
 
 /// Refuse `items` that skip clocks past the document's `state` for a client: yrs would put a hole before them, which a

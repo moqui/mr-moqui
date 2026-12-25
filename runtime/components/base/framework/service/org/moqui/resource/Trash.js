@@ -126,6 +126,7 @@ function trashLocation(p) {
       size: size, trashLocation: trashLocation}, true, null, null)
     trash.create()
     if (drive != null) {
+      ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').trashed(drive.driveId, drive.path, trash.trashId)
       ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles')
         .parameters({driveId: drive.driveId, removePathList: [drive.path]}).disableAuthz().call()
     }
@@ -154,6 +155,7 @@ function restoreDriveItem(trash, drive) {
   }
   const driveId = trash.driveId
   const path = trash.path
+  ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').restored(driveId, trash.trashId)
   trash.delete()
   ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: [path]}).disableAuthz().call()
   return {driveId, path}
@@ -207,10 +209,10 @@ function deleteCopy(trash) {
     if (result.failures.length) throw new Error(result.failures[0].error)
   }
   withoutAuthz(() => trash.delete())
-  // a drive's file deleted for good: its favorites and tags name nothing now
+  // a drive's file deleted for good: its favorites and tags name nothing now, and its shares and links end
   if (trash.driveId)
     ec.service.sync().name('org.moqui.resource.FileServices.remove#DriveMetadata')
-      .parameters({driveId: trash.driveId, path: trash.path}).disableAuthz().call()
+      .parameters({driveId: trash.driveId, path: trash.path, trashId: trash.trashId}).disableAuthz().call()
 }
 
 /** delete#Item: delete an item of a trash for good. */

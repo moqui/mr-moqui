@@ -18,7 +18,7 @@
 //! ```text
 //! ec.resource.readSqlite(source, options) -> {tables: [{name, type, sql}], userVersion, results: {key: [row]}}
 //!     source: a location, a Uint8Array, an uploaded file or a stream; options: {wal, queries: {key: sql or
-//!     {sql, params}}, maxRows (1000000), maxBytes (1 GiB), timeoutSeconds (60)}
+//!     {sql, params}}, maxRows (1000000), maxBytes (1 GiB), maxResultBytes (256 MiB), timeoutSeconds (60)}
 //! ```
 //!
 //! The file (and its write-ahead log, `wal`, when given) is copied into a new private directory under
@@ -60,6 +60,7 @@ macro_rules! sqlite_js {
         const limits = {
             maxRows: opts.maxRows == null ? 1000000 : Number(opts.maxRows),
             maxBytes: opts.maxBytes == null ? 1024 * 1024 * 1024 : Number(opts.maxBytes),
+            maxResultBytes: opts.maxResultBytes == null ? 256 * 1024 * 1024 : Number(opts.maxResultBytes),
             timeoutSeconds: opts.timeoutSeconds == null ? 60 : Number(opts.timeoutSeconds)
         };
         return host.sqliteRead(part(source), part(opts.wal), queries, limits);
@@ -100,14 +101,13 @@ pub(crate) fn document(_: &[u8], _: &mut crate::document::Document) -> Result<()
 mod native {
     /// Enumerate ordinary tables, and read only a selected table by its verified name.
     /// Never run a caller's SQL or return blobs, virtual tables, views or schema definitions.
+    /// A value longer than [`LONGEST_SHOWN`] is left out as a blob is.
     pub(crate) fn document(bytes: &[u8], doc: &mut crate::document::Document) -> Result<(), &'static str> {
         use serde_json::json;
         let dir = scratch().map_err(|_| "unavailable")?;
         let path = dir.0.join("data.db");
         copy_to(&path, &Value::Bytes(bytes.to_vec()), bytes.len() as u64, "file").map_err(|_| "unavailable")?;
-        let conn = open(&path, Instant::now() + Duration::from_secs(5)).map_err(|_| "malformed")?;
-        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1_000_000)
-            .map_err(|_| "limit")?;
+        let conn = open(&path, Instant::now() + Duration::from_secs(5), LONGEST_SHOWN).map_err(|_| "malformed")?;
         // Use the pragma directly. A file can contain a view named pragma_table_list.
         let mut names = conn.prepare("PRAGMA main.table_list").map_err(|_| "malformed")?;
         let mut entries = names.query([]).map_err(|_| "malformed")?;
@@ -135,12 +135,45 @@ mod native {
             .filter(|s| tables.iter().any(|t| t == s))
             .ok_or("invalidRange")?
             .to_owned();
-        let sql = format!("SELECT * FROM main.\"{}\" LIMIT 10001", name.replace('"', "\"\""));
-        let mut stmt = conn.prepare(&sql).map_err(|_| "malformed")?;
-        let fields: Vec<_> = stmt.column_names().take(26).map(str::to_owned).collect();
-        if stmt.column_count() > 26 {
+        let quoted = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+        // the columns the rows hold: one that is worked out as it is read runs the file's own expression
+        let (mut fields, mut worked_out) = (Vec::new(), Vec::new());
+        let mut columns = conn
+            .prepare(&format!("PRAGMA main.table_xinfo({})", quoted(&name)))
+            .map_err(|_| "malformed")?;
+        let mut found = columns.query([]).map_err(|_| "malformed")?;
+        while let Some(row) = found.next().map_err(|_| "malformed")? {
+            let column: String = row.get(1).map_err(|_| "malformed")?;
+            // 2 is a VIRTUAL generated column; a STORED one (3) is in the row
+            match row.get::<_, i64>(6).map_err(|_| "malformed")? {
+                2 => worked_out.push(column),
+                _ => fields.push(column),
+            }
+        }
+        if !worked_out.is_empty() {
+            doc.warn(&format!(
+                "Columns that are worked out when read are left out: {}",
+                worked_out.join(", ")
+            ));
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        if fields.len() > 26 {
+            fields.truncate(26);
             doc.warn("Only the first 26 columns are shown.")
         }
+        // told by its type and length alone, so a row with a long one is read and not refused
+        let shown = |field: &String| {
+            let field = quoted(field);
+            format!(
+                "CASE WHEN typeof({field}) = 'blob' OR octet_length({field}) > {LONGEST_SHOWN} THEN '[blob omitted]' \
+                 ELSE {field} END"
+            )
+        };
+        let list: Vec<_> = fields.iter().map(shown).collect();
+        let sql = format!("SELECT {} FROM main.{} LIMIT 10001", list.join(", "), quoted(&name));
+        let mut stmt = conn.prepare(&sql).map_err(|_| "malformed")?;
         let mut rows = stmt.query([]).map_err(|_| "malformed")?;
         let mut i = 0;
         while let Some(row) = rows.next().map_err(|_| "malformed")? {
@@ -151,11 +184,8 @@ mod native {
             }
             let mut values = serde_json::Map::new();
             for (n, k) in fields.iter().enumerate() {
-                let value = match row.get_ref(n).map_err(|_| "malformed")? {
-                    ValueRef::Blob(_) => json!("[blob omitted]"),
-                    v => moqui_lib::json::to_json(&cell(v)),
-                };
-                values.insert(k.clone(), value);
+                let value = cell(row.get_ref(n).map_err(|_| "malformed")?);
+                values.insert(k.clone(), moqui_lib::json::to_json(&value));
             }
             if !doc.push(json!({"table":name,"rows":[i,i]}), "rows", json!([values])) {
                 break;
@@ -178,10 +208,14 @@ mod native {
 
     /// The longest text or blob a row may hold, and so the longest statement.
     const MAX_VALUE_BYTES: i32 = 64 * 1024 * 1024;
+    /// The longest value of a table that a document shows.
+    const LONGEST_SHOWN: i32 = 1_000_000;
     /// The largest integer a script number holds exactly (`Number.MAX_SAFE_INTEGER`).
     const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
     /// How many virtual machine steps run between two looks at the deadline.
-    const STEPS_PER_CHECK: std::ffi::c_int = 10_000;
+    const STEPS_PER_CHECK: std::ffi::c_int = 500;
+    /// The longest pattern of a LIKE or GLOB, whose cost is its length times the text's.
+    const MAX_PATTERN_BYTES: i32 = 1_000;
 
     /// A new private directory, removed with what is in it when the call ends.
     struct Scratch(PathBuf);
@@ -301,8 +335,9 @@ mod native {
     }
 
     /// Open the copy with the settings for a file from someone else: no write, no trust in its schema's functions, a
-    /// check of each cell, no memory map, a limit on the size of a value, and the deadline.
-    fn open(path: &Path, deadline: Instant) -> Result<Connection, HostError> {
+    /// check of each cell, no memory map, limits on the size of a value and of a pattern, and the deadline: all before the
+    /// first statement.
+    fn open(path: &Path, deadline: Instant, max_value: i32) -> Result<Connection, HostError> {
         // read-write on the private copy: a write-ahead log is read through its index file, which SQLite makes beside
         // the copy; query_only refuses every write after that
         let mut conn = Connection::open_with_flags(
@@ -314,7 +349,9 @@ mod native {
             .and_then(|_| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false))
             .and_then(|_| conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false))
             .map_err(|err| sql_error(&err))?;
-        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)
+        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, max_value)
+            .map_err(|err| sql_error(&err))?;
+        conn.set_limit(Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, MAX_PATTERN_BYTES)
             .map_err(|err| sql_error(&err))?;
         conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
             .map_err(|err| sql_error(&err))?;
@@ -351,8 +388,27 @@ mod native {
         }
     }
 
-    /// The rows of one query, at most `left` of them in all the queries of the call.
-    fn query(conn: &Connection, key: &str, sql: &str, params: &[Value], left: &mut u64) -> Result<Value, HostError> {
+    /// What a call may still answer: rows, and bytes of the rows and the table list together.
+    struct Left {
+        rows: u64,
+        bytes: u64,
+    }
+
+    impl Left {
+        /// A value of a row, once its bytes and what holding it takes are taken from what is left; none when they pass
+        /// it, and then nothing of it is copied.
+        fn take(&mut self, name: &str, value: ValueRef<'_>) -> Option<Value> {
+            let own = match value {
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes.len(),
+                _ => 0,
+            };
+            self.bytes = self.bytes.checked_sub((name.len() + own + 32) as u64)?;
+            Some(cell(value))
+        }
+    }
+
+    /// The rows of one query, within what is `left` for all the queries of the call.
+    fn query(conn: &Connection, key: &str, sql: &str, params: &[Value], left: &mut Left) -> Result<Value, HostError> {
         let mut statement = conn
             .prepare(sql)
             .map_err(|err| HostError::message(format!("readSqlite: query {key}: {}", sql_text(&err))))?;
@@ -378,15 +434,19 @@ mod native {
                     )))
                 }
             };
-            if *left == 0 {
+            if left.rows == 0 {
                 return Err(HostError::message(format!(
                     "readSqlite: query {key} passes maxRows; select fewer rows"
                 )));
             }
-            *left -= 1;
+            left.rows -= 1;
             let mut map = ValueMap::default();
             for (index, name) in names.iter().enumerate() {
-                let value = row.get_ref(index).map_or(Value::Null, cell);
+                let value = left.take(name, row.get_ref(index).unwrap_or(ValueRef::Null)).ok_or_else(|| {
+                    HostError::message(format!(
+                        "readSqlite: query {key} passes maxResultBytes; select fewer rows or columns, or read them in parts"
+                    ))
+                })?;
                 map.insert(name.clone(), value);
             }
             out.push(Value::Map(map));
@@ -394,22 +454,22 @@ mod native {
         Ok(Value::List(out))
     }
 
-    fn tables(conn: &Connection) -> Result<Value, HostError> {
+    fn tables(conn: &Connection, left: &mut Left) -> Result<Value, HostError> {
         let mut statement = conn
             .prepare("SELECT name, type, sql FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name")
             .map_err(|err| sql_error(&err))?;
-        let rows = statement
-            .query_map([], |row| {
-                let mut map = ValueMap::default();
-                map.insert("name".to_string(), cell(row.get_ref(0)?));
-                map.insert("type".to_string(), cell(row.get_ref(1)?));
-                map.insert("sql".to_string(), cell(row.get_ref(2)?));
-                Ok(Value::Map(map))
-            })
-            .map_err(|err| sql_error(&err))?;
+        let mut rows = statement.query([]).map_err(|err| sql_error(&err))?;
         let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|err| sql_error(&err))?);
+        while let Some(row) = rows.next().map_err(|err| sql_error(&err))? {
+            let mut map = ValueMap::default();
+            for (index, name) in ["name", "type", "sql"].into_iter().enumerate() {
+                let value = row.get_ref(index).map_err(|err| sql_error(&err))?;
+                let value = left
+                    .take(name, value)
+                    .ok_or_else(|| HostError::message("readSqlite: the file's list of tables passes maxResultBytes"))?;
+                map.insert(name.to_string(), value);
+            }
+            out.push(Value::Map(map));
         }
         Ok(Value::List(out))
     }
@@ -422,6 +482,8 @@ mod native {
         let max_rows = number(limits, "maxRows", 1_000_000.0).max(0.0) as u64;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let max_bytes = number(limits, "maxBytes", 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let max_result = number(limits, "maxResultBytes", 256.0 * 1024.0 * 1024.0).max(0.0) as u64;
         let timeout = number(limits, "timeoutSeconds", 60.0).clamp(0.001, 3600.0);
         let deadline = Instant::now() + Duration::from_secs_f64(timeout);
         let dir = scratch()?;
@@ -430,13 +492,16 @@ mod native {
         if !matches!(wal, Value::Null) {
             copy_to(&dir.0.join("data.db-wal"), wal, max_bytes, "write-ahead log")?;
         }
-        let conn = open(&path, deadline)?;
-        let tables = tables(&conn)?;
+        let conn = open(&path, deadline, MAX_VALUE_BYTES)?;
+        let mut left = Left {
+            rows: max_rows,
+            bytes: max_result,
+        };
+        let tables = tables(&conn, &mut left)?;
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|err| sql_error(&err))?;
         let mut results = ValueMap::default();
-        let mut left = max_rows;
         if let Value::Map(map) = queries {
             for (key, query_value) in map {
                 let (sql, params) = match query_value {

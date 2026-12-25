@@ -44,6 +44,10 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="approveDeploy" method="post">
         <service-call name="org.moqui.dev.InstanceServices.approve#InstanceDeploy" in-map="{instanceActionId:instanceActionId}"/>
         <default-response url="."/><error-response url="."/></transition>
+    <transition name="approveUnseal" method="post">
+        <service-call name="org.moqui.dev.InstanceLinkServices.approve#InstanceUnseal"
+                in-map="{instanceActionId:instanceActionId, linkGeneration:linkGeneration, remoteAddress:remoteAddress}"/>
+        <default-response url="."/><error-response url="."/></transition>
     <transition name="rollbackDeploy" method="post">
         <service-call name="org.moqui.dev.InstanceServices.request#InstanceDeploy"
                 in-map="{appInstanceId:appInstanceId, rollbackOfActionId:rollbackOfActionId}"/>
@@ -121,6 +125,23 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="submitButton"><default-field title="Provision"><submit/></default-field></field>
                 </form-single>
                 </widgets></section>
+                <!-- a removal that failed once its container was gone: asked for again, it goes on -->
+                <section name="HalfRemovedActions" condition="!made &amp;&amp; appInstance.desiredStateEnumId &amp;&amp; appInstance.desiredStateEnumId != 'IdsRemoved'"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
+                <form-single name="FinishRemove" transition="requestInstanceAction">
+                    <field name="appInstanceId"><default-field><hidden/></default-field></field>
+                    <field name="actionEnumId"><default-field><hidden default-value="IatRemove"/></default-field></field>
+                    <field name="submitButton"><default-field title="Finish the removal"><submit confirmation="Finish the removal of ${appInstanceId}? Its link to this manager ends for good and its database user is locked."/></default-field></field>
+                </form-single>
+                </widgets></section>
+                <section name="RemovedActions" condition="appInstance.desiredStateEnumId == 'IdsRemoved' &amp;&amp; Array.from(dependencyList).some(dependency =&gt; dependency.dependencyRole == 'database')"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
+                <form-single name="LockDatabase" transition="requestInstanceAction">
+                    <field name="appInstanceId"><default-field><hidden/></default-field></field>
+                    <field name="actionEnumId"><default-field><hidden default-value="IatLockDatabase"/></default-field></field>
+                    <field name="submitButton"><default-field title="Lock database user"><submit confirmation="Keep the database user of ${appInstanceId} from signing in? Its database stays."/></default-field></field>
+                </form-single>
+                </widgets></section>
                 <section name="MadeActions" condition="made"><widgets>
                 <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="Start" transition="requestInstanceAction">
@@ -163,7 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatRemove"/></default-field></field>
                     <field name="removeVolumes"><default-field title="Remove its volumes (its data)"><check><option key="true" text=" "/></check></default-field></field>
-                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the container of ${appInstanceId}?"/></default-field></field>
+                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the container of ${appInstanceId}? Its link to this manager ends for good and its database user is locked. Volumes that are kept are for recovery by hand: a new provision does not take them."/></default-field></field>
                 </form-single>
                 </widgets></section>
             </box-toolbar><box-body>
@@ -297,6 +318,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 parameter-map="{appInstanceId:appInstanceId, instanceActionId:instanceActionId}"
                                 confirmation="Approve the deploy of action ${instanceActionId}? It runs now, as it was asked."
                                 condition="statusId == 'IasWaiting' &amp;&amp; !leaseId &amp;&amp; (actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback')"/>
+                        <link url="approveUnseal" text="Approve" link-type="hidden-form"
+                                parameter-map="{appInstanceId:appInstanceId, instanceActionId:instanceActionId, linkGeneration:linkGeneration, remoteAddress:remoteAddress}"
+                                confirmation="Approve the unseal asked on link generation ${linkGeneration} from ${remoteAddress}?"
+                                condition="statusId == 'IasWaiting' &amp;&amp; actionEnumId == 'IatUnseal'"/>
                     </default-field></field>
                     <field name="rollback"><default-field title="">
                         <link url="rollbackDeploy" text="Roll back" link-type="hidden-form" btn-type="danger"

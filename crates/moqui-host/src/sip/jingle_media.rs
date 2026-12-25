@@ -24,7 +24,7 @@
 //! server-reflexive candidate besides its host one ([`reflexive`]).
 
 use std::collections::VecDeque;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 use moqui_rtc::audio::codec::{by_name, Codec as AudioCodec};
@@ -43,6 +43,8 @@ const DIGITS_MAX: usize = 32;
 /// How long a digit sent lasts, and the time from one digit's start to the next's.
 const DIGIT_LENGTH: Duration = Duration::from_millis(100);
 const DIGIT_EVERY: Duration = Duration::from_millis(180);
+/// The far end's addresses a leg checks, all its candidates together: its interfaces, a NAT's and its relays'.
+const CANDIDATES_MAX: usize = 32;
 /// How long the STUN server has to answer, each of two tries.
 const STUN_WAIT: Duration = Duration::from_millis(500);
 
@@ -69,6 +71,7 @@ pub(crate) struct JingleMedia {
     pending: Option<SdpPendingOffer>,
     /// The leg's socket's bound address, where datagrams arrive.
     local: SocketAddr,
+    remotes: Remotes,
     negotiated: Option<Negotiated>,
     heard: VecDeque<Vec<i16>>,
     /// The RTP time of the next frame sent, in the codec's clock.
@@ -112,6 +115,70 @@ fn new_rtc(candidate: SocketAddr, reflexive: Option<SocketAddr>, now: Instant) -
         }
     }
     Ok(rtc)
+}
+
+/// The far end's candidates a leg took. They name any address, and ICE sends its checks to each, so one is taken as RTP
+/// goes to an SDP's address ([`moqui_sip::media::media_target_allowed`]), and at most [`CANDIDATES_MAX`] of them. One
+/// the leg can never use does not count: of RTCP's own component (it goes with the RTP), over TCP, or of the address family its socket has not.
+struct Remotes {
+    /// The address the leg's socket is bound to.
+    local: IpAddr,
+    taken: Vec<SocketAddr>,
+}
+
+impl Remotes {
+    fn new(local: SocketAddr) -> Remotes {
+        Remotes {
+            local: local.ip(),
+            taken: Vec::new(),
+        }
+    }
+
+    /// The candidate of `line` (an SDP `candidate:` value), when the leg takes it; one told again is.
+    fn take(&mut self, line: &str) -> Option<Candidate> {
+        let candidate = match Candidate::from_sdp_string(line.trim().trim_start_matches("a=")) {
+            Ok(candidate) => candidate,
+            Err(err) => {
+                tracing::debug!("Jingle: a remote candidate was not taken: {err}");
+                return None;
+            }
+        };
+        let to = candidate.addr();
+        let component = line.split_whitespace().nth(1).unwrap_or_default();
+        let is_rtp = component == "1";
+        let same_family = to.ip().to_canonical().is_ipv4() == self.local.to_canonical().is_ipv4();
+        if !is_rtp || !same_family || candidate.proto() != Protocol::Udp {
+            tracing::debug!(
+                "Jingle: a remote candidate was not taken: it is of component {component:?} over {:?}, and the leg takes \
+                 component 1 over UDP, at an address of its socket's kind",
+                candidate.proto()
+            );
+            return None;
+        }
+        if !moqui_sip::media::media_target_allowed(to, self.local) {
+            tracing::debug!("Jingle: a remote candidate was not taken: {to} is no address a phone can be at");
+            return None;
+        }
+        if !self.taken.contains(&to) {
+            if self.taken.len() >= CANDIDATES_MAX {
+                tracing::debug!("Jingle: a remote candidate was not taken: the leg has {CANDIDATES_MAX}");
+                return None;
+            }
+            self.taken.push(to);
+        }
+        Some(candidate)
+    }
+
+    /// `sdp` with only the candidates the leg takes.
+    fn of_sdp(&mut self, sdp: &str) -> String {
+        let mut kept = String::with_capacity(sdp.len());
+        for line in sdp.split_inclusive('\n') {
+            if !line.starts_with("a=candidate:") || self.take(line).is_some() {
+                kept.push_str(line);
+            }
+        }
+        kept
+    }
 }
 
 /// The digit of a telephone event's code (RFC 4733 §3.2).
@@ -207,13 +274,15 @@ impl JingleMedia {
         now: Instant,
     ) -> Result<(JingleMedia, String), String> {
         let mut rtc = new_rtc(candidate, reflexive, now)?;
-        let offer = SdpOffer::from_sdp_string(offer).map_err(|err| format!("the offer is not one: {err}"))?;
+        let mut remotes = Remotes::new(local);
+        let offer =
+            SdpOffer::from_sdp_string(&remotes.of_sdp(offer)).map_err(|err| format!("the offer is not one: {err}"))?;
         let answer = rtc
             .sdp_api()
             .accept_offer(offer)
             .map_err(|err| format!("the offer was not taken: {err}"))?;
         let answer = answer.to_sdp_string();
-        let mut media = JingleMedia::with(rtc, local);
+        let mut media = JingleMedia::with(rtc, local, remotes);
         media.mid = audio_mid(&answer);
         Ok((media, answer))
     }
@@ -230,18 +299,19 @@ impl JingleMedia {
         let mut change = rtc.sdp_api();
         let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
         let (offer, pending) = change.apply().ok_or_else(|| "no offer was made".to_string())?;
-        let mut media = JingleMedia::with(rtc, local);
+        let mut media = JingleMedia::with(rtc, local, Remotes::new(local));
         media.mid = Some(mid);
         media.pending = Some(pending);
         Ok((media, offer.to_sdp_string()))
     }
 
-    fn with(rtc: Rtc, local: SocketAddr) -> JingleMedia {
+    fn with(rtc: Rtc, local: SocketAddr, remotes: Remotes) -> JingleMedia {
         JingleMedia {
             rtc,
             mid: None,
             pending: None,
             local,
+            remotes,
             negotiated: None,
             heard: VecDeque::new(),
             sent_time: 0,
@@ -270,7 +340,8 @@ impl JingleMedia {
     /// The far end's answer to the offer (a session-accept's SDP).
     pub(crate) fn accept_answer(&mut self, answer: &str) -> Result<(), String> {
         let pending = self.pending.take().ok_or_else(|| "no offer is pending".to_string())?;
-        let answer = SdpAnswer::from_sdp_string(answer).map_err(|err| format!("the answer is not one: {err}"))?;
+        let answer = SdpAnswer::from_sdp_string(&self.remotes.of_sdp(answer))
+            .map_err(|err| format!("the answer is not one: {err}"))?;
         self.rtc
             .sdp_api()
             .accept_answer(pending, answer)
@@ -279,9 +350,8 @@ impl JingleMedia {
 
     /// A candidate the far end found later (a transport-info's, as an SDP `candidate:` value).
     pub(crate) fn add_remote_candidate(&mut self, line: &str) {
-        match Candidate::from_sdp_string(line.trim().trim_start_matches("a=")) {
-            Ok(candidate) => self.rtc.add_remote_candidate(candidate),
-            Err(err) => tracing::debug!("Jingle: a remote candidate was not taken: {err}"),
+        if let Some(candidate) = self.remotes.take(line) {
+            self.rtc.add_remote_candidate(candidate);
         }
     }
 

@@ -69,15 +69,26 @@ fn srs_name(node: &MNode) -> Option<String> {
     None
 }
 
+/// The ordinates of a position by the node's own `srsDimension`.
+fn own_dimension(node: &MNode) -> Option<usize> {
+    let found = node.attribute("srsDimension")?.trim().parse::<usize>().ok()?;
+    Some(found.clamp(2, 4))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The elements that [`dimension`] asked on this thread: what a test holds the cost of a file by.
+    pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The ordinates of a position by `srsDimension` on the node or above it, 2 when none says.
 fn dimension(node: &MNode) -> usize {
     let mut at = Some(node.clone());
     while let Some(node) = at {
-        if let Some(found) = node
-            .attribute("srsDimension")
-            .and_then(|value| value.trim().parse::<usize>().ok())
-        {
-            return found.clamp(2, 4);
+        #[cfg(test)]
+        ASKED.set(ASKED.get() + 1);
+        if let Some(found) = own_dimension(&node) {
+            return found;
         }
         at = node.parent();
     }
@@ -98,21 +109,30 @@ fn child_named(node: &MNode, names: &[&str]) -> Option<MNode> {
 }
 
 /// Reads a GML geometry's coordinates, latitude first or not.
+#[derive(Clone, Copy)]
 struct Coordinates {
     crs: Crs,
     /// the positions are northing (latitude) first: an EPSG:4326 URN, or a registered CRS's URN whose order is so
     north_first: bool,
+    /// the ordinates of a position by the elements down to here: taken along on the way down, so that a list of positions
+    /// does not ask each element above it
+    ordinates: usize,
 }
 
 impl Coordinates {
+    /// The reader of what is in `node`, an element of what this one reads.
+    fn within(self, node: &MNode) -> Self {
+        Self {
+            ordinates: own_dimension(node).unwrap_or(self.ordinates),
+            ..self
+        }
+    }
+
     /// The reader of a member geometry: its own srsName's axis order, which must be its geometry's CRS (a member in
     /// another, or in one not read, rejects the feature: positions of one geometry are converted one way)
     fn member(&self, member: &MNode) -> Result<Self, String> {
         let Some(name) = member.attribute("srsName").filter(|name| !name.trim().is_empty()) else {
-            return Ok(Self {
-                crs: self.crs,
-                north_first: self.north_first,
-            });
+            return Ok(*self);
         };
         match Crs::of_name(&name) {
             // the same CRS: its own form's order (a short name easting first, an authority's URN its order)
@@ -124,6 +144,7 @@ impl Coordinates {
                     (Crs::RegisteredAuthority(_), _) => false,
                     _ => false,
                 },
+                ordinates: self.ordinates,
             }),
             Some(_) => Err("a member geometry in another CRS than its geometry's".to_string()),
             None => Err(format!(
@@ -153,7 +174,7 @@ impl Coordinates {
     /// The positions of a geometry element: its `posList`, its `pos` children, GML 2's `coordinates` or its `coord`s.
     fn positions(&self, node: &MNode) -> Result<Vec<Position>, String> {
         if let Some(list) = child_named(node, &["posList"]) {
-            let size = dimension(&list);
+            let size = self.within(node).within(&list).ordinates;
             let numbers = Self::numbers(&list.text().unwrap_or_default())?;
             if numbers.len() % size != 0 {
                 return Err("a GML posList whose numbers are not whole positions".to_string());
@@ -228,26 +249,29 @@ impl Coordinates {
 
     /// A ring: the LinearRing of an exterior or interior (outerBoundaryIs, innerBoundaryIs in GML 2).
     fn ring(&self, boundary: &MNode) -> Result<Vec<Position>, String> {
+        let within = self.within(boundary);
         let ring = child_named(boundary, &["LinearRing", "Ring"])
             .ok_or_else(|| "a GML boundary with no LinearRing".to_string())?;
         if local(&ring.name()) == "Ring" {
             // a Ring of curve members: their line segments, one after another
+            let within = within.within(&ring);
             let mut out = Vec::new();
             for member in children_named(&ring, &["curveMember"]) {
                 let curve = first_geometry(&member).ok_or_else(|| "a GML ring member with no curve".to_string())?;
-                out.extend(self.line(&curve)?);
+                out.extend(within.within(&member).line(&curve)?);
             }
             return Ok(out);
         }
-        self.positions(&ring)
+        within.positions(&ring)
     }
 
     fn polygon(&self, node: &MNode) -> Result<Vec<Vec<Position>>, String> {
         let exterior = child_named(node, &["exterior", "outerBoundaryIs"])
             .ok_or_else(|| "a GML polygon with no exterior".to_string())?;
-        let mut rings = vec![self.ring(&exterior)?];
+        let within = self.within(node);
+        let mut rings = vec![within.ring(&exterior)?];
         for interior in children_named(node, &["interior", "innerBoundaryIs"]) {
-            rings.push(self.ring(&interior)?);
+            rings.push(within.ring(&interior)?);
         }
         Ok(rings)
     }
@@ -258,6 +282,7 @@ impl Coordinates {
             "Curve" => {
                 let segments =
                     child_named(node, &["segments"]).ok_or_else(|| "a GML curve with no segments".to_string())?;
+                let within = self.within(node).within(&segments);
                 let mut out: Vec<Position> = Vec::new();
                 for segment in segments.children() {
                     if !matches!(local(&segment.name()), "LineStringSegment" | "LineString") {
@@ -266,18 +291,19 @@ impl Coordinates {
                             local(&segment.name())
                         ));
                     }
-                    let positions = self.positions(&segment)?;
+                    let positions = within.positions(&segment)?;
                     let skip = usize::from(out.last().is_some() && out.last() == positions.first());
                     out.extend(positions.into_iter().skip(skip));
                 }
                 Ok(out)
             }
             "CompositeCurve" => {
+                let within = self.within(node);
                 let mut out = Vec::new();
                 for member in children_named(node, &["curveMember"]) {
                     let curve =
                         first_geometry(&member).ok_or_else(|| "a GML curve member with no curve".to_string())?;
-                    out.extend(self.line(&curve)?);
+                    out.extend(within.within(&member).line(&curve)?);
                 }
                 Ok(out)
             }
@@ -293,25 +319,34 @@ impl Coordinates {
             "Surface" => {
                 let patches =
                     child_named(node, &["patches"]).ok_or_else(|| "a GML surface with no patches".to_string())?;
-                patches.children().iter().map(|patch| self.polygon(patch)).collect()
+                let within = self.within(node).within(&patches);
+                patches.children().iter().map(|patch| within.polygon(patch)).collect()
             }
             other => Err(format!("a GML surface that is not read ({other})")),
         }
     }
 
-    /// The geometries of a multi geometry's members (`pointMember`, `curveMember`, `surfaceMembers`, ...).
-    fn members(node: &MNode) -> Vec<MNode> {
+    /// The geometries of a multi geometry's members (`pointMember`, `curveMember`, `surfaceMembers`, ...), each with its
+    /// reader.
+    fn members(&self, node: &MNode) -> Result<Vec<(Self, MNode)>, String> {
+        let within = self.within(node);
         let mut out = Vec::new();
         for member in node.children() {
             let full = member.name();
             let name = local(&full);
-            if name.ends_with("Members") {
-                out.extend(member.children().into_iter().filter(is_geometry));
+            let found: Vec<MNode> = if name.ends_with("Members") {
+                member.children().into_iter().filter(is_geometry).collect()
             } else if name.ends_with("Member") {
-                out.extend(member.children().into_iter().find(is_geometry));
+                member.children().into_iter().find(is_geometry).into_iter().collect()
+            } else {
+                continue;
+            };
+            let within = within.within(&member);
+            for geometry in found {
+                out.push((within.member(&geometry)?, geometry));
             }
         }
-        out
+        Ok(out)
     }
 
     fn geometry(&self, node: &MNode, depth: usize) -> Result<Raw, String> {
@@ -339,28 +374,28 @@ impl Coordinates {
             }
             "MultiPoint" => {
                 let mut points = Vec::new();
-                for member in Self::members(node) {
-                    points.extend(self.member(&member)?.positions(&member)?.first().copied());
+                for (reader, member) in self.members(node)? {
+                    points.extend(reader.positions(&member)?.first().copied());
                 }
                 Raw::MultiPoint(points)
             }
             "MultiLineString" | "MultiCurve" => Raw::MultiLine(
-                Self::members(node)
+                self.members(node)?
                     .iter()
-                    .map(|member| self.member(member)?.line(member))
+                    .map(|(reader, member)| reader.line(member))
                     .collect::<Result<_, _>>()?,
             ),
             "MultiPolygon" | "MultiSurface" => {
                 let mut polygons = Vec::new();
-                for member in Self::members(node) {
-                    polygons.extend(self.member(&member)?.polygons(&member)?);
+                for (reader, member) in self.members(node)? {
+                    polygons.extend(reader.polygons(&member)?);
                 }
                 Raw::MultiPolygon(polygons)
             }
             "MultiGeometry" => Raw::Collection(
-                Self::members(node)
+                self.members(node)?
                     .iter()
-                    .map(|member| self.member(member)?.geometry(member, depth + 1))
+                    .map(|(reader, member)| reader.geometry(member, depth + 1))
                     .collect::<Result<_, _>>()?,
             ),
             other => return Err(format!("a GML geometry that is not read ({other})")),
@@ -435,6 +470,7 @@ impl Reader {
         let reader = Coordinates {
             crs,
             north_first: self.north_first(crs),
+            ordinates: dimension(node),
         };
         self.add_raw(reader.geometry(node, 0), label, description)
     }

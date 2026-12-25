@@ -1626,7 +1626,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <!-- hemp: framework:data-statement/AuditLog#dgm6m -->
-    <entity entity-name="SecretAccessLog" package="moqui.security" use="logging" cache="never">
+    <entity entity-name="SecretAccessLog" package="moqui.security" use="logging" cache="never" create-only="true">
         <description>The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): one row for each read of an
             encrypted field (accessKind decrypt), a count per minute and caller for a field read on a hot path
             (decrypt-count) and for each use of a secret handle (use), and a gap row for lines that could not be

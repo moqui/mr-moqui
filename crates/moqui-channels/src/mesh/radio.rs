@@ -55,6 +55,8 @@ use super::drivers::{Driver, RadioDriver};
 use super::{inbound, now_millis, Inner};
 
 const RADIO: &str = "moqui.chat.MeshRadio";
+/// How what a bridge's row says begins while the radio has no slot for a channel of its rooms.
+const NO_SLOT: &str = "No slot is left on the radio";
 /// What the node holding a radio reads of it as it runs (D4): written here, never on [`RADIO`].
 pub(crate) const STATE: &str = "moqui.chat.MeshRadioState";
 /// A radio with its [`STATE`], for the reads that need both.
@@ -103,6 +105,9 @@ const ACK_KEEP: Duration = Duration::from_secs(120);
 const INBOX_MAX: usize = 1024;
 /// How often the battery, the last frame and the channels are written and checked.
 pub const REFRESH: Duration = Duration::from_secs(60);
+/// How long the radio's channels wait to be tried again when it did not take them all: at first, and at most.
+const CHANNELS_AGAIN: Duration = Duration::from_secs(120);
+const CHANNELS_AGAIN_MAX: Duration = Duration::from_secs(3600);
 /// How often the contacts the radio hears are read (a whole contact list is slow over serial).
 const HEARD_EVERY: Duration = Duration::from_secs(600);
 /// How often a test send an administrator asked for is looked for.
@@ -134,7 +139,12 @@ pub struct RadioRow {
     pub budget: Budget,
     /// The airtime the row says was spent in the window, and when it was written: a new process starts from it.
     pub airtime_used: Option<(i64, i64)>,
+    /// When a session last heard the radio (`lastFrameDate`), in milliseconds.
+    pub last_frame: Option<i64>,
 }
+
+/// How long before the last frame of a radio's last session a channel may have ended that the session had not cleared.
+const ENDED_BEFORE: i64 = 3_600_000;
 
 fn text(row: &EntityValue, field: &str) -> Option<String> {
     row.get(field)
@@ -174,6 +184,7 @@ impl RadioRow {
             airtime_used: whole(row, "airtimeUsedMs")
                 .zip(row.get("airtimeDate").and_then(moqui_core::user::value_millis))
                 .map(|(used, at)| (at, used)),
+            last_frame: row.get("lastFrameDate").and_then(moqui_core::user::value_millis),
         }
     }
 
@@ -239,7 +250,7 @@ pub(crate) fn update_state(
     }
 }
 
-fn stamp(millis: i64) -> Value {
+pub(super) fn stamp(millis: i64) -> Value {
     moqui_core::user::stamp_value(millis)
 }
 
@@ -806,6 +817,8 @@ struct Heard {
     messages: VecDeque<Json>,
     contacts: Vec<Json>,
     read: Option<Instant>,
+    /// The contacts were not read at the last look, which the row says.
+    unread: bool,
 }
 
 /// The work one radio brings on this node. See the module notes.
@@ -821,6 +834,12 @@ pub struct Session {
     seeded: bool,
     /// The channel mappings last set on the radio.
     channels: Option<Vec<String>>,
+    /// The channels the radio did not take whole: which were wanted, when they are tried again and the wait after that.
+    channels_again: Option<(Vec<String>, Instant, Duration)>,
+    /// The slots kept from before this session for channels no room has now were cleared.
+    ended_cleared: bool,
+    /// The channels the bridge's row says the radio has no slot for; none before this session's first look.
+    no_slot: Option<Vec<String>>,
     connected: bool,
     /// The direct messages worked so far.
     pub directs: u64,
@@ -863,6 +882,9 @@ impl Session {
             digests: None,
             seeded: false,
             channels: None,
+            channels_again: None,
+            ended_cleared: false,
+            no_slot: None,
             connected: false,
             directs: 0,
             care: super::custody::Care::default(),
@@ -1043,6 +1065,7 @@ impl Session {
         }
         note_status(facade, &self.row.chat_bridge_id, true, None);
         self.channels = None;
+        self.channels_again = None;
         self.sync_channels(facade);
         self.keep_addresses();
         self.heard.read = None;
@@ -1086,15 +1109,22 @@ impl Session {
 
     /// The channels the bridge's rooms are mapped to (`ch:<name>`), set on the radio by its driver when they changed
     /// (MeshCore: `ch:Public` on slot 0, the others from 1, each keeping its slot while it is mapped, a `#name` channel's
-    /// secret from its name, another's from the bridge's configuration, a slot left over cleared).
+    /// secret from its name, another's from the bridge's configuration, a slot left over cleared). What the radio did not
+    /// take is tried again after a wait ([`CHANNELS_AGAIN`]), longer each time.
     pub fn sync_channels(&mut self, facade: &EntityFacade) {
-        let rows = match facade.find(MAPPING).and_then(|find| {
-            find.eq("chatBridgeId", Value::string(&self.row.chat_bridge_id))
-                .condition(Condition::is_null("thruDate"))
-                .condition(Condition::like("externalRoomId", Value::string("ch:%")))
-                .disable_authz()
-                .list()
-        }) {
+        let mapped = |ended_since: Option<i64>| {
+            facade.find(MAPPING).and_then(|find| {
+                let find = find
+                    .eq("chatBridgeId", Value::string(&self.row.chat_bridge_id))
+                    .condition(Condition::like("externalRoomId", Value::string("ch:%")));
+                let find = find.condition(match ended_since {
+                    Some(since) => Condition::greater("thruDate", stamp(since)),
+                    None => Condition::is_null("thruDate"),
+                });
+                find.disable_authz().list()
+            })
+        };
+        let rows = match mapped(None) {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(
@@ -1114,14 +1144,79 @@ impl Session {
         if self.channels.as_ref() == Some(&wanted) || !self.radio.is_connected() {
             return;
         }
+        let wait = match &self.channels_again {
+            Some((of, at, _)) if *of == wanted && Instant::now() < *at => return,
+            Some((of, _, wait)) if *of == wanted => (*wait * 2).min(CHANNELS_AGAIN_MAX),
+            _ => CHANNELS_AGAIN,
+        };
+        // the channels ended since the radio's last session, while none ran: what the radio kept for one is cleared
+        let last_session = self.row.last_frame.filter(|_| !self.ended_cleared);
+        let ended: Vec<String> = match last_session.map(|at| at - ENDED_BEFORE) {
+            None => Vec::new(),
+            since => match mapped(since) {
+                Ok(rows) => {
+                    let mut ended: Vec<String> = rows
+                        .values()
+                        .iter()
+                        .filter_map(|row| text(row, "externalRoomId"))
+                        .filter(|room| !wanted.contains(room))
+                        .collect();
+                    ended.sort();
+                    ended.dedup();
+                    ended
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        "Mesh radio of bridge {}: its ended channels were not read: {error}",
+                        self.row.chat_bridge_id
+                    );
+                    Vec::new()
+                }
+            },
+        };
         // nothing goes on a channel meanwhile
-        let _setting = write(&self.radio.setting);
+        let setting = write(&self.radio.setting);
         let before: HashMap<String, ChannelRef> = lock(&self.radio.slots).clone();
-        let slots = self.radio.core.sync_channels(&self.bridge, &wanted, &before);
+        let synced = self.radio.core.sync_channels(&self.bridge, &wanted, &before, &ended);
         // one with no slot may have an ended one's at the next look
-        let is_waiting = slots.len() < wanted.len() && before.keys().any(|room| !wanted.contains(room));
-        *lock(&self.radio.slots) = slots;
-        self.channels = (!is_waiting).then_some(wanted);
+        let is_waiting = synced.slots.len() < wanted.len() && before.keys().any(|room| !wanted.contains(room));
+        *lock(&self.radio.slots) = synced.slots;
+        drop(setting);
+        if !is_waiting {
+            self.note_no_slot(facade, synced.no_slot);
+        }
+        self.ended_cleared |= synced.whole;
+        let is_done = synced.whole && !is_waiting;
+        self.channels_again = (!synced.whole && !is_waiting).then(|| (wanted.clone(), Instant::now() + wait, wait));
+        self.channels = is_done.then_some(wanted);
+    }
+
+    /// Has the bridge's row say which `channels` the radio has no slot for, and what to do; nothing of it once they fit.
+    fn note_no_slot(&mut self, facade: &EntityFacade, channels: Vec<String>) {
+        if self.no_slot.as_ref() == Some(&channels) {
+            return;
+        }
+        let bridge_id = &self.row.chat_bridge_id;
+        if channels.is_empty() {
+            let cleared = facade.find("moqui.chat.ChatBridge").and_then(|find| {
+                find.eq("chatBridgeId", Value::string(bridge_id))
+                    .condition(Condition::like("lastError", Value::string(format!("{NO_SLOT}%"))))
+                    .disable_authz()
+                    .update_all([("lastError".to_string(), Value::Null)])
+            });
+            if let Err(error) = cleared {
+                tracing::warn!("Mesh radio of bridge {bridge_id}: that its channels fit was not written: {error}");
+                return;
+            }
+        } else {
+            let text = format!(
+                "{NO_SLOT} for channel {}: remove a channel nobody uses from the radio with its own app, or end the \
+                 mapping of another channel of this bridge",
+                channels.join(", ")
+            );
+            note_status(facade, bridge_id, true, Some(&text));
+        }
+        self.no_slot = Some(channels);
     }
 
     /// The battery and last frame, the channels when their mappings changed, and every ten minutes what the radio
@@ -1169,6 +1264,9 @@ impl Session {
             self.heard.read = Some(Instant::now());
             match self.radio.core.contacts() {
                 Ok(mut contacts) => {
+                    if std::mem::take(&mut self.heard.unread) {
+                        fields.push(("lastError".to_string(), Value::Null));
+                    }
                     super::health::note_heard(
                         &self.radio,
                         contacts.iter().map(|contact| contact.last_heard),
@@ -1191,10 +1289,19 @@ impl Session {
                         })
                         .collect();
                 }
-                Err(error) => tracing::warn!(
-                    "Mesh radio of bridge {}: its contacts were not read: {error}",
-                    self.row.chat_bridge_id
-                ),
+                Err(error) => {
+                    tracing::warn!(
+                        "Mesh radio of bridge {}: its contacts were not read: {error}",
+                        self.row.chat_bridge_id
+                    );
+                    // who sends to it is not known until they are: its row says why
+                    fields.push((
+                        "lastError".to_string(),
+                        Value::string(format!("Its contacts were not read: {error}")),
+                    ));
+                    fields.push(("lastErrorDate".to_string(), stamp(now_millis())));
+                    self.heard.unread = true;
+                }
             }
         }
         let heard = json!({"contacts": self.heard.contacts, "messages": self.heard.messages});

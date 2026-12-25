@@ -455,8 +455,8 @@ object MeshRadio {
     }
 
     /**
-     * The radio bonded (paired with its PIN) before its link counts: a MeshCore companion's link is encrypted only so,
-     * and only the radio the person paired is taken. Not bonded yet, Android's pairing (its PIN question) is started and
+     * The radio bonded (paired in Android) before its link counts: a MeshCore companion's link is encrypted only so.
+     * Whether the pairing asked for a PIN is the radio's setting and is not known here. Not bonded yet, Android's pairing (its PIN question) is started and
      * waited for while the app is in front; in the background it is refused. Empty when bonded.
      */
     @SuppressLint("MissingPermission")

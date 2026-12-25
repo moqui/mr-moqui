@@ -16593,7 +16593,7 @@
               ]))
             }
         } },
-        "m-terminal-node": { hash: "e477313f", make: function (Vue) {
+        "m-terminal-node": { hash: "ec26424f", make: function (Vue) {
             const { normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -16691,7 +16691,7 @@
                                         : _createCommentVNode("", true),
                                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.shares, (share) => {
                                         return (_openBlock(), _createBlock(_component_q_item, {
-                                          key: share.username
+                                          key: share.userId
                                         }, {
                                           default: _withCtx(() => [
                                             _createVNode(_component_q_item_section, null, {
@@ -16715,7 +16715,7 @@
                                                   size: "sm",
                                                   color: "negative",
                                                   label: _ctx.labels.revoke,
-                                                  onClick: $event => (_ctx.revoke(share.username))
+                                                  onClick: $event => (_ctx.revoke(share.userId))
                                                 }, null, 8, ["label", "onClick"])
                                               ]),
                                               _: 2

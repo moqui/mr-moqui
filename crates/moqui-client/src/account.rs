@@ -18,6 +18,7 @@
 //! (plans/archive/Chat-Mesh.md §4.8, [`crate::lan`]): the pin of its server's key and the local addresses to try when
 //! the server's name cannot be reached; and its own mesh radio, when it has one (§4.7, [`crate::mesh`]).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use moqui_lib::error::Error;
@@ -52,17 +53,25 @@ pub struct Account {
         deserialize_with = "device_mode_of"
     )]
     pub device_mode: Option<DeviceMode>,
-    /// The SHA-256 of each key the server presents on a local address (hex), learned from its client config over the
-    /// public name, the last first, up to eight (the nodes behind one name may each have their own). Empty until then,
-    /// and an account with none never uses a local address.
+    /// The SHA-256 of each key the server presents on a local address (hex), as its client config listed them last over
+    /// the public name (the nodes behind one name may each have their own). Empty until then, and an account with none
+    /// never uses a local address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<String>,
+    /// When each of `pins` was last named by the server over its public name (Unix seconds). One not named for
+    /// [`PIN_DAYS`], or with no date, is not used ([`Account::good_pins`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_dates: BTreeMap<String, u64>,
     /// Local addresses the user entered (`host:port`, `host`), for a routed network with no multicast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_addresses: Vec<String>,
     /// The local addresses the server announced in its client config.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server_local: Vec<String>,
+    /// The local addresses the server's radio said since then: of these only ones in the private ranges are tried
+    /// ([`crate::lan`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mesh_local: Vec<String>,
     /// The local addresses that answered with the pinned key, the last first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remembered_local: Vec<String>,
@@ -70,6 +79,33 @@ pub struct Account {
     /// [`crate::mesh`]); none when the user set none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio: Option<RadioSetting>,
+    /// How far the server's clock was ahead of this device's when it last answered, in milliseconds, to a minute
+    /// ([`crate::lan::Routes::answered_at`]): whether a ring is late is told by the server's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
+}
+
+/// How long a pin is good after the server last named it over its public name.
+pub const PIN_DAYS: u64 = 30;
+
+/// A day in seconds.
+const DAY: u64 = 24 * 60 * 60;
+
+impl Account {
+    /// The pins good at `now` (Unix seconds): those the server named within [`PIN_DAYS`]. A date more than a day ahead
+    /// of `now` is none, as this device's clock was wrong when it was kept or is now.
+    #[must_use]
+    pub fn good_pins(&self, now: u64) -> Vec<[u8; 32]> {
+        self.pins
+            .iter()
+            .filter(|pin| {
+                self.pin_dates.get(*pin).is_some_and(|named| {
+                    *named <= now.saturating_add(DAY) && now.saturating_sub(*named) < PIN_DAYS * DAY
+                })
+            })
+            .filter_map(|pin| moqui_lib::tls_pin::parse_hex(pin))
+            .collect()
+    }
 }
 
 /// How the app reaches the account's mesh radio, and how it uses it.
@@ -217,10 +253,14 @@ impl Accounts {
         match self.stored.accounts.iter_mut().find(|kept| kept.id == account.id) {
             Some(kept) => {
                 account.device_mode = kept_mode(kept.device_mode, account.device_mode);
+                if account.pins.is_empty() {
+                    account.pin_dates = std::mem::take(&mut kept.pin_dates);
+                }
                 for (new, old) in [
                     (&mut account.pins, &mut kept.pins),
                     (&mut account.local_addresses, &mut kept.local_addresses),
                     (&mut account.server_local, &mut kept.server_local),
+                    (&mut account.mesh_local, &mut kept.mesh_local),
                     (&mut account.remembered_local, &mut kept.remembered_local),
                 ] {
                     if new.is_empty() {
@@ -230,6 +270,7 @@ impl Accounts {
                 if account.radio.is_none() {
                     account.radio = kept.radio.take();
                 }
+                account.clock_offset_ms = account.clock_offset_ms.or(kept.clock_offset_ms);
                 *kept = account;
             }
             None => self.stored.accounts.push(account),

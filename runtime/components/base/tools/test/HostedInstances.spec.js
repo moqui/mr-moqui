@@ -84,6 +84,36 @@ feature("an instance's page shows its secret bindings and its provision preview"
     },
 })
 
+// the Environments page (rendered once, in html) offers the user groups to approve and to hold recovery shares; a group
+// with nobody who could act is refused, and a pause of the environment's rollouts is not a form's to set
+feature("an environment's approver group is picked from the groups, and has a member who can act", {
+    when() {
+        const store = parameters => as(HOLDER, "../Environments/storeEnvironment", { environmentId: "SPEC_HI_PROD", ...parameters }).error
+        const nobody = store({ approverUserGroupId: "SPEC_HI_NOBODY" })
+        const held = store({ approverUserGroupId: "SPEC_HI_HOLDERS", recoveryUserGroupId: "SPEC_HI_HOLDERS", rolloutPausedReason: "a form's" })
+        ec.artifactExecution.disableAuthz()
+        const row = ec.entity.find("moqui.server.instance.InstanceEnvironment").condition("environmentId", "SPEC_HI_PROD").one()
+        ec.artifactExecution.enableAuthz()
+        ec.user.internalLoginUser("spec.hi.holder")
+        const res = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("html")
+            .render("Instances/Environments", { lastStandalone: true }, null)
+        const out = { nobody, held, row, errors: res.errorMessages.join(" "), output: String(res.output || "") }
+        ec.message.clearErrors()
+        ec.user.logoutUser()
+        return out
+    },
+    then({ nobody, held, row, errors, output }) {
+        nobody.includes("noGroup")
+        held == ""
+        row.approverUserGroupId == "SPEC_HI_HOLDERS" && row.recoveryUserGroupId == "SPEC_HI_HOLDERS"
+        !row.rolloutPausedReason
+        errors == ""
+        output.includes("Approvers_SPEC_HI_PROD")
+        output.includes("Spec hosted instance holders")
+        output.includes("recoveryUserGroupId")
+    },
+})
+
 // Rotation (rendered once, in html): an item whose lease waits for its approver, and a due one the nightly job asks an
 // approval for, say so and why; one with neither is the manager's
 feature("the rotation list says which items wait for an approval, and for what", {

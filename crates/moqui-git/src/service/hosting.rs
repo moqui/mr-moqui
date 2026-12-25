@@ -1218,6 +1218,7 @@ fn rule_value(rule: &BranchRule) -> Value {
         ("requireMergeRequest", Value::Bool(rule.require_merge_request)),
         ("requiredApprovals", Value::I64(i64::from(rule.required_approvals))),
         ("dismissStaleApprovals", Value::Bool(rule.dismiss_stale_approvals)),
+        ("excludePusherApprovals", Value::Bool(rule.exclude_pusher_approvals)),
         (
             "requiredStatusContexts",
             Value::List(rule.required_contexts.iter().map(Value::string).collect()),
@@ -1232,7 +1233,7 @@ fn rule_value(rule: &BranchRule) -> Value {
 
 /// `get#GitBranchRules`: the branch rules of a repository that name a ref (all of them without one), and what they
 /// ask together. Out: `ruleList`, `protected`, `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals`,
-/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
+/// `excludePusherApprovals`, `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
 fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = viewable(parameters) else {
         return none();
@@ -1301,6 +1302,10 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
         (
             "dismissStaleApprovals",
             Value::Bool(found.iter().any(|rule| rule.dismiss_stale_approvals)),
+        ),
+        (
+            "excludePusherApprovals",
+            Value::Bool(found.iter().any(|rule| rule.exclude_pusher_approvals)),
         ),
         (
             "requiredStatusContexts",
@@ -2131,19 +2136,33 @@ fn test_webhook(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 // ---- merging a merge request ----
 
-/// The users whose approval of merge request `mr_id` counts toward the branch rules' required approvals: approved
-/// (of `head` when the rules dismiss stale approvals) by a user who may push to repository `id` (update), decided as
-/// that user now. A viewer's review is a comment, not an approval, and an approval stops counting when its reviewer
-/// loses the push right. Its author's and its importer's (`importedByUserId`, who counts as an author) never count.
+/// The approvals of a merge request, by the branch rules of its target.
+struct Approvals {
+    /// The users whose approval counts.
+    counted: Vec<String>,
+    /// Those left out as they pushed commits that no other approval covers (`excludePusherApprovals`).
+    pushers: Vec<String>,
+}
+
+/// The approvals of merge request `request`, with its source at `head`, that count toward the required approvals of its
+/// target's `rules`: approved (of `head` when the rules dismiss stale approvals) by a user who may push to repository
+/// `id` (update), decided as that user now. A viewer's review is a comment, not an approval, and an approval stops
+/// counting when its reviewer loses the push right. Its author's and its importer's (`importedByUserId`, who counts as
+/// an author) never count, and where the rules ask it ([`BranchRule::exclude_pusher_approvals`]) neither does that of who
+/// pushed commits no other approval covers.
 fn counted_approvals(
+    provider: &GitProvider,
     facade: &EntityFacade,
     id: &str,
     request: &EntityValue,
-    head: Option<&str>,
-) -> Result<Vec<String>, LibError> {
+    head: &str,
+    rules: &[BranchRule],
+) -> Result<Approvals, LibError> {
     let mr_id = field(request, "mergeRequestId").unwrap_or_default();
     let authors = [field(request, "authorUserId"), field(request, "importedByUserId")];
-    let approved: Vec<String> = {
+    let dismiss = rules.iter().any(|rule| rule.dismiss_stale_approvals);
+    // each with the commit its reviewer read
+    let approved: Vec<(String, String)> = {
         let _rows = rows_guard();
         facade
             .find(GIT_MERGE_REQUEST_REVIEWER)?
@@ -2152,20 +2171,168 @@ fn counted_approvals(
             .order_by("userId", false)
             .list()?
             .iter()
-            .filter(|reviewer| head.is_none() || field(reviewer, "reviewedCommitId").as_deref() == head)
-            .filter_map(|reviewer| field(reviewer, "userId"))
-            .filter(|user| !authors.iter().flatten().any(|author| author == user))
+            .filter_map(|reviewer| {
+                let read = field(reviewer, "reviewedCommitId").unwrap_or_default();
+                field(reviewer, "userId").map(|user| (user, read))
+            })
+            .filter(|(_, read)| !dismiss || read == head)
+            .filter(|(user, _)| !authors.iter().flatten().any(|author| author == user))
             .collect()
     };
-    Ok(approved
+    let approved: Vec<(String, String)> = approved
         .into_iter()
-        .filter(|user| moqui_core::user::as_user(user, || may(id, "update")).unwrap_or(false))
-        .collect())
+        .filter(|(user, _)| moqui_core::user::as_user(user, || may(id, "update")).unwrap_or(false))
+        .collect();
+    let pushers = if rules.iter().any(|rule| rule.exclude_pusher_approvals) {
+        uncovered_pushers(provider, facade, id, request, head, &approved)?
+    } else {
+        Vec::new()
+    };
+    let counted = approved
+        .into_iter()
+        .map(|(user, _)| user)
+        .filter(|user| !pushers.contains(user))
+        .collect();
+    Ok(Approvals { counted, pushers })
+}
+
+/// Of the users who `approved` (each with the commit they read), those who pushed a commit the merge would bring into the
+/// target that no other counted approval covers: that is in the history of no commit another of them read. One left out
+/// covers nothing either, so it goes on until the rest cover each other.
+fn uncovered_pushers(
+    provider: &GitProvider,
+    facade: &EntityFacade,
+    id: &str,
+    request: &EntityValue,
+    head: &str,
+    approved: &[(String, String)],
+) -> Result<Vec<String>, LibError> {
+    let Ok(head) = ObjectId::from_hex(head.as_bytes()) else {
+        return Ok(Vec::new());
+    };
+    if approved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let repo = provider.repo(id)?;
+    let store = repo.store.as_ref();
+    let target = format!("refs/heads/{}", field(request, "targetRef").unwrap_or_default());
+    let tip = store.read_ref(&target)?;
+    let brought: Vec<String> = crate::revwalk::new_commits(store, &[head], tip.as_slice())?
+        .iter()
+        .map(|commit| commit.id.to_string())
+        .collect();
+    let mut repositories = vec![id.to_string()];
+    repositories.extend(field(request, "sourceRepositoryId").filter(|source| source != id));
+    let users: Vec<&str> = approved.iter().map(|(user, _)| user.as_str()).collect();
+    let pushed = pushers_of(provider, facade, &repositories, &brought, &users)?;
+    let mut uncovered: Vec<String> = Vec::new();
+    loop {
+        let before = uncovered.len();
+        for (user, _) in approved {
+            if uncovered.contains(user) || !pushed.values().any(|users| users.contains(user)) {
+                continue;
+            }
+            let mut covered: Vec<ObjectId> = tip.into_iter().collect();
+            for (other, read) in approved {
+                if other != user && !uncovered.contains(other) {
+                    // one the store no longer has (a head pushed over since) covers nothing
+                    covered.extend(
+                        ObjectId::from_hex(read.as_bytes())
+                            .ok()
+                            .and_then(|read| crate::revwalk::peel_to_commit(store, &read).ok().flatten()),
+                    );
+                }
+            }
+            let theirs = crate::revwalk::new_commits(store, &[head], &covered)?
+                .iter()
+                .any(|commit| {
+                    pushed
+                        .get(&commit.id.to_string())
+                        .is_some_and(|users| users.contains(user))
+                });
+            if theirs {
+                uncovered.push(user.clone());
+            }
+        }
+        if uncovered.len() == before {
+            return Ok(uncovered);
+        }
+    }
+}
+
+/// Who pushed each of `commits` to one of `repositories` (`GitCommitPush`). One with nobody noted is of a mirror or an
+/// import, or of a change whose note is not whole ([`crate::events::pushers_not_noted`]). Of such changes by one of
+/// `users` what each brought is read from its refs.
+fn pushers_of(
+    provider: &GitProvider,
+    facade: &EntityFacade,
+    repositories: &[String],
+    commits: &[String],
+    users: &[&str],
+) -> Result<HashMap<String, HashSet<String>>, LibError> {
+    let in_repositories = || Condition::is_in("repositoryId", repositories.iter().map(Value::string).collect());
+    let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
+    let changes = {
+        let _rows = rows_guard();
+        for chunk in commits.chunks(500) {
+            for row in facade
+                .find("moqui.resource.GitCommitPush")?
+                .condition(in_repositories())
+                .condition(Condition::is_in("commitId", chunk.iter().map(Value::string).collect()))
+                .list()?
+                .iter()
+            {
+                if let Some((commit, user)) = field(row, "commitId").zip(field(row, "userId")) {
+                    pushed.entry(commit).or_default().insert(user);
+                }
+            }
+        }
+        if commits.iter().all(|commit| pushed.contains_key(commit)) {
+            return Ok(pushed);
+        }
+        facade
+            .find("moqui.resource.GitUpdate")?
+            .condition(in_repositories())
+            .condition(Condition::is_in(
+                "userId",
+                users.iter().copied().map(Value::string).collect(),
+            ))
+            .condition(crate::events::pushers_not_noted())
+            .list()?
+    };
+    let unknown: HashSet<&String> = commits.iter().filter(|commit| !pushed.contains_key(*commit)).collect();
+    let mut found: Vec<(String, String)> = Vec::new();
+    for change in changes.iter() {
+        let Some(user) = field(change, "userId") else {
+            continue;
+        };
+        match crate::events::commits_brought(provider, facade, change) {
+            Ok(brought) => found.extend(
+                brought
+                    .into_iter()
+                    .filter(|commit| unknown.contains(commit))
+                    .map(|commit| (commit, user.clone())),
+            ),
+            // what it brought cannot be told (its commits are gone since): it may be any of them
+            Err(err) => {
+                tracing::warn!(
+                    "the commits git change {} brought were not read: {}",
+                    field(change, "updateId").unwrap_or_default(),
+                    err.message()
+                );
+                found.extend(unknown.iter().map(|commit| ((*commit).clone(), user.clone())));
+            }
+        }
+    }
+    for (commit, user) in found {
+        pushed.entry(commit).or_default().insert(user);
+    }
+    Ok(pushed)
 }
 
 /// `get#MergeRequestApprovals`: for a viewer of the merge request's repository, the approvals that count toward the
 /// target's branch rules ([`counted_approvals`]; of the current head when the rules dismiss stale approvals). Out:
-/// `approvalCount`, `approverUserIdList`.
+/// `approvalCount`, `approverUserIdList`, `pusherUserIdList` (who approved and pushed what no other approval covers).
 fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(mr_id) = text(parameters, "mergeRequestId") else {
         add_error("mergeRequestId is required");
@@ -2187,7 +2354,7 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         "repositoryId".into(),
         Value::string(field(&row, "repositoryId").unwrap_or_default()),
     );
-    let Some((_, id)) = allowed(&scoped, "view") else {
+    let Some((provider, id)) = allowed(&scoped, "view") else {
         return none();
     };
     // a hidden one is its author's and the application's
@@ -2197,16 +2364,18 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         return none();
     }
     let target = field(&row, "targetRef").unwrap_or_default();
-    let dismiss = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?
-        .iter()
-        .any(|rule| rule.dismiss_stale_approvals);
+    let found = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?;
     let head = field(&row, "headCommitId").unwrap_or_default();
-    let users = counted_approvals(facade, &id, &row, dismiss.then_some(head.as_str()))?;
+    let approvals = counted_approvals(&provider, facade, &id, &row, &head, &found)?;
     Ok(out([
-        ("approvalCount", Value::I64(users.len() as i64)),
+        ("approvalCount", Value::I64(approvals.counted.len() as i64)),
         (
             "approverUserIdList",
-            Value::List(users.iter().map(Value::string).collect()),
+            Value::List(approvals.counted.iter().map(Value::string).collect()),
+        ),
+        (
+            "pusherUserIdList",
+            Value::List(approvals.pushers.iter().map(Value::string).collect()),
         ),
     ]))
 }
@@ -2311,8 +2480,9 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     let target_ref = format!("refs/heads/{target}");
     let found = rules::rules_for(facade, &id, &target_ref)?;
-    let dismiss = found.iter().any(|rule| rule.dismiss_stale_approvals);
-    let approvals = counted_approvals(facade, &id, &row, dismiss.then(|| head.to_string()).as_deref())?.len();
+    let approvals = counted_approvals(&provider, facade, &id, &row, &head.to_string(), &found)?
+        .counted
+        .len();
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
         .values()
         .flatten()

@@ -69,8 +69,7 @@ pub struct Vision {
     tower: OnceLock<Tower>,
     loading: Mutex<()>,
     named: Mutex<VecDeque<Named>>,
-    /// How much longer an image takes on this CPU than on the one [`cpu_seconds`] is of.
-    pace: Mutex<f64>,
+    pace: Pace,
 }
 
 /// An image named: its identity and grid, and its pixels where they were just prepared.
@@ -90,7 +89,7 @@ impl Vision {
             tower: OnceLock::new(),
             loading: Mutex::new(()),
             named: Mutex::default(),
-            pace: Mutex::new(1.0),
+            pace: Pace::default(),
         };
         if matches!(vision.place, VisionPlace::Kept(_)) {
             vision.tower()?;
@@ -204,10 +203,8 @@ impl Vision {
         let encoded = tower.go_on(encoding, turn.map(|turn| started + turn), watch)?;
         work.spent += started.elapsed();
         let Some(encoded) = encoded else { return Ok(None) };
-        // a small image's time is mostly not the tower's blocks, and says nothing of a large one's
-        if self.place == VisionPlace::Cpu && work.tokens >= PACE_TOKENS {
-            let pace = work.spent.as_secs_f64() / cpu_seconds(work.tokens);
-            *self.pace.lock().unwrap_or_else(PoisonError::into_inner) = pace;
+        if self.place == VisionPlace::Cpu {
+            self.pace.took(work.tokens, work.spent);
         }
         on_host(encoded).map(Some)
     }
@@ -215,8 +212,41 @@ impl Vision {
     /// About how long an image of `tokens` takes where the tower runs on the CPU, by the last one it encoded here; `None`
     /// on a GPU, where it is a second or two.
     pub fn seconds(&self, tokens: usize) -> Option<f64> {
-        let pace = *self.pace.lock().unwrap_or_else(PoisonError::into_inner);
-        (self.place == VisionPlace::Cpu).then(|| cpu_seconds(tokens) * pace)
+        (self.place == VisionPlace::Cpu).then(|| self.pace.seconds(tokens))
+    }
+}
+
+/// How long a tower's images take on this CPU: by [`cpu_seconds`], and how many times that its last one took. The scripts
+/// refuse no call with one image by it, so that a time measured while the machine was busy is measured again.
+pub(crate) struct Pace(Mutex<f64>);
+
+impl Default for Pace {
+    fn default() -> Pace {
+        Pace(Mutex::new(1.0))
+    }
+}
+
+impl Pace {
+    /// That of a tower which does `times` the work of Qwen4's, until its first image is measured.
+    pub(crate) fn of(times: f64) -> Pace {
+        Pace(Mutex::new(times))
+    }
+
+    /// An image of `tokens` took `spent`. A small one's time is mostly not the tower's blocks: it says only that a large
+    /// one's is no longer than by that.
+    pub(crate) fn took(&self, tokens: usize, spent: Duration) {
+        let mut pace = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let measured = spent.as_secs_f64() / cpu_seconds(tokens.max(1));
+        *pace = if tokens >= PACE_TOKENS {
+            measured
+        } else {
+            pace.min(measured)
+        };
+    }
+
+    /// About how long one of `tokens` takes.
+    pub(crate) fn seconds(&self, tokens: usize) -> f64 {
+        cpu_seconds(tokens) * *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -241,4 +271,25 @@ fn on_host(image: EncodedImage) -> Result<EncodedImage> {
 fn open(device: &str) -> Result<Device> {
     let kind = moqui_ml_meta::device::DeviceKind::parse(device).map_err(|e| Error::Device(e.to_string()))?;
     crate::device::device(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pace_is_that_of_the_last_large_image_and_no_slower_than_a_small_one() {
+        let pace = Pace::of(4.0);
+        let near = |seconds: f64, times: f64| (seconds / cpu_seconds(1000) - times).abs() < 1e-3;
+        assert!(near(pace.seconds(1000), 4.0));
+        pace.took(1000, Duration::from_secs_f64(cpu_seconds(1000) * 50.0));
+        assert!(near(pace.seconds(1000), 50.0));
+        // a small one which took longer for its size says nothing, a faster one does
+        pace.took(100, Duration::from_secs_f64(cpu_seconds(100) * 90.0));
+        assert!(near(pace.seconds(1000), 50.0));
+        pace.took(100, Duration::from_secs_f64(cpu_seconds(100) * 3.0));
+        assert!(near(pace.seconds(1000), 3.0));
+        pace.took(1000, Duration::from_secs_f64(cpu_seconds(1000) * 1.5));
+        assert!(near(pace.seconds(1000), 1.5));
+    }
 }

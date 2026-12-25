@@ -621,7 +621,8 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   sent from their own phone or another app (a `sent` carbon) is stored in its pair room as theirs and not sent again
   (`ingest#Event` `ownerEcho`, honoured only from the adapter on a bridge with an owner). The account's archive
   (XEP-0313) fills a gap after the last archive id taken, kept on the bot room's mapping (`syncCursor`), so it holds
-  across a restart. Files go out through the account's HTTP upload service (XEP-0363), as this server's own file
+  across a restart; until the archive has no more, a message that comes meanwhile does not move that id on. A text of
+  the archive has the archive's time and is unread as any other; one of more than a day ago gives no push. Files go out through the account's HTTP upload service (XEP-0363), as this server's own file
   addresses need not be public. A send on another node waits until the holder's session takes it. At `trace` on
   `moqui_channels::jmp_client` every stanza in and out is logged, a form's private fields left out: a capture for
   checking against JMP, kept in the local log. Its calls are Jingle calls on the same session, to and from the SIP

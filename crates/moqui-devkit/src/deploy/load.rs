@@ -184,7 +184,7 @@ pub fn preview(factory: &ExecutionContextFactory, name: &str) -> Result<LoadPrev
 }
 
 /// [`preview`] of `staged`, a component fetched for a deploy into a directory that is not a component directory
-/// (`.staging-<name>`): it goes after the loaded components, where its directory will be.
+/// (`.staging-<name>-<random>`): it goes after the loaded components, where its directory will be.
 ///
 /// # Errors
 ///
@@ -880,7 +880,8 @@ pub enum Removed {
 
 /// Mark the component `name` loaded by a deploy as removed and move its directory aside (`.removed/` beside it), so
 /// the next start leaves it out. What it loaded stays until then; its tables and data stay after. A working clone with
-/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them.
+/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them. Files of it that are still staged are
+/// deleted.
 ///
 /// # Errors
 ///
@@ -889,6 +890,9 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
     let Some(facade) = factory.entity() else {
         return Err(Error::new("no entity facade"));
     };
+    // no deploy or update of it comes between
+    #[cfg(feature = "git")]
+    let _lock = super::git::component_lock(factory, name)?;
     let row = in_context(factory, || {
         facade.find(DEPLOYED).and_then(|find| {
             find.condition(Condition::equals("componentName", Value::string(name)))
@@ -903,14 +907,30 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
             format!("{name} was not loaded by a deploy; take it out of its component directory instead"),
         )
     })?;
+    let status = text(&row, "statusId");
+    if status == "DcpRemoved" {
+        return Err(refused(
+            ErrorKind::Conflict,
+            format!("{name} is removed already: take what stands in its component directory out of there yourself"),
+        ));
+    }
     let location = deployed_location(factory, name, &text(&row, "location"))?;
-    if text(&row, "storage") == "clone" && location.is_dir() && !confirm_dirty {
+    // one that was only staged, or whose files are back there after a deploy that failed, has nothing in place: what
+    // stands there is not its own
+    #[cfg(feature = "git")]
+    let staged_files = super::git::staged_of(&row, name, &location).is_some_and(|staged| staged.is_dir());
+    #[cfg(not(feature = "git"))]
+    let staged_files = false;
+    let staged = status == "DcpStaged" || (status == "DcpFailed" && staged_files);
+    if text(&row, "storage") == "clone" && !staged && location.is_dir() && !confirm_dirty {
         let changes = clone_changes(&location);
         if !changes.is_empty() {
             return Ok(Removed::Dirty(changes));
         }
     }
-    let moved = if location.is_dir() {
+    #[cfg(feature = "git")]
+    super::git::drop_staged(&row, name, &location);
+    let moved = if location.is_dir() && !staged {
         let parent = location.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let aside = parent
             .join(".removed")
@@ -928,8 +948,37 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
         ..LoadReport::default()
     };
     record(factory, &report, "remove", &[]);
+    forget_token(factory, &facade, name, &text(&row, "gitRepositoryId"));
     tracing::warn!(target: moqui_core::live_settings::AUDIT, "Component {name} removed; it is left out at the next start");
     Ok(Removed::MovedTo(moved))
+}
+
+/// Delete the access token kept for the fetches of the component `name`, on its row and on that of its repository: nothing
+/// fetches it any more. One that is not deleted is logged by the row it is on.
+pub(super) fn forget_token(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &moqui_core::entity::EntityFacade,
+    name: &str,
+    repository_id: &str,
+) {
+    let rows = [
+        (DEPLOYED, "componentName", name),
+        ("moqui.resource.GitRepository", "repositoryId", repository_id),
+    ];
+    for (entity, key, value) in rows.into_iter().filter(|(_, _, value)| !value.is_empty()) {
+        let cleared = in_context(factory, || {
+            facade
+                .find(entity)?
+                .condition(Condition::equals(key, Value::string(value)))
+                .disable_authz()
+                .update_all([("accessToken".to_string(), Value::Null)])
+        });
+        if let Err(err) = cleared {
+            tracing::error!(
+                "The access token of the removed component {name} was not deleted from {entity} {value}: {err}"
+            );
+        }
+    }
 }
 
 /// Keep what a load did: the component's row and a history row. A failure is logged.
@@ -968,6 +1017,9 @@ fn record(factory: &Arc<ExecutionContextFactory>, report: &LoadReport, action: &
         };
         if action != "data" && action != "remove" {
             row.set("dataTypes", Value::string(data_types.join(",")));
+        }
+        if action == "remove" {
+            row.set("stagedDirectory", Value::Null);
         }
         row.set("statusId", status_id(&report.status));
         row.set("lastReport", Value::string(text.as_str()));
