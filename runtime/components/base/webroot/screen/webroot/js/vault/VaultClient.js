@@ -232,19 +232,22 @@
         revisionsKey(vault) { return this.userId ? "moquiVault.revisions." + this.userId + "." + vault : null; }
 
         /**
-         * The highest revision opened of each item of `vault` ({itemId: revision} as a Map). localStorage is read the first time,
-         * and again (fresh) before a write: another tab may have opened a later one since, and the higher of the two stays.
+         * The highest revision opened of each item of `vault` ({itemId: revision} as a Map), read from localStorage at each call:
+         * another tab may have opened a later one since. The higher of the two stays; what was kept there and is gone was forgotten.
          */
-        revisionsKept(vault, fresh) {
+        revisionsKept(vault) {
             let seen = this.revisions.get(vault);
-            if (seen && !fresh) return seen;
             if (!seen) this.revisions.set(vault, seen = new Map());
             try {
                 const key = this.revisionsKey(vault);
-                const kept = key && global.localStorage ? JSON.parse(global.localStorage.getItem(key) || "{}") : {};
-                for (const [itemId, revision] of Object.entries(kept || {})) {
+                const kept = key && global.localStorage ? global.localStorage.getItem(key) : null;
+                // the same text as last time is not read again: a list opens many items
+                if (kept === (seen.kept || null)) return seen;
+                if (kept == null) seen.clear();
+                for (const [itemId, revision] of Object.entries(JSON.parse(kept || "{}") || {})) {
                     if ((Number(revision) || 0) > (seen.get(itemId) || 0)) seen.set(itemId, Number(revision));
                 }
+                seen.kept = kept;
             } catch (e) {
                 // a private window or a refused store keeps it for this client only
             }
@@ -273,11 +276,14 @@
             const kept = seen.get(args.item_id) || 0;
             if (out.revision < kept) return Object.assign(out, { older: true });
             if (out.revision > kept) {
-                this.revisionsKept(vault, true);
-                if (out.revision > (seen.get(args.item_id) || 0)) seen.set(args.item_id, out.revision);
+                seen.set(args.item_id, out.revision);
                 try {
                     const key = this.revisionsKey(vault);
-                    if (key && global.localStorage) global.localStorage.setItem(key, JSON.stringify(Object.fromEntries(seen)));
+                    const text = JSON.stringify(Object.fromEntries(seen));
+                    if (key && global.localStorage) {
+                        global.localStorage.setItem(key, text);
+                        seen.kept = text;
+                    }
                 } catch (e) {
                     // as above
                 }

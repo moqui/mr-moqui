@@ -78,6 +78,12 @@ test("two tabs of one user keep the highest revision either opened, and forget a
     await open(tabs[0], "a", 1);
     await open(tabs[1], "a", 5);
     await open(tabs[0], "b", 2);
+    // the first tab opened only the first revision itself: the list, an older body and a save go by the other tab's
+    assert.deepEqual(await older(tabs[0], [["a", 4], ["b", 2]]), ["a"]);
+    assert.equal((await open(tabs[0], "a", 4)).older, true);
+    tabs[0].call = async (op, args) => args;
+    assert.equal((await tabs[0].itemSeal({ vault_id: "v", item_id: "a", revision: 6 })).seen_revision, 5);
+    tabs[0].call = async (op, args) => ({ revision: args.revision });
     const loadedAnew = new window.MoquiVaultClient({ idleMinutes: 0, userId: "tabs-user" });
     assert.deepEqual(await older(loadedAnew, [["a", 4], ["b", 1]]), ["a", "b"]);
     await tabs[1].forgetSeen({ vault_id: "v" });
