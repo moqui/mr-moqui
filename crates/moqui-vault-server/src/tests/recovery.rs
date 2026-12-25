@@ -806,3 +806,42 @@ fn the_shares_given_to_one_holder_count_across_their_sessions() {
         assert!(!left.iter().any(|value| *value == text(&share, "sealed")));
     }
 }
+
+/// An unused recovery key kept for an instance is offered, without its holders, to who holds `VAULT_ADMIN`, and not to
+/// each manager of a vault; one kept for no instance is offered to both.
+#[test]
+fn a_recovery_key_kept_for_an_instance_is_offered_to_a_vault_admin() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let admin = Client::new(&facade, "admin");
+    let mut h0 = Client::new(&facade, "h0");
+    let mut h1 = Client::new(&facade, "h1");
+    grant(&facade, "VAULT_TEST_HOLDERS", "VAULT_RECOVERY", &["h0", "h1"]);
+    grant(&facade, "VAULT_TEST_ADMIN", "VAULT_ADMIN", &["admin"]);
+    let org = make_org(&mut [&mut h0, &mut h1], 2);
+    shared_vault(&mut alice, &mut []);
+    let offered = |client: &Client| {
+        let keys = client.call("list#VaultRecoveryKeys", json!({})).unwrap();
+        let keys = keys["recoveryKeyList"].as_array().unwrap().clone();
+        assert!(
+            keys.iter()
+                .all(|key| key["holders"].as_array().is_none_or(Vec::is_empty)),
+            "{keys:?}"
+        );
+        keys.len()
+    };
+    assert_eq!((offered(&alice), offered(&admin)), (1, 1));
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultRecoveryKey")
+            .unwrap()
+            .eq("recoveryKeyId", Value::string(&org.recovery_key_id))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("instanceId", Value::string("demo"));
+        row.update(&facade).unwrap();
+    });
+    assert_eq!((offered(&alice), offered(&admin)), (0, 1));
+}

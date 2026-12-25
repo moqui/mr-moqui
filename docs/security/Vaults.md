@@ -332,8 +332,8 @@ list), so a person asked to join sees it.
   holders and to its maker. A member of a vault gets the record and the maker's public key of the keys its member lists
   name, which their client checks the list with, and whether one was used. The unused keys are offered, with what each
   is kept for and without the holders, to who may turn recovery on: a manager of a shared-key vault who is not external
-  (`EXTERNAL_USER`), or a holder of `VAULT_ADMIN`, is offered those not kept for an instance, whichever group each is
-  kept for; and a manager of a vault that lists a used key, also an external one, those kept for the same group or
+  (`EXTERNAL_USER`) is offered those not kept for an instance, whichever group each is kept for; a holder of
+  `VAULT_ADMIN` those kept for an instance too; and a manager of a vault that lists a used key, also an external one, those kept for the same group or
   instance as the used one, to replace it.
 - **Turning recovery on.** A manager checks the key of the holder who made the recovery key, then lists the recovery
   key in the vault's member list (under `recovery:<id>`, with the manage role) and wraps the vault key to it

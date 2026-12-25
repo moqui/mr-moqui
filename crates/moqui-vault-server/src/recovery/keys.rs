@@ -154,9 +154,11 @@ struct Shown {
     /// The keys a member list of a vault they are a member of names, now or before: their client needs each one's record to
     /// check the list.
     named: BTreeSet<String>,
-    /// A manager of a vault with a shared key who is not external, or a holder of `VAULT_ADMIN`: the unused keys that are
-    /// not kept for an instance are offered to them, to turn recovery on.
+    /// A manager of a vault with a shared key who is not external: the unused keys that are not kept for an instance are
+    /// offered to them, to turn recovery on.
     choosing: bool,
+    /// A holder of `VAULT_ADMIN`, who is offered the unused keys kept for an instance too.
+    admin: bool,
     /// What the used keys are kept for (user group, instance) that a vault the caller manages lists now: the unused keys
     /// kept for the same are offered to them, whoever they are, to replace the used one.
     replacing: BTreeSet<(String, String)>,
@@ -214,13 +216,14 @@ impl Shown {
                 }
             }
         }
-        let choosing =
-            manages && !moqui_core::user::is_external_user(&me) || crate::common::has_permission("VAULT_ADMIN")?;
+        let choosing = manages && !moqui_core::user::is_external_user(&me);
+        let admin = crate::common::has_permission("VAULT_ADMIN")?;
         Ok(Self {
             me,
             all,
             named,
             choosing,
+            admin,
             replacing,
         })
     }
@@ -232,7 +235,7 @@ impl Shown {
             return Ok(Some(As::Whole));
         }
         let kept_for = kept_for(row);
-        let offered = self.choosing && kept_for.1.is_empty() || self.replacing.contains(&kept_for);
+        let offered = self.admin || self.choosing && kept_for.1.is_empty() || self.replacing.contains(&kept_for);
         if offered && field(row, "usedDate").is_empty() {
             return Ok(Some(As::Choice));
         }
