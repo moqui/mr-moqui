@@ -304,6 +304,20 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  private val tapWatch by lazy { TapWatch(android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat()) }
+
+  /** A tap in the page, told before the page has it: the one file it may save then needs no question ([DownloadQuestion]). */
+  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+    if (tapWatch.taps(event.actionMasked, event.x, event.y, LocationRules.obscured(event.flags))) Native.pageTappedSafe()
+    return super.dispatchTouchEvent(event)
+  }
+
+  /** The same with a keyboard or a pad. */
+  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0 && TapWatch.presses(event.keyCode)) Native.pageTappedSafe()
+    return super.dispatchKeyEvent(event)
+  }
+
   /**
    * Android's back asks the page first (docs/ui/Mobile-Client.md "Back"): a dialog, menu, sheet, pane or room it
    * opened, then the shell's own history. When the page closes nothing, Tauri's own back (its app plugin: the webview's

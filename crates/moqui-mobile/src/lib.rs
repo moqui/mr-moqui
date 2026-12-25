@@ -50,6 +50,7 @@ mod commands;
 mod contacts;
 mod dial;
 mod download;
+mod download_ask;
 mod host;
 mod join;
 mod keystore;

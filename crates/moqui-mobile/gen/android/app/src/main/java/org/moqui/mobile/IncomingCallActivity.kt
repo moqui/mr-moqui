@@ -76,15 +76,23 @@ class IncomingCallActivity : Activity() {
     }
 
     private fun show(intent: Intent) {
-        val call = CallManager.call(intent.getStringExtra(CallManager.EXTRA_CALL))
-        if (call == null || call.state != CallManager.State.RINGING) {
-            close()
-            return
-        }
+        val asked = intent.getStringExtra(CallManager.EXTRA_CALL)
+        id = asked
+        if (!showRinging()) return close()
+        // the notification's Answer is of its own call only
+        if (intent.action == CallService.ACTION_ANSWER && id == asked) answer()
+    }
+
+    /**
+     * The call that rings now is on the screen, and Answer and Decline are its ([CallRules.ringShown]): the one shown, or
+     * another once that one rings no more. Whether one rings.
+     */
+    private fun showRinging(): Boolean {
+        val call = CallManager.call(CallRules.ringShown(id, CallManager.ringingIds())) ?: return false
         id = call.id
         CallManager.ringScreenShown(this)
         setContentView(layout(call))
-        if (intent.action == CallService.ACTION_ANSWER) answer()
+        return true
     }
 
     private fun dp(value: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
@@ -151,7 +159,7 @@ class IncomingCallActivity : Activity() {
 
     private fun decline() {
         id?.let { CallManager.decline(this, it) }
-        finish()
+        if (!showRinging()) finish()
     }
 
     /**
@@ -161,9 +169,14 @@ class IncomingCallActivity : Activity() {
      * (MainActivity), so this is seldom needed.
      */
     private fun answer() {
-        val call = CallManager.call(id) ?: return finish()
         // one answer for one press: the question is open
         if (askedFor != null) return
+        val call = CallManager.call(id)?.takeIf { it.state == CallManager.State.RINGING }
+        if (call == null) {
+            // over as it was pressed: another that rings is shown, and answered by a press of its own
+            if (!showRinging()) finish()
+            return
+        }
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (call.video) wanted.add(Manifest.permission.CAMERA)
         val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -197,9 +210,13 @@ class IncomingCallActivity : Activity() {
         }
     }
 
-    /** The ring of call [ended] ended: said once the open question is answered ([close] leaves this screen under it). */
+    /**
+     * The ring of call [ended] ended: said once the open question is answered ([close] leaves this screen under it), and
+     * another call that rings takes its place on the screen.
+     */
     fun ringOver(ended: String, reason: String) {
         if (ended == askedFor) overReason = reason
+        if (ended == id) showRinging()
     }
 
     /** No call rings any more: the screen goes, but for one whose question is open. */
@@ -217,7 +234,7 @@ class IncomingCallActivity : Activity() {
             }
         )
         Log.i(CallManager.TAG, "The call $asked was over before its Answer was allowed")
-        if (CallManager.ringing() != null) {
+        if (showRinging()) {
             // another call rings on this screen
             Toast.makeText(this, text, Toast.LENGTH_LONG).show()
             return

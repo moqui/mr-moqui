@@ -74,14 +74,14 @@ pub(crate) const OWN_HEADER: &str = "x-moqui-own";
 
 /// The hooks of Android's WebView.
 pub(crate) struct MobileHooks {
-    /// The request is for the page itself, the main frame's document.
-    pub(crate) main_frame: bool,
+    /// Who asks: the page itself (the main frame's document) or a frame, for a document that is a download.
+    pub(crate) asker: crate::download::Asker,
 }
 
 impl SchemeHooks for MobileHooks {
     /// A document that is an attachment, or that the WebView does not show, is saved by the host (src/download.rs).
     fn take(&self, document: bool, upstream: Upstream, path: &str) -> Result<Response<Vec<u8>>, Box<Upstream>> {
-        crate::download::take_document(document, self.main_frame, upstream, path)
+        crate::download::take_document(document, &self.asker, upstream, path)
     }
 
     fn adapt(&self, document: bool, response: Response<Vec<u8>>) -> Response<Vec<u8>> {
@@ -235,8 +235,16 @@ fn respond(app: &AppHandle, label: &str, request: tauri::http::Request<Vec<u8>>,
             "The app's webview sends no request body this way; the page's fetch does",
         );
     }
+    let referer = request.headers().get("referer").and_then(|value| value.to_str().ok());
     let hooks = MobileHooks {
-        main_frame: request.headers().contains_key(MAIN_FRAME_HEADER),
+        asker: crate::download::Asker {
+            main_frame: request.headers().contains_key(MAIN_FRAME_HEADER),
+            own: crate::download_ask::own_referer(referer, origin),
+            url: crate::download_ask::page_address(origin, request.uri()),
+            account: crate::native::host()
+                .and_then(|host| moqui_client::app::ClientHost::page_account(host.as_ref(), label)),
+            began: crate::download_ask::gate().began(std::time::Instant::now()),
+        },
     };
     answered(app, label, request, origin, &hooks)
 }
@@ -287,6 +295,7 @@ pub(crate) async fn scheme_fetch(
     let request = fetch_request(&page, &method, &url, &headers, body.as_deref())?;
     let label = webview.label().to_string();
     let answered = tauri::async_runtime::spawn_blocking(move || {
+        crate::native::await_leave(request.uri().path(), request.body());
         let state = moqui_client_tauri::state(&app)?;
         let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             answer(&state, &label, request, &origin, &FetchHooks)

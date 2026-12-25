@@ -18,27 +18,34 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use tauri::http::Response;
 
-use super::{blob_part, drop_blobs, refused, save, saved_by_host, shown, Place, Started, Why};
+use super::{
+    blob_page, blob_part, drop_blobs, refused, save, saved_by_host, shown, stop_account, Part, Place, Started, Why,
+};
+
+/// The files being written or done: id, bytes, whether whole.
+type Files = Arc<Mutex<Vec<(String, Vec<u8>, bool)>>>;
 
 /// A Downloads folder in memory, with `room` bytes left.
 #[derive(Default)]
 struct Folder {
     room: Option<usize>,
-    /// The files being written or done: id, bytes, whether whole.
-    files: Arc<Mutex<Vec<(String, Vec<u8>, bool)>>>,
+    files: Files,
     told: Mutex<Vec<String>>,
 }
 
 struct Out {
     id: String,
     room: Option<usize>,
-    files: Arc<Mutex<Vec<(String, Vec<u8>, bool)>>>,
+    files: Files,
 }
 
 impl Write for Out {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let mut files = self.files.lock().unwrap();
-        let file = files.iter_mut().find(|(id, _, _)| *id == self.id).unwrap();
+        // a file deleted under its writer takes the bytes, as Android's does
+        let Some(file) = files.iter_mut().find(|(id, _, _)| *id == self.id) else {
+            return Ok(bytes.len());
+        };
         if self.room.is_some_and(|room| file.1.len() + bytes.len() > room) {
             return Err(Error::from_raw_os_error(28));
         }
@@ -84,6 +91,25 @@ impl Place for Folder {
 impl Folder {
     fn told(&self) -> Vec<String> {
         std::mem::take(&mut *self.told.lock().unwrap())
+    }
+}
+
+/// [`save`] for an account that is here.
+fn saved(folder: &Folder, name: &str, from: &mut dyn Read) -> Result<u64, Why> {
+    save(folder, "here", &|| true, (name, ""), from)
+}
+
+/// The tests of a page's own files, one at a time: a page that goes takes every one's.
+static PAGES: Mutex<()> = Mutex::new(());
+
+/// A [`Part`] of a file: its first with a name, the rest with its id.
+fn part(id: Option<u32>, name: Option<&str>, text: &str, end: bool) -> Part {
+    Part {
+        id,
+        name: name.map(str::to_string),
+        kind: None,
+        data: base64::engine::general_purpose::STANDARD.encode(text),
+        end,
     }
 }
 
@@ -175,11 +201,11 @@ fn a_document_the_webview_cannot_show_is_saved_and_a_page_is_not() {
 fn a_file_is_there_only_whole() {
     let folder = Folder::default();
     assert_eq!(
-        save(&folder, "a.bin", "", &mut vec![7_u8; 200_000].as_slice()),
+        saved(&folder, "a.bin", &mut vec![7_u8; 200_000].as_slice()),
         Ok(200_000)
     );
     assert_eq!(folder.told(), ["a.bin saved"]);
-    assert_eq!(save(&folder, "b.bin", "", &mut Cut(100_000)), Err(Why::Cut));
+    assert_eq!(saved(&folder, "b.bin", &mut Cut(100_000)), Err(Why::Cut));
     assert_eq!(folder.told(), ["b.bin cut"]);
     let files = folder.files.lock().unwrap();
     assert_eq!(files.len(), 1);
@@ -191,7 +217,7 @@ fn a_file_is_there_only_whole() {
         ..Folder::default()
     };
     assert_eq!(
-        save(&full, "c.bin", "", &mut vec![7_u8; 200_000].as_slice()),
+        saved(&full, "c.bin", &mut vec![7_u8; 200_000].as_slice()),
         Err(Why::Space)
     );
     assert_eq!(full.told(), ["c.bin space"]);
@@ -200,29 +226,128 @@ fn a_file_is_there_only_whole() {
 
 #[test]
 fn a_pages_own_file_comes_in_parts_and_goes_with_its_page() {
+    let _pages = PAGES.lock().unwrap();
     let folder = Arc::new(Folder::default());
     let place: Arc<dyn Place> = Arc::<Folder>::clone(&folder);
-    let data = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
-    let id = blob_part(&place, None, Some("../a.txt"), Some("text/plain"), &data("one "), false).unwrap();
-    assert_eq!(blob_part(&place, Some(id), None, None, &data("two"), true), Ok(id));
+    let page = blob_page();
+    let take = |part: Part| blob_part(&place, page, "a", part, &|_, _| true);
+    let id = take(part(None, Some("../a.txt"), "one ", false)).unwrap();
+    assert_eq!(take(part(Some(id), None, "two", true)), Ok(id));
     assert_eq!(folder.told(), ["a.txt saved"]);
     assert_eq!(folder.files.lock().unwrap()[0].1, b"one two");
-    assert!(
-        blob_part(&place, Some(id), None, None, &data("three"), true).is_err(),
-        "whole already"
-    );
-    assert!(blob_part(&place, None, Some("b"), None, "not base64!", true).is_err());
+    assert!(take(part(Some(id), None, "three", true)).is_err(), "whole already");
+    let mut wrong = part(None, Some("b"), "", true);
+    wrong.data = "not base64!".to_string();
+    assert!(take(wrong).is_err());
 
     // an empty file is one
-    blob_part(&place, None, Some("empty.txt"), None, "", true).unwrap();
+    take(part(None, Some("empty.txt"), "", true)).unwrap();
     assert_eq!(folder.told(), ["empty.txt saved"]);
 
+    // the person said no: nothing is started
+    let no = blob_part(&place, page, "a", part(None, Some("no.txt"), "one", true), &|_, _| {
+        false
+    });
+    assert!(no.is_err() && folder.told().is_empty());
+    assert_eq!(folder.files.lock().unwrap().len(), 2);
+
     // its page went before its end
-    let id = blob_part(&place, None, Some("c.txt"), None, &data("one"), false).unwrap();
+    let id = take(part(None, Some("c.txt"), "one", false)).unwrap();
     drop_blobs(folder.as_ref());
     assert_eq!(folder.told(), ["c.txt cut"]);
-    assert!(blob_part(&place, Some(id), None, None, &data("two"), true).is_err());
+    assert!(take(part(Some(id), None, "two", true)).is_err());
     assert_eq!(folder.files.lock().unwrap().len(), 2);
+}
+
+/// A part that is being written as its page goes: no other part comes, so the file goes and gives its turn back.
+#[test]
+fn a_part_written_after_its_page_went_ends_its_file() {
+    let _pages = PAGES.lock().unwrap();
+    let folder = Arc::new(Folder::default());
+    let place: Arc<dyn Place> = Arc::<Folder>::clone(&folder);
+    for _ in 0..40 {
+        let page = blob_page();
+        let gone = blob_part(
+            &place,
+            page,
+            "a",
+            part(None, Some("late.txt"), "one", false),
+            &|_, _| {
+                drop_blobs(folder.as_ref());
+                true
+            },
+        );
+        assert!(gone.is_err());
+        assert_eq!(folder.told(), ["late.txt cut"]);
+    }
+    assert!(folder.files.lock().unwrap().is_empty());
+}
+
+/// An account removed while its files come: they stop, none is left, and another account's go on.
+#[test]
+fn a_removed_accounts_downloads_stop_with_no_file_left() {
+    /// A body that never ends, whose account is removed after its first part.
+    struct Endless<'a>(&'a Folder, u32);
+    impl Read for Endless<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            assert!(self.1 < 5, "read on");
+            if self.1 == 2 {
+                stop_account(self.0, "other");
+                assert_eq!(self.0.told(), Vec::<String>::new());
+                stop_account(self.0, "removed");
+            }
+            out.fill(7);
+            Ok(out.len())
+        }
+    }
+    let _pages = PAGES.lock().unwrap();
+    let folder = Arc::new(Folder::default());
+    let ended = save(
+        folder.as_ref(),
+        "removed",
+        &|| true,
+        ("a.bin", ""),
+        &mut Endless(&folder, 0),
+    );
+    assert_eq!(ended, Err(Why::Account));
+    assert_eq!(folder.told(), ["a.bin account"], "told once");
+    assert!(folder.files.lock().unwrap().is_empty());
+
+    // removed before its first byte
+    let none = save(folder.as_ref(), "removed", &|| false, ("b.bin", ""), &mut Cut(5));
+    assert_eq!(none, Err(Why::Account));
+    assert_eq!(folder.told(), ["b.bin account"]);
+
+    // a page's own file
+    let place: Arc<dyn Place> = Arc::<Folder>::clone(&folder);
+    blob_part(
+        &place,
+        blob_page(),
+        "removed",
+        part(None, Some("c.txt"), "one", false),
+        &|_, _| true,
+    )
+    .unwrap();
+    stop_account(folder.as_ref(), "removed");
+    assert_eq!(folder.told(), ["c.txt account"]);
+
+    // removed while a part of it is on its way, the last one too
+    for end in [false, true] {
+        let late = blob_part(
+            &place,
+            blob_page(),
+            "removed",
+            part(None, Some("d.txt"), "one", end),
+            &|_, _| {
+                stop_account(folder.as_ref(), "removed");
+                true
+            },
+        );
+        assert!(late.is_err());
+        assert_eq!(folder.told(), ["d.txt account"]);
+    }
+    assert!(folder.files.lock().unwrap().is_empty());
 }
 
 #[test]

@@ -19,6 +19,8 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.annotation.RequiresApi
@@ -27,6 +29,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The files the pages download, in the phone's Downloads (src/download.rs, through JNI; docs/ui/Mobile-Client.md,
@@ -35,8 +39,8 @@ import java.util.Collections
  * the app's own Download folder, under a name of its own until it is whole.
  *
  * The person is told in a message and a notification, whose tap opens the file with an app they choose and whose button
- * shares it. Nothing is opened by itself, and a file the phone could install or run is never opened from here: its tap
- * shows the system's Downloads ([DownloadRules.runnable]).
+ * shares it, each file's its own ([codes]). Nothing is opened by itself, and a file the phone could install or run is
+ * never opened from here: its tap shows the system's Downloads ([DownloadRules.runnable]).
  */
 object Downloads {
     private const val TAG = "moqui-mobile"
@@ -104,9 +108,14 @@ object Downloads {
         var shown = name
         if (inMediaStore) {
             uri = Uri.parse(id)
-            val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-            check(app.contentResolver.update(uri, values, null, null) == 1) { "MediaStore no longer has the file" }
-            // MediaStore numbers a name it has already
+            // MediaStore numbers a name it has already, but only to 31: then the file takes another name, by the time
+            DownloadRules.keep(name, java.time.LocalDateTime.now()) { other ->
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                    if (other != null) put(MediaStore.Downloads.DISPLAY_NAME, other)
+                }
+                check(app.contentResolver.update(uri, values, null, null) == 1) { "MediaStore no longer has the file" }
+            }
             app.contentResolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) shown = it.getString(0) ?: name
             }
@@ -133,6 +142,7 @@ object Downloads {
             DownloadRules.Reason.CUT -> app.getString(R.string.download_cut, name)
             DownloadRules.Reason.REFUSED -> app.getString(R.string.download_refused, name, status)
             DownloadRules.Reason.MANY -> app.getString(R.string.download_many, name)
+            DownloadRules.Reason.ACCOUNT -> app.getString(R.string.download_account, name)
             DownloadRules.Reason.OTHER -> app.getString(R.string.download_failed, name)
         }
         tell(app, id.ifEmpty { name }, text, builder(app).setContentTitle(name).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)))
@@ -226,6 +236,19 @@ object Downloads {
         }
     }
 
+    /**
+     * The request codes of a file's Open and Share. Both are Android's chooser with the file in its extras, by which
+     * Android does not tell two PendingIntents apart: with a code of another file's one would open that file. Counted in
+     * the preferences, as a notification outlives the process.
+     */
+    @Synchronized
+    private fun codes(app: Context): Pair<Int, Int> {
+        val prefs = app.getSharedPreferences("moqui-downloads", Context.MODE_PRIVATE)
+        val (codes, next) = DownloadRules.codes(prefs.getInt("nextCode", 0))
+        prefs.edit().putInt("nextCode", next).commit()
+        return codes
+    }
+
     private fun saved(app: Context, id: String, uri: Uri, name: String, type: String) {
         val text = app.getString(if (inMediaStore) R.string.download_saved else R.string.download_saved_app, name)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -238,19 +261,130 @@ object Downloads {
         val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(read)
         send.clipData = ClipData.newRawUri(name, uri)
         val share = Intent.createChooser(send, name).addFlags(read)
-        val code = id.hashCode()
+        val (openCode, shareCode) = codes(app)
         tell(
             app, id, text,
             builder(app).setContentTitle(name).setContentText(text)
-                .setContentIntent(PendingIntent.getActivity(app, code, open, flags))
-                .addAction(0, app.getString(R.string.download_share), PendingIntent.getActivity(app, code + 1, share, flags)),
+                .setContentIntent(PendingIntent.getActivity(app, openCode, open, flags))
+                .addAction(0, app.getString(R.string.download_share), PendingIntent.getActivity(app, shareCode, share, flags)),
+        )
+    }
+}
+
+/**
+ * The app's own question before a page saves a file with no tap of the person's (src/download_ask.rs `Gate`, which asks one
+ * at a time; docs/ui/Mobile-Client.md, Downloads): the file's name and the server's, guarded as the vault's question is
+ * ([VaultConfirm]).
+ */
+object DownloadQuestion {
+    /** The longest the question waits: no answer is a no. */
+    private const val WAIT_S = 60L
+
+    private val main = Handler(Looper.getMainLooper())
+    /** The page shown, by Rust's count. */
+    @Volatile private var page = 0L
+    /** The question open. */
+    private var shown: android.app.AlertDialog? = null
+
+    /**
+     * `yes` or `no` for the file [name] of the page numbered [page], from the server [server] (empty: the app's own page),
+     * or `notAsked` when the app is not in front. Waits for the answer, so never on the main thread.
+     */
+    @JvmStatic
+    fun ask(context: Context, name: String, server: String, page: Long): String {
+        val activity = CallManager.appActivity()
+        if (activity == null || !LocationShare.foreground) return "notAsked"
+        val app = context.applicationContext
+        val waiting = CountDownLatch(1)
+        var answer = "notAsked"
+        main.post {
+            if (activity.isFinishing || activity.isDestroyed || page < this.page) {
+                waiting.countDown()
+                return@post
+            }
+            answer = "no"
+            val dialog = ObscuredTouches.show(
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle(R.string.download_ask_title)
+                    .setMessage(app.getString(R.string.download_ask_text, server.ifEmpty { app.getString(R.string.app_name) }, name))
+                    .setPositiveButton(R.string.download_ask_save) { _, _ -> answer = "yes" }
+                    .setNegativeButton(R.string.download_ask_no, null)
+                    .setOnDismissListener {
+                        shown = null
+                        waiting.countDown()
+                    }
+            ) { created -> LocationShare.guardWindow(created) }
+            shown = dialog
+            LocationShare.guardSend(dialog)
+        }
+        if (!waiting.await(WAIT_S, TimeUnit.SECONDS)) {
+            main.post { shown?.dismiss() }
+            return "no"
+        }
+        return answer
+    }
+
+    /** The page numbered [page] is the one shown now: the question of a page before it goes. */
+    @JvmStatic
+    fun page(page: Long) {
+        this.page = page
+        main.post { shown?.dismiss() }
+    }
+}
+
+/**
+ * Which touches of the app's window are a tap (MainActivity): one finger down and up again within [slop] pixels, not
+ * through another app's window. A scroll, a pinch and a touch taken back are none.
+ */
+class TapWatch(private val slop: Float) {
+    private var down: Pair<Float, Float>? = null
+
+    /** Whether the touch event ([action], as `MotionEvent.getActionMasked`) ends a tap. */
+    fun taps(action: Int, x: Float, y: Float, obscured: Boolean): Boolean {
+        val from = down
+        when (action) {
+            MotionEvent.ACTION_DOWN -> down = if (obscured) null else Pair(x, y)
+            MotionEvent.ACTION_MOVE -> if (from != null && moved(from, x, y)) down = null
+            MotionEvent.ACTION_UP -> {
+                down = null
+                return from != null && !obscured && !moved(from, x, y)
+            }
+            else -> down = null
+        }
+        return false
+    }
+
+    private fun moved(from: Pair<Float, Float>, x: Float, y: Float) = Math.hypot((x - from.first).toDouble(), (y - from.second).toDouble()) > slop
+
+    companion object {
+        /** Whether a key pressed acts on what has the focus, as a tap does. */
+        fun presses(keyCode: Int): Boolean = keyCode in listOf(
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A
         )
     }
 }
 
 /** [Downloads]' decisions that need no Android (JVM-tested: DownloadRulesTest). */
 object DownloadRules {
-    enum class Reason { SPACE, CUT, REFUSED, MANY, OTHER }
+    enum class Reason { SPACE, CUT, REFUSED, MANY, ACCOUNT, OTHER }
+
+    /** The request codes of the file numbered [next] (its Open, its Share), no other file's, and the next file's number. */
+    fun codes(next: Int): Pair<Pair<Int, Int>, Int> = Pair(Pair(next, next + 1), next + 2)
+
+    /**
+     * A file kept by [take], under its own name (null), else under [name] with the time [now] in it: once more, whose
+     * failure is the file's.
+     */
+    fun keep(name: String, now: java.time.LocalDateTime, take: (String?) -> Unit) {
+        try {
+            take(null)
+        } catch (err: IllegalStateException) {
+            // MediaStore's word that it numbers this name no further
+            val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+            val time = now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss"))
+            take("${name.substring(0, dot)} $time${name.substring(dot)}")
+        }
+    }
 
     /** Why a file was not saved, as src/download.rs `Why::text` says it, with the server's status when it refused. */
     fun reason(why: String): Pair<Reason, Int> {
@@ -260,6 +394,7 @@ object DownloadRules {
             "cut" -> Reason.CUT
             "refused" -> Reason.REFUSED
             "many" -> Reason.MANY
+            "account" -> Reason.ACCOUNT
             else -> Reason.OTHER
         } to status
     }

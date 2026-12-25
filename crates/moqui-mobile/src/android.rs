@@ -37,6 +37,7 @@ use jni::strings::JNIStr;
 use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
 
 use crate::download::{Place, Started, Why};
+use crate::download_ask::Answer;
 use crate::keystore::Sealer;
 
 /// The JVM and the application context the native code handed over (`Native.init`).
@@ -1445,4 +1446,46 @@ impl Place for PhoneDownloads {
             log::error!("Downloads: a file not saved was not told: {err}");
         }
     }
+}
+
+/// Whether the person wants a file that a page saves with no tap of theirs (`DownloadQuestion.ask`): `name`, from the
+/// server `server`, for the page numbered `page`. Waits for the answer, so never on the main thread.
+pub(crate) fn download_ask(name: &str, server: &str, page: u64) -> Result<Answer, String> {
+    let answer = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.DownloadQuestion"))?;
+        let (name, server) = (env.new_string(name)?, env.new_string(server)?);
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("ask"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;"),
+                &[
+                    JValue::Object(app),
+                    JValue::Object(&name),
+                    JValue::Object(&server),
+                    JValue::Long(page.cast_signed()),
+                ],
+            )?
+            .l()?;
+        env.cast_local::<jni::objects::JString>(answer)?.try_to_string(env)
+    })?;
+    Ok(match answer.as_str() {
+        "yes" => Answer::Yes,
+        "no" => Answer::No,
+        _ => Answer::NotAsked,
+    })
+}
+
+/// The page numbered `page` is the one shown now: a question of the one before goes (`DownloadQuestion.page`).
+pub(crate) fn download_page(page: u64) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.DownloadQuestion"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("page"),
+            jni_sig!("(J)V"),
+            &[JValue::Long(page.cast_signed())],
+        )?;
+        Ok(())
+    })
 }

@@ -165,6 +165,11 @@
     <string name="download_cut">%1$s was not saved: the connection was lost. Try again.</string>
     <string name="download_refused">%1$s was not saved: the server refused it (%2$d)</string>
     <string name="download_many">%1$s was not saved: too many downloads at once. Try again when they are done.</string>
+    <string name="download_account">%1$s was not saved: its account was removed</string>
+    <string name="download_ask_title">Save a file?</string>
+    <string name="download_ask_text">A page of %1$s wants to save this file on the phone. The app saw no tap for it.\n\n%2$s</string>
+    <string name="download_ask_save">Save</string>
+    <string name="download_ask_no">Don\'t save</string>
     <string name="download_failed">%1$s was not saved on this phone</string>
     <!-- a call over before its Answer was allowed the camera or the microphone (IncomingCallActivity.kt) -->
     <string name="call_over">The call ended before it was answered.</string>

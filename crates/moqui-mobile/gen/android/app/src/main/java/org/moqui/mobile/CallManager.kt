@@ -161,6 +161,9 @@ object CallManager {
 
     fun ringing(): Call? = calls.values.firstOrNull { it.state == State.RINGING }
 
+    /** The calls that ring, the oldest first. */
+    fun ringingIds(): List<String> = calls.values.filter { it.state == State.RINGING }.map { it.id }
+
     /**
      * A ring: its account, the one whose keys opened it, or for an unsealed ring the one account its push id can be
      * (found by Rust on the opener's thread, which does no network work), then shown.

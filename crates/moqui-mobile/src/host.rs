@@ -882,6 +882,9 @@ impl ClientHost for MobileHost {
 
     fn socket_event(&self, page: &str, id: u64, event: &Value) {
         if page == MAIN {
+            if let Some((leg, generation)) = event["text"].as_str().and_then(crate::calls::joined_frame) {
+                moqui_lib::sync::lock(&self.legs).bound(leg, generation);
+            }
             self.eval(&format!(
                 "window.__moquiSocketEvent && window.__moquiSocketEvent({id}, {event})"
             ));
@@ -1131,6 +1134,8 @@ impl ShellHost for MobileHost {
     }
 
     fn cancel_package_downloads(&self, account: &str) {
+        // and what its pages were downloading
+        crate::download::account_removed(account);
         #[cfg(target_os = "android")]
         if let Err(err) = crate::android::package_worker_cancel(None, account) {
             log::warn!("The account's offline map workers were not cancelled: {err}");

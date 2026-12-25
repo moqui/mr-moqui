@@ -362,6 +362,12 @@ fn an_attachment_is_named_without_a_directory() {
     // a page's name for a file it made, by the same rules
     assert_eq!(file_name("../../.profile"), "profile");
     assert_eq!(file_name(""), "download");
+    // white space that would put the extension out of sight
+    assert_eq!(
+        file_name(&format!("invoice.pdf{}.apk", " \u{a0}\u{3000}".repeat(30))),
+        "invoice.pdf .apk"
+    );
+    assert_eq!(file_name("a b\u{3000}c.txt"), "a b\u{3000}c.txt");
 }
 
 /// SEC-CLI-87: a character that reorders or hides the name's text (a right-to-left override, a zero-width space) is

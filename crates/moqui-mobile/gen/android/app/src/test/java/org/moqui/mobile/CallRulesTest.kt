@@ -214,4 +214,14 @@ class CallRulesTest {
         assertFalse(CallRules.askContacts(granted = false, askedBefore = true))
         assertFalse(CallRules.askContacts(granted = true, askedBefore = false))
     }
+
+    /** A call that ends under Android's question leaves the ring screen to the one that rings after it. */
+    @Test
+    fun theRingScreenShowsTheCallThatRings() {
+        assertEquals("a", CallRules.ringShown("a", listOf("a")))
+        assertEquals("b", CallRules.ringShown("a", listOf("b")))
+        assertEquals("b", CallRules.ringShown("b", listOf("a", "b")))
+        assertEquals("a", CallRules.ringShown(null, listOf("a", "b")))
+        assertNull(CallRules.ringShown("a", emptyList()))
+    }
 }

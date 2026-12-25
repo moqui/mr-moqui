@@ -97,15 +97,35 @@ the Kotlin `Downloads`):
   the account's server for it with the account's key, as a fetch of the page's. A link to another site is not taken.
 - **A file the page made** (a blob or `data:` link, `moqui.saveBlob`): the bridge sends it in parts (`download_blob`).
 
+**Whose download it is** (`src/download_ask.rs`). A tap, or Enter, Space or a pad's press, allows one download with no
+question, for ten seconds, so a page may fetch what it saves first. The activity sees the tap
+(`MainActivity.dispatchTouchEvent`), not the page, whose script can call the commands itself. Any other download is asked
+about in the app's own dialog (`DownloadQuestion`), with the file's name and the server's: one question at a time, the
+page's others waiting for its answer. A no, or no answer in a minute, refuses the page's downloads that follow no tap
+until a page loads. With the app not in front the file is refused, without a question. A tap by an accessibility service
+(TalkBack) does not reach the activity, so there the question is asked. The shell's own page needs none for the files it
+makes and links; an attachment it goes to does.
+
+**Frames.** An attachment is saved for the page's main frame and for a frame of the same origin that is not sandboxed;
+another frame's is refused and logged. The WebView does not say which frame asked, so two things are checked: the
+request's `Referer` is of the page's origin (a sandboxed document, a `data:` one and another site's have none of it), and
+the page says it has the frame (`frame_script`). While the page has a sandboxed frame or another site's, it vouches only
+for a frame whose `src` is the file's address. A blob link in a frame saves nothing.
+
 The body is written as it comes, never held whole. The file is pending in MediaStore, which no other app sees, until it
 is whole; one that is refused, cut or finds no space is deleted, and one left by an ended process goes at the next
 start. The server's name for a file (else the link's) is made a plain one: no directory, leading dot, control character
-or character that reorders the name, at most 200 bytes with its extension kept; MediaStore numbers a name it has already.
-Up to 16 run at once.
+or character that reorders the name, a run of white space made one, at most 200 bytes with its extension kept. MediaStore
+numbers a name it has already, up to 31; the next file of the name has the time in it (`DownloadRules.keep`). Up to 16 run
+at once.
+
+When an account is removed from the app its downloads stop, no file of them is left, and the person is told. Files saved
+before stay in the phone's Downloads: they are the person's, and the app does not delete them.
 
 A message on the screen and a notification say that the file is in Downloads, or why it was not saved. The
 notification's tap opens the file with an app the person picks, and Share hands it on; nothing opens by itself, and a file the
-phone could install or run (`DownloadRules.runnable`) has its tap show the system's Downloads instead. Android 8 and 9
+phone could install or run (`DownloadRules.runnable`) has its tap show the system's Downloads instead. Each file's tap and
+Share are intents of its own (`DownloadRules.codes`). Android 8 and 9
 have no Downloads an app may write without a permission: there the file is in the app's own Download folder, opened and
 shared through the FileProvider.
 
@@ -356,8 +376,12 @@ and at the start screen Back leaves the app.
   with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
   here as at any new document, and the host leaves them for the page that could not (`calls::Legs`: the leg of each
   call, held ones too, as the page's `joined` said it; one `leaveCall` each, by the leg's id), so the others hear it at
-  once. A second within a minute ends the activity, after the same. When Android ends the app's whole process nothing is
-  left to say so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the app's whole process.
+  once. The leave has five seconds, and a person who comes back is not put out by it: a leave not sent yet is dropped as
+  they join again, the join waits for one on its way (`native::await_leave`), and it names the lost page's connection
+  (`generation`, from the socket's `joined`), so the server refuses one that comes after the next page's. A second
+  within a minute ends the activity, after the same. When Android ends the app's whole process nothing is left to say
+  so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the
+  app's whole process.
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
@@ -401,7 +425,8 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   video call is answered with sound alone. Without the microphone the page joins, to hear and see the others, and says
   that they do not hear it. What was refused at the Answer is not asked again to join (`MainActivity.requestPermissions`).
   When the ring ended while the question was open, the ring screen stays to say so (ended, or answered or declined on
-  another device).
+  another device). When another call rings by then the screen shows that one, and its Answer and Decline are that call's
+  (`CallRules.ringShown`).
 - **A network change in a call.** `MainActivity`'s `NetworkWatch` (a `ConnectivityManager` default-network callback,
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no

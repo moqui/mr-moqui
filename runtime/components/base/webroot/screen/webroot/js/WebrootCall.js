@@ -722,15 +722,19 @@
                 state.facing = state.facing === "user" ? "environment" : "user";
                 video = { facingMode: state.facing };
             }
+            const tx = call.cameraTx;
+            // the call over, or its camera taken out or changed, while the browser asked or opened it: not this camera's call
+            const over = () => call.cameraTx !== tx || state.localStream !== stream;
             return media.getUserMedia({ video }).then((got) => {
                 const track = got.getVideoTracks()[0];
-                if (!track || !call.cameraTx) return false;
-                return call.cameraTx.sender.replaceTrack(track).then(() => {
+                if (!track || over()) return call.stopStream(got);
+                return tx.sender.replaceTrack(track).then(() => {
+                    if (over()) return call.stopStream(got);
                     old.stop();
                     track.enabled = !state.cameraOff;
                     call.setTracks(stream.getAudioTracks().concat([track]));
                     return true;
-                });
+                }, () => call.stopStream(got));
             }, () => false);
         },
         // the microphones, cameras and speakers this browser has (for the speaker and flip buttons), once media is open
@@ -1108,6 +1112,11 @@
                 video: video ? (s.videoIn ? { deviceId: { exact: s.videoIn } } : { width: 1280, height: 720 }) : false
             };
         },
+        // a stream that came once its call was over, or that another took the place of: its camera and microphone go off
+        stopStream(stream) {
+            if (stream && stream !== state.localStream) stream.getTracks().forEach((track) => track.stop());
+            return false;
+        },
         getMedia(video) {
             const media = root.navigator && root.navigator.mediaDevices;
             if (!media || !media.getUserMedia) return Promise.resolve(null);
@@ -1148,10 +1157,14 @@
             state.audioOnly = !video;
             state.startedAt = state.startedAt || Date.now();
             const keep = publishOnly ? null : options.stream || state.localStream;
+            // the call may be over, or joined again, while the keys, the person's permission or the camera are waited for
+            const attempt = (call.joinAttempt = (call.joinAttempt || 0) + 1);
+            const over = () => state.current !== callSessionId || attempt !== call.joinAttempt;
             return call.prepareKeys(callSessionId, legId).then(() => {
+                if (over()) return call.stopStream(keep);
                 const media = keep ? Promise.resolve(keep) : publishOnly ? Promise.resolve(null) : call.getMedia(video);
                 return media.then((stream) => {
-                    if (state.current !== callSessionId) return;
+                    if (over()) return call.stopStream(stream);
                     if (!stream && !publishOnly) state.error = t("No microphone or camera: you can hear and see the others, they cannot hear or see you.");
                     state.localStream = stream;
                     // with push-to-talk the microphone starts off and the call unmuted: the others hear it while it is held
@@ -4237,15 +4250,20 @@
                 if (media && media.enumerateDevices) media.enumerateDevices().then((list) => (this.devices = list), () => null);
             },
             startPreview() {
-                if (this.preview || this.inThis) return;
+                if (this.preview || this.previewAsking || this.inThis) return;
+                const asking = (this.previewAsking = {});
                 moqui.call.getMedia(this.video && !this.call.settings.cameraOff).then((stream) => {
-                    if (!stream || this.inThis) { if (stream) stream.getTracks().forEach((tr) => tr.stop()); return; }
+                    // the screen left, another device picked or the call over while the browser asked: not this preview's any more
+                    const late = this.previewAsking !== asking;
+                    if (!late) this.previewAsking = null;
+                    if (late || !stream || this.inThis || (this.known && this.known.status === "ended")) { moqui.call.stopStream(stream); return; }
                     this.preview = stream;
                     this.listDevices();
                     this.startMeter(stream);
                 });
             },
             stopPreview(keep) {
+                this.previewAsking = null;
                 if (this.meter) { cancelAnimationFrame(this.meter.frame); try { this.meter.ctx.close(); } catch (e) { /* closed */ } this.meter = null; }
                 if (this.preview && !keep) this.preview.getTracks().forEach((tr) => tr.stop());
                 this.preview = null;
@@ -4849,6 +4867,7 @@
         },
         beforeUnmount() {
             clearInterval(this.poll);
+            this.gone = true;
             if (this.preview && !this.inCall) this.preview.getTracks().forEach((track) => track.stop());
         },
         methods: {
@@ -4864,7 +4883,11 @@
                 });
             },
             startPreview() {
-                call.getMedia(this.video).then((stream) => { this.preview = stream; });
+                call.getMedia(this.video).then((stream) => {
+                    // the page left, or the call joined or over, while the browser asked
+                    if (this.gone || !["lobby", "waiting"].includes(this.phase)) call.stopStream(stream);
+                    else this.preview = stream;
+                });
             },
             join() {
                 const name = String(this.name || "").trim();

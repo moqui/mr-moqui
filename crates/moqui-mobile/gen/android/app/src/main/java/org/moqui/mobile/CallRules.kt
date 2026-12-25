@@ -65,6 +65,12 @@ object CallRules {
     }
 
     /**
+     * The call the ring screen shows: [shown] while it is one of those that ring ([ringing], the oldest first), else the
+     * first that does. Null: none rings.
+     */
+    fun ringShown(shown: String?, ringing: List<String>): String? = shown?.takeIf { it in ringing } ?: ringing.firstOrNull()
+
+    /**
      * Whether the page's own question for [wanted] is answered No without asking again: a permission the person has just
      * refused at this call's Answer ([refused]), until the page has joined the call.
      */

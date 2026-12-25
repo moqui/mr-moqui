@@ -21,8 +21,12 @@
 //!   own request is, from the account's server alone, with its key;
 //! - a file the page made itself, a blob ([`download_blob`], from the bridge, in parts).
 //!
+//! A download that follows no tap of the person's is asked about first (`crate::download_ask`); one that a frame started
+//! is taken only from a frame of the page's own origin that is not sandboxed.
+//!
 //! A body is written as it comes, never held whole. The file is nobody's until it is whole ([`Place`]): a download that
-//! is refused or cut, or that finds no space, leaves none and says so. Nothing saved is opened by itself.
+//! is refused or cut, that finds no space, or whose account is removed ([`account_removed`]), leaves none and says so.
+//! Nothing saved is opened by itself.
 
 // The phone's Downloads are Android's; the rules are tested on the desktop.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -31,12 +35,16 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use moqui_client::proxy::{attachment_name, file_name, header, Upstream};
 use moqui_client_tauri::scheme::{answer, plain, SchemeHooks};
+use moqui_client_tauri::SHELL_ORIGIN;
 use tauri::http::{Response, StatusCode};
 use tauri::{AppHandle, Webview};
+
+use crate::download_ask::{frame_script, gate, Answer, Began};
 
 /// Downloads under way at once, past which one more is refused: a page cannot start them without end.
 const AT_ONCE: usize = 16;
@@ -60,6 +68,8 @@ pub(crate) enum Why {
     Many,
     /// The phone did not take the file.
     Place,
+    /// Its account was removed.
+    Account,
 }
 
 impl Why {
@@ -71,6 +81,7 @@ impl Why {
             Why::Refused(status) => format!("refused {status}"),
             Why::Many => "many".to_string(),
             Why::Place => "place".to_string(),
+            Why::Account => "account".to_string(),
         }
     }
 
@@ -183,11 +194,14 @@ pub(crate) fn saved_by_host(
 }
 
 /// Copy a body to a started file: why not, if it did not come whole or was not taken whole. `from`'s error is the
-/// connection's: a body shorter than its server said is one.
-fn copy(from: &mut dyn Read, out: &mut dyn Write) -> Result<u64, (Why, String)> {
+/// connection's: a body shorter than its server said is one. It ends once `goes_on` says no.
+fn copy(from: &mut dyn Read, out: &mut dyn Write, goes_on: &dyn Fn() -> bool) -> Result<u64, (Why, String)> {
     let mut chunk = vec![0_u8; CHUNK];
     let mut written = 0_u64;
     loop {
+        if !goes_on() {
+            return Err((Why::Account, "its account was removed".to_string()));
+        }
         let read = match from.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => read,
@@ -202,20 +216,76 @@ fn copy(from: &mut dyn Read, out: &mut dyn Write) -> Result<u64, (Why, String)> 
     Ok(written)
 }
 
-/// Save `from` as `name` in `place`, and have the person told how it went.
-pub(crate) fn save(place: &dyn Place, name: &str, kind: &str, from: &mut dyn Read) -> Result<u64, Why> {
+/// A download being written, for [`account_removed`]: its account, name, and id at its place once it has one.
+struct Run {
+    account: String,
+    name: String,
+    id: Option<String>,
+}
+
+/// The downloads being written, by a number of their own.
+fn runs() -> &'static Mutex<HashMap<u32, Run>> {
+    static RUNS: OnceLock<Mutex<HashMap<u32, Run>>> = OnceLock::new();
+    RUNS.get_or_init(Mutex::default)
+}
+
+/// Save `from` as `name` in `place` for `account`, and have the person told how it went. `account_here` says whether the
+/// account is here still, asked once a removal would stop the download.
+pub(crate) fn save(
+    place: &dyn Place,
+    account: &str,
+    account_here: &dyn Fn() -> bool,
+    (name, kind): (&str, &str),
+    from: &mut dyn Read,
+) -> Result<u64, Why> {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let number = NEXT.fetch_add(1, Ordering::SeqCst);
+    let run = Run {
+        account: account.to_string(),
+        name: name.to_string(),
+        id: None,
+    };
+    moqui_lib::sync::lock(runs()).insert(number, run);
+    // whether it is this download's to end: not once the removal ended it, and told the person
+    let mine = || moqui_lib::sync::lock(runs()).remove(&number).is_some();
+    if !account_here() {
+        if mine() {
+            place.failed(None, name, Why::Account);
+        }
+        return Err(Why::Account);
+    }
     let mut started = match place.start(name, kind) {
         Ok(started) => started,
         Err(err) => {
             log::error!("Downloads: a file was not started: {err}");
-            place.failed(None, name, Why::Place);
+            if mine() {
+                place.failed(None, name, Why::Place);
+            }
             return Err(Why::Place);
         }
     };
-    let copied = copy(from, &mut started.out);
+    let goes_on = match moqui_lib::sync::lock(runs()).get_mut(&number) {
+        Some(run) => {
+            run.id = Some(started.id.clone());
+            true
+        }
+        None => false,
+    };
+    if !goes_on {
+        // removed as the file was made, so the removal knew of none
+        drop(started.out);
+        place.failed(Some(&started.id), name, Why::Account);
+        return Err(Why::Account);
+    }
+    let copied = copy(from, &mut started.out, &|| {
+        moqui_lib::sync::lock(runs()).contains_key(&number)
+    });
     let Started { out, id } = started;
     // closed before it is shown, or goes
     drop(out);
+    if !mine() {
+        return Err(Why::Account);
+    }
     match copied {
         Ok(written) => finish(place, &id, name, kind).map(|()| written),
         Err((why, err)) => {
@@ -224,6 +294,30 @@ pub(crate) fn save(place: &dyn Place, name: &str, kind: &str, from: &mut dyn Rea
             Err(why)
         }
     }
+}
+
+/// The account `account` is removed from the app: its downloads end, with no file left, and the person is told. What
+/// was saved before stays.
+pub(crate) fn account_removed(account: &str) {
+    stop_account(place().as_ref(), account);
+}
+
+/// [`account_removed`], at `place`.
+pub(crate) fn stop_account(place: &dyn Place, account: &str) {
+    let ended: Vec<Run> = moqui_lib::sync::lock(runs())
+        .extract_if(|_, run| run.account == account)
+        .map(|(_, run)| run)
+        .collect();
+    for run in ended {
+        place.failed(run.id.as_deref(), &run.name, Why::Account);
+    }
+    let files: Vec<Blob> = {
+        let mut blobs = moqui_lib::sync::lock(blobs());
+        *blobs.removed.entry(account.to_string()).or_default() += 1;
+        let ended = blobs.files.extract_if(|_, blob| blob.account == account);
+        ended.map(|(_, blob)| blob).collect()
+    };
+    end_blobs(place, files, Why::Account);
 }
 
 /// A whole file shown.
@@ -258,23 +352,112 @@ impl Drop for Turn {
     }
 }
 
-/// Save a server's answer on a thread of its own: the scheme's worker, or the command, answers the page at once.
-fn save_answer(name: String, upstream: Upstream) {
-    let place = place();
+/// A download the page started: when, for which account, and whether by the app's own page (the shell), whose downloads
+/// need no question.
+#[derive(Clone, Debug)]
+struct Asked {
+    began: Began,
+    account: String,
+    shell: bool,
+}
+
+impl Asked {
+    /// Whether the download may be saved as `name`: the shell's, one that follows a tap, or one the person says yes to.
+    /// Waits for the answer.
+    fn allowed(&self, name: &str) -> bool {
+        self.shell || {
+            let allowed = gate().allows(self.began, |page| ask(name, page));
+            if !allowed {
+                log::info!("Downloads: a file that followed no tap is not saved");
+            }
+            allowed
+        }
+    }
+
+    /// Tell the person why there is no file, when they started it; a page that did it by itself is only logged.
+    fn not_saved(&self, name: &str, why: Why) {
+        if self.shell || gate().take_tap(self.began) {
+            place().failed(None, name, why);
+        } else {
+            log::info!("Downloads: a file that followed no tap was not saved: {}", why.text());
+        }
+    }
+}
+
+/// Ask the person whether the page's file `name` is saved, in the app's own dialog, naming the server.
+fn ask(name: &str, page: u64) -> Answer {
+    let server = crate::native::host()
+        .and_then(|host| host.page.app_server())
+        .unwrap_or_default();
+    #[cfg(target_os = "android")]
+    return crate::android::download_ask(name, &server, page)
+        .inspect_err(|err| log::error!("Downloads: the question did not show: {err}"))
+        .unwrap_or(Answer::NotAsked);
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("No dialog here for {name} of {server} on page {page}");
+        Answer::NotAsked
+    }
+}
+
+/// Save a server's answer on a thread of its own: the scheme's worker, or the command, answers the page at once. Of a
+/// `frame`'s, given by its address, the page is asked first which frames it has ([`page_vouches`]).
+fn save_answer(name: String, upstream: Upstream, asked: Asked, frame: Option<String>) {
     let Some(turn) = Turn::take() else {
-        place.failed(None, &name, Why::Many);
+        asked.not_saved(&name, Why::Many);
         return;
     };
     let kind = header(&upstream.headers, "content-type").unwrap_or("").to_string();
     let started = std::thread::Builder::new().name("download".to_string()).spawn(move || {
         let _turn = turn;
-        if let Ok(written) = save(place.as_ref(), &name, &kind, &mut upstream.into_reader()) {
+        if let Some(url) = frame {
+            if !page_vouches(&url) {
+                log::warn!("Downloads: a file is refused to a frame that is sandboxed or another origin's");
+                return;
+            }
+        }
+        if !asked.allowed(&name) {
+            return;
+        }
+        let account_here = || {
+            crate::native::host().is_some_and(|host| {
+                moqui_client_tauri::state(&host.app).is_ok_and(|state| state.core.account(&asked.account).is_some())
+            })
+        };
+        let mut from = upstream.into_reader();
+        let saved = save(
+            place().as_ref(),
+            &asked.account,
+            &account_here,
+            (&name, &kind),
+            &mut from,
+        );
+        if let Ok(written) = saved {
             log::info!("Downloads: a file of {written} bytes is saved");
         }
     });
     if let Err(err) = started {
         log::error!("Downloads: a download did not start: {err}");
     }
+}
+
+/// How long the page may take to say which frames it has.
+const VOUCH: Duration = Duration::from_secs(5);
+
+/// Whether the page has the frame that asked for `url` as one of its own origin, not sandboxed ([`frame_script`]); no
+/// when it does not say.
+fn page_vouches(url: &str) -> bool {
+    use tauri::Manager;
+    let window = crate::native::host().and_then(|host| host.app.get_webview_window(crate::host::MAIN));
+    let Some(window) = window else {
+        return false;
+    };
+    let (said, says) = std::sync::mpsc::channel();
+    let asked = window.eval_with_callback(frame_script(url), move |answer| {
+        // the wait may be over
+        let _ = said.send(answer.trim() == "true");
+    });
+    asked.is_ok() && says.recv_timeout(VOUCH).unwrap_or(false)
 }
 
 /// The 204 a page is answered whose document the host saves: it stays as it is.
@@ -284,19 +467,42 @@ fn stays() -> Response<Vec<u8>> {
     response
 }
 
-/// [`SchemeHooks::take`] for the WebView's own requests: a document the host saves; with `main_frame`, the page that
-/// went to it is the page again.
+/// Who asked for a document of the WebView's own requests, as [`take_document`] needs it.
+pub(crate) struct Asker {
+    /// The page itself, the main frame.
+    pub(crate) main_frame: bool,
+    /// A document of the page's own origin started it (`download_ask::own_referer`): of a frame's.
+    pub(crate) own: bool,
+    /// The request's address.
+    pub(crate) url: String,
+    /// The page's account, none while it has none.
+    pub(crate) account: Option<String>,
+    /// When it came.
+    pub(crate) began: Began,
+}
+
+/// [`SchemeHooks::take`] for the WebView's own requests: a document the host saves; in the main frame, the page that
+/// went to it is the page again. A frame's is saved only from a frame of the page's own origin.
 pub(crate) fn take_document(
     document: bool,
-    main_frame: bool,
+    asker: &Asker,
     upstream: Upstream,
     path: &str,
 ) -> Result<Response<Vec<u8>>, Box<Upstream>> {
-    let Some(name) = saved_by_host(document, main_frame, upstream.status, &upstream.headers, path) else {
+    let Some(name) = saved_by_host(document, asker.main_frame, upstream.status, &upstream.headers, path) else {
         return Err(Box::new(upstream));
     };
-    save_answer(name, upstream);
-    if main_frame {
+    if !asker.main_frame && !asker.own {
+        log::warn!("Downloads: a file is refused to a frame of another origin, or a sandboxed one");
+        return Ok(stays());
+    }
+    let asked = Asked {
+        began: asker.began,
+        account: asker.account.clone().unwrap_or_default(),
+        shell: false,
+    };
+    save_answer(name, upstream, asked, (!asker.main_frame).then(|| asker.url.clone()));
+    if asker.main_frame {
         if let Some(host) = crate::native::host() {
             host.page.stayed();
         }
@@ -308,6 +514,7 @@ pub(crate) fn take_document(
 /// the server's name for it, else the link's.
 struct SaveHooks {
     name: String,
+    asked: Asked,
 }
 
 impl SchemeHooks for SaveHooks {
@@ -318,6 +525,8 @@ impl SchemeHooks for SaveHooks {
         save_answer(
             upstream.attachment_name().unwrap_or_else(|| self.name.clone()),
             upstream,
+            self.asked.clone(),
+            None,
         );
         Ok(stays())
     }
@@ -330,7 +539,7 @@ impl SchemeHooks for SaveHooks {
 
 /// The page follows a link with `download` to `url` on its own origin: fetched as a fetch of the page's is, and saved
 /// as the server names it, else as `name` (the link's, else the path's last part). An answer that is no file is told
-/// to the person.
+/// to the person who tapped the link.
 #[tauri::command]
 pub(crate) async fn download_url(
     app: AppHandle,
@@ -339,6 +548,7 @@ pub(crate) async fn download_url(
     url: String,
     name: Option<String>,
 ) -> Result<(), String> {
+    let began = gate().began(Instant::now());
     let (page, origin) = crate::scheme::page_of(&app, &webview, nonce.as_deref())?;
     let request = crate::scheme::fetch_request(&page, "GET", &url, &HashMap::new(), None)?;
     let last = request.uri().path().rsplit('/').next().unwrap_or("").to_string();
@@ -350,14 +560,25 @@ pub(crate) async fn download_url(
     // the blocking client, as scheme_fetch
     tauri::async_runtime::spawn_blocking(move || {
         let state = moqui_client_tauri::state(&app)?;
-        let hooks = SaveHooks { name: name.clone() };
+        let asked = Asked {
+            began,
+            account: state
+                .account_of(&label)
+                .map(|(account, _)| account.id)
+                .unwrap_or_default(),
+            shell: origin == SHELL_ORIGIN,
+        };
+        let hooks = SaveHooks {
+            name: name.clone(),
+            asked: asked.clone(),
+        };
         let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             answer(&state, &label, request, &origin, &hooks)
         }))
         .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Not answered"));
         let why = refused(&response);
         if let Some(why) = why {
-            place().failed(None, &name, why);
+            asked.not_saved(&name, why);
         }
         Ok(())
     })
@@ -383,12 +604,29 @@ struct Blob {
     started: Started,
     name: String,
     kind: String,
+    account: String,
     _turn: Turn,
 }
 
-/// The pages' own files being saved, by the number their page has for them.
-fn blobs() -> &'static Mutex<HashMap<u32, Blob>> {
-    static BLOBS: OnceLock<Mutex<HashMap<u32, Blob>>> = OnceLock::new();
+/// The files the page shown makes itself, being saved.
+#[derive(Default)]
+struct Blobs {
+    /// The page shown, counted: a file whose part was being written as its page went is not taken back.
+    page: u64,
+    /// By the number their page has for them.
+    files: HashMap<u32, Blob>,
+    /// How often each account was removed: a file whose part was being written then is not taken back either.
+    removed: HashMap<String, u64>,
+}
+
+impl Blobs {
+    fn removals(&self, account: &str) -> u64 {
+        self.removed.get(account).copied().unwrap_or(0)
+    }
+}
+
+fn blobs() -> &'static Mutex<Blobs> {
+    static BLOBS: OnceLock<Mutex<Blobs>> = OnceLock::new();
     BLOBS.get_or_init(Mutex::default)
 }
 
@@ -403,48 +641,81 @@ pub(crate) struct Part {
     end: bool,
 }
 
-/// A file the page made, a [`Part`] at a time: its id.
-#[tauri::command(async)]
-pub(crate) fn download_blob(
+/// A file the page made, a [`Part`] at a time: its id. Its first part waits for the person's answer when it follows no
+/// tap.
+#[tauri::command]
+pub(crate) async fn download_blob(
     app: AppHandle,
     webview: Webview,
     nonce: Option<String>,
     part: Part,
 ) -> Result<u32, String> {
-    crate::scheme::page_of(&app, &webview, nonce.as_deref())?;
-    let (name, kind) = (part.name.as_deref(), part.kind.as_deref());
-    blob_part(&place(), part.id, name, kind, &part.data, part.end)
+    let began = gate().began(Instant::now());
+    let page = blob_page();
+    let (_, origin) = crate::scheme::page_of(&app, &webview, nonce.as_deref())?;
+    let label = webview.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = moqui_client_tauri::state(&app)?;
+        let asked = Asked {
+            began,
+            account: state
+                .account_of(&label)
+                .map(|(account, _)| account.id)
+                .unwrap_or_default(),
+            shell: origin == SHELL_ORIGIN,
+        };
+        blob_part(&place(), page, &asked.account, part, &|name, why| match why {
+            Some(why) => {
+                asked.not_saved(name, why);
+                false
+            }
+            None => asked.allowed(name),
+        })
+    })
+    .await
+    .map_err(|err| format!("The part was not saved: {err}"))?
 }
 
-/// [`download_blob`], to `place`.
+/// The page shown, for [`blob_part`].
+pub(crate) fn blob_page() -> u64 {
+    moqui_lib::sync::lock(blobs()).page
+}
+
+/// [`download_blob`] of the page `page`, to `place`. `allowed` says whether the file of this name may be started, or is
+/// told why it is not.
 pub(crate) fn blob_part(
     place: &Arc<dyn Place>,
-    id: Option<u32>,
-    name: Option<&str>,
-    kind: Option<&str>,
-    data: &str,
-    end: bool,
+    page: u64,
+    account: &str,
+    part: Part,
+    allowed: &dyn Fn(&str, Option<Why>) -> bool,
 ) -> Result<u32, String> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
-    if data.len() > PART_MAX {
+    if part.data.len() > PART_MAX {
         return Err("The part is too large".to_string());
     }
-    let part = base64::engine::general_purpose::STANDARD
-        .decode(data)
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&part.data)
         .map_err(|_| "The part is not base64".to_string())?;
+    let mut removals = moqui_lib::sync::lock(blobs()).removals(account);
     // out of the map while its part is written, so another file's does not wait
-    let (id, mut blob) = match id {
+    let (id, mut blob) = match part.id {
         Some(id) => {
-            let blob = moqui_lib::sync::lock(blobs()).remove(&id);
-            (id, blob.ok_or("Not a file being saved")?)
+            let mut kept = moqui_lib::sync::lock(blobs());
+            let blob = kept.files.remove(&id).ok_or("Not a file being saved")?;
+            removals = kept.removals(&blob.account);
+            (id, blob)
         }
         None => {
-            let name = file_name(name.unwrap_or(""));
+            let name = file_name(part.name.as_deref().unwrap_or(""));
             let Some(turn) = Turn::take() else {
-                place.failed(None, &name, Why::Many);
+                allowed(&name, Some(Why::Many));
                 return Err("Too many downloads at once".to_string());
             };
-            let kind = kind.unwrap_or("").to_string();
+            if !allowed(&name, None) {
+                return Err("The person did not ask for this file".to_string());
+            }
+            let kind = part.kind.unwrap_or_default();
             let started = place.start(&name, &kind).inspect_err(|err| {
                 log::error!("Downloads: a file was not started: {err}");
                 place.failed(None, &name, Why::Place);
@@ -453,38 +724,70 @@ pub(crate) fn blob_part(
                 started,
                 name,
                 kind,
+                account: account.to_string(),
                 _turn: turn,
             };
             (NEXT.fetch_add(1, Ordering::SeqCst), blob)
         }
     };
-    if let Err((why, err)) = copy(&mut part.as_slice(), &mut blob.started.out) {
+    if let Err((why, err)) = copy(&mut bytes.as_slice(), &mut blob.started.out, &|| true) {
         log::warn!("Downloads: a page's file was not saved ({}): {err}", why.text());
-        drop(blob.started.out);
-        place.failed(Some(&blob.started.id), &blob.name, why);
+        end_blobs(place.as_ref(), vec![blob], why);
         return Err(format!("The file was not saved: {}", why.text()));
     }
-    if end {
+    if moqui_lib::sync::lock(blobs()).removals(&blob.account) != removals {
+        end_blobs(place.as_ref(), vec![blob], Why::Account);
+        return Err("The account was removed".to_string());
+    }
+    if part.end {
         drop(blob.started.out);
         finish(place.as_ref(), &blob.started.id, &blob.name, &blob.kind).map_err(|why| why.text())?;
-    } else {
-        moqui_lib::sync::lock(blobs()).insert(id, blob);
+        return Ok(id);
     }
-    Ok(id)
+    let mut kept = moqui_lib::sync::lock(blobs());
+    let removed = kept.removals(&blob.account) != removals;
+    if kept.page == page && !removed {
+        kept.files.insert(id, blob);
+        return Ok(id);
+    }
+    // its page or its account went while the part was written, and no other part comes
+    drop(kept);
+    end_blobs(
+        place.as_ref(),
+        vec![blob],
+        if removed { Why::Account } else { Why::Cut },
+    );
+    Err("The page went".to_string())
 }
 
-/// The page went with its own files not whole: they go.
+/// Files that are not whole go, and the person is told why.
+fn end_blobs(place: &dyn Place, files: Vec<Blob>, why: Why) {
+    for blob in files {
+        drop(blob.started.out);
+        place.failed(Some(&blob.started.id), &blob.name, why);
+    }
+}
+
+/// The page went: its own files not whole go, and an open question of its with it.
 pub(crate) fn page_gone() {
+    let page = gate().page_gone();
+    #[cfg(target_os = "android")]
+    if let Err(err) = crate::android::download_page(page) {
+        log::warn!("Downloads: the question of a page that went was not taken back: {err}");
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = page;
     drop_blobs(place().as_ref());
 }
 
-/// [`page_gone`], at `place`.
+/// [`page_gone`]'s files, at `place`.
 pub(crate) fn drop_blobs(place: &dyn Place) {
-    let left = std::mem::take(&mut *moqui_lib::sync::lock(blobs()));
-    for blob in left.into_values() {
-        drop(blob.started.out);
-        place.failed(Some(&blob.started.id), &blob.name, Why::Cut);
-    }
+    let left = {
+        let mut blobs = moqui_lib::sync::lock(blobs());
+        blobs.page += 1;
+        std::mem::take(&mut blobs.files)
+    };
+    end_blobs(place, left.into_values().collect(), Why::Cut);
 }
 
 /// The phone's Downloads.

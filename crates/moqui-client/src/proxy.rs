@@ -485,7 +485,7 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
 const NAME_MAX: usize = 200;
 
 /// `name`, a server's or a page's, as a plain name to save a file under, with no directory in it; `download` when
-/// nothing is left of it.
+/// nothing is left of it. A run of white space is one, so a long one does not put the extension out of sight.
 #[must_use]
 pub fn file_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or("");
@@ -500,6 +500,15 @@ pub fn file_name(name: &str) -> String {
             } else {
                 c
             }
+        })
+        .collect();
+    let mut space = false;
+    let name: String = name
+        .chars()
+        .filter(|c| {
+            let again = space && c.is_whitespace();
+            space = c.is_whitespace();
+            !again
         })
         .collect();
     let name = name.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
