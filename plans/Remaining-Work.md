@@ -133,7 +133,6 @@ Dashboards); the deliberate differences from Java are in [Parity-Diffs](Parity-D
 | System messages | `queueAckMessage` (System › Integrations › SystemMessageDetail) queues no acknowledgement: the framework ships no `produce#AckSystemMessage` producer a message type can name (its format is a decision); with one, the ack is sent once its row commits (`sendNow`, default true) | [Admin-Screens-Down F139](archive/Admin-Screens-Down.md#leftovers-nov-12-2026) |
 | Tests | One moqui-desktop test failed once (117 of 118) in `./moq test-clients tauri mobile desktop` on master after the OF3 merge, 2026-11-27; it passed in eight runs alone and two through `./moq test-clients desktop`, so its name was not caught: record it the next time it fails | `crates/moqui-desktop` |
 | Tests | mr-boss `PeopleAccess` (and at times `PeoplePositions`) failed in full runs on rows other People specs left (Nov 11 and 12, 2026); all 28 People specs passed together on Dec 4 (121 features), and `PeopleFoundationWalk`'s expectations were brought up to People P10 and A6 in mr-boss `5d8f6140`. Look again only if a full mr-boss run fails them | [Admin-Screens-Down, Finishing](archive/Admin-Screens-Down.md#finishing-nov-11-and-12-2026) |
-| Today | The Today panel puts every item of the day on its page: 421 items made a page of 1.4 MB in 5.4 s (2026-12-24, a loaded machine). The first 50 of each group, with a link to the rest, would end it; it changes what a person sees, so it is the owner's choice | mr-boss `CommonsServices.xml` `get#TodayView` (`itemLimit`) |
 
 ## Entity Watch
 
@@ -225,7 +224,6 @@ work in [Future-Plans](Future-Plans.md#desktop-and-mobile-apps). Checked against
 
 | Item | Source |
 |---|---|
-| A repository made with an import address (`ironstone.projects.CodeServices.create#Repository`) imports in the transaction that makes it, so a slow malware scan can outlast it. Importing after the commit, as a mirror's first fetch does since 2026-12-24, would leave an empty repository and a warning when the import fails, in place of nothing: the owner's choice, advised | MySQL and files, 2026-12-24 |
 | PDF fonts, cmaps and JPEG 2000 or JBIG2 images (pdf.js `standard_fonts`, `cmaps` and `wasm` are not vendored: License-Review) | mr-boss `plan/impl-drawers-commons.md` §5 M8 |
 | WebDAV: locks are per server (a client stays on one, `resource/locks.rs`), dead properties are not kept, no quota properties | [Sync](../docs/interfaces/Sync.md) |
 
