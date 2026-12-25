@@ -585,8 +585,11 @@ fn roll_dkim_key_as_allowed(
         .is_some_and(|text| text == "true");
     let current = key().map_err(Error::new)?;
     let current_selector = selector();
+    // one that is there and cannot be read is not taken for none: another would be made over it
     let read_next = || -> Result<Option<DkimKey>, Error> {
-        moqui_core::context::conf_env::secret_set(DKIM_KEY_NEXT)
+        moqui_core::context::conf_env::try_secret(DKIM_KEY_NEXT)
+            .map_err(|err| Error::new(format!("the coming DKIM key could not be read: {err}")))?
+            .filter(|text| !text.trim().is_empty() && !text.trim().ends_with("CHANGEME"))
             .map(|text| DkimKey::parse(&text).map_err(Error::new))
             .transpose()
     };
