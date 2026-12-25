@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_core::context::{Error, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
 use moqui_core::listeners::{Actor, Change};
 use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, SharesAuth, UnsealInput};
 use serde_json::{json, Value};
@@ -195,15 +196,43 @@ impl Acted {
 
     /// Record how it ended, for the peer `uid`: a line of the audit log, and a row of the audit table with `facade`,
     /// where the database is open. Why it failed is in the operator's answer alone.
-    fn record(&self, facade: Option<&moqui_core::entity::EntityFacade>, uid: u32, outcome: &str) {
+    fn record(&self, facade: Option<&EntityFacade>, uid: u32, outcome: &str) {
+        self.log(uid, outcome);
+        if let Some(facade) = facade {
+            self.row(facade, uid, outcome);
+        }
+    }
+
+    /// The line of the audit log.
+    fn log(&self, uid: u32, outcome: &str) {
         tracing::warn!(
             target: moqui_core::live_settings::AUDIT,
             "Operator command {:?} by uid {uid}: {outcome}",
             self.what
         );
-        if let Some(facade) = facade {
-            let summary = format!("{}: {outcome}, by moqui operator (uid {uid})", self.what);
-            moqui_core::service::keys::audit_operator(facade, self.entity, &self.subject, &summary);
+    }
+
+    /// The row of the audit table.
+    fn row(&self, facade: &EntityFacade, uid: u32, outcome: &str) {
+        let summary = format!("{}: {outcome}, by moqui operator (uid {uid})", self.what);
+        moqui_core::service::keys::audit_operator(facade, self.entity, &self.subject, &summary);
+    }
+
+    /// The row of a seal that is done, with the database that was open before it, written on a thread of its own: a
+    /// database that does not answer holds the operator's answer up for [`SEAL_ROW`] at most.
+    fn row_after_seal(self, facade: EntityFacade, uid: u32, outcome: String) {
+        let (written, wait) = std::sync::mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("moqui-operator-audit".to_string())
+            .spawn(move || {
+                self.row(&facade, uid, &outcome);
+                let _ = written.send(());
+            });
+        if started.is_err() || wait.recv_timeout(SEAL_ROW).is_err() {
+            tracing::error!(
+                "The audit row of the seal was not written within {} s: the audit log has its record",
+                SEAL_ROW.as_secs()
+            );
         }
     }
 
@@ -219,6 +248,9 @@ impl Acted {
         }
     }
 }
+
+/// How long the audit row of a seal may keep the operator waiting for the answer.
+const SEAL_ROW: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Run one request line for a peer with `access` whose user id is `uid`, which the record of a command that changes
 /// something names ([`Acted`], the audit log of a listener change).
@@ -242,15 +274,23 @@ pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Valu
     }
     let acted = Acted::of(&request);
     let sealing = request.command == "seal";
+    // the keys are dropped before anything waits for the database, which the seal then closes
+    let open = if sealing { database(keeper) } else { None };
     if let Some(acted) = acted.as_ref().filter(|_| sealing) {
-        // it closes the database, so its row is written before
-        acted.record(database(keeper).as_ref(), uid, "asked");
+        acted.log(uid, "asked");
     }
     let answer = command(keeper, uid, request);
     if let Some(acted) = acted {
-        // a server that is not up yet, and a seal with no server, have the log alone
-        let facade = if sealing { None } else { database(keeper) };
-        acted.record(facade.as_ref(), uid, &Acted::outcome(&answer));
+        let outcome = Acted::outcome(&answer);
+        if sealing {
+            acted.log(uid, &outcome);
+            if let Some(facade) = open {
+                acted.row_after_seal(facade, uid, outcome);
+            }
+        } else {
+            // a server that is not up yet has the log alone
+            acted.record(database(keeper).as_ref(), uid, &outcome);
+        }
     }
     match answer {
         Ok(answer) => answer,
@@ -840,7 +880,7 @@ fn settled(keeper: &Keeper) -> Option<String> {
 /// [`accept`] on the database `facade` of a server that is stopped, recorded for the user `uid` as [`run`] does.
 pub(super) fn accept_stopped(
     keeper: &Keeper,
-    facade: Option<moqui_core::entity::EntityFacade>,
+    facade: Option<EntityFacade>,
     name: &str,
     uid: u32,
 ) -> Result<Value, Error> {
@@ -855,7 +895,7 @@ pub(super) fn accept_stopped(
 }
 
 /// `secret-accept`: the stored secrets a restored database holds from before are taken, `name`'s or `all`.
-fn accept(keeper: &Keeper, facade: Option<moqui_core::entity::EntityFacade>, name: &str) -> Result<Value, Error> {
+fn accept(keeper: &Keeper, facade: Option<EntityFacade>, name: &str) -> Result<Value, Error> {
     let facade = facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))?;
     let (taken, failed) = secrets::operator_accept(keeper, &facade, name)?;
     Ok(json!({"ok": true, "accepted": taken, "failed": failed}))
@@ -869,7 +909,7 @@ fn secret_name(name: Option<String>) -> Result<String, Error> {
 }
 
 /// The entity facade of the server this keeper's runtime runs, once its database is open: where a SecretValue is kept.
-fn database(keeper: &Keeper) -> Option<moqui_core::entity::EntityFacade> {
+fn database(keeper: &Keeper) -> Option<EntityFacade> {
     serving(keeper).ok().and_then(|factory| factory.entity())
 }
 
