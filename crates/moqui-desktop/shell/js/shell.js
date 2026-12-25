@@ -61,7 +61,39 @@
             else home();
         }, (err) => { console.info("No link taken from the app", err); home(); });
     };
-    window.moquiShell = Object.freeze({ poke: () => takeOpen(false) });
+    const PENDING_SIGN_IN_KEY = "moqui.shell.pendingSignIn";
+    const normalizeReturnPath = (raw) => {
+        if (typeof raw !== "string") return "";
+        const trimmed = raw.trim();
+        if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed) || trimmed.startsWith("//")) return "";
+        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return "";
+        if (!trimmed.startsWith("/") && !trimmed.startsWith("#") && !trimmed.startsWith("?")) return "";
+        return trimmed;
+    };
+    const takePendingSignIn = () => {
+        try {
+            const raw = window.sessionStorage && window.sessionStorage.getItem(PENDING_SIGN_IN_KEY);
+            if (!raw) return null;
+            window.sessionStorage.removeItem(PENDING_SIGN_IN_KEY);
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== "object") return null;
+            return {
+                reason: String(parsed.reason || "").trim().slice(0, 200),
+                returnPath: normalizeReturnPath(parsed.returnPath)
+            };
+        } catch (err) { return null; }
+    };
+    let lastState = { accounts: [] };
+    window.moquiShell = Object.freeze({
+        poke: () => takeOpen(false),
+        requireSignIn: (opts) => {
+            const given = opts && typeof opts === "object" ? opts : {};
+            const reason = String(given.reason || "").trim().slice(0, 200);
+            const returnPath = normalizeReturnPath(given.returnPath);
+            signIn(lastState, "", true, "", reason, returnPath);
+            return { status: "signin", reason, returnPath };
+        }
+    });
 
     // A Vue app of a bundled screen, with Quasar and the client's components, mounted on #shell (the one mounted before
     // is unmounted first).
@@ -74,7 +106,7 @@
         showing = root;
         const app = window.Vue.createApp(root, props);
         const quasarOptions = {
-            config: Object.assign({ brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" } },
+            config: Object.assign({ dark: "auto", brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" } },
                 (config && config.quasar) || {}),
             plugins: qvt.quasarPlugins(window.Quasar)
         };
@@ -106,9 +138,16 @@
 
     // Each start's retries stop when another start, a sign-in or the shell's own mount takes over.
     let attempt = 0;
-    const signIn = (state, failed, asked, retryServer) => {
+    const signIn = (state, failed, asked, retryServer, reason, returnPath) => {
         attempt++;
-        return mount("Shell/SignIn", { state, failed: failed || "", asked: !!asked, retryServer: retryServer || "" }, null);
+        return mount("Shell/SignIn", {
+            state,
+            failed: failed || "",
+            asked: !!asked,
+            retryServer: retryServer || "",
+            reason: reason || "",
+            returnPath: normalizeReturnPath(returnPath)
+        }, null);
     };
 
     // The last settings and apps the server gave this account (MoquiLib scopedKey): a server that restarts or does not
@@ -166,22 +205,33 @@
         let asked = null;
         let failedBefore = "";
         let retryServer = "";
+        let reason = "";
+        let returnPath = "";
         let state = { accounts: [] };
+        const pending = takePendingSignIn();
+        if (pending) {
+            reason = pending.reason;
+            returnPath = pending.returnPath;
+            asked = true;
+        }
         // the browser storage of accounts the host deleted goes first (a shared device's account signed out)
         host.state().then((given) => (host.clearScopes ? host.clearScopes(given && given.clearScopes) : Promise.resolve()).then(() => given)).then((given) => {
             state = given || state;
+            lastState = state;
             // the page's query only from the host's own load of it (its token, answered once by its state): the sign-in it
             // asks for, why the last one failed (an SSO sign-in that did not finish), and its server
             const token = params.get("load");
             if (token && token === state.loadToken) {
-                asked = params.get("signIn");
+                asked = params.get("signIn") || asked;
                 failedBefore = params.get("failed") || "";
                 retryServer = params.get("server") || "";
+                reason = params.get("reason") || reason;
+                returnPath = normalizeReturnPath(params.get("returnPath")) || returnPath;
             }
             // what this page keeps in the browser's storage is the account's (MoquiLib scopedKey)
             moqui.storageScope = state.current || "";
             if (!state.current || !state.signedIn || asked) {
-                signIn(state, failedBefore, asked, retryServer);
+                signIn(state, failedBefore, asked, retryServer, reason, returnPath);
                 return null;
             }
             return openAccount(state, 0);

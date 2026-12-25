@@ -1,7 +1,24 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 /* The desktop client's shell (index.html): what WebrootVue.qvt.css does not already style. */
-.m-shell-starting { display: flex; align-items: center; justify-content: center; height: 100vh; font-family: sans-serif; opacity: 0.6; }
-.m-shell-sign-in { max-width: 420px; margin: 8vh auto 0; }
+:root { color-scheme: light dark; }
+html, body { min-height: 100%; margin: 0; overflow-y: auto; }
+.m-shell-starting { display: flex; align-items: center; justify-content: center; min-height: 100vh; font-family: sans-serif; opacity: 0.6; }
+/* Single narrow responsive card usable with IME open and at 200% font scale. */
+.m-shell-sign-in { max-width: 420px; width: 100%; box-sizing: border-box; margin: clamp(12px, 5vh, 48px) auto 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+.m-shell-sign-in .q-card { width: 100%; overflow-wrap: anywhere; }
+.m-shell-sign-in .q-card__actions { flex-wrap: wrap; gap: 6px; }
+.m-shell-sign-in-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.m-shell-sign-in-reason { margin-top: 8px; padding: 8px 10px; border-radius: 6px; font-size: 0.9rem; background: rgba(25, 118, 210, 0.12); border-left: 3px solid #1976d2; overflow-wrap: anywhere; }
+/* Honor dark color scheme before scripts mount so dark apps do not flash a white sign-in card. */
+@media (prefers-color-scheme: dark) {
+    html, body { background: #121619; color: #e8eef0; }
+    .m-shell-starting { background: #121619; color: #e8eef0; }
+    .m-shell-sign-in .q-card { background: #1b2226; color: #e8eef0; border-color: #303c42; }
+    .m-shell-sign-in .m-muted { color: #a8b7bd; }
+    .m-shell-sign-in-reason { background: rgba(100, 181, 246, 0.16); border-left-color: #64b5f6; color: #e8eef0; }
+    .m-shell-sign-in .q-field__control { background: #141a1d; color: #e8eef0; }
+    .m-shell-sign-in .q-field__native, .m-shell-sign-in .q-field__label { color: #e8eef0; }
+}
 /* the home: the chat fills the page under the header, edge to edge, like a phone messaging app */
 .m-shell-home { position: relative; }
 .m-shell-chat { position: absolute; inset: 0; }
