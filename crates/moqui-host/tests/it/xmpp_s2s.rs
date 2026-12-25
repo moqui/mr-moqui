@@ -548,6 +548,81 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         })
     };
     assert!(room_timeline().contains("Thanks"), "{}", room_timeline());
+    // a retraction that comes before its message waits for it, and is passed on after it
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g3' from='friend@b.example/phone' to='{room_jid}'><body>Taken back</body><retract xmlns='urn:xmpp:message-retract:1' id='g2'/></message>"
+        )))
+        .unwrap();
+    let is_waiting = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            factory
+                .entity()
+                .unwrap()
+                .find("moqui.chat.ChatBridgeInbound")
+                .unwrap()
+                .eq("statusId", Value::string("CbiWaiting"))
+                .disable_authz()
+                .count()
+                .unwrap()
+                > 0
+        })
+    };
+    let deadline = Instant::now() + WAIT;
+    while !is_waiting() {
+        assert!(Instant::now() < deadline, "the retraction waits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g2' from='friend@b.example/phone' to='{room_jid}'><body>Too soon</body></message>"
+        )))
+        .unwrap();
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| {
+        matches!(stanza.attr("id"), Some("g2" | "g3")) && stanza.attr("type") == Some("groupchat")
+    }));
+    assert_eq!(passed_on.attr("id"), Some("g2"), "its message first");
+    let is_retraction = |stanza: &Element| {
+        stanza.attr("from") == Some(&format!("{room_jid}/Friend"))
+            && stanza
+                .get_child("retract", "urn:xmpp:message-retract:1")
+                .and_then(|it| it.attr("id"))
+                == Some("g2")
+    };
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g3")));
+    assert!(is_retraction(&passed_on), "{passed_on:?}");
+    assert!(!room_timeline().contains("Too soon"), "{}", room_timeline());
+    // and so is one applied later, once its message's files are here
+    let map = |fields: &[(&str, &str)]| {
+        Value::Map(
+            fields
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                .collect(),
+        )
+    };
+    crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::call(
+            "org.moqui.chat.XmppServices.send#RoomNotice",
+            &[
+                ("kind", Value::string("change")),
+                ("chatRoomId", Value::string(&federated)),
+                ("roomsDomain", Value::string("rooms.moqui.local")),
+                ("toList", Value::List(vec![map(&[("jid", "friend@b.example/phone")])])),
+                (
+                    "change",
+                    map(&[
+                        ("nick", "Friend"),
+                        ("id", "g4"),
+                        ("body", "Taken back"),
+                        ("retractId", "g2"),
+                    ]),
+                ),
+            ],
+        )
+    });
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g4")));
+    assert!(is_retraction(&passed_on), "{passed_on:?}");
 
     // Ann's JMP number (J3): a text from the gateway's outside number reaches the pair room, and her reply goes back
     remote

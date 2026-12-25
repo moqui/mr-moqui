@@ -403,10 +403,18 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const afterEdit = messages()
         const meddled = [say("other@else.test/pc", "Mine", "o1", {replaceId: "g1"}), say("other@else.test/pc", "gone", "o2", {retractId: "g1"})]
         const afterMeddling = messages()
-        // one that waits for its message is passed on to nobody
+        // one that waits for its message is passed on to nobody yet, and after that message once it came
         const unknown = say("guest@remote.test/phone", "Hm", "g2b", {replaceId: "g9"})
+        const awaited = say("guest@remote.test/phone", "Hmm", "g9")
+        const afterAwaited = messages()
+        // those of a server's subdomains wait among that server's
+        join("third@chat.remote.test/pc", "Third")
+        for (const jid of ["guest@remote.test/phone", "third@chat.remote.test/pc"]) say(jid, "Hm", "g8b", {replaceId: "g8"})
+        const servers = sys(() => Array.from(ec.entity.find("moqui.chat.ChatBridgeInbound").condition({chatBridgeId: "XMPP_FEDERATION", statusId: "CbiWaiting"})
+            .condition("transactionId", "like", "xmpp-change:%").list())).map((row) => row.transactionId.split(":")[1])
+        join("third@chat.remote.test/pc", "Third", "unavailable")
         const takenBack = say("guest@remote.test/phone", "This person took a message back", "g3", {retractId: "g1"})
-        const changes = {corrected, afterEdit, meddled, afterMeddling, unknown, takenBack, afterRetract: messages()}
+        const changes = {corrected, afterEdit, meddled, afterMeddling, unknown, awaited, afterAwaited, servers, takenBack, afterRetract: messages()}
         const guestName = sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "guest@remote.test").one()?.displayName)
         // a person's apps in the room: the ten that joined last
         for (let app = 0; app < 11; app++) join("apps@else.test/app" + app, "App" + app)
@@ -447,8 +455,14 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         changes.meddled.every((answer) => answer.outcome == "refused" && answer.reasonCode == "notOwn")
         changes.afterMeddling == ["Hello all"]
         changes.unknown.outcome == "accepted"
+        changes.awaited.outcome == "reflect" && changes.awaited.body == "Hmm"
+        changes.awaited.changeList.length == 1
+        changes.awaited.changeList[0].nick == "Guest" && changes.awaited.changeList[0].id == "g2b"
+        changes.awaited.changeList[0].body == "Hm" && changes.awaited.changeList[0].replaceId == "g9"
+        changes.afterAwaited == ["Hello all", "Hm"]
+        changes.servers.length == 2 && new Set(changes.servers).size == 1
         changes.takenBack.outcome == "reflect"
-        changes.afterRetract == ["taken back"]
+        changes.afterRetract == ["taken back", "Hm"]
         left.outcome == "left"
         occupantsLeft == 1
         closedAgain.errors == ""

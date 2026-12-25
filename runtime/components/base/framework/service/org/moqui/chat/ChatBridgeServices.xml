@@ -757,6 +757,9 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (eventSeq != null) { external.set('eventSeq', eventSeq); external.update() }
             outcome = 'accepted'
+            // an occupant's change of a room open to other XMPP servers goes to its occupants there
+            if (item.passOn && chatBridgeId === 'XMPP_FEDERATION' && (type === 'edit' || type === 'redaction'))
+                ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('passOnChange', {chatRoomId: chatRoomId, item: item})
         ]]></script></actions>
     </service>
 

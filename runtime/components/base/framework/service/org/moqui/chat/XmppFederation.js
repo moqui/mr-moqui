@@ -533,12 +533,15 @@ function removedMembers(p) {
     remoteJid: row.externalUserId, name: row.displayName || row.externalUserId })).sort((a, b) => a.name.localeCompare(b.name)) }
 }
 
-/** A room's stanzas to people on other servers once this commits: kind removed, closed or invite (send#RoomNotice). */
-function noticeAfterCommit(kind, chatRoomId, toList, fromJid) {
+/**
+ * A room's stanzas to people on other servers once this commits: kind removed, closed, invite (from fromJid) or change
+ * (send#RoomNotice).
+ */
+function noticeAfterCommit(kind, chatRoomId, toList, fields) {
   // the node of an XMPP server sends them (or its edge queue); with none here they learn it when they next write
   if (!toList.length || !ec.factory.hasFeature('xmpp')) return
-  ec.service.special().name('org.moqui.chat.XmppServices.send#RoomNotice').parameters({ kind, chatRoomId,
-    roomsDomain: localDomains()[1], toList, fromJid: fromJid || null })
+  ec.service.special().name('org.moqui.chat.XmppServices.send#RoomNotice').parameters(Object.assign({ kind, chatRoomId,
+    roomsDomain: localDomains()[1], toList }, fields))
     .registerOnCommit()
 }
 
@@ -616,7 +619,7 @@ function inviteRemoteMember(p) {
     member.update()
   }
   const username = one('moqui.security.UserAccount', { userId: ec.user.userId })?.username
-  noticeAfterCommit('invite', p.chatRoomId, [{ jid }], ec.resource.script(JIDS).execute('localJid', { username }).jid)
+  noticeAfterCommit('invite', p.chatRoomId, [{ jid }], { fromJid: ec.resource.script(JIDS).execute('localJid', { username }).jid })
   return {}
 }
 
@@ -736,7 +739,8 @@ function roomPresence(p) {
 /**
  * A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect), its body and
  * links as they were taken. A correction or retraction is reflected once it changed the message it names here (else
- * outcome accepted: it waits for that message, or changed nothing).
+ * outcome accepted: it waits for that message, and is passed on when it is applied (passOnChange), or changed nothing).
+ * changeList: those that waited for this message, passed on after it.
  */
 function roomMessage(p) {
   const occupantJid = String(p.from || '').trim().toLowerCase()
@@ -752,11 +756,38 @@ function roomMessage(p) {
     externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
     externalUserId: bare(occupantJid), displayName: outsideName(occupant.nick, occupantJid), originDate: Date.now() },
   change || messageOf(text, media))
-  const outcome = change ? ingestChange(item) : ingestMarked(transactionIdOf(occupantJid, item.externalEventId), item)
+  if (change) item.passOn = { nick: occupant.nick, id: blank(p.id) ? null : item.externalEventId, body: String(p.body || '').slice(0, MAX_TEXT) }
+  const shared = ec.context.sharedMap
+  shared[APPLIED] = []
+  let outcome, applied
+  try {
+    outcome = change ? ingestChange(item) : ingestMarked(transactionIdOf(occupantJid, item.externalEventId), item)
+  } finally {
+    applied = Array.from(shared[APPLIED] || [])
+    shared[APPLIED] = null
+  }
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
   if (change && outcome.outcome !== 'accepted') return { outcome: 'accepted', chatRoomId: p.chatRoomId }
   return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId,
-    body: String(p.body || '').slice(0, MAX_TEXT), oobList: media }
+    body: String(p.body || '').slice(0, MAX_TEXT), oobList: media, changeList: change ? [] : applied }
+}
+
+/** Where roomMessage has the changes that are applied while it works, which go out after its message. */
+const APPLIED = '_xmppRoomChanges'
+
+/**
+ * Internal (process#InboundItem, in its transaction): a correction or retraction of an occupant's was applied. One that
+ * waited for its message goes to the room's occupants on other servers once this commits, as roomMessage passes on one
+ * applied at once; one applied while roomMessage works is that call's to send.
+ */
+function passOnChange(p) {
+  const { item } = p
+  const change = Object.assign({}, item.passOn, item.type === 'edit' ? { replaceId: item.relatesToExternalEventId }
+    : { retractId: item.relatesToExternalEventId })
+  const shared = ec.context.sharedMap
+  if (shared[APPLIED]) shared[APPLIED] = Array.from(shared[APPLIED]).concat([change])
+  else noticeAfterCommit('change', p.chatRoomId, occupantsOf(p.chatRoomId), { change })
+  return {}
 }
 
 /** The id a sender's message is taken in once by, whatever the length of their address and of the id they gave it. */
@@ -898,7 +929,7 @@ const operations = {
   // made when federation starts, so first conversations do not race to make it
   ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
   createFederationBridge,
-  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, domainBlockedNow, inviteRemoteMember, removedMembers,
+  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, passOnChange, domainBlockedNow, inviteRemoteMember, removedMembers,
   remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
   remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }), conversationNames,
 }

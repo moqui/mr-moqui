@@ -230,6 +230,29 @@ fn a_room_passes_on_a_message_and_answers_a_join() {
         assert!(copy.has_child("retract", moqui_xmpp::ns::RETRACT) && copy.has_child("x", moqui_xmpp::ns::OOB));
         assert_eq!(copy.children().count(), 5);
     }
+    // the changes that waited for a message go after it, from who made them
+    let sent = answer(
+        "<message xmlns='jabber:client' type='groupchat' id='m2' from='bob@b.example/phone' to='family@rooms.a.example'><body>hi</body></message>",
+        serde_json::json!({"outcome": "reflect", "nick": "Bob", "occupantList": occupants, "body": "hi", "changeList": [
+            {"nick": "Bobby", "id": "m3", "body": "hello", "replaceId": "m2"}, {"nick": "Bob", "id": "m4", "body": "gone", "retractId": "m2"}]}),
+    );
+    let ids: Vec<Option<&str>> = sent.iter().map(|copy| copy.attr("id")).collect();
+    assert_eq!(ids, ["m2", "m2", "m3", "m3", "m4", "m4"].map(Some));
+    let named = |copy: &moqui_xmpp::minidom::Element, name: &str, namespace: &str| {
+        copy.get_child(name, namespace)
+            .and_then(|child| child.attr("id"))
+            .map(str::to_string)
+    };
+    assert_eq!(sent[2].attr("from"), Some("family@rooms.a.example/Bobby"));
+    assert_eq!(sent[3].attr("to"), Some("cat@c.example/desk"));
+    assert_eq!(
+        named(&sent[2], "replace", moqui_xmpp::ns::CORRECT).as_deref(),
+        Some("m2")
+    );
+    assert_eq!(
+        named(&sent[4], "retract", moqui_xmpp::ns::RETRACT).as_deref(),
+        Some("m2")
+    );
     let joined = answer(
         "<presence xmlns='jabber:client' from='cat@c.example/desk' to='family@rooms.a.example/Cat'/>",
         serde_json::json!({"outcome": "joined", "occupantList": occupants, "subject": "Us"}),
