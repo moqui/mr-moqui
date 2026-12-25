@@ -1585,7 +1585,7 @@ module.exports = {
         // Extend sends the new end alone, never the audience again; the app that sends the share learns that it was chosen
         // on this phone, so it does not ask about it
         extendShare(share, hours) {
-            this.shareAction('extendShare', { shareId: share.shareId, thruDate: String(Date.now() + hours * 3600000) }, (json) => {
+            return this.shareAction('extendShare', { shareId: share.shareId, thruDate: String(Date.now() + hours * 3600000) }, (json) => {
                 const native = this.nativeLocation();
                 if (native && typeof native.extended === 'function') native.extended(share.shareId);
                 moqui.notifyMessages([{ type: 'success', message: t('Shared until') + ' ' + this.untilText(json.thruDate) }], null);

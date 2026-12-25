@@ -38,6 +38,28 @@ test("a first report that beats the share list reaches only the owner's row", as
     assert.equal(vm.effective.locationShares[0].latest.latitude, 45.6)
 })
 
+test("Extend tells the app that sends the share, once the server took the new end", async () => {
+    const {component} = await browseComponent()
+    const told = []
+    const notify = moqui.notifyMessages
+    moqui.notifyMessages = () => {}
+    const vm = {...component.methods, refreshShares() {}, untilText: () => "later",
+        nativeLocation: () => ({start() {}, extended: (shareId) => told.push(shareId)})}
+    vm.request = async () => ({applied: false, reason: "Not changed"})
+    await vm.extendShare({shareId: "S1"}, 1)
+    assert.equal(told.length, 0)
+    vm.request = async (name, options) => {
+        assert.equal(name, "extendShare")
+        return {applied: true, thruDate: Number(options.params.thruDate)}
+    }
+    await vm.extendShare({shareId: "S1"}, 1)
+    assert.equal(told.join(), "S1")
+    // an app from before asks at the end that was agreed to
+    vm.nativeLocation = () => ({start() {}})
+    await vm.extendShare({shareId: "S1"}, 1)
+    moqui.notifyMessages = notify
+})
+
 for (const dark of [false,true]) test("Review before sharing in "+(dark?"dark":"light")+" mode",async()=>{
     const {raw, component} = await browseComponent()
     const dialog=raw.slice(raw.indexOf('<div id="MapsShareDialog">'),raw.lastIndexOf('</m-dialog>'))
