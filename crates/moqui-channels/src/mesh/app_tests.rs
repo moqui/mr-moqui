@@ -581,6 +581,20 @@ fn a_peers_radio_is_given_only_when_its_owner_allows_radio_to_radio() {
     let listed = peers();
     assert_eq!(listed[0]["chatRoomId"], direct.as_str());
     assert_eq!(listed[0]["keys"], serde_json::json!([BOB_KEY]));
+    // not while the room's messages disappear
+    let set_timer = |seconds: i64| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatRoom")
+            .unwrap()
+            .eq("chatRoomId", text(&direct))
+            .update_all(vec![("messageTimerSeconds".to_string(), Value::I64(seconds))])
+            .unwrap();
+    };
+    set_timer(3600);
+    assert_eq!(peers(), serde_json::json!([]));
+    set_timer(0);
+    assert_eq!(peers(), listed);
     login("bob");
     ok(
         &format!("{MESH}.store#AddressPeer"),

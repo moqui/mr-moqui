@@ -419,7 +419,7 @@ in forms a person does not type.
   server's radios (`radios`: key and name), the user's addresses (`addresses`: `chatAddressId`, key, name,
   `hasCommandKey`), their follows (`follows`: the address's key, `tag`, `chatRoomId`, `roomName`, so a follow line's
   tag names its room), the people of the user's direct rooms whose registered keys allow radio to radio (`allowPeer`) (`peers`: `chatRoomId`,
-  `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms), `directMax` (160) and `refLength` (10). A
+  `userId`, `name`, `encrypted`, `keys`, their keys only, at most 200 rooms, none whose messages disappear), `directMax` (160) and `refLength` (10). A
   command key is `/qapps/meshCommandKey` (`create#CommandKey`, with a strong sign-in in the last hour, else
   `reasonCode` `reauthRequired`), and a link code `/qapps/meshLinkCode` (a sign-in in the last five minutes, else the
   same). The command key ends with the device whose app made it: when the app signs out or the device is revoked, the
