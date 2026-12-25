@@ -288,7 +288,7 @@ feature(
     }
 )
 
-// the whiteboard's upload; one of a request logged in by a header is refused, by create#Directory
+// the whiteboard's upload, in a session
 feature("an image put on a board is written into the board's directory", {
     when() {
         const name = "a".repeat(40) + ".png"
