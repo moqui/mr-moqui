@@ -731,6 +731,55 @@ fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
     assert!(kinds.contains(&format!("leases had opened: {PASSWORD}")), "{kinds:?}");
 }
 
+/// Who leaves an operational vault has their leases ended, and its event names the manager who has it now. People with
+/// closed accounts count neither as managers nor as one of the two people it keeps.
+#[test]
+fn leaving_an_operational_vault_ends_the_persons_leases() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "leaves");
+    let registry = LeaseRegistry::new("member-1");
+    let waiting = ask(&registry, &facade, &fixture, &[LOG_LEVEL]);
+    let open = ask(&registry, &facade, &fixture, &[PASSWORD]);
+    approve(&mut fixture, &open).unwrap();
+    registry.wait_open(&facade, &open, Duration::from_secs(1)).unwrap();
+    let leave = || {
+        strong_login(&fixture.maker.user, 0);
+        call("leave#Vault", json!({ "vaultId": fixture.vault_id }))
+    };
+    assert!(leave().unwrap_err().contains("the last who manages"));
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultMember")
+            .unwrap()
+            .eq("vaultId", Value::string(&fixture.vault_id))
+            .eq("userId", Value::string(&fixture.second.user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("roleEnumId", Value::string("VrManage"));
+        row.update(&facade).unwrap();
+    });
+    for user in [&fixture.approver.user, &fixture.revealer.user] {
+        super::set_closed(&facade, user, true);
+    }
+    let refused = leave().unwrap_err();
+    assert!(refused.contains("at least two members"), "{refused}");
+    super::set_closed(&facade, &fixture.approver.user, false);
+    super::set_closed(&facade, &fixture.second.user, true);
+    assert!(leave().unwrap_err().contains("the last who manages"));
+    super::set_closed(&facade, &fixture.second.user, false);
+    assert_eq!(status(&facade, &open), "VlsOpen");
+    leave().unwrap();
+    assert_eq!(
+        (status(&facade, &waiting), status(&facade, &open)),
+        ("VlsRevoked".to_string(), "VlsRevoked".to_string())
+    );
+    let events = super::all_text(&facade, "moqui.security.vault.VaultEvent");
+    let handed = format!("the vault is {}'s now", fixture.second.user);
+    assert!(events.contains(&handed), "{events:?}");
+}
+
 /// Where no manager's account is open, the holders of `VAULT_ADMIN` hear that a member's account closed.
 #[test]
 fn the_vault_admins_are_told_where_no_managers_account_is_open() {

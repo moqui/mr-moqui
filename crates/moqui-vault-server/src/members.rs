@@ -285,8 +285,12 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("A member list names each user once"));
     }
     crate::recovery::check_one_recovery(&entry)?;
-    // a person keeps the manage role: a recovery key alone never manages a vault
-    let stays = |m: &&Member| m.user_id == member.user_id || !left.contains(&m.user_id);
+    // a person keeps the manage role: a recovery key alone never manages a vault, nor somebody who left or whose account
+    // is closed
+    let managers = crate::recovery::people(&entry).filter(|m| m.role == Role::Manage);
+    let closed = moqui_core::user::closed_accounts(facade, managers.map(|m| m.user_id.clone()).collect())?;
+    let stays =
+        |m: &&Member| (m.user_id == member.user_id || !left.contains(&m.user_id)) && !closed.contains(&m.user_id);
     if !crate::recovery::people(&entry)
         .filter(stays)
         .any(|m| m.role == Role::Manage)
@@ -454,17 +458,9 @@ fn leave_vault(params: &Params, facade: &EntityFacade) -> Out {
         .eq("vaultId", Value::string(&vault_id))
         .eq("keyVersion", Value::I64(int_field(&vault, "keyVersion")))
         .list()?;
-    let others: Vec<&EntityValue> = rows
-        .iter()
-        .filter(|row| field(row, "userId") != me && recovery_key_of(&field(row, "userId")).is_none())
-        .collect();
-    let closed = moqui_core::user::closed_accounts(facade, others.iter().map(|row| field(row, "userId")).collect())?;
-    let managers: BTreeSet<String> = others
-        .iter()
-        .filter(|row| field(row, "roleEnumId") == "VrManage")
-        .map(|row| field(row, "userId"))
-        .filter(|user_id| !closed.contains(user_id))
-        .collect();
+    // a person whose account is closed neither manages the vault nor counts as one who holds it
+    let others = crate::accounts::open_people(facade, rows.iter().filter(|row| field(row, "userId") != me))?;
+    let managers = crate::accounts::open_managers(facade, others.iter().copied())?;
     if managers.is_empty() {
         return Err(fail(
             "You are the last who manages this vault: make another person its manager first, or delete it",
@@ -482,10 +478,15 @@ fn leave_vault(params: &Params, facade: &EntityFacade) -> Out {
     for row in mine.iter() {
         row.delete(facade)?;
     }
+    // what they asked for ends with their access: the server opens nothing more for them, and nobody recovers it to them
+    crate::lease::end_of_requester(facade, &vault_id, &me)?;
+    crate::recovery::sessions::cancel_of_subject(facade, &vault_id, &me)?;
     // what the vault holds counts for its owner, as when an owner is removed: a manager who stays has it
+    let mut handed = None;
     if field(&vault, "ownerUserId") == me {
         if let Some(manager) = managers.first() {
             vault.set("ownerUserId", Value::string(manager));
+            handed = Some(format!("the vault is {manager}'s now"));
         }
     }
     bump_revision(facade, &mut vault)?;
@@ -496,6 +497,7 @@ fn leave_vault(params: &Params, facade: &EntityFacade) -> Out {
             vault_id: Some(&vault_id),
             subject_user_id: Some(&me),
             key_version: Some(int_field(&vault, "keyVersion")),
+            detail: handed,
             ..Event::default()
         },
     )?;
@@ -505,8 +507,8 @@ fn leave_vault(params: &Params, facade: &EntityFacade) -> Out {
         &vault_id,
         &me,
         &format!(
-            "{name} left a vault you manage: remove them from its members, which gives it a new key, and change what they \
-             knew at its source"
+            "{name} left a vault you manage: remove them from its members (`moqui vault remove`, or a personal vault's \
+             Members), which gives it a new key, and change what they knew at its source"
         ),
     )?;
     Ok(out([("vaultId", Value::string(vault_id))]))

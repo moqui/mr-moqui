@@ -44,10 +44,13 @@ desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these serv
   `bodyLeftOut`, and the page, the apps and the command line ask for those by id (`itemIds`) until they have them all.
 - **Leaving.** A member may leave a shared vault themselves (`leave#Vault`, *Leave the vault* on its page,
   `moqui vault leave`): their wraps are deleted at once, so no device of theirs is given anything of it again, and the
-  apps forget its key at their next look. Only a manager signs a member list and makes a new key, so the managers are
-  told to remove them there, which rotates the key as any removal does, and to change what they knew at its source. Until
-  then the page shows them as having left. The owner of a personal vault and the last manager cannot leave: they delete
-  the vault or make another person its manager first.
+  apps forget its key at their next look. The leases they asked for end, and an open recovery for them is cancelled. Only
+  a manager signs a member list and makes a new key, so the managers are told to remove them (*Members* on a personal
+  vault's page, `moqui vault remove <vaultId> <username>` for any vault), which rotates the key, and to change what they
+  knew at its source. Until then the page shows them as having left. The owner of a personal vault and the last manager
+  cannot leave: they delete the vault or make another person its manager first; an operational vault keeps recovery on or
+  two people. What the person gave stays: the recovery shares they hold until their key is replaced, and a machine access
+  they approved until it is revoked.
 - **Closed accounts.** A person whose account is closed signs in no more, but stands in the member lists until they are
   removed; they count neither as a manager nor as one of two people. When an account closes, or its end date has passed (a
   daily check), the managers of its person's vaults are told to remove them, once, and again when it opens. Where no

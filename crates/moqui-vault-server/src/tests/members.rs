@@ -538,12 +538,15 @@ fn a_demoted_owners_vault_goes_to_the_manager_who_demoted_them() {
     let (to_alice, to_bob) = (to(&alice), to(&bob));
     let wrap = bob.op(to_alice).unwrap();
     let rewrap = bob.op(to_bob).unwrap();
-    bob.call(
-        "add#VaultMember",
-        json!({ "vaultId": vault_id, "expectedRevision": vault["vault"]["revision"], "entry": entry, "wrap": wrap,
-                "rewraps": [rewrap] }),
-    )
-    .unwrap();
+    let demote = json!({ "vaultId": vault_id, "expectedRevision": vault["vault"]["revision"], "entry": entry,
+                         "wrap": wrap, "rewraps": [rewrap] });
+    // a manager whose account is closed manages nothing
+    login("bob");
+    set_closed(&facade, "bob", true);
+    let refused = call("add#VaultMember", demote.clone()).unwrap_err();
+    assert!(refused.contains("at least one manager"), "{refused}");
+    set_closed(&facade, "bob", false);
+    bob.call("add#VaultMember", demote).unwrap();
     let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
     assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
 }

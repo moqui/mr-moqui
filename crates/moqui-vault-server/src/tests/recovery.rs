@@ -727,6 +727,18 @@ fn a_member_cancels_a_recovery_and_the_recovery_prefix_is_reserved() {
         .iter()
         .any(|k| k == "VeRecoveryCancelled"));
 
+    // Bob leaves the vault: what would give it back to him ends
+    let left = new_id("rs");
+    start(&mut h1, &left).unwrap();
+    recent("bob", "leave#Vault", json!({ "vaultId": vault_id })).unwrap();
+    let ended = recent(
+        "h0",
+        "deliver#VaultRecoveryShare",
+        json!({ "recoverySessionId": left, "share": { "x": 1 } }),
+    )
+    .unwrap_err();
+    assert!(ended.contains("ended"), "{ended}");
+
     super::make_user(&facade, "recovery:rk-imposter");
     let reserved = super::call_as("recovery:rk-imposter", "list#Vaults", json!({})).unwrap_err();
     assert!(reserved.contains("reserved for recovery keys"), "{reserved}");

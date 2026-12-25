@@ -686,6 +686,12 @@ fn cancel_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     if field(&row, "statusId") != OPEN {
         return Err(fail("That recovery has ended"));
     }
+    mark_cancelled(facade, &mut row)?;
+    Ok(out([("recoverySessionId", Value::string(session_id))]))
+}
+
+/// An open session's row cancelled, with its event.
+fn mark_cancelled(facade: &EntityFacade, row: &mut EntityValue) -> Result<(), LibError> {
     row.set("statusId", Value::string(CANCELLED));
     row.set("endedDate", now());
     row.update(facade)?;
@@ -693,11 +699,24 @@ fn cancel_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         facade,
         Event {
             kind: "VeRecoveryCancelled",
-            vault_id: Some(&vault_id),
-            subject_user_id: Some(&field(&row, "subjectUserId")),
-            detail: Some(format!("session {session_id}")),
+            vault_id: Some(&field(row, "vaultId")),
+            subject_user_id: Some(&field(row, "subjectUserId")),
+            detail: Some(format!("session {}", field(row, "recoverySessionId"))),
             ..Event::default()
         },
-    )?;
-    Ok(out([("recoverySessionId", Value::string(session_id))]))
+    )
+}
+
+/// Cancels the open recoveries of `vault_id` for `user_id`, who left it.
+pub(crate) fn cancel_of_subject(facade: &EntityFacade, vault_id: &str, user_id: &str) -> Result<(), LibError> {
+    let open = find(facade, RECOVERY_SESSION)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("subjectUserId", Value::string(user_id))
+        .eq("statusId", Value::string(OPEN))
+        .for_update(true)
+        .list()?;
+    for mut row in open.into_values() {
+        mark_cancelled(facade, &mut row)?;
+    }
+    Ok(())
 }

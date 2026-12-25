@@ -974,6 +974,25 @@ pub(crate) fn end_for_deleted(
     Ok(opened)
 }
 
+/// Ends the leases of `vault_id` that `user_id`, who left it, asked for and that wait or are open.
+pub(crate) fn end_of_requester(facade: &EntityFacade, vault_id: &str, user_id: &str) -> Result<(), LibError> {
+    let rows = find(facade, LEASE)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("requestedByUserId", Value::string(user_id))
+        .condition(moqui_core::entity::Condition::is_in(
+            "statusId",
+            vec![Value::string(REQUESTED), Value::string(OPEN)],
+        ))
+        .select_field("leaseId,statusId,clusterMemberId")
+        .list()?;
+    for row in rows.iter() {
+        let lease_id = field(row, "leaseId");
+        mark_ended(facade, &lease_id, REVOKED, None, "who asked for it left the vault")?;
+        tell_member(facade, &lease_id, &field(row, "clusterMemberId"), "revoked");
+    }
+    Ok(())
+}
+
 /// At boot: the leases this member asked for before it stopped are ended, since their private keys went with it
 /// (§3.7: "a restart of the cluster member ends its leases"). A row that fails is logged and the rest go on.
 pub fn end_left_open(facade: &EntityFacade, member_id: &str) -> Result<usize, LibError> {
