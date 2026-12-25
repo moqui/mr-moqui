@@ -56,6 +56,7 @@ fn send_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("A delivery is sent by its signer, as a user"));
     }
     delivery.verify(&public_of(&mine)?.verify).map_err(refused)?;
+    crate::common::require_open_account(&delivery.recipient_user_id)?;
     let recipient = active_key(facade, &delivery.recipient_user_id)?
         .ok_or_else(|| fail(format!("{} has no personal vault key", delivery.recipient_user_id)))?;
     if field(&recipient, "personalKeyId") != delivery.recipient_key_id {

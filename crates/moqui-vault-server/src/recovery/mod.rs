@@ -63,7 +63,7 @@ const VAULT_RECOVERY: &str = "VAULT_RECOVERY";
 /// The notification topic of a recovery's start and end, to every member of the vault.
 const TOPIC: &str = "VaultRecovery";
 
-/// The notification topic of a member who left a vault, to its managers.
+/// The notification topic of a member who left a vault, or whose account was closed, to its managers.
 const MEMBER_TOPIC: &str = "VaultMember";
 
 /// Refuses a caller without `VAULT_RECOVERY`, or whose sign-in is not recent (`require#RecentAuth`'s rule): what every

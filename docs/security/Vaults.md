@@ -46,6 +46,10 @@ desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these serv
   told to remove them there, which rotates the key as any removal does, and to change what they knew at its source. Until
   then the page shows them as having left. The owner of a personal vault and the last manager cannot leave: they delete
   the vault or make another person its manager first.
+- **Closed accounts.** A person whose account is closed signs in no more, but stands in the member lists until they are
+  removed. When an account closes, the managers of its person's vaults are told to remove them, and the member list and
+  a recovery key's holders show a closed account. One is not added to a vault, made a holder of a recovery key or sent a
+  delivery.
 - **Deliveries.** A value sealed to one person's key and signed by its sender. Only the recipient lists and files it,
   and their client checks the signature against a key they checked first. Filing takes it off the list and deletes a
   user's sealed value, which is in the vault then; the record of who sent it stays, and so does an instance's share.

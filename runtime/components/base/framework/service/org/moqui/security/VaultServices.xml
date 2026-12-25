@@ -173,7 +173,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Vault" type="rust" location="moqui_vault_server::vaults::get_vault">
         <description>To a member (or a single-secret vault's owner): the vault, its member-list chain (entries, oldest
-            first, in the vault crate's shape), its current members and roles, who left and is still in the member list
+            first, in the vault crate's shape), its current members and roles (accountClosed when the person's account
+            is closed), who left and is still in the member list
             until a removal (leftUserIds), the caller's own wraps of every key version
             they hold (wraps), a single-secret vault's wrapped key (secretWrap), and an operational vault's deposit key
             (deposit, the vault crate's shape, whose signature the client checks on each open, and its private half
@@ -372,6 +373,14 @@ along with this software (see the LICENSE.md file). If not, see
             Needs a recent sign-in. An event.</description>
         <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
         <out-parameters><parameter name="vaultId"/></out-parameters>
+    </service>
+    <service verb="tell" noun="VaultManagers" type="rust" location="moqui_vault_server::members::tell_vault_managers">
+        <description>Tells the other managers of each vault the person of a closed account (userId) is a member of to remove
+            them: a closed account keeps the wraps it had. Nothing for an account that is open. The UserAccountIssuedAccess
+            rule calls it when an account closes; an end date that passes later closes one with no update, and shows in the
+            vault's member list (accountClosed).</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="vaultCount" type="Long"/></out-parameters>
     </service>
     <service verb="remove" noun="VaultMember" type="rust" location="moqui_vault_server::members::remove_vault_member">
         <description>A manager removes another member (userId) and rotates the vault key, all in one transaction that names

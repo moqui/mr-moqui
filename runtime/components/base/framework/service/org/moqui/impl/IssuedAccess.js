@@ -76,6 +76,13 @@ function accountChanged(value, before) {
             emailAddress: earlier("emailAddress"),
             invitations: closes || ec.user.userId !== userId
         })
+    // the vaults its person is a member of: their managers are told. One that fails is logged and keeps no account open
+    if (closes)
+        try {
+            service("org.moqui.security.VaultServices.tell#VaultManagers", {userId})
+        } catch (error) {
+            ec.logger.error("The managers of the vaults of " + userId + " were not told: " + (error?.message || error))
+        }
     // enabled or disabled: the account is in somebody's hands and waits for no first verification any more
     if ((after("disabled") || "N") !== (earlier("disabled") || "N"))
         service("org.moqui.public.AccountServices.end#OpenRegistration", {userId})

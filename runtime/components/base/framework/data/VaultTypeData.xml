@@ -102,8 +102,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.user.NotificationTopic topic="VaultRecovery" inboxEnumId="NinNotifications" description="A vault you are a member of is being recovered"
             typeString="warning" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>
 
-    <!-- a member who left, to the vault's managers -->
-    <moqui.security.user.NotificationTopic topic="VaultMember" inboxEnumId="NinNotifications" description="A member of a vault you manage left it"
+    <!-- a member who left, or whose account was closed, to the vault's managers -->
+    <moqui.security.user.NotificationTopic topic="VaultMember" inboxEnumId="NinNotifications" description="A member of a vault you manage left it, or their account was closed"
             typeString="warning" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>
 
     <moqui.basic.StatusType statusTypeId="VaultPersonalKey" description="Vault personal key"/>

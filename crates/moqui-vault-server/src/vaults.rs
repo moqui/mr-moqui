@@ -378,10 +378,21 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
             .map(|row| field(row, "roleEnumId"))
             .unwrap_or_default()
     };
+    let people = members.iter().map(|row| field(row, "userId"));
+    let closed = moqui_core::user::closed_accounts(
+        facade,
+        people
+            .filter(|user_id| moqui_vault::keyversion::recovery_key_of(user_id).is_none())
+            .collect(),
+    )?;
     let member_list: Vec<Value> = members
         .iter()
         .map(|row| {
             let mut map = moqui_lib::object::ValueMap::default();
+            map.insert(
+                "accountClosed".to_string(),
+                Value::Bool(closed.contains(&field(row, "userId"))),
+            );
             for name in ["userId", "personalKeyId", "roleEnumId", "keyVersion", "ackedDate"] {
                 if let Some(given) = row.get(name) {
                     map.insert(name.to_string(), given.clone());

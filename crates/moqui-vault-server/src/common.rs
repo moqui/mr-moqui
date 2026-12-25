@@ -259,6 +259,14 @@ pub(crate) fn vault_row(facade: &EntityFacade, vault_id: &str, lock: bool) -> Re
         .ok_or_else(|| fail(format!("No vault {vault_id}")))
 }
 
+/// Refuses to give anything of a vault to a person whose account is closed.
+pub(crate) fn require_open_account(user_id: &str) -> Result<(), LibError> {
+    if moqui_core::user::user_account_closed(user_id).map_err(|err| fail(err.message()))? {
+        return Err(fail(format!("{user_id}'s account is closed")));
+    }
+    Ok(())
+}
+
 /// A person's full name, or their username, for a notice; the id of an account that is gone.
 pub(crate) fn person_name(facade: &EntityFacade, user_id: &str) -> Result<String, LibError> {
     let account = find(facade, "moqui.security.UserAccount")?

@@ -85,6 +85,7 @@ fn create_vault_recovery_key(params: &Params, facade: &EntityFacade) -> Out {
         if share.recovery_key_id != recovery_key_id || 2 * share.sealed.len() > MAX_WRAP_HEX {
             return Err(fail(format!("{holder}'s share is not of this recovery key")));
         }
+        crate::common::require_open_account(holder)?;
         let key = active_key(facade, holder)?
             .filter(|key| field(key, "personalKeyId") == share.holder_key_id)
             .ok_or_else(|| fail(format!("{holder}'s share is not wrapped to their active personal key")))?;
@@ -283,6 +284,14 @@ fn list_vault_recovery_keys(params: &Params, facade: &EntityFacade) -> Out {
             .eq("recoveryKeyId", Value::string(&recovery_key_id))
             .order_by("shareIndex", false)
             .list()?;
+        let closed = moqui_core::user::closed_accounts(
+            facade,
+            holder_rows
+                .iter()
+                .filter(|_| matches!(shown_as, As::Whole))
+                .map(|held| field(held, "userId"))
+                .collect(),
+        )?;
         let mut holders = Vec::new();
         for held in holder_rows.iter().filter(|_| matches!(shown_as, As::Whole)) {
             let key = find(facade, PERSONAL_KEY)?
@@ -295,6 +304,7 @@ fn list_vault_recovery_keys(params: &Params, facade: &EntityFacade) -> Out {
             let mut holder = json!({
                 "userId": field(held, "userId"), "personalKeyId": field(held, "personalKeyId"),
                 "shareIndex": crate::common::int_field(held, "shareIndex"), "public": public,
+                "accountClosed": closed.contains(&field(held, "userId")),
                 "keyActive": key.as_ref().is_some_and(|key| field(key, "statusId") == crate::common::ACTIVE),
             });
             if shown.all {

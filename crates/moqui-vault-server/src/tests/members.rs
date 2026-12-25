@@ -620,3 +620,56 @@ fn a_member_leaves_and_a_managers_removal_follows() {
     open_vault(&mut carol, &vault_id).unwrap();
     assert!(event_kinds(&alice, &vault_id).contains(&"VeMemberLeft".to_string()));
 }
+
+/// A person whose account is closed shows so in the member list and their vaults' managers are told; they are sent
+/// nothing more.
+#[test]
+fn the_managers_are_told_of_a_members_closed_account() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "read")]);
+    let tell = || {
+        login("alice");
+        call("tell#VaultManagers", json!({ "userId": "bob" })).unwrap()["vaultCount"].clone()
+    };
+    assert_eq!(tell(), json!(0));
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string("bob"))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("disabled", Value::string("Y"));
+        row.update(&facade).unwrap();
+    });
+    assert_eq!(tell(), json!(1));
+    let told = notices(&facade, "alice");
+    assert!(
+        told.iter().any(|title| title.contains("The account of bob Example")),
+        "{told:?}"
+    );
+    let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    let closed: Vec<&Json> = vault["memberList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|member| member["accountClosed"] == json!(true))
+        .map(|member| &member["userId"])
+        .collect();
+    assert_eq!(closed, [&json!("bob")]);
+    let checks = alice.checks();
+    let delivery = alice
+        .op(
+            json!({ "op": "delivery_send", "delivery_id": new_id("dlv"), "to_user_id": "bob", "to_key_id": bob.key_id,
+                    "to_public": bob.public, "purpose": "item", "value": "x", "key_checks": checks }),
+        )
+        .unwrap();
+    let refused = alice
+        .call("send#VaultDelivery", json!({ "delivery": delivery }))
+        .unwrap_err();
+    assert!(refused.contains("account is closed"), "{refused}");
+}
