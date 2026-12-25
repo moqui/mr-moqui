@@ -759,6 +759,47 @@ fn assigns(word: &str) -> bool {
     })
 }
 
+/// Whether `word` sets a variable by which another program finds what it runs or loads (`PAGER`, `GIT_EDITOR`, `PATH`), but
+/// for a pager that only shows.
+fn names_program(word: &str) -> bool {
+    const PARTS: &[&str] = &[
+        "PAGER",
+        "EDITOR",
+        "VISUAL",
+        "BROWSER",
+        "ASKPASS",
+        "COMMAND",
+        "SHELL",
+        "PATH",
+        "PRELOAD",
+        "LIBRARIES",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "STARTUP",
+        "OPTIONS",
+        "WRAPPER",
+        "RUSTC",
+        "LINKER",
+    ];
+    const WHOLE: &[&str] = &[
+        "ENV",
+        "BASH_ENV",
+        "GIT_SSH",
+        "GIT_EXTERNAL_DIFF",
+        "PERL5OPT",
+        "RUBYOPT",
+        "IFS",
+    ];
+    let Some((name, value)) = word.split_once('=') else {
+        return false;
+    };
+    let name = name.to_ascii_uppercase();
+    if name.ends_with("PAGER") && ["", "cat", "less", "more"].contains(&value) {
+        return false;
+    }
+    WHOLE.contains(&name.as_str()) || PARTS.iter().any(|part| name.contains(part))
+}
+
 /// The options and the other words of a command.
 struct Given<'a> {
     options: Vec<(String, Option<&'a Word>, &'a str)>,
@@ -852,21 +893,23 @@ impl<'a> Given<'a> {
 fn understand(words: &[Word], command: &Command, dir: &str, depth: usize) -> Result<Read, String> {
     let start = words.iter().take_while(|word| assigns(&word.text)).count();
     let Some((first, args)) = words[start..].split_first() else {
-        return Ok(Read::Understood);
+        // set for the commands after it, of which one may run what it names
+        let runs = words.iter().any(|word| names_program(&word.text));
+        return Ok(if runs { Read::Unknown } else { Read::Understood });
     };
-    // a variable given to a program may name what it runs (`PAGER`)
     let plain = |word: &Word| {
         let value = word.text.split_once('=').map_or("", |(_, value)| value);
-        !word.open && value.chars().all(char::is_alphanumeric)
+        !word.open && value.chars().all(char::is_alphanumeric) && !names_program(&word.text)
     };
     let Some(row) = program_of(first) else {
         return Ok(Read::Unknown);
     };
-    let read = run(row, args, command, dir, depth)?;
-    if read == Read::Understood && !words[..start].iter().all(plain) {
-        return Ok(Read::Unknown);
-    }
-    Ok(read)
+    let set = &words[..start];
+    Ok(match run(row, args, command, dir, depth)? {
+        Read::Understood if !set.iter().all(plain) => Read::Unknown,
+        Read::Message if set.iter().any(|word| names_program(&word.text)) => Read::Unknown,
+        read => read,
+    })
 }
 
 fn run(row: &Program, args: &[Word], command: &Command, dir: &str, depth: usize) -> Result<Read, String> {
