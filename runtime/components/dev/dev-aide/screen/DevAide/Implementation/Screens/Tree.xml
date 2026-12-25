@@ -140,7 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="path"><default-field><hidden/></default-field></field>
                     <field name="screenPath"><default-field title="Remove"><drop-down><list-options list="screenOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="confirm"><default-field title="Even when something references it"><check><option key="true" text=" "/></check></default-field></field>
-                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the screen's file and its subscreens?"/></default-field></field>
+                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the screen's file and the folder of its name beside it, with all the files in it?"/></default-field></field>
                 </form-single>
                 <!-- hemp: dev-aide:outline/ScreenTree#exet4 -->
                 <form-single name="NewSubscreen" transition="createSubscreen">

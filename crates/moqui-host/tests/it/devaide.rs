@@ -2496,7 +2496,21 @@ fn the_screen_tree_orders_moves_and_removes() {
     );
     assert!(refused.unwrap_err().contains("Site.xml"));
     assert!(site.join("screen/Site/Child.xml").is_file());
-    call(
+    std::fs::create_dir_all(site.join("screen/Site/Child")).unwrap();
+    std::fs::write(site.join("screen/Site/Child/Deep.xml"), leaf).unwrap();
+    // a file that is no screen, and a repository of its own in the directory, stay
+    let remove = |path: &str| {
+        let parameters = [("rootId", "my-site"), ("path", path), ("confirm", "true")];
+        call(&factory, "john.doe", &format!("{SCREENS}remove#Screen"), &parameters)
+    };
+    assert!(remove("component.xml").unwrap_err().contains("is no screen"));
+    std::fs::create_dir_all(site.join("screen/Site/Child/lib/.git")).unwrap();
+    assert!(remove("screen/Site/Child.xml")
+        .unwrap_err()
+        .contains("not moved or deleted whole"));
+    assert!(site.join("screen/Site/Child.xml").is_file() && site.join("screen/Site/Child/Deep.xml").is_file());
+    std::fs::remove_dir_all(site.join("screen/Site/Child/lib")).unwrap();
+    let removed = call(
         &factory,
         "john.doe",
         &format!("{SCREENS}remove#Screen"),
@@ -2507,7 +2521,8 @@ fn the_screen_tree_orders_moves_and_removes() {
         ],
     )
     .unwrap();
-    assert!(!site.join("screen/Site/Child.xml").exists());
+    assert_eq!(text(&removed, "directory"), "screen/Site/Child");
+    assert!(!site.join("screen/Site/Child.xml").exists() && !site.join("screen/Site/Child").exists());
 
     // an upstream parent: the default in the site's screen-extend of it
     update(&[

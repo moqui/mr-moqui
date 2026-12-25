@@ -351,6 +351,35 @@ impl Context {
         );
         Err(LibError::new(format!("{what} is upstream: extend it in {site}")))
     }
+
+    /// That the current user may move or delete what `resolved` is with all that is in it: each file of a directory is one
+    /// they may open and write by its own path. A link in it goes as a link, wherever it leads.
+    pub(crate) fn may_take(&self, root: &Root, resolved: &confine::Resolved) -> Result<(), LibError> {
+        self.may_write(root, &resolved.relative)?;
+        let mut left = vec![(resolved.path.clone(), resolved.real.clone())];
+        while let Some((path, relative)) = left.pop() {
+            if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            let entries = std::fs::read_dir(&path).map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+            for entry in entries {
+                let entry = entry.map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+                if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    continue;
+                }
+                let inside = format!("{relative}/{}", entry.file_name().to_string_lossy());
+                let may = self.resolve(root, &inside).and_then(|_| self.may_write(root, &inside));
+                may.map_err(|why| {
+                    LibError::new(format!(
+                        "{} is not moved or deleted whole, for what is in it: {why}",
+                        resolved.relative
+                    ))
+                })?;
+                left.push((entry.path(), inside));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn text(parameters: &Parameters, key: &str) -> String {
@@ -1308,7 +1337,7 @@ fn rename_path(
     let _authz = ec.disable_authz();
     let from = context.resolve(root, &text(parameters, "path"))?;
     let to = context.resolve(root, &text(parameters, "to"))?;
-    context.may_write(root, &from.relative)?;
+    context.may_take(root, &from)?;
     context.may_write(root, &to.relative)?;
     if !from.path.exists() {
         return Err(LibError::new(format!("{} is not there", from.relative)));
@@ -1399,7 +1428,7 @@ pub(crate) fn remove_path(
     base: Option<&str>,
     detail: Option<serde_json::Value>,
 ) -> Result<Value, LibError> {
-    context.may_write(root, &resolved.relative)?;
+    context.may_take(root, resolved)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
     let before = std::fs::read(&resolved.path).ok().map(|bytes| sha256(&bytes));
     if base.is_some() && before.as_deref() != base {
