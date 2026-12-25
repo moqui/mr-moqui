@@ -18,7 +18,7 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 114 Medium findings listed from it are fixed, and 123 Low ones are fixed or accepted, each with its row;
+> 15 High and 114 Medium findings listed from it are fixed, and 124 Low ones are fixed or accepted, each with its row;
 > 108 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 108, by area ([below](#open-low-findings)), and about 105 smaller points from the
+- **The open Low findings**: 108, by area ([below](#open-low-findings)), and about 72 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -858,7 +858,7 @@ is added later, and the counts with it.
 | ADM | | 5 | 4 | 3 | 3 | 15 |
 | AI | | 6 | 8 | 18 | 19 | 51 |
 | BAP | 3 | 8 | 26 | | 5 | 42 |
-| BOS | 2 | 24 | 26 | | 10 | 62 |
+| BOS | 2 | 24 | 27 | | 10 | 63 |
 | CLI | | 4 | 1 | 22 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
 | COM | | 16 | 9 | 14 | 10 | 49 |
@@ -876,7 +876,7 @@ is added later, and the counts with it.
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 8 | 6 | 8 | 35 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **114** | **123** | **108** | **122** | **482** |
+| **All** | **15** | **114** | **124** | **108** | **122** | **483** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -1025,6 +1025,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BOS-250 | `mr-mantle` `ledger/Currencies.js` | A rate from a pasted file stood as the provider's own | Low | confirmed, fixed 2026-12-24: it names who pasted it, and the provider's own replaces it until one is accepted (T1b-5) |
 | SEC-BOS-251 | `mr-mantle` `account/RecurringInvoices.js` | A recurring schedule could be turned to the other side with that side's permission alone | Low | confirmed, fixed 2026-12-24: a schedule keeps its side and its party (R1b-5) |
 | SEC-BOS-252 | `mr-mantle` `account/PaymentRuns.js` | An approved payment run could pay into an account that was changed or ended after the approval | Low | confirmed, fixed 2026-12-24: it is proposed again, the bank file takes only the accounts approved, and the run names the suppliers whose account changed (W2-2) |
+| SEC-BOS-253 | `mr-boss` `accounting/Tax.js` | The tax statement page opened a wage statement of the same organization by its id for finance staff with no payroll right | Low | confirmed, fixed 2026-12-24: it opens sales tax and 1099 statements only, as its list; found in the work on the open points |
 | SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
 | SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, fixed 2026-12-23: control characters and direction overrides are shown escaped (F15-5) |
 | SEC-CLI-203 | webroot `js/WebrootVue.qvt.js` | HTML in a text shown as markdown kept enough of its own styling to cover other parts of the page, and the editor's preview was less strict | Medium | confirmed, fixed 2026-12-23: only the renderer's own classes stay, and the preview goes by the same rule (G6a-1, G6a-3) |
@@ -1332,7 +1333,7 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 ### Open Low findings
 
 108 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 105 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+about 72 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
