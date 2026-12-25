@@ -735,7 +735,8 @@ fn deliver_remote(message: &TopicMessage) {
         .and_then(Json::as_str)
         .and_then(|text| b64().decode(text).ok())
     {
-        // to this server's editors as its room took it
+        // to this server's editors as its room took it; they wait for one it refuses as the room does, which has it from
+        // the stored row at a later tick
         let taken = moqui_collab::apply_remote(doc, &update);
         if !taken.is_empty() {
             let mut frame = message.body["frame"].clone();

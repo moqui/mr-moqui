@@ -465,10 +465,19 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, 
     };
     let mut nesting = crate::nesting::Nesting::default();
     let mut taken = Vec::new();
-    nesting
+    let applied = nesting
         .check(&room.doc, shape, update)
-        .and_then(|checked| nesting.apply_taken(&room.doc, checked, &mut taken))
-        .map_err(|(status, why)| Refusal::new(status, why))?;
+        .and_then(|checked| nesting.apply_taken(&room.doc, checked, &mut taken));
+    if let Err((status, why)) = applied {
+        // what the document took before it stopped is in it: every editor gets that
+        if !taken.is_empty() {
+            lock(super::events()).push(super::Event::Update {
+                document_key: key.to_string(),
+                update: taken,
+            });
+        }
+        return Err(Refusal::new(status, why));
+    }
     let size = update.len();
     room.state_bytes = room.state_bytes.saturating_add(size);
     TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
