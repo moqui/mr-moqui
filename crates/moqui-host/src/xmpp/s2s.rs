@@ -580,6 +580,8 @@ pub(crate) struct HostRouter {
     pending: Mutex<Pending>,
     /// The places of the stanzas whose service call is waiting or running.
     places: Arc<Semaphore>,
+    /// The corrections and retractions of other servers that were not taken, as many of theirs wait already.
+    changes_refused: Arc<Mutex<moqui_xmpp::s2s::NowAndThen>>,
     /// An all-in-one node's routes for its paired nodes' domains (J4).
     #[cfg(feature = "edge")]
     edge: OnceLock<Arc<super::edge_s2s::EdgeRoutes>>,
@@ -600,6 +602,7 @@ impl HostRouter {
             backend: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             places: Arc::new(Semaphore::new(at_once)),
+            changes_refused: Arc::default(),
             #[cfg(feature = "edge")]
             edge: OnceLock::new(),
         }
@@ -821,6 +824,7 @@ impl HostRouter {
         let server = self.server.get().cloned();
         let wire = self.wire.get().cloned();
         let domain = domain.to_string();
+        let changes_refused = Arc::clone(&self.changes_refused);
         self.run(place, async move {
             let client = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
             let answer = match backend
@@ -834,6 +838,7 @@ impl HostRouter {
                 }
             };
             let text = |field: &str| moqui_xmpp::backend::text(&answer, field);
+            log_refused_change(&changes_refused, &domain, &text("reasonCode"));
             match text("outcome").as_str() {
                 "route" => {
                     let Some(server) = server.and_then(|server| server.upgrade()) else {
@@ -857,6 +862,20 @@ impl HostRouter {
                 ),
             }
         });
+    }
+}
+
+/// Log, now and then for each server, that a change of `domain`'s to a message that is not here was not taken.
+fn log_refused_change(refused: &Mutex<moqui_xmpp::s2s::NowAndThen>, domain: &str, reason: &str) {
+    if reason != "targetMissing" {
+        return;
+    }
+    if let Some(count) = lock(refused).count(domain, std::time::Instant::now()) {
+        tracing::warn!(
+            "XMPP s2s: {domain} corrects or takes back messages that are not here, and as many wait for theirs already: \
+             {count} not taken (logged at most every {} minutes for a server)",
+            moqui_xmpp::s2s::LOG_EVERY.as_secs() / 60
+        );
     }
 }
 
@@ -963,6 +982,8 @@ impl HostRouter {
             "replaceId": named(&stanza, "replace", ns::CORRECT), "retractId": named(&stanza, "retract", ns::RETRACT),
         });
         let wire = self.wire.get().cloned();
+        let domain = domain.to_string();
+        let changes_refused = Arc::clone(&self.changes_refused);
         self.run(place, async move {
             let Some(wire) = wire else {
                 return;
@@ -978,6 +999,8 @@ impl HostRouter {
                     return try_later(Some(&wire), &stanza);
                 }
             };
+            let reason = moqui_xmpp::backend::text(&answer, "reasonCode");
+            log_refused_change(&changes_refused, &domain, &reason);
             // each sent as it is made, so a room's many occupants cost the memory of what waits, not of all their copies
             room_answer(&stanza, &room_jid, &answer, &mut |out| {
                 if let Err(err) = wire.send(out) {

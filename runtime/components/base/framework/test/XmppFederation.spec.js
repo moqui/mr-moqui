@@ -89,21 +89,65 @@ feature("a contact's message lands in one conversation with them; a stranger's i
         room = first.chatRoomId
         // a correction of what they wrote changes it
         const corrected = from("friend@remote.test", {id: "m2b", body: "Corrected", replaceId: "m2"})
-        const texts = sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: room, eventTypeEnumId: "CetMessage"})
+        const textsNow = () => sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: room, eventTypeEnumId: "CetMessage"})
             .orderBy("eventSeq").list()).map((row) => row.bodyText))
+        const texts = textsNow()
+        // one that comes before its message waits for it
+        const early = from("friend@remote.test", {id: "m3b", body: "Third, corrected", replaceId: "m3"})
+        const third = from("friend@remote.test", {id: "m3", body: "third"})
+        const afterEarly = textsNow()
+        // a few of a person's wait at once, for some minutes, and the others are refused
+        const unknown = ["u1", "u2", "u3", "u4", "u5", "u6"].map((id) => from("friend@remote.test", {id: "c" + id, body: "x", retractId: id}))
+        const waiting = () => sys(() => ec.entity.find("moqui.chat.ChatBridgeInbound").condition({chatBridgeId: "XMPP_FEDERATION", statusId: "CbiWaiting"})
+            .condition("transactionId", "like", "xmpp-change:%").count())
+        const waitingNow = waiting()
+        sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.process#PendingInbound").parameters({nowMillis: Date.now() + 11 * 60000}).call())
+        const waitingLater = waiting()
+        const changes = {early, third, afterEarly, unknown, waitingNow, waitingLater}
+        // an old message is not corrected any more, and may be taken back
+        sys(() => ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: room, bodyText: "hello"})
+            .updateAll({sentDate: new Date(Date.now() - 2 * 86400000)}))
+        changes.late = from("friend@remote.test", {id: "m1b", body: "Rewritten", replaceId: "m1"})
+        changes.afterLate = textsNow()
+        // a change brings nobody back to a conversation they left
+        const left = () => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: A}).one().leftDate != null)
+        const leave = (date) => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: room, userId: A}).updateAll({leftDate: date}))
+        leave(new Date())
+        changes.takenBack = from("friend@remote.test", {id: "m1c", body: "gone", retractId: "m1"})
+        changes.stillLeft = left()
+        leave(null)
+        // another person's messages with the same ids are their own
+        as(A, "store#RosterItem", {jid: "second@remote.test", name: "Second"})
+        const theirs = from("second@remote.test", {id: "m3", body: "Theirs"})
+        from("second@remote.test", {id: "m3b", body: "Theirs, corrected", replaceId: "m3"})
+        changes.theirs = sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: theirs.chatRoomId,
+            eventTypeEnumId: "CetMessage"}).list()).map((row) => row.bodyText))
+        changes.afterTheirs = textsNow()
         const info = as(A, "get#RoomInfo", {chatRoomId: room})
         const inbound = sys(() => ec.entity.find("moqui.chat.ChatEventExternal").condition({chatRoomId: room, originEnumId: "CeoInbound"}).count())
-        return {stranger, stored, first, second, again, info, inbound, corrected, texts}
+        return {stranger, stored, first, second, again, info, inbound, corrected, texts, changes}
     },
-    then({stranger, stored, first, second, again, info, inbound, corrected, texts}) {
+    then({stranger, stored, first, second, again, info, inbound, corrected, texts, changes}) {
         stranger.outcome == "refused" && stranger.reasonCode == "notContact"
         stored.errors == ""
         first.outcome == "accepted"
         first.chatRoomId != null
         second.chatRoomId == first.chatRoomId
         again.chatRoomId == first.chatRoomId
-        // two messages and the correction
-        inbound == 3
+        // three messages, two corrections and the retraction
+        inbound == 6
+        changes.early.outcome == "accepted" && changes.third.outcome == "accepted"
+        changes.afterEarly == ["hello", "Corrected", "Third, corrected"]
+        changes.unknown.slice(0, 5).every((answer) => answer.outcome == "accepted")
+        changes.unknown[5].outcome == "refused" && changes.unknown[5].reasonCode == "targetMissing"
+        changes.waitingNow == 5
+        changes.waitingLater == 0
+        changes.late.outcome == "refused"
+        changes.afterLate == ["hello", "Corrected", "Third, corrected"]
+        changes.takenBack.outcome == "accepted"
+        changes.stillLeft == true
+        changes.theirs == ["Theirs, corrected"]
+        changes.afterTheirs[2] == "Third, corrected"
         corrected.outcome == "accepted"
         texts == ["hello", "Corrected"]
         info.room.roomTypeEnumId == "CrtExternal"
@@ -348,8 +392,10 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         const afterEdit = messages()
         const meddled = [say("other@else.test/pc", "Mine", "o1", {replaceId: "g1"}), say("other@else.test/pc", "gone", "o2", {retractId: "g1"})]
         const afterMeddling = messages()
+        // one that waits for its message is passed on to nobody
+        const unknown = say("guest@remote.test/phone", "Hm", "g2b", {replaceId: "g9"})
         const takenBack = say("guest@remote.test/phone", "This person took a message back", "g3", {retractId: "g1"})
-        const changes = {corrected, afterEdit, meddled, afterMeddling, takenBack, afterRetract: messages()}
+        const changes = {corrected, afterEdit, meddled, afterMeddling, unknown, takenBack, afterRetract: messages()}
         const guestName = sys(() => ec.entity.find("moqui.chat.ChatExternalUser").condition("externalUserId", "guest@remote.test").one()?.displayName)
         // a person's apps in the room: the ten that joined last
         for (let app = 0; app < 11; app++) join("apps@else.test/app" + app, "App" + app)
@@ -389,6 +435,7 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
         changes.afterEdit == ["Hello all"]
         changes.meddled.every((answer) => answer.outcome == "refused" && answer.reasonCode == "notOwn")
         changes.afterMeddling == ["Hello all"]
+        changes.unknown.outcome == "accepted"
         changes.takenBack.outcome == "reflect"
         changes.afterRetract == ["taken back"]
         left.outcome == "left"

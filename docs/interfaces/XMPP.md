@@ -197,6 +197,10 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   write: the members see them, and agents do not act in the room. An occupant's groupchat message is stored as theirs
   and reflected to every occupant from its nickname, with its text (at most 20,000 characters) and links, what it replies
   to, corrects, takes back or reacts to (its own messages only; so is a one to one message's), its receipts and marks and its link previews (each at most about 8 KiB), and nothing else;
+  a correction or a retraction once it was taken here. One whose message is not here yet waits for it ten minutes, at most
+  5 of a person's, 20 of a server's people's and 100 in all, and is refused past those (logged for a server every five
+  minutes at most); a correction is taken within `chat@edit-window-minutes` of its message, as a local one is, a
+  retraction at any time, and neither makes someone a member again who left;
   what the room's people write goes to each occupant from the
   writer's name, text and files, except those of a domain an administrator blocked. Unavailable leaves (they stay an
   outside member). Taken out by a moderator (`ChatServices.remove#Member`), they are out on every app of theirs, are

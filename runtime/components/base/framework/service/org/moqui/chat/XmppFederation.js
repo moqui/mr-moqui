@@ -56,6 +56,12 @@ const MAX_APPS = 10
 /** The most apps in a room, of everyone and of one server's people: each gets a copy of every message. */
 const MAX_OCCUPANTS = 2000
 const MAX_DOMAIN_OCCUPANTS = 1000
+/** How long a correction or retraction waits for the message it names, whose files may still be on their way. */
+const CHANGE_WAIT_MINUTES = 10
+/** The most of them that wait: of one person, of one server's people and of everyone. */
+const MAX_CHANGES = 5
+const MAX_DOMAIN_CHANGES = 20
+const MAX_ALL_CHANGES = 100
 /** The people of other networks as actors and members (ChatExternal.js). */
 const people = (op, p) => ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js').execute(op, p)
 
@@ -435,11 +441,11 @@ function receiveRemote(p) {
   const change = changeOf(p)
   // a chat state or another message with no body or file goes to the user's sessions as it is
   if (!change && blank(text) && !media.length) return { outcome: 'route', userId }
-  // what they change is in the conversation they have already
-  if (change && !find('moqui.chat.ChatRoomBridge').condition('chatBridgeId', FEDERATION).condition('externalRoomId', pairKey(toJid, fromJid))
-    .condition('thruDate', null).count()) return { outcome: 'refused', reasonCode: 'notTaken' }
-  // the room in a transaction of its own, as an SMS pair's: this service runs outside one, as ingest#Event does
-  const room = ec.service.sync().name('org.moqui.chat.XmppServices.ensure#RemoteRoom').parameters({ userId, localJid: toJid,
+  // what they change is in the conversation they have already, which it brings nobody back to; else the room in a
+  // transaction of its own, as an SMS pair's: this service runs outside one, as ingest#Event does
+  const mapping = change ? mappingOf(pairKey(toJid, fromJid)) : null
+  if (change && !mapping) return { outcome: 'refused', reasonCode: 'notTaken' }
+  const room = mapping ? { chatRoomId: mapping.chatRoomId, externalRoomId: mapping.externalRoomId } : ec.service.sync().name('org.moqui.chat.XmppServices.ensure#RemoteRoom').parameters({ userId, localJid: toJid,
     remoteJid: fromJid }).requireNewTransaction(true).disableAuthz().call() || {}
   if (ec.message.hasError() || !room.chatRoomId) {
     ec.message.clearErrors()
@@ -450,9 +456,8 @@ function receiveRemote(p) {
   const item = Object.assign({ itemId: 'm', externalRoomId: room.externalRoomId,
     externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid, originDate: Date.now() },
   change || messageOf(text, media))
-  const transactionId = transactionIdOf(fromJid, item.externalEventId)
   // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
-  const outcome = ingestMarked(transactionId, item)
+  const outcome = change ? ingestChange(item) : ingestMarked(transactionIdOf(fromJid, item.externalEventId), item)
   return { outcome: outcome.outcome === 'rejected' ? 'refused' : 'accepted', reasonCode: outcome.reasonCode || null,
     userId, chatRoomId: room.chatRoomId }
 }
@@ -728,7 +733,11 @@ function roomPresence(p) {
   return { outcome: 'joined', occupantList: occupantsOf(p.chatRoomId), subject: room.topic || '' }
 }
 
-/** A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect), its body and links as they were taken. */
+/**
+ * A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect), its body and
+ * links as they were taken. A correction or retraction is reflected once it changed the message it names here (else
+ * outcome accepted: it waits for that message, or changed nothing).
+ */
 function roomMessage(p) {
   const occupantJid = String(p.from || '').trim().toLowerCase()
   const occupant = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
@@ -743,9 +752,9 @@ function roomMessage(p) {
     externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
     externalUserId: bare(occupantJid), displayName: outsideName(occupant.nick, occupantJid), originDate: Date.now() },
   change || messageOf(text, media))
-  const transactionId = transactionIdOf(occupantJid, item.externalEventId)
-  const outcome = ingestMarked(transactionId, item)
+  const outcome = change ? ingestChange(item) : ingestMarked(transactionIdOf(occupantJid, item.externalEventId), item)
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
+  if (change && outcome.outcome !== 'accepted') return { outcome: 'accepted', chatRoomId: p.chatRoomId }
   return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId,
     body: String(p.body || '').slice(0, MAX_TEXT), oobList: media }
 }
@@ -753,6 +762,24 @@ function roomMessage(p) {
 /** The id a sender's message is taken in once by, whatever the length of their address and of the id they gave it. */
 function transactionIdOf(jid, eventId) {
   return 'xmpp:' + String(ec.resource.digestText(jid + '\n' + eventId, 'sha256')).slice(0, 40)
+}
+
+/**
+ * ingest#Event of a correction or retraction. One whose message is not here yet waits for it a few minutes, some of each
+ * person's and of each server's people's (their digests are in the transaction id, which counts them); past those it is
+ * refused (targetMissing).
+ */
+function ingestChange(item) {
+  const digest = (text, length) => String(ec.resource.digestText(text, 'sha256')).slice(0, length)
+  const server = 'xmpp-change:' + digest(domainOf(item.externalUserId), 16) + ':'
+  const person = server + digest(item.externalUserId, 16) + ':'
+  const waiting = (head) => find('moqui.chat.ChatBridgeInbound').condition({ chatBridgeId: FEDERATION, statusId: 'CbiWaiting' })
+    .condition('transactionId', 'like', head + '%').count()
+  const isHere = find('moqui.chat.ChatEventExternal').condition({ chatBridgeId: FEDERATION, externalRoomId: item.externalRoomId,
+    externalEventId: item.relatesToExternalEventId }).count() > 0
+  if (!isHere && (waiting(person) >= MAX_CHANGES || waiting(server) >= MAX_DOMAIN_CHANGES || waiting('xmpp-change:') >= MAX_ALL_CHANGES))
+    return { outcome: 'rejected', reasonCode: 'targetMissing' }
+  return ingestMarked(person + digest(item.externalUserId + '\n' + item.externalEventId, 40), Object.assign(item, { waitMinutes: CHANGE_WAIT_MINUTES }))
 }
 
 /** ingest#Event of one item on the federation bridge, as its adapter's webhook would: the item's outcome. */

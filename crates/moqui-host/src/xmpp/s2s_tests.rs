@@ -13,9 +13,10 @@
  */
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use moqui_xmpp::backend::{Backend, BoxFuture, CallError, Caller};
 use moqui_xmpp::{Place, Router};
 
 use super::{DialbackSecret, HostRouter, S2sBind};
@@ -119,6 +120,57 @@ fn an_answer_goes_to_the_request_that_asked() {
     let xml = answered.recv_timeout(Duration::from_millis(20)).expect("the answer");
     assert!(xml.contains("c1") && xml.contains("result"), "{xml}");
     assert!(router.pending.lock().unwrap().is_empty());
+}
+
+/// A backend that keeps what it is asked and takes everything.
+struct Asked(std::sync::Mutex<mpsc::Sender<serde_json::Value>>);
+
+impl Backend for Asked {
+    fn call(
+        &self,
+        _caller: Caller,
+        _client: std::net::IpAddr,
+        _service: &str,
+        parameters: serde_json::Value,
+    ) -> BoxFuture<'_, Result<serde_json::Value, CallError>> {
+        self.0.lock().unwrap().send(parameters).unwrap();
+        Box::pin(async { Ok(serde_json::json!({"outcome": "accepted"})) })
+    }
+
+    fn sign_in(
+        &self,
+        _username: &str,
+        _client: std::net::IpAddr,
+        _credential: Option<&str>,
+    ) -> BoxFuture<'_, Result<(), CallError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Which message a correction or a retraction is about goes with it to the service that decides.
+#[test]
+fn a_change_names_its_message() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let domains = ["chat.example".to_string(), "rooms.chat.example".to_string()];
+    let router = HostRouter::new(&domains, runtime.handle().clone(), 2);
+    let (asked, calls) = mpsc::channel();
+    assert!(router.backend.set(Arc::new(Asked(asked.into()))).is_ok());
+    let about = |to: &str, kind: &str, change: &str| {
+        let stanza = format!(
+            "<message xmlns='jabber:client' type='{kind}' id='c2' from='bob@b.example/phone' to='{to}'><body>Now</body>{change}</message>"
+        );
+        router.route("b.example", stanza.parse().unwrap(), Place::default());
+        let call = calls.recv_timeout(Duration::from_secs(5)).expect("a call");
+        ["replaceId", "retractId"].map(|name| call[name].as_str().unwrap_or_default().to_string())
+    };
+    let corrects = "<replace xmlns='urn:xmpp:message-correct:0' id='m1'/>";
+    let retracts = "<retract xmlns='urn:xmpp:message-retract:1' id='m1'/>";
+    assert_eq!(about("ann@chat.example", "chat", corrects), ["m1", ""]);
+    assert_eq!(about("ann@chat.example", "chat", retracts), ["", "m1"]);
+    assert_eq!(about("ann@chat.example", "chat", ""), ["", ""]);
 }
 
 /// What a room tells someone on another server (XEP-0045): they were taken out (an outcast, status 301), the room no

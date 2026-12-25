@@ -149,26 +149,24 @@ const RETURNED_OF_ONE: usize = pool::QUEUE / 4;
 /// How many stanzas of each remote domain wait to be returned.
 type Returning = Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
 
-/// How often one domain's stanzas that were not returned to their senders are logged.
-const UNRETURNED_LOG_EVERY: Duration = Duration::from_secs(300);
-/// The domains whose stanzas were not returned that are kept to be logged one by one; the others are logged together.
-const UNRETURNED_DOMAINS: usize = 1_000;
+/// How often the log says one thing of one domain ([`NowAndThen`]).
+pub const LOG_EVERY: Duration = Duration::from_secs(300);
+/// The domains a [`NowAndThen`] keeps apart; the others are logged together.
+const LOGGED_DOMAINS: usize = 1_000;
 
-/// The stanzas whose senders were not told that they did not go, by domain (empty: of the domains past
-/// [`UNRETURNED_DOMAINS`]): how many since the last log line, and when that was.
+/// What another server makes happen often and the log says now and then, by domain (empty: of the domains past
+/// [`LOGGED_DOMAINS`]): how many times since the last log line, and when that was.
 #[derive(Default)]
-struct Unreturned(std::collections::HashMap<String, (u64, Option<Instant>)>);
+pub struct NowAndThen(std::collections::HashMap<String, (u64, Option<Instant>)>);
 
-impl Unreturned {
+impl NowAndThen {
     /// Count one of `domain` at `now`; how many to log now, with this one.
-    fn count(&mut self, domain: &str, now: Instant) -> Option<u64> {
-        let due = |logged: &Option<Instant>| {
-            logged.is_none_or(|at| now.saturating_duration_since(at) >= UNRETURNED_LOG_EVERY)
-        };
-        if self.0.len() >= UNRETURNED_DOMAINS && !self.0.contains_key(domain) {
+    pub fn count(&mut self, domain: &str, now: Instant) -> Option<u64> {
+        let due = |logged: &Option<Instant>| logged.is_none_or(|at| now.saturating_duration_since(at) >= LOG_EVERY);
+        if self.0.len() >= LOGGED_DOMAINS && !self.0.contains_key(domain) {
             self.0.retain(|_, (count, logged)| *count > 0 || !due(logged));
         }
-        let known = self.0.len() < UNRETURNED_DOMAINS || self.0.contains_key(domain);
+        let known = self.0.len() < LOGGED_DOMAINS || self.0.contains_key(domain);
         let (count, logged) = self.0.entry(if known { domain } else { "" }.to_string()).or_default();
         *count += 1;
         due(logged).then(|| {
@@ -188,7 +186,8 @@ pub struct S2s {
     /// The errors of stanzas that could not go, on their way to the router ([`hand_back`]).
     returned: mpsc::Sender<(String, Element)>,
     returning: Returning,
-    unreturned: std::sync::Mutex<Unreturned>,
+    /// The stanzas whose senders were not told that they did not go.
+    unreturned: std::sync::Mutex<NowAndThen>,
     resolver: Arc<dyn resolve::Resolver>,
     connector: Arc<dyn Connector>,
     pub limits: limits::Limits,
@@ -395,7 +394,7 @@ impl S2s {
                 tracing::warn!(
                     "XMPP s2s: {domain} is not reached and too many stanzas come back: the senders of {count} to it are not \
                      told (logged at most every {} minutes for a server)",
-                    UNRETURNED_LOG_EVERY.as_secs() / 60
+                    LOG_EVERY.as_secs() / 60
                 );
             }
         }

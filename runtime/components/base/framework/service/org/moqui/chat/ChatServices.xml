@@ -3324,8 +3324,8 @@ along with this software (see the LICENSE.md file). If not, see
             no longer count (@room as send#Message has it). The search index has the new text, and its link previews are
             fetched again unless the sender removed them. A poll is not edited. A message that went to a bridge whose adapter
             cannot carry edits is not edited (reasonCode bridgeUnsupported). senderActorId (authorization disabled only) is an
-            external actor editing its own message from its network (no edit window, no mentions), sourceChatBridgeId the
-            bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the bridge owner's local actor
+            external actor editing its own message from its network (no mentions; no edit window but for a person of
+            another XMPP server, whose network has none of its own), sourceChatBridgeId the bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the bridge owner's local actor
             editing their own message from another app of theirs (an iMessage edit on their iPhone, no edit window), which
             came in on sourceChatBridgeId and does not go back to it. In an encrypted room (C7) the edit is encrypted, the
             Megolm ciphertext of the new content, with mentionUserIdList in the clear, as send#Message has them (a plaintext
@@ -3406,7 +3406,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (original.viewOnce === 'Y') { ec.message.addError(ec.l10n.localize('A view-once photo is not edited')); return }
             if (parse(original.contentJson).rich) { ec.message.addError(ec.l10n.localize('A card is not edited: delete it and send another')); return }
             const windowMinutes = Number(ec.factory.getConfValue('chat@edit-window-minutes') || 1440)
-            if (!externalActor && !ownEcho && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
+            const heldToWindow = externalActor ? sourceChatBridgeId === 'XMPP_FEDERATION' : !ownEcho
+            if (heldToWindow && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
                 ec.message.addError(ec.l10n.localize('This message is too old to edit')); return }
             // a bridge that cannot carry the change refuses it before it is made (not one made on that bridge's network)
             if (!externalActor && !ownEcho) {
