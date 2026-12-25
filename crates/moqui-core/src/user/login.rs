@@ -819,6 +819,16 @@ impl Attempt<'_> {
     }
 }
 
+/// The field of a history row that names its session: by its visit, or where the server keeps no visits by the key it has
+/// of its own, which says nothing of the client ([`session::session_key`]).
+fn history_field(key: &str) -> &'static str {
+    if session::is_session_key(key) {
+        "sessionKey"
+    } else {
+        "visitId"
+    }
+}
+
 /// [`save_history`] of `attempt`.
 fn save_attempt(user_id: &str, attempt: &Attempt<'_>) {
     if user_id.is_empty() || !policy::login_history_store() {
@@ -832,12 +842,12 @@ fn save_attempt(user_id: &str, attempt: &Attempt<'_>) {
         ),
     ]);
     // a scoped key's login is its request's alone, of no Visit, which a declined request may take back
-    let visit_id = Some(())
+    let session = Some(())
         .filter(|()| !session::identity_held())
-        .and_then(|()| session::visit_id().ok().flatten())
-        .filter(|id| !id.is_empty());
-    if let Some(visit_id) = &visit_id {
-        fields.insert("visitId".to_string(), Value::string(visit_id));
+        .and_then(|()| session::session_key())
+        .filter(|key| !key.is_empty());
+    if let Some(key) = &session {
+        fields.insert(history_field(key).to_string(), Value::string(key));
     }
     if let Some(made_for) = attempt.made_for {
         fields.insert("madeForEnumId".to_string(), Value::string(made_for));
@@ -869,8 +879,8 @@ fn save_attempt(user_id: &str, attempt: &Attempt<'_>) {
     // new-device notice its row starts (SEC-WEB-85); failures stay one a minute, whatever visits they come by, but the
     // one that locks the account and a right password that waits for its code are not lost behind them
     let kind = match attempt.result {
-        _ if attempt.successful => HistoryKind::Success(visit_id),
-        Some(CODE_ASKED) => HistoryKind::CodeAsked(visit_id),
+        _ if attempt.successful => HistoryKind::Success(session),
+        Some(CODE_ASKED) => HistoryKind::CodeAsked(session),
         Some(_) => HistoryKind::Locked,
         None => HistoryKind::Failure,
     };
@@ -921,8 +931,8 @@ fn save_attempt(user_id: &str, attempt: &Attempt<'_>) {
 const HISTORY_CLAIMS_KEPT: usize = 1024;
 
 /// Which minute of a user's login history a login claims: a failure's, that of a failure which locked the account, or
-/// that of its visit for a right password that waits for its code and for a success (none for a login with no visit,
-/// such as a key's).
+/// that of its session ([`session::session_key`]) for a right password that waits for its code and for a success (none for a
+/// login with no session, such as a key's).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum HistoryKind {
     Failure,
@@ -1021,10 +1031,12 @@ fn store_history(
         HistoryKind::Success(_) => find.eq("successfulLogin", Value::string("Y")),
     };
     find = match kind {
-        HistoryKind::CodeAsked(Some(visit_id)) | HistoryKind::Success(Some(visit_id)) => {
-            find.eq("visitId", Value::string(visit_id))
+        HistoryKind::CodeAsked(Some(key)) | HistoryKind::Success(Some(key)) => {
+            find.eq(history_field(key), Value::string(key))
         }
-        HistoryKind::CodeAsked(None) | HistoryKind::Success(None) => find.condition(Condition::is_null("visitId")),
+        HistoryKind::CodeAsked(None) | HistoryKind::Success(None) => find
+            .condition(Condition::is_null("visitId"))
+            .condition(Condition::is_null("sessionKey")),
         HistoryKind::Failure | HistoryKind::Locked => find,
     };
     let recent = find.count()?;

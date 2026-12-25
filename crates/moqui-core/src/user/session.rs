@@ -2713,7 +2713,7 @@ pub fn session_key() -> Option<String> {
 /// It says nothing of the client, and goes with the session.
 pub(crate) const SESSION_KEY: &str = "session:";
 
-fn is_session_key(key: &str) -> bool {
+pub(super) fn is_session_key(key: &str) -> bool {
     key.starts_with(SESSION_KEY)
 }
 

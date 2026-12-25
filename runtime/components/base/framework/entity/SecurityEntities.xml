@@ -834,6 +834,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
         <field name="visitId" type="id"/>
+        <field name="sessionKey" type="id"><description>Where the server keeps no visits (server-stats@visit-enabled), the key the
+            session has in a visit's place (ec.user.sessionKey): it tells the attempts of one session and nothing of the
+            client</description></field>
         <!-- passwordUsed removed: storing the password a login tried is a bad idea, too much security risk (a wrong
             password is often a typo of the right one, or the user's password for another system).
         <field name="passwordUsed" type="text-medium" encrypt="true"/> -->
@@ -891,6 +894,8 @@ along with this software (see the LICENSE.md file). If not, see
             it is told in the application meanwhile</description></field>
         <field name="visitId" type="id"><description>From where: the visit of the attempt, or of who made the
             change</description></field>
+        <field name="sessionKey" type="id"><description>The session of the attempt where the server keeps no visits
+            (UserLoginHistory.sessionKey)</description></field>
         <field name="clientIpAddress" type="text-medium"><description>From where, with clientUserAgent, when the visit has no
             row</description></field>
         <field name="clientUserAgent" type="text-medium"/>

@@ -2933,3 +2933,62 @@ fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
     ctx.set_agent_origin(None);
     logout().unwrap();
 }
+
+/// With no visits a sign-in's rows name the session by its key, so the password that waited for a code and the sign-in that
+/// followed it are told as one (`AccountNotice.js` `sameWay`), and two browsers within a minute are two rows. Nothing of the
+/// client is kept of a success.
+#[test]
+fn with_no_visits_the_history_names_the_session_by_its_key() {
+    let ctx = ExecutionContextFactory::test_context_with("", crate::service::ServicePools::inline());
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let factory = std::sync::Arc::clone(ctx.factory());
+    factory.set_conf_overlay([("server-stats@visit-enabled".to_string(), "false".to_string())].into());
+    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+    group.set("userGroupId", Value::string("FACTOR"));
+    group.set("requireAuthcFactor", Value::string("Y"));
+    group.create(&facade).unwrap();
+    create_user(&facade, "fay", "Secret1!", |_| {});
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("FACTOR"));
+    member.set("userId", Value::string("fay"));
+    member.set("fromDate", stamp(1));
+    member.create(&facade).unwrap();
+    for key in ["session:one", "session:two"] {
+        session::reset_session();
+        session::set_visit(key, None);
+        login_user("fay", "Secret1!").unwrap();
+        internal_login_user("fay").unwrap();
+        assert_eq!(session::session_key().as_deref(), Some(key));
+    }
+    factory.service_pools().run_pending();
+    let rows = facade
+        .find("moqui.security.UserLoginHistory")
+        .unwrap()
+        .use_cache(false)
+        .list()
+        .unwrap();
+    let text = |row: &crate::entity::EntityValue, name: &str| {
+        row.get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let mut ways: Vec<(String, String)> = rows
+        .iter()
+        .map(|row| (text(row, "sessionKey"), text(row, "successfulLogin")))
+        .collect();
+    ways.sort();
+    let expected = ["session:one", "session:two"]
+        .iter()
+        .flat_map(|key| {
+            [
+                ((*key).to_string(), "N".to_string()),
+                ((*key).to_string(), "Y".to_string()),
+            ]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ways, expected);
+    assert!(rows.iter().all(|row| text(row, "visitId").is_empty()));
+    session::reset_session();
+}
