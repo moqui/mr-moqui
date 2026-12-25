@@ -23,9 +23,12 @@ pub fn create_annotation(
     // and write no business event.
     let business = source == BUSINESS;
     // Through the OTLP receiver (an ingest key's owner, which may be an administrator): a technical source.
-    if let Some(Value::String(_)) = ec.shared_map().get("monitor.ingest.source") {
+    if let Some(Value::String(key_source)) = ec.shared_map().get("monitor.ingest.source") {
         let local = moqui_core::telemetry::for_factory(ec.factory()).resource().service_name;
-        if let Some(refusal) = ingest_refusal(source, options["serviceName"].as_str(), &local) {
+        let instance = options["instanceId"].as_str().map(str::trim).unwrap_or_default();
+        let managed = !instance.is_empty() && is_managed(ec, instance)?;
+        let instance = managed.then_some(instance);
+        if let Some(refusal) = ingest_refusal(source, options["serviceName"].as_str(), &local, instance, key_source) {
             return Err(fail(refusal));
         }
     }
@@ -100,8 +103,19 @@ pub fn create_annotation(
 /// Why an annotation posted with an ingest key is refused, if it is. A business event is its owner's domain service's to
 /// write, never a telemetry credential's, whoever owns the key (SEC-TLS-15). This server's own releases are the ones it
 /// records at start ([`record_release`]); a sender's release for its name would move the regression baselines and the
-/// release list (SEC-TLS-14). Another marker for the local service (a deploy, a config change) is a sender's to draw.
-fn ingest_refusal(source: &str, service: Option<&str>, local_service: &str) -> Option<&'static str> {
+/// release list (SEC-TLS-14). Another marker for the local service (a deploy, a config change) is a sender's to draw. A
+/// marker of an instance this server manages (`managed`) is that instance's own key's (`key_source` `instance:<id>`), as
+/// its telemetry is.
+fn ingest_refusal(
+    source: &str,
+    service: Option<&str>,
+    local_service: &str,
+    managed: Option<&str>,
+    key_source: &str,
+) -> Option<&'static str> {
+    if managed.is_some_and(|instance| key_source.strip_prefix("instance:") != Some(instance)) {
+        return Some("an ingest key writes no annotation of a managed instance whose key it is not");
+    }
     if source == BUSINESS {
         return Some("an ingest key does not write a business event");
     }
@@ -109,6 +123,24 @@ fn ingest_refusal(source: &str, service: Option<&str>, local_service: &str) -> O
         return Some("an ingest key does not write a release of this server's own service");
     }
     None
+}
+
+/// Whether `instance` is an instance this server manages (`AppInstance`).
+fn is_managed(ec: &ExecutionContext, instance: &str) -> Result<bool, Error> {
+    let entity = ec
+        .factory()
+        .entity()
+        .ok_or_else(|| fail("entity facade is unavailable"))?;
+    let row = entity
+        .find("moqui.server.instance.AppInstance")
+        .and_then(|find| {
+            find.eq("appInstanceId", Value::string(instance))
+                .select_field("appInstanceId")
+                .disable_authz()
+                .one()
+        })
+        .map_err(fail)?;
+    Ok(row.is_some())
 }
 
 /// The datasets registered as sources of business events (each enumCode of a `ReportAnnotationSource` enumeration). A
