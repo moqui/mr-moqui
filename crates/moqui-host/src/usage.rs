@@ -1027,8 +1027,9 @@ moqui operator <command> [--socket PATH | --files]
                              shown once
     recovery-shares          Make new recovery shares in place of lost ones, once unsealed, and print them once: by the
                              current passphrase (a passphrase seal), the shares that unseal it (shamir), or as root
-                             (tpm, kms, transit). The shares from before then open only the bundles made before; on a
-                             cluster it is this member's seal alone
+                             (tpm, kms, transit). They are kept once you say that you wrote them down; until then the
+                             ones from before open the seal, and after it only the bundles made before. On a cluster
+                             run it on each member; on a managed instance the manager replaces them
     rotate-root [--force]    A new root key, with the recovery shares: seal.json's wraps and bootstrap secrets are
                              written again, with new keys for the keyring's rows and the stored secrets, and
                              switched in one rename; the server then moves the rows to the new keys. Refused on a

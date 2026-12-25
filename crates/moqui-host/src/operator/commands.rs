@@ -13,9 +13,9 @@
  */
 
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
-//! `seal`, `rekey`, `recovery-shares`, `rotate-root`, `export-seal` and `secret-put`, `secret-list`, `secret-rm` and
-//! `secret-accept` (S4), `rotate` and `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
-//! (docs/security/Factor-Recovery.md), and `listeners` and `listener`
+//! `seal`, `rekey`, `recovery-shares` and `recovery-shares-keep`, `rotate-root`, `export-seal` and `secret-put`,
+//! `secret-list`, `secret-rm` and `secret-accept` (S4), `rotate` and `keyring-reset` (S1, S2), `end-links`
+//! ([`super::end_links`]), `factor-recovery` (docs/security/Factor-Recovery.md), and `listeners` and `listener`
 //! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
 //! `command` and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases,
@@ -23,12 +23,17 @@
 //! answered.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::listeners::{Actor, Change};
-use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, SharesAuth, UnsealInput};
+use moqui_core::seal::{
+    secrets, Init, Keeper, MethodKind, PreparedRecovery, Rekey, RekeyAuth, RotateRoot, SharesAuth, UnsealInput,
+};
+use moqui_lib::sync::lock;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -56,7 +61,8 @@ struct Request {
     current_passphrase: Option<Zeroizing<String>>,
     /// A recovery bundle to restore (`init --from`).
     bundle: Option<String>,
-    /// A secret's name and value (`secret put`, `secret rm`); a listener's name (`listener`).
+    /// A secret's name and value (`secret put`, `secret rm`); a listener's name (`listener`); what `recovery-shares`
+    /// answered to keep its shares with (`recovery-shares-keep`).
     name: Option<String>,
     value: Option<Zeroizing<String>>,
     /// `listener`: on or off, a new port and host, SSH's access mode, the reason, whether to end its connections now,
@@ -183,7 +189,9 @@ impl Acted {
             "init" if request.bundle.is_some() => of_seal("init --from".to_string()),
             "init" => of_seal(format!("init{}", method())),
             "unseal" if request.recovery => of_seal("unseal --recovery".to_string()),
-            command @ ("unseal" | "seal" | "export-seal" | "recovery-shares") => of_seal(command.to_string()),
+            command @ ("unseal" | "seal" | "export-seal" | "recovery-shares" | "recovery-shares-keep") => {
+                of_seal(command.to_string())
+            }
             "rekey" => of_seal(format!("rekey{}", method())),
             "rotate-root" => of_seal(format!("rotate-root{forced}")),
             command @ ("secret-put" | "secret-rm" | "secret-accept") => Self {
@@ -271,6 +279,7 @@ impl Acted {
             Err(err) if self.own_rows && self.subject != REFUSED_NAME => format!("failed: {}", err.message()),
             Err(_) => "failed".to_string(),
             Ok(answer) if answer["removed"] == Value::Bool(false) => "done, there was none".to_string(),
+            Ok(_) if self.what == "recovery-shares" => "a new set shown, not kept yet".to_string(),
             // a share that is not the last one opens nothing yet
             Ok(answer) if self.what.starts_with("unseal") && answer["status"]["state"] != "unsealed" => format!(
                 "a share taken, {} of {}, not unsealed yet",
@@ -284,11 +293,26 @@ impl Acted {
     }
 }
 
+/// How long recovery shares that were shown wait for the operator to say that they have them.
+const SHOWN_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// The recovery shares that `recovery-shares` showed last, not kept yet: no share, but what the seal takes of them.
+struct ShownShares {
+    /// What the one who was shown them keeps them with.
+    token: Zeroizing<String>,
+    uid: u32,
+    seal: PathBuf,
+    at: Instant,
+    prepared: PreparedRecovery,
+}
+
+static SHOWN_SHARES: Mutex<Option<ShownShares>> = Mutex::new(None);
+
 /// What the record of a command has in the place of a name, or a method, that was not taken.
 const REFUSED_NAME: &str = "(a name that is not taken)";
 
 /// How long the audit row of a seal may keep the operator waiting for the answer.
-const SEAL_ROW: std::time::Duration = std::time::Duration::from_secs(3);
+const SEAL_ROW: Duration = Duration::from_secs(3);
 
 /// Run one request line for a peer with `access` whose user id is `uid`, which the record of a command that changes
 /// something names ([`Acted`], the audit log of a listener change).
@@ -453,8 +477,33 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                     ))
                 }
             };
-            let shares = keeper.renew_recovery_shares(&auth)?;
-            Ok(json!({"ok": true, "recovery_shares": texts(&shares), "status": status(keeper)}))
+            // shown first, and kept once the operator says that they have them: until then the old ones open the seal
+            let (prepared, shares) = keeper.new_recovery_shares(&auth)?;
+            let token = secrets::random_password()?;
+            *lock(&SHOWN_SHARES) = Some(ShownShares {
+                token: token.clone(),
+                uid,
+                seal: keeper.path().to_path_buf(),
+                at: Instant::now(),
+                prepared,
+            });
+            Ok(json!({"ok": true, "recovery_shares": texts(&shares), "keep": token.as_str()}))
+        }
+        "recovery-shares-keep" => {
+            let shown = lock(&SHOWN_SHARES).take_if(|shown| {
+                shown.uid == uid
+                    && shown.seal == keeper.path()
+                    && request.name.as_deref() == Some(shown.token.as_str())
+                    && shown.at.elapsed() < SHOWN_FOR
+            });
+            let shown = shown.ok_or_else(|| {
+                Error::new(
+                    "these recovery shares are not kept: they were made too long ago, or others were made after them. The \
+                     ones from before still open the seal; run `moqui operator recovery-shares` again",
+                )
+            })?;
+            keeper.keep_recovery_shares(shown.prepared)?;
+            Ok(json!({"ok": true, "status": status(keeper)}))
         }
         "rotate-root" => {
             // the root key every member's seal.json holds: not rotated on one member alone unless forced, and refused

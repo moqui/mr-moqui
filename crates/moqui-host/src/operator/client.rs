@@ -441,12 +441,19 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             let mut answer = to.call(request)?;
             print_shares(&answer);
+            let keep = json!({"command": "recovery-shares-keep", "name": answer["keep"]});
             scrub(&mut answer);
-            println!(
-                "The recovery shares from before no longer open this seal, but they open each recovery bundle made \
-                 before: export it again (moqui operator export-seal <file>), and destroy the old bundles or keep their \
-                 shares as long as them."
-            );
+            if !agreed(
+                "They replace the shares from before only now: with a yes these open the seal, and the old ones do not. \
+                 Are all of them written down",
+            ) {
+                return Err(Error::new(
+                    "not kept: the recovery shares from before still open the seal, and the ones shown here open \
+                     nothing: throw them away",
+                ));
+            }
+            to.call(keep)?;
+            println!("{NEW_SHARES}");
             Ok(())
         }
         ["export-seal", path] => {
@@ -1198,6 +1205,22 @@ fn write_private(path: &Path, text: &str) -> Result<(), Error> {
         .and_then(|()| std::fs::rename(&new, path));
     let _ = std::fs::remove_dir_all(&beside);
     written.map_err(failed)
+}
+
+/// What the operator does once new recovery shares are kept.
+const NEW_SHARES: &str = "\
+Kept: these recovery shares open the seal from now on. The ones from before do not, but they still open each recovery
+bundle made before, and the root key in it is the one in use: export the bundle again (moqui operator export-seal FILE)
+and destroy the old ones. Where an old bundle may be in other hands with old shares, only a new root key ends them:
+moqui operator rotate-root. A member of a cluster that was restored from another one's bundle has that one's shares: run
+this on each member.";
+
+/// Whether the operator answers `question` with a yes, at the terminal or by a line of standard input.
+fn agreed(question: &str) -> bool {
+    eprint!("{question}? (yes/no) ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).is_ok() && line.trim().eq_ignore_ascii_case("yes")
 }
 
 /// The name of the directories [`write_private`] writes in, before the `-` and their 16 hex characters.

@@ -121,7 +121,13 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
             "an operator who is not root, and gives nothing"
         );
         let renew = json!({"command": "recovery-shares", "current_passphrase": "the first passphrase"});
-        assert_eq!(ran(8, renew)["recovery_shares"].as_array().unwrap().len(), 5);
+        let shown = ran(8, renew);
+        assert_eq!(shown["recovery_shares"].as_array().unwrap().len(), 5);
+        let keep = json!({"command": "recovery-shares-keep", "name": shown["keep"]});
+        // only by the one who was shown them, and once
+        for (uid, kept) in [(9, false), (8, true), (8, false)] {
+            assert_eq!(ran(uid, keep.clone())["ok"], kept);
+        }
         ran(8, json!({"command": "seal"}));
         ran(8, json!({"command": "unseal", "passphrase": "another passphrase"}));
         ran(
@@ -151,7 +157,10 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
             r#"Operator command "init --method passphrase" by uid 7: done"#,
             r#"Operator command "export-seal" by uid 0: done"#,
             r#"Operator command "recovery-shares" by uid 8: failed"#,
-            r#"Operator command "recovery-shares" by uid 8: done"#,
+            r#"Operator command "recovery-shares" by uid 8: a new set shown, not kept yet"#,
+            r#"Operator command "recovery-shares-keep" by uid 9: failed"#,
+            r#"Operator command "recovery-shares-keep" by uid 8: done"#,
+            r#"Operator command "recovery-shares-keep" by uid 8: failed"#,
             r#"Operator command "seal" by uid 8: asked"#,
             r#"Operator command "seal" by uid 8: done"#,
             r#"Operator command "unseal" by uid 8: failed"#,

@@ -1990,7 +1990,7 @@ moqui operator unseal --recovery         # one recovery share, which opens any m
 moqui operator seal                      # drop every key from memory now and close the listeners
 moqui operator rekey --method shamir     # wrap the root key under another method, with the recovery shares
 moqui operator rekey --method passphrase # off the dev seal: a new root key and the recovery shares (no server needed)
-moqui operator recovery-shares           # new recovery shares in place of lost ones, once unsealed (printed once)
+moqui operator recovery-shares           # new recovery shares in place of lost ones, once unsealed (shown, then kept)
 moqui operator rotate-root               # a new root key, and new keys under it, in one rename, with the recovery shares
 moqui operator export-seal FILE          # the recovery bundle: seal.json and the database identity, mode 0600
 moqui operator init --from FILE          # restore a bundle on a clean runtime, then unseal --recovery
@@ -2128,8 +2128,11 @@ until `moqui operator init --take-shares` reads them once (they are lost if the 
 Where they are lost, or a holder left, `moqui operator recovery-shares` makes a new set on the unsealed server, as `rekey`
 and `rotate-root` ask for the old one: by the current passphrase, by the shares that unseal a `shamir` seal, or for an
 automatic method as root (not as a member of the operator group alone, as the shares open the seal by themselves). The
-old set then opens only the recovery bundles made before, so export a new one; each member of a cluster has a set of its
-own. A managed instance refuses it: its manager gives the shares to the holders, and the instance makes a new set when
+command shows the new shares first and asks whether they are written down: without a `yes` nothing changes and the old
+ones still open the seal. With it the old set opens only the recovery bundles made before, so export a new one and destroy
+those. The root key stays, so an old bundle together with old shares still gives it away: `moqui operator rotate-root` is
+what ends both. The set is that of one `seal.json`: a member of a cluster started from another one's bundle has the same
+shares as that one, so run it on each member. A managed instance refuses it: its manager gives the shares to the holders, and the instance makes a new set when
 the recovery group of its environment changes there ([Managed instances](#managed-instances)).
 `moqui load` and other commands that boot a runtime open its seal with no operator: an automatic method, or on a
 production runtime with no seal yet a root key in memory only, never a seal of their own; a `passphrase` or `shamir`

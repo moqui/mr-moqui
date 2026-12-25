@@ -24,7 +24,10 @@
 
 use zeroize::Zeroizing;
 
-use super::{bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, OpenedBy, RootKey, SealFile};
+use super::{
+    bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, OpenedBy, PreparedRecovery, RootKey,
+    SealFile,
+};
 use crate::context::Error;
 
 /// Why a `rotate-root` is refused on a member of a cluster with other live members (`peers`), unless `force`d
@@ -275,19 +278,18 @@ impl Keeper {
         Ok(issued)
     }
 
-    /// Make a new set of recovery shares in place of the ones there, while unsealed: for shares that were lost, or
-    /// never read. The method, the root key and every key under it stay; the old shares no longer open this seal, and
-    /// still open a recovery bundle made before.
+    /// Make a new set of recovery shares for the ones there, while unsealed, once `auth` is what opens this seal: for
+    /// shares that were lost, or never read. The old ones open the seal until [`Self::keep_recovery_shares`] keeps the
+    /// new set, which the operator does once they have it; dropped, nothing changes.
     ///
     /// # Errors
     ///
     /// Sealed, a boot with no seal, the `dev` seal (which has no shares), an authorization that is not this seal's
-    /// method's or is wrong, or the file cannot be written.
-    pub fn renew_recovery_shares(&self, auth: &SharesAuth) -> Result<Vec<Zeroizing<String>>, Error> {
+    /// method's or is wrong, or the file cannot be read.
+    pub fn new_recovery_shares(&self, auth: &SharesAuth) -> Result<(PreparedRecovery, Vec<Zeroizing<String>>), Error> {
         let Some(_attempt) = moqui_lib::sync::try_lock(&self.attempt) else {
             return Err(Error::new("another unseal attempt is running; try again when it ends"));
         };
-        let conf = self.conf();
         let mut inner = self.inner();
         if inner.ephemeral {
             return Err(Error::new("this boot has no seal: its root key is in memory only"));
@@ -327,17 +329,22 @@ impl Keeper {
                 )))
             }
         }
-        let root = inner.root.as_ref().ok_or_else(|| Error::new("sealed"))?;
-        let (recovery, shares) = recovery::make(root, &conf)?;
-        let mut seal = seal;
-        seal.recovery = Some(recovery);
-        seal.generation += 1;
-        self.write(&inner, &mut seal)?;
-        inner.file = Some(seal);
+        drop(held);
+        drop(inner);
+        self.prepare_recovery_shares()
+    }
+
+    /// Keep the set of [`Self::new_recovery_shares`] in place of the old one, whose shares no longer open this seal,
+    /// and still open a recovery bundle made before. The method, the root key and every key under it stay.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::commit_recovery_shares`].
+    pub fn keep_recovery_shares(&self, prepared: PreparedRecovery) -> Result<(), Error> {
+        self.commit_recovery_shares(prepared)?;
         // the ones of an automatic first start that nobody read open nothing now
-        inner.held_shares = None;
-        tracing::warn!("Made a new set of recovery shares: the ones before no longer open this seal");
-        Ok(shares)
+        self.inner().held_shares = None;
+        Ok(())
     }
 
     /// The root key from the current `shamir` seal's own shares; a wrong one is counted as at `unseal`.
