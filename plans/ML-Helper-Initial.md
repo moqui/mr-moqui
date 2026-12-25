@@ -1,0 +1,66 @@
+# The ML helper and Candle for 0.1.0
+
+Status 2026-12-25: approved, under way. The one list of what is in and out of 0.1.0 for the built-in engine
+(`moqui-ml`, `moqui-ml-helper`) and our Candle fork. It gathers what [Qwen4-Local](Qwen4-Local.md),
+[Qwen4-Metal](Qwen4-Metal.md), [Vulkan-Qwen4](Vulkan-Qwen4.md), [Glimmer-Validation](Glimmer-Validation.md),
+[Vulkan-Glimmer](Vulkan-Glimmer.md), [NemoChonk](NemoChonk.md), [Candle-Vulkan](Candle-Vulkan.md),
+[Candle-Upstream](Candle-Upstream.md), [ML-Helper-Validation](ML-Helper-Validation.md) and
+[Image-Generation](Image-Generation.md) left open; they are archived when the work below is done.
+
+## Decisions (the user, 2026-12-25)
+
+- In: faster i-quant experts on the CPU, a draft count that follows acceptance, the local helper in a container.
+- Larger Qwen4 files (UD-Q6_K_XL, Q8_0) are planned and deferred: the user tests them later on a machine with 48 GB
+  of GPU memory.
+- NemoChonk ships as a preview with the MXFP4 and Q3_K files. IQ1_M goes: it passed 1 of 25 Assist tasks.
+- One bounded round of GPU speed work on two gaps, then the fork takes only correctness and memory fixes until 0.1.0.
+- Assist's evaluation checks are corrected and screens described in the search results before the local models are
+  measured again.
+
+## In 0.1.0
+
+| Work | State |
+|---|---|
+| A setting for how long a call may take, on every kind of helper | done |
+| The CPU's repacked weights counted when a model is admitted | done |
+| What the server holds of a helper's answers bounded | done |
+| Free memory read on Android and Windows | done; compiled for both, and to be read once on Windows ([Testing-Needed](Testing-Needed.md)) |
+| Qwen4 on one Vulkan card with four contexts or 32k: a context that does not fit refused, not out of memory | open |
+| The tests recorded as failing on Vulkan fixed or explained | open |
+| The kernel cache kept where the models' folder cannot be written | open |
+| A video canceled from Assist | open |
+| Candle: `half_matmul.rs` without slices of unwritten memory; conv2d's kernel widened once | done |
+| Candle: Metal's conv2d in blocks (needs the Mac) | open |
+| NemoChonk without IQ1_M, labelled as a preview | open |
+| The i-quants' expert kernels for a CPU prompt, x86 and arm64 | open |
+| The draft count that follows acceptance | open |
+| One round each: Glimmer IQ3's 512-token prompt and Nano Q3_K's decode, on Vulkan | open |
+| The local helper in a container, from the Built-in page | open |
+| Assist's checks corrected, screens described in search, new baselines, a chat model guide | open |
+| The helper's images published to GitHub's registry, which the seed data names (a release step, the user's) | open |
+| A last look at upstream Candle | open |
+
+## After 0.1.0
+
+- **Larger Qwen4 files**, on the 48 GB machine: [the plan](#larger-qwen4-files).
+- NVFP4 (QV4 to QV6) and quantized checkpoints read straight from safetensors.
+- NemoChonk: images, CUDA and Metal. Glimmer: video.
+- Speed: drafting under a schema, pinned memory for parked conversations, smaller sparse-attention keys, CUDA graphs,
+  grouped FP8 attention past 128k, a group norm kernel on Vulkan.
+- Video from a first image, and pages for images and videos for people who are not administrators.
+- A helper set up over SSH without a container, routing by group, placement of models across helpers by itself.
+- [Upstream Candle's open work](Candle-Upstream.md), a watch list.
+
+### Larger Qwen4 files
+
+UD-Q6_K_XL (30.5 GB) and Q8_0 (38.2 GB), each with the Q8_0 n-gram table (21.8 GB), from the catalog's pinned
+repository. Every type they use has kernels already.
+
+1. Check Q8_0 experts on CUDA (the indexed product and MMQ) against the CPU, and add their layout to the CPU's
+   expert-major kernel. UD-Q6_K_XL's experts are all Q6_K, which both have, so it goes first.
+2. Measure the row cache of the n-gram table at 136 bytes a row (IQ4_NL's are 72). The Q5_1 table goes with
+   UD-Q5_K_XL.
+3. Add the catalog entries to Qwen4's group, so that the Set up page offers them by what fits.
+4. On the 48 GB machine: `agrees_on_gpu` and `long_context_on_gpu`, a 512-token prompt and decode, and the Assist
+   evaluation beside UD-Q4_K_XL's.
+5. Keep an entry only where it does better than UD-Q4_K_XL on the evaluation.
