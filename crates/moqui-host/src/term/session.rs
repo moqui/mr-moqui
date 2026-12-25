@@ -143,13 +143,22 @@ pub(crate) struct Attached {
     pub viewer: bool,
 }
 
+/// The user of a session or of a window on one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Account {
+    /// The account's id, by which a session is theirs and what they may do on it is decided.
+    pub id: String,
+    /// Its username as it was then, to show and to log: it may be changed, and given to another account.
+    pub name: String,
+}
+
 /// How a client joins a session (plans/archive/Terminal-Fancy2.md §4.4).
 #[derive(Clone, Debug)]
 pub(crate) struct Joining {
     /// To watch only.
     pub observe: bool,
     /// Its user: the owner, or a user the owner shared the session with.
-    pub username: String,
+    pub user: Account,
     /// The most kept output it wants replayed when it comes back with nothing (a thread terminal's `maxHistory`).
     pub max_history: Option<u64>,
 }
@@ -162,15 +171,15 @@ enum Command {
         joining: Joining,
         reply: oneshot::Sender<Attached>,
     },
-    /// Let go of every client of `username`: their share was revoked.
+    /// Let go of every client of the account `user_id`: their share was revoked.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     Revoke {
-        username: String,
+        user_id: String,
     },
-    /// The windows of `username` only watch from here on: their share no longer lets them type.
+    /// The windows of the account `user_id` only watch from here on: their share no longer lets them type.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     Watch {
-        username: String,
+        user_id: String,
     },
     /// Tell the windows the session's state again (its recording changed).
     State,
@@ -276,6 +285,9 @@ pub(crate) struct Info {
 /// A kept session: found in the [`Registry`] by its id, only by its own user.
 pub(crate) struct Session {
     pub id: String,
+    /// Its user's account, by which it is theirs.
+    pub user_id: String,
+    /// The username that account had when the session was opened, to show and to log.
     pub username: String,
     pub kind: Kind,
     /// The host profile it was opened with, empty for the others.
@@ -297,8 +309,8 @@ pub(crate) struct Session {
     /// Its shell marks and the last input a program sent, placed in its output: what a wait counts from.
     #[cfg(feature = "devtools")]
     marks: Mutex<Marks>,
-    /// The users the owner shared it with, and whether each may type (§4.4, D3).
-    shares: Mutex<std::collections::BTreeMap<String, bool>>,
+    /// The accounts the owner shared it with, by id: the username of each then, and whether it may type (§4.4, D3).
+    shares: Mutex<std::collections::BTreeMap<String, (String, bool)>>,
     /// Its recording now (§4.5).
     recording: Mutex<Option<Recording>>,
     /// A thread terminal's conversation and the rest (§4.7).
@@ -369,7 +381,7 @@ pub(crate) type Attend = std::sync::Arc<dyn Fn(Notice) + Send + Sync>;
 #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
 pub(crate) struct Notice {
     pub id: String,
-    pub username: String,
+    pub user_id: String,
     pub title: String,
     pub cwd: String,
     /// The session's own notify setting.
@@ -380,7 +392,7 @@ pub(crate) struct Notice {
 /// What [`spawn`] needs beside the program.
 pub(crate) struct Spec {
     pub id: String,
-    pub username: String,
+    pub user: Account,
     pub kind: Kind,
     pub profile: String,
     pub title: String,
@@ -441,7 +453,10 @@ impl Session {
     pub async fn attach(&self, have: Option<u64>, cols: u16, rows: u16) -> Option<Attached> {
         let joining = Joining {
             observe: false,
-            username: self.username.clone(),
+            user: Account {
+                id: self.user_id.clone(),
+                name: self.username.clone(),
+            },
             max_history: None,
         };
         self.attach_as(have, cols, rows, joining).await
@@ -503,21 +518,26 @@ impl Session {
         answer.await.map_err(|_| "the session has ended".to_string())?
     }
 
-    /// Share the session with `username`, who may type in it when `write` (§4.4, D3). Shared again without it, their
+    /// Share the session with `user`, who may type in it when `write` (§4.4, D3). Shared again without it, their
     /// windows watch from then on.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
-    pub fn share(&self, username: &str, write: bool) {
-        lock(&self.shares).insert(username.to_string(), write);
+    pub fn share(&self, user: &Account, write: bool) {
+        lock(&self.shares).insert(user.id.clone(), (user.name.clone(), write));
         if !write {
             self.tell(Command::Watch {
-                username: username.to_string(),
+                user_id: user.id.clone(),
             });
         }
     }
 
-    /// Whether `username` may type in the session now: its owner, and one whose share says so.
-    pub fn may_type(&self, username: &str) -> bool {
-        username == self.username || self.share_of(username) == Some(true)
+    /// Whether the account `user_id` owns the session; none owns one whose user is not known.
+    pub fn is_of(&self, user_id: &str) -> bool {
+        !user_id.is_empty() && user_id == self.user_id
+    }
+
+    /// Whether the account `user_id` may type in the session now: its owner, and one whose share says so.
+    pub fn may_type(&self, user_id: &str) -> bool {
+        self.is_of(user_id) || self.share_of(user_id) == Some(true)
     }
 
     /// Give the session `command` from where nothing waits, however full its queue is.
@@ -531,29 +551,26 @@ impl Session {
         }
     }
 
-    /// Take `username`'s share back: their windows on it are let go. Whether they had one.
+    /// Take the share of the account `user_id` back: their windows on it are let go. Whether they had one.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
-    pub fn unshare(&self, username: &str) -> bool {
-        let had = lock(&self.shares).remove(username).is_some();
+    pub fn unshare(&self, user_id: &str) -> bool {
+        let had = lock(&self.shares).remove(user_id).is_some();
         if had {
             self.tell(Command::Revoke {
-                username: username.to_string(),
+                user_id: user_id.to_string(),
             });
         }
         had
     }
 
-    /// Whether `username` holds a share, and whether it lets them type; `None` with none.
-    pub fn share_of(&self, username: &str) -> Option<bool> {
-        lock(&self.shares).get(username).copied()
+    /// Whether the account `user_id` holds a share, and whether it lets them type; `None` with none.
+    pub fn share_of(&self, user_id: &str) -> Option<bool> {
+        lock(&self.shares).get(user_id).map(|(_, write)| *write)
     }
 
-    /// The users it is shared with, and whether each may type.
+    /// The usernames of the users it is shared with, and whether each may type.
     pub fn shares(&self) -> Vec<(String, bool)> {
-        lock(&self.shares)
-            .iter()
-            .map(|(user, write)| (user.clone(), *write))
-            .collect()
+        lock(&self.shares).values().cloned().collect()
     }
 
     pub async fn detach(&self, client: u64) {
@@ -568,10 +585,10 @@ impl Session {
         let _ = self.commands.send(Command::Ack { client, count }).await;
     }
 
-    /// The input of a window of `username`, to the program; false when the program no longer reads. Asked at each write
+    /// The input of a window of the account `user_id`, to the program; false when the program no longer reads. Asked at each write
     /// whether the user may still type, so a share taken back or made one to watch holds from then on.
-    pub async fn write(&self, username: &str, bytes: Vec<u8>) -> bool {
-        if !self.may_type(username) {
+    pub async fn write(&self, user_id: &str, bytes: Vec<u8>) -> bool {
+        if !self.may_type(user_id) {
             return true;
         }
         self.typed.store(true, Ordering::Relaxed);
@@ -722,7 +739,8 @@ pub(crate) fn spawn(registry: &Arc<Registry>, spec: Spec, program: Program) -> A
     let (input, input_in) = mpsc::channel(INPUT_QUEUE);
     let session = Arc::new(Session {
         id: spec.id.clone(),
-        username: spec.username.clone(),
+        user_id: spec.user.id.clone(),
+        username: spec.user.name.clone(),
         kind: spec.kind,
         profile: spec.profile.clone(),
         started: now_millis(),
@@ -782,7 +800,7 @@ struct Client {
     id: u64,
     out: mpsc::Sender<Out>,
     /// Its user, and whether that is the session's owner.
-    username: String,
+    user: Account,
     owner: bool,
     /// The session's count when its last frame was sent.
     sent: u64,
@@ -1080,7 +1098,7 @@ impl Pump {
             self.client.is_some(),
             self.observers
                 .iter()
-                .map(|client| client.username.clone())
+                .map(|client| client.user.name.clone())
                 .collect::<Vec<_>>(),
         );
         self.session.update_info(|info| {
@@ -1115,7 +1133,7 @@ impl Pump {
         let info = self.session.info();
         attend(Notice {
             id: self.session.id.clone(),
-            username: self.session.username.clone(),
+            user_id: self.session.user_id.clone(),
             title: info.title,
             cwd: info.cwd,
             notify: info.notify,
@@ -1223,13 +1241,13 @@ impl Pump {
         }
     }
 
-    /// Let every window of `username` go: their share was taken back.
-    fn revoke(&mut self, username: &str) {
-        if self.client.as_ref().is_some_and(|client| client.username == username) {
+    /// Let every window of the account `user_id` go: their share was taken back.
+    fn revoke(&mut self, user_id: &str) {
+        if self.client.as_ref().is_some_and(|client| client.user.id == user_id) {
             self.let_go("the share was revoked");
         }
         self.observers.retain(|client| {
-            let keep = client.username != username;
+            let keep = client.user.id != user_id;
             if !keep {
                 let _ = client.out.try_send(Out::Close("the share was revoked".to_string()));
             }
@@ -1260,11 +1278,11 @@ impl Pump {
                     let _ = reply.send(attached);
                 }
             }
-            Command::Revoke { username } => self.revoke(&username),
-            Command::Watch { username } => {
+            Command::Revoke { user_id } => self.revoke(&user_id),
+            Command::Watch { user_id } => {
                 // shared to type again meanwhile, it types on
-                if self.client.as_ref().is_some_and(|client| client.username == username)
-                    && !self.session.may_type(&username)
+                if self.client.as_ref().is_some_and(|client| client.user.id == user_id)
+                    && !self.session.may_type(&user_id)
                 {
                     self.step_down(LOWERED);
                     self.settle();
@@ -1319,7 +1337,7 @@ impl Pump {
                 } else if let Some(at) = self.observers.iter().position(|current| current.id == client) {
                     let gone = self.observers.remove(at);
                     self.session
-                        .event("detach", format!("{} stopped watching", gone.username), None);
+                        .event("detach", format!("{} stopped watching", gone.user.name), None);
                     self.settle();
                 }
             }
@@ -1477,11 +1495,11 @@ impl Pump {
         joining: &Joining,
         program: &mut Program,
     ) -> Option<Attached> {
-        let owner = joining.username == self.session.username;
-        if !owner && self.session.share_of(&joining.username).is_none() {
+        let owner = self.session.is_of(&joining.user.id);
+        if !owner && self.session.share_of(&joining.user.id).is_none() {
             return None;
         }
-        let observe = joining.observe || !self.session.may_type(&joining.username);
+        let observe = joining.observe || !self.session.may_type(&joining.user.id);
         if observe && self.ring.is_none() {
             return None;
         }
@@ -1511,7 +1529,7 @@ impl Pump {
         let client = Client {
             id,
             out,
-            username: joining.username.clone(),
+            user: joining.user.clone(),
             owner,
             sent: self.count,
             acked: from,
@@ -1527,7 +1545,7 @@ impl Pump {
             };
             self.observers.push(client);
             self.session
-                .event("attach", format!("{} watches", joining.username), None);
+                .event("attach", format!("{} watches", joining.user.name), None);
             self.settle();
             return Some(Attached {
                 client: id,

@@ -1099,11 +1099,11 @@ impl Connection {
     /// `sh` on `channel` (plans/archive/Terminal-Fancy.md §6): a pty, and a build with host sessions; who may and from
     /// where is asked when it is typed, by the peer's address.
     #[cfg(all(feature = "devtools", feature = "tui", unix))]
-    fn host_access(&self, channel: ChannelId, username: &str) -> crate::command::HostCommand {
+    fn host_access(&self, channel: ChannelId, user: &crate::command::PromptUser) -> crate::command::HostCommand {
         let pty = self.ptys.get(&channel)?;
         Some(crate::command::host::HostAccess {
             factory: std::sync::Weak::clone(&self.shared.factory),
-            username: username.to_string(),
+            user: user.clone(),
             size: pty.size.subscribe(),
             facts: crate::term::access::Facts::over_ssh(self.peer.ip(), self.via_edge),
             session_id: format!("ssh-{}", self.peer),
@@ -1112,7 +1112,7 @@ impl Connection {
     }
 
     #[cfg(not(all(feature = "devtools", feature = "tui", unix)))]
-    fn host_access(&self, _channel: ChannelId, _username: &str) -> crate::command::HostCommand {
+    fn host_access(&self, _channel: ChannelId, _user: &crate::command::PromptUser) -> crate::command::HostCommand {
         crate::command::HostCommand
     }
 
@@ -1662,9 +1662,10 @@ impl russh::server::Handler for Connection {
         let handle = session.handle();
         let newline = if self.ptys.contains_key(&channel) { "\r\n" } else { "\n" };
         let from = self.peer.ip().to_canonical().to_string();
+        let user = crate::command::PromptUser::named(&username);
         tokio::spawn(async move {
             let mut stream = open.into_stream();
-            let outcome = shell::run(&factory, &username, &from, &line).await;
+            let outcome = shell::run(&factory, &user, &from, &line).await;
             let text = with_newlines(&outcome.text, newline);
             if !text.is_empty() {
                 let _ = stream.write_all(text.as_bytes()).await;
@@ -1745,10 +1746,11 @@ impl russh::server::Handler for Connection {
             });
             return Ok(());
         }
-        let host = self.host_access(channel, &username);
+        let user = crate::command::PromptUser::named(&username);
+        let host = self.host_access(channel, &user);
         let from = self.peer.ip().to_canonical().to_string();
         tokio::spawn(async move {
-            let status = interactive(open.into_stream(), &factory, &username, &from, pty, access, host).await;
+            let status = interactive(open.into_stream(), &factory, &user, &from, pty, access, host).await;
             let _ = handle.exit_status_request(channel, status).await;
             let _ = handle.eof(channel).await;
             let _ = handle.close(channel).await;

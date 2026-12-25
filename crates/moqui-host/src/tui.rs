@@ -576,7 +576,15 @@ impl InProcess {
                     moqui_core::user::withhold::set_withheld(withheld);
                 }
                 let id = moqui_core::user::current_user_id()?;
-                *lock(&user_id) = id;
+                {
+                    // the account the link signed in as; a username given to another since is not this user's
+                    let mut known = lock(&user_id);
+                    if known.is_some() && *known != id {
+                        moqui_core::user::logout_local()?;
+                        return Err(Error::new("this account has another username now; sign in again"));
+                    }
+                    *known = id;
+                }
                 work()
             })
             .map_err(link_error)?;
@@ -661,6 +669,7 @@ impl Transport for InProcess {
         })?;
         match answer {
             CodeLogin::LoggedIn => {
+                *lock(&self.user_id) = None;
                 *lock(&self.user) = Some(username.to_string());
                 *lock(&self.code_attempt) = None;
                 Ok(())

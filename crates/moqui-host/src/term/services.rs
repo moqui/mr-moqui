@@ -30,7 +30,7 @@ use serde_json::json;
 
 use super::access::{self, Facts};
 use super::registry::Registry;
-use super::session::Kind;
+use super::session::{Account, Kind};
 use super::{terminal_number, DEFAULT_MAX, DEFAULT_MAX_PER_USER};
 
 moqui_core::extension::submit! {
@@ -139,7 +139,16 @@ pub(super) fn usernames_of(facade: &EntityFacade, user_ids: &[String]) -> BTreeM
     }
 }
 
-/// The signed-in user, or a refusal.
+/// The signed-in user's account, or a refusal: what a session is found and opened by.
+pub(super) fn account() -> Result<Account, Out> {
+    let name = username()?;
+    match moqui_core::user::current_user_id() {
+        Ok(Some(id)) if !id.is_empty() => Ok(Account { id, name }),
+        _ => Err(refuse("notSignedIn", "Sign in to use the terminal")),
+    }
+}
+
+/// The signed-in user's username, or a refusal.
 pub(super) fn username() -> Result<String, Out> {
     match moqui_core::user::current_username() {
         Ok(Some(username)) if !username.is_empty() => Ok(username),
@@ -280,23 +289,23 @@ pub(crate) fn adopt_held(_factory: &Arc<ExecutionContextFactory>) {}
 
 /// `find#TerminalSessions`: the user's sessions, oldest first.
 fn find_terminal_sessions(_parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
     adopt_held(&factory);
     let registry = Registry::of(&factory);
     let mut sessions: Vec<serde_json::Value> = registry
-        .list(&username)
+        .list(&user.id)
         .iter()
         .map(|session| session.to_json())
         .collect();
     // and those others shared with this user, with their owner and whether this user may type (§4.4)
-    sessions.extend(registry.shared_with(&username).iter().map(|session| {
+    sessions.extend(registry.shared_with(&user.id).iter().map(|session| {
         let mut listed = session.to_json();
         listed["shared"] = serde_json::Value::Bool(true);
-        listed["write"] = serde_json::Value::Bool(session.share_of(&username) == Some(true));
+        listed["write"] = serde_json::Value::Bool(session.share_of(&user.id) == Some(true));
         listed["shares"] = serde_json::Value::Array(Vec::new());
         listed
     }));
@@ -311,8 +320,8 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
     if let Some(why) = opening_refusal(kind, &text(parameters, "input"))? {
         return refuse(NOT_AVAILABLE, why);
     }
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
@@ -323,17 +332,21 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
     let facts = Facts::of_current_request();
     let ticket = text(parameters, "ticket");
     let recent =
-        |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &username, millis);
+        |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &user.id, millis);
     if let Err(refusal) = access::check(access::Switches::of(&factory), kind, &facts, &permitted, &recent)
         .and_then(|()| access::check_opened(kind, &facts, &recent))
     {
-        tracing::info!("terminal {} session refused for {username}: {refusal:?}", kind.as_str());
+        tracing::info!(
+            "terminal {} session refused for {}: {refusal:?}",
+            kind.as_str(),
+            user.name
+        );
         return refused(refusal);
     }
     let opened = match kind {
-        Kind::Apps => registry.open_apps(&factory, &username, &title, cols, rows),
+        Kind::Apps => registry.open_apps(&factory, &user, &title, cols, rows),
         #[cfg(feature = "devtools")]
-        Kind::Command => open_command(&factory, &registry, &username, &title, cols, rows, &facts),
+        Kind::Command => open_command(&factory, &registry, &user, &title, cols, rows, &facts),
         #[cfg(all(feature = "devtools", unix))]
         Kind::Host => {
             let opening = HostOpening {
@@ -343,7 +356,7 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
                 title: &title,
                 size: (cols, rows),
             };
-            match open_host(&factory, &registry, &username, &opening, &facts) {
+            match open_host(&factory, &registry, &user, &opening, &facts) {
                 Ok(session) => Ok(session),
                 Err(HostRefusal::NoProfile) => return refuse(NOT_AVAILABLE, "No such terminal profile"),
                 Err(HostRefusal::NoOsAccount) => {
@@ -362,9 +375,9 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
                 Ok(ask) => ask,
                 Err(why) => return refuse("badThread", &why),
             };
-            match super::thread::find_open(&registry, &username, &ask) {
+            match super::thread::find_open(&registry, &user.id, &ask) {
                 Some(open) => Ok(open),
-                None => match super::thread::open(&factory, &registry, &username, &ask, &facts, None, Vec::new()) {
+                None => match super::thread::open(&factory, &registry, &user, &ask, &facts, None, Vec::new()) {
                     Ok(session) => Ok(session),
                     Err((code, why)) if code != "limit" => return refuse(code, &why),
                     Err((_, why)) => Err(why),
@@ -383,7 +396,7 @@ fn open_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityF
             }
             // a command or host session's opening is logged with its audit row
             if kind == Kind::Apps {
-                tracing::info!("terminal session {} (apps) opened for {username}", session.id);
+                tracing::info!("terminal session {} (apps) opened for {}", session.id, user.name);
             }
             let mut out = BTreeMap::from([("sessionId".to_string(), Value::string(&session.id))]);
             out.insert("session".to_string(), from_json(&session.to_json()));
@@ -425,7 +438,7 @@ fn opening_refusal(kind: Kind, input: &str) -> Result<Option<&'static str>, LibE
 fn open_command(
     factory: &Arc<ExecutionContextFactory>,
     registry: &Arc<Registry>,
-    username: &str,
+    user: &Account,
     title: &str,
     cols: u16,
     rows: u16,
@@ -434,7 +447,7 @@ fn open_command(
     let id = super::registry::new_id()?;
     let spec = super::registry::CommandSpec {
         id: id.clone(),
-        username: username.to_string(),
+        user: user.clone(),
         title: title.to_string(),
         cols,
         rows,
@@ -444,7 +457,7 @@ fn open_command(
     let session = registry.open_command(factory, spec)?;
     super::audit::record_open(&super::audit::Opened {
         id: &id,
-        username,
+        username: &user.name,
         kind: Kind::Command,
         profile: "",
         command_line: "",
@@ -476,7 +489,7 @@ enum HostRefusal {
 fn open_host(
     factory: &Arc<ExecutionContextFactory>,
     registry: &Arc<Registry>,
-    username: &str,
+    user: &Account,
     opening: &HostOpening<'_>,
     facts: &Facts,
 ) -> Result<Arc<super::session::Session>, HostRefusal> {
@@ -495,14 +508,14 @@ fn open_host(
         return Err(HostRefusal::NoProfile);
     };
     // as the user's own OS account, when the conf says so and they have one (plans/archive/Terminal-Fancy2.md §4.6)
-    let run_as = super::host::run_as_for(factory, username).map_err(|_| HostRefusal::NoOsAccount)?;
+    let run_as = super::host::run_as_for(factory, &user.name).map_err(|_| HostRefusal::NoOsAccount)?;
     let id = super::registry::new_id().map_err(HostRefusal::Refused)?;
     let directory = Some(opening.directory).filter(|directory| !directory.is_empty());
     let launch = super::host::Launch::of(
         factory,
         &profile,
         &id,
-        username,
+        &user.name,
         directory,
         opening.resume,
         opening.size,
@@ -512,7 +525,7 @@ fn open_host(
     let directory = launch.directory.to_string_lossy().into_owned();
     let spec = super::registry::HostSpec {
         id: id.clone(),
-        username: username.to_string(),
+        user: user.clone(),
         title: opening.title.to_string(),
         profile: profile.clone(),
         launch,
@@ -526,7 +539,7 @@ fn open_host(
     super::recording::at_open(factory, &session, profile.record);
     super::audit::record_open(&super::audit::Opened {
         id: &id,
-        username,
+        username: &user.name,
         kind: Kind::Host,
         profile: &profile.name,
         command_line: &command_line,
@@ -541,13 +554,13 @@ fn open_host(
 /// a recent sign-in. For a client whose requests keep no session (a device key's, §12). `codeNeeded` when the code is
 /// still to come.
 fn confirm_terminal_user(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
     match moqui_core::user::reauthenticate(&text(parameters, "password"), text(parameters, "code").trim()) {
-        Ok(moqui_core::user::CodeLogin::LoggedIn) => match Registry::of(&factory).ticket(&username) {
+        Ok(moqui_core::user::CodeLogin::LoggedIn) => match Registry::of(&factory).ticket(&user.id) {
             Ok(ticket) => Ok(BTreeMap::from([("ticket".to_string(), Value::string(ticket))])),
             Err(reason) => refuse("failed", &reason),
         },
@@ -606,8 +619,8 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
     if !may_administer("update") {
         return refuse(NOT_AVAILABLE, "Not allowed");
     }
-    let me = match username() {
-        Ok(username) => username,
+    let me = match account() {
+        Ok(me) => me,
         Err(refused) => return refused,
     };
     let factory = factory()?;
@@ -621,12 +634,8 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
     } else {
         "ended by an administrator: see the audit log"
     });
-    tracing::info!("terminal session {id} of {} ended by {me}", session.username);
-    if session.username != me {
-        let owner = factory
-            .entity()
-            .and_then(|facade| user_id_of(&facade, &session.username))
-            .unwrap_or_default();
+    tracing::info!("terminal session {id} of {} ended by {}", session.username, me.name);
+    if !session.is_of(&me.id) {
         let mut audit = BTreeMap::from([
             (
                 "changedEntityName".to_string(),
@@ -634,7 +643,7 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
             ),
             ("changedFieldName".to_string(), Value::string("endedBy")),
             ("pkPrimaryValue".to_string(), Value::string(&id)),
-            ("pkSecondaryValue".to_string(), Value::string(&owner)),
+            ("pkSecondaryValue".to_string(), Value::string(&session.user_id)),
             ("newValueText".to_string(), Value::string("Ended by an administrator")),
             ("changedDate".to_string(), moqui_core::user::now_value()),
         ]);
@@ -664,12 +673,12 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
 
 /// `update#TerminalSession`: the session's title, the user's own name for it (empty gives it back to the program).
 fn update_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
-    let Some(session) = Registry::of(&factory).find(&text(parameters, "sessionId"), &username) else {
+    let Some(session) = Registry::of(&factory).find(&text(parameters, "sessionId"), &user.id) else {
         return refuse("notFound", "No such terminal session");
     };
     if parameters.contains_key("title") {
@@ -699,12 +708,12 @@ fn update_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Entit
 
 /// `close#TerminalSession`: end one of the user's own sessions.
 fn close_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
-    let Some(session) = Registry::of(&factory).find(&text(parameters, "sessionId"), &username) else {
+    let Some(session) = Registry::of(&factory).find(&text(parameters, "sessionId"), &user.id) else {
         return refuse("notFound", "No such terminal session");
     };
     session.end("the session was ended");
@@ -720,13 +729,13 @@ fn close_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Entity
 /// clear theirs.
 #[cfg(all(feature = "devtools", unix))]
 fn clear_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
     let Some(session) = Registry::of(&factory)
-        .find(&text(parameters, "sessionId"), &username)
+        .find(&text(parameters, "sessionId"), &user.id)
         .filter(|session| session.kind == Kind::Thread)
     else {
         return refuse("notFound", "No such thread terminal");
@@ -741,8 +750,8 @@ fn clear_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Entity
 /// same id, its history first (§4.7); a running one is answered as it is.
 #[cfg(all(feature = "devtools", unix))]
 fn restart_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let username = match username() {
-        Ok(username) => username,
+    let user = match account() {
+        Ok(user) => user,
         Err(refused) => return refused,
     };
     let factory = factory()?;
@@ -750,7 +759,7 @@ fn restart_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Enti
     let facts = Facts::of_current_request();
     let ticket = text(parameters, "ticket");
     let recent =
-        |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &username, millis);
+        |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &user.id, millis);
     if let Err(refusal) = access::check(
         access::Switches::of(&factory),
         Kind::Thread,
@@ -762,7 +771,7 @@ fn restart_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Enti
     {
         return refused(refusal);
     }
-    match super::thread::restart(&factory, &registry, &username, &text(parameters, "sessionId"), &facts) {
+    match super::thread::restart(&factory, &registry, &user, &text(parameters, "sessionId"), &facts) {
         Ok(session) => {
             let mut out = BTreeMap::from([("sessionId".to_string(), Value::string(&session.id))]);
             out.insert("session".to_string(), from_json(&session.to_json()));

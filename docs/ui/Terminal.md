@@ -213,7 +213,7 @@ also opened and listed by its conversation:
 - Who may open one, in which directory, as which OS account and with what environment is the policy a crate gives
   (`moqui_core::terminal::ThreadTerminalPolicy`, through its `Extension`'s `terminal_policies`). With none, `thread` is
   not available. It needs a build with the dev tools, not a dev instance.
-- Its output is kept as a history of at most 8 MiB (rolling segments under `runtime/terminal/history/<username>/`).
+- Its output is kept as a history of at most 8 MiB (rolling segments under `runtime/terminal/history/<user id>/`).
   Started again after its program ended (`restart#TerminalSession`, or an attach with `"restart": true`), it runs
   again under the same id with its history first, and the socket says `restarted`; an attach's `maxHistory` limits
   the replay. `clear#TerminalSession` empties its kept output and history, and its windows are sent `cleared`.
@@ -226,8 +226,8 @@ A host session runs as the server's OS user (`terminal@run-as="server"`, the def
 `run-as="person"` runs each user's as their own OS account (plans/archive/Terminal-Fancy2.md §4.6): an administrator with
 `TERMINAL_HOST` maps users to accounts on System › Terminal Sessions › Accounts, and a user with none is refused host
 sessions (`noOsAccount`). The mapping is the user account's, by its id: a username changed later keeps it, and an
-account given a username another had does not get that one's OS account. Shares and recordings are kept by the account's
-id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
+account given a username another had does not get that one's OS account. A session, its shares and its recordings are
+kept by the account's id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
 not change: drop `terminal_os_account` and `terminal_session_share` and start the server, which makes them again, and
 name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;

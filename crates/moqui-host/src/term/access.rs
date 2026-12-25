@@ -340,7 +340,7 @@ fn open_to(switches: Switches, kind: Kind, permitted: &dyn Fn(&str) -> bool) -> 
     Ok(())
 }
 
-/// Whether `username` may go on with an open session of `kind`, asked at each [`crate::recheck`]: the kind is still switched on, and the user still holds
+/// Whether the account `user_id` may go on with an open session of `kind`, asked at each [`crate::recheck`]: the kind is still switched on, and the user still holds
 /// its permission and an open account (ASVS 8.3.2). For a request worker, with nobody signed in.
 ///
 /// # Errors
@@ -349,27 +349,15 @@ fn open_to(switches: Switches, kind: Kind, permitted: &dyn Fn(&str) -> bool) -> 
 pub(crate) fn still_open_to(
     factory: &ExecutionContextFactory,
     kind: Kind,
-    username: &str,
+    user_id: &str,
 ) -> Result<bool, moqui_core::context::Error> {
-    let _authz =
-        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-    let facade = factory
-        .entity()
-        .ok_or_else(|| moqui_core::context::Error::new("the entity facade is not installed"))?;
-    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
-        return Ok(false);
-    };
-    let user_id = account
-        .get("userId")
-        .map(moqui_lib::object::to_plain_string)
-        .unwrap_or_default();
-    if moqui_core::user::user_account_closed(&user_id)? {
+    if user_id.is_empty() || moqui_core::user::user_account_closed(user_id)? {
         return Ok(false);
     }
     // a permission that could not be read is an error of this check, not one the user lacks
     let failed = std::cell::Cell::new(None);
     let permitted = |permission: &str| {
-        moqui_core::user::user_has_permission(&user_id, permission).unwrap_or_else(|err| {
+        moqui_core::user::user_has_permission(user_id, permission).unwrap_or_else(|err| {
             failed.set(Some(err));
             false
         })

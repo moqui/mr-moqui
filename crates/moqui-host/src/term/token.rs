@@ -64,7 +64,7 @@ pub(crate) fn holds(id: &str, token: &str) -> bool {
 /// reaches. A command line or a shell reaches the user's command lines and shells; a thread terminal only the thread
 /// terminals of its own conversation (its agent may run as another account, and never types into the person's shell).
 pub(crate) fn reaches(from: &Session, to: &Session) -> bool {
-    if from.username != to.username {
+    if !to.is_of(&from.user_id) {
         return false;
     }
     match (from.kind, to.kind) {
