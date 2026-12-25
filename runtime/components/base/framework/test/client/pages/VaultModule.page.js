@@ -36,14 +36,16 @@ test("an item seals and opens in the worker, and a lock forgets every key", asyn
     await vault.vaultKeyNew({ vault_id: "v", key_version: 1 });
     const label = { item_type: "login", binding: "b", name: "n" };
     const item = { vault_id: "v", item_id: "i", key_version: 1, label };
-    const sealed = await vault.itemSeal(Object.assign({ revision: 2, body: '{"v":1}' }, item));
+    const first = await vault.itemSeal(Object.assign({ revision: 1, body: '{"v":0}' }, item));
+    const sealed = await vault.itemSeal(Object.assign({ revision: 2, opened_revision: 1, body: '{"v":1}' }, item));
     const open = Object.assign({ wrapped_item_key: sealed.wrapped_item_key, sealed_body: sealed.sealed_body }, item);
     assert.equal((await vault.itemOpen(open)).body, '{"v":1}');
     // a browser keeps the highest revision it opened, as the body holds it: an older copy is told, unless it is opened as an
     // earlier version, until the user has it forgotten
     assert.deepEqual((await vault.revisionsSeen({ vault_id: "v", items: [{ item_id: "i", revision: 1 }] })).older, ["i"]);
     assert.deepEqual((await vault.revisionsSeen({ vault_id: "v", items: [{ item_id: "i", revision: 3 }] })).older, []);
-    const first = await vault.itemSeal(Object.assign({ revision: 1, body: '{"v":0}' }, item));
+    // nor is a write sealed at a revision the item had
+    await assert.rejects(vault.itemSeal(Object.assign({ revision: 2, opened_revision: 1, body: "{}" }, item)), /older copy/);
     const earlier = Object.assign({}, open, { wrapped_item_key: first.wrapped_item_key, sealed_body: first.sealed_body });
     assert.equal((await vault.itemOpen(earlier)).older, true);
     assert.equal((await vault.itemOpen(Object.assign({ current: false }, earlier))).older, undefined);

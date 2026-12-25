@@ -84,6 +84,11 @@ struct OpenedItem<'a> {
 /// Why an item's body is refused when the client opened a later one before (`seen_revision`).
 pub const OLDER_ITEM: &str = "an older copy of the item than one already seen";
 
+/// Why an item is refused whose row the server names at an earlier revision than its content was sealed as (an open's
+/// `row_revision`), or would follow with one (a seal's `opened_revision`). No server that keeps its rows answers one: a
+/// write moves the row and its body together, and taking a deposit in moves the row alone, up.
+pub const ROW_BEHIND: &str = "the server names an earlier revision of the item than its content has: tell its operator";
+
 /// Why a deposit is not taken in: this person checked the server's lease key, and it did not sign the deposit.
 pub const UNPROVED_DEPOSIT: &str = "the server's lease key did not sign this deposit";
 
@@ -813,8 +818,9 @@ impl Session {
 
     /// An item's body opened, with its item key: `{vault_id, item_id, key_version, label, wrapped_item_key,
     /// sealed_body}`. `seen_revision`, the highest revision of the item's body the client has opened, refuses an older
-    /// copy: the revision compared is the one sealed in the body, never the server's word. `current: false` says the
-    /// body is not the item's current row (its history, a pending value, an export), which has nothing to compare with.
+    /// copy: the revision compared is the one sealed in the body, never the server's word. `row_revision`, the one the
+    /// server's row names, is never below it ([`ROW_BEHIND`]). `current: false` says the body is not the item's current
+    /// row (its history, a pending value, an export), which has nothing to compare with.
     fn opened_item<'a>(&self, args: &'a Value) -> Result<OpenedItem<'a>, Error> {
         let item = ItemRef {
             vault_id: str_of(args, "vault_id")?,
@@ -829,6 +835,10 @@ impl Session {
         if is_current(args) && opened.revision < seen {
             return Err(Error::Refused(OLDER_ITEM));
         }
+        let row = args.get("row_revision").and_then(Value::as_u64);
+        if is_current(args) && row.is_some_and(|row| row < opened.revision) {
+            return Err(Error::Refused(ROW_BEHIND));
+        }
         Ok(OpenedItem {
             item,
             item_key,
@@ -838,7 +848,9 @@ impl Session {
     }
 
     /// Seals an item body as the item's `revision` (the one this write makes: 1 for a new item, else the one after the
-    /// row's). The supplied item key is used again only when its wrap is of the current key version; after a
+    /// row's). The row is the server's word, so a write of an item there names the revision its open answered
+    /// (`opened_revision`) and the highest the client has seen (`seen_revision`), and is above both: a body sealed at one
+    /// the item had already could be put back later as its latest. The supplied item key is used again only when its wrap is of the current key version; after a
     /// key-version change the item gets a new item key at this write (decision (c)).
     fn item_seal(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
         let item = ItemRef {
@@ -847,6 +859,13 @@ impl Session {
             key_version: u64_of(args, "key_version")?,
             label: label_of(args)?,
         };
+        let revision = u64_of(args, "revision")?;
+        if revision > 1 && u64_of(args, "opened_revision")? >= revision {
+            return Err(Error::Refused(ROW_BEHIND));
+        }
+        if args.get("seen_revision").and_then(Value::as_u64).unwrap_or(0) >= revision {
+            return Err(Error::Refused(OLDER_ITEM));
+        }
         let vault_key = self.vault_key(item.vault_id, item.key_version)?;
         // the item key it has is kept only when no one but the vault's members can have held it: never an operational
         // item's (its label), which the server made for a deposit or opened under a lease; and not one made before this
@@ -893,7 +912,7 @@ impl Session {
             None
         };
         let body = rewrapped.map_or(body, zeroize::Zeroizing::new);
-        let sealed = vault::seal_item_body(&item_key, item, u64_of(args, "revision")?, body.as_bytes(), rng)?;
+        let sealed = vault::seal_item_body(&item_key, item, revision, body.as_bytes(), rng)?;
         Ok(json!({ "wrapped_item_key": hex(&wrapped), "sealed_body": hex(&sealed), "new_item_key": new_item_key }))
     }
 

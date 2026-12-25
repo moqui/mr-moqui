@@ -609,7 +609,7 @@ fn item_args(vault_id: &str, item: &Value) -> Value {
         }
     };
     json!({ "vault_id": vault_id, "item_id": text(item, "vaultItemId"), "key_version": item["keyVersion"], "label": label,
-            "wrapped_item_key": item["wrappedItemKey"], "sealed_body": item["bodyCipher"] })
+            "row_revision": item["revision"], "wrapped_item_key": item["wrappedItemKey"], "sealed_body": item["bodyCipher"] })
 }
 
 /// An item with a one-time code seed, as `codes` lists it.

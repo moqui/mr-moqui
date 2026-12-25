@@ -346,8 +346,14 @@
         depositKeyNew(args) { return this.call("deposit_key_new", args); }
         /** A deposited item taken in: its key rewrapped by the vault key ({vault_id, item_id, key_version, label, deposit_wrapped_private, wrapped_item_key}). */
         depositAdopt(args) { return this.call("deposit_adopt", args); }
-        /** Seals an item's body ({..., revision, body}): `revision` is the one this write makes, 1 for a new item. */
-        itemSeal(args) { return this.call("item_seal", args); }
+        /** Seals an item's body ({..., revision, opened_revision, body}): `revision` is the one this write makes, 1 for a new
+         * item, else one above the row's; `opened_revision` is what the open of the item's body answered. */
+        itemSeal(args) {
+            // the app gives its own; a browser's is the highest it kept
+            if (this.native || !args) return this.call("item_seal", args);
+            const seen = this.revisionsKept(args.vault_id || "").get(args.item_id) || 0;
+            return this.call("item_seal", Object.assign({}, args, { seen_revision: seen }));
+        }
         /** An item's {body, revision}; see opened. */
         itemOpen(args) { return this.opened("item_open", args); }
         /** An item's name, type, URIs, tags and unmasked fields for a list ({...item_open's args, masked: [field names],

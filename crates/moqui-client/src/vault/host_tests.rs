@@ -950,3 +950,39 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
         .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true, None)
         .is_err());
 }
+
+/// A row put back at an earlier revision than the app has seen is left out and told in the status, and no write is
+/// sealed after it.
+#[test]
+fn an_item_the_server_puts_back_is_left_out_and_told() {
+    let vaults = Vaults::new(&dir("put-back"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let find = |rows: &[Value]| {
+        rows.iter()
+            .position(|row| row["vaultItemId"] == json!("i-shop"))
+            .unwrap()
+    };
+    let first = {
+        let rows = moqui_lib::sync::lock(&rest.rows);
+        rows[find(&rows)].clone()
+    };
+    let add = |origin: &str| vaults.host_add_uri(ACCOUNT, &rest, "v1", "i-shop", origin);
+    let status = add("https://shop.example").unwrap();
+    assert!(status["vaults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|vault| vault["leftOut"].is_null()));
+    let items = status["items"].as_u64().unwrap();
+    {
+        let mut rows = moqui_lib::sync::lock(&rest.rows);
+        let at = find(&rows);
+        rows[at] = first;
+    }
+    let status = vaults.host_load(ACCOUNT, &rest).unwrap();
+    assert_eq!(status["items"].as_u64(), Some(items - 1));
+    let told = status["vaults"][0]["leftOut"].as_str().unwrap().to_string();
+    assert!(told.starts_with("1 of its items"), "{told}");
+    assert!(add("https://other.example").is_err());
+}

@@ -245,7 +245,7 @@ fn an_items_revision_is_in_its_body_and_an_older_copy_is_refused() {
     let mut s = shared(&mut rng);
     let mut seal = |revision: u64, body: &str| {
         let args = json!({ "op": "item_seal", "revision": revision, "vault_id": "v", "item_id": "i", "key_version": 1,
-                           "body": body });
+                           "opened_revision": 1, "body": body });
         call(&mut s.alice, &mut rng, args)
     };
     let second = seal(2, "{\"n\":2}").unwrap();
@@ -270,6 +270,23 @@ fn an_items_revision_is_in_its_body_and_an_older_copy_is_refused() {
     }
     older["current"] = json!(false);
     assert_eq!(call(&mut s.alice, &mut rng, older).unwrap()["revision"], json!(2));
+
+    // the server's row is never behind its body, and a write is above the body opened and the highest seen
+    let mut behind = open(&third);
+    behind["row_revision"] = json!(2);
+    let refused = call(&mut s.alice, &mut rng, behind.clone()).unwrap_err();
+    assert_eq!(refused, format!("refused: {ROW_BEHIND}"));
+    // taking a deposit in moves the row alone
+    behind["row_revision"] = json!(4);
+    assert!(call(&mut s.alice, &mut rng, behind).is_ok());
+    let mut write = |revision: u64, seen: u64| {
+        let args = json!({ "op": "item_seal", "revision": revision, "opened_revision": 3, "seen_revision": seen,
+                           "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}" });
+        call(&mut s.alice, &mut rng, args).map(|_| ())
+    };
+    assert_eq!(write(3, 3), Err(format!("refused: {ROW_BEHIND}")));
+    assert_eq!(write(4, 4), Err(format!("refused: {OLDER_ITEM}")));
+    assert_eq!(write(4, 3), Ok(()));
 }
 
 /// A deposited item says where it came from by the server's lease key: proved to a person who checked that key, told as
@@ -772,7 +789,7 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
     assert!(!summary.to_string().contains("hunter2") && !summary.to_string().contains("1234"));
 
     // a personal item's key made at the current key version is kept
-    let reseal = json!({ "op": "item_seal", "revision": 2, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
+    let reseal = json!({ "op": "item_seal", "revision": 2, "opened_revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
                          "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
         call(&mut s.alice, &mut rng, reseal.clone()).unwrap()["new_item_key"],

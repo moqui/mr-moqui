@@ -80,8 +80,9 @@ const CHAIN_OPS: [&str; 6] = [
     "recovery_rekey",
 ];
 
-/// The ops that open an item, whose body's revision is checked against the highest opened before.
-const ITEM_OPS: [&str; 4] = ["item_open", "item_summary", "item_otp", "passkey_assert"];
+/// The ops that open an item, whose body's revision is checked against the highest opened before, and the one that
+/// seals its next, which is above it.
+const ITEM_OPS: [&str; 5] = ["item_open", "item_summary", "item_otp", "passkey_assert", "item_seal"];
 
 /// The module's refusals of what is older than the app has seen.
 const OLDER_REFUSALS: [&str; 3] = [
@@ -440,7 +441,7 @@ impl Vaults {
 
     /// The items of a list whose row names a lower revision than the highest body opened here (`older`). The rows are
     /// the server's word, so nothing of them is kept; an item's row is never behind its body.
-    fn revisions_seen(&self, account: &str, args: &Value) -> Result<Value, String> {
+    pub(super) fn revisions_seen(&self, account: &str, args: &Value) -> Result<Value, String> {
         let vault = args["vault_id"]
             .as_str()
             .filter(|id| !id.is_empty())

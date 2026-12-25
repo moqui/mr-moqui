@@ -76,6 +76,7 @@
     <section id="list">
         <input id="search" placeholder="Search names, sites and usernames" autocomplete="off" aria-label="Search">
         <div id="locked"></div>
+        <div class="error" id="leftOut"></div>
         <ul id="items"></ul>
         <div class="note" id="listNote"></div>
     </section>
@@ -130,6 +131,7 @@
             return;
         }
         show("list");
+        $("leftOut").textContent = status.vaults.filter((vault) => vault.leftOut).map((vault) => (vault.name || vault.vaultId) + ": " + vault.leftOut).join("\n");
         drawVaults($("locked"), status.vaults.filter((vault) => !vault.open && vault.opensWith !== "personal"));
         await load();
         $("search").focus();

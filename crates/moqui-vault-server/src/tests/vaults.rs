@@ -401,7 +401,7 @@ fn a_rotation_keeps_the_header_an_old_item_key_is_replaced_and_a_secret_wrap_is_
     assert!(refused.contains("new item key"), "{refused}");
     let fresh = alice
         .op(
-            json!({ "op": "item_seal", "revision": 2, "vault_id": vault_id, "item_id": item_id, "key_version": 2,
+            json!({ "op": "item_seal", "revision": 2, "opened_revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": 2,
                     "body": "{}", "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 2 }),
         )
         .unwrap();

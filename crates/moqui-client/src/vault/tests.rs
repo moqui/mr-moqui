@@ -508,11 +508,12 @@ fn the_apps_memory_of_a_vault_is_the_modules_not_the_pages() {
     let call = |op: &str, args: Value| again.call_at(ACCOUNT, PAGE, op, args, T0);
     call("vault_key_new", json!({ "vault_id": "v", "key_version": 1 })).unwrap();
     let sealed = |revision: u64| {
-        let args = json!({ "vault_id": "v", "item_id": "i1", "key_version": 1, "revision": revision, "body": "{}" });
+        let args = json!({ "vault_id": "v", "item_id": "i1", "key_version": 1, "revision": revision,
+                          "opened_revision": revision - 1, "body": "{}" });
         call("item_seal", args).unwrap()
     };
     let open = |revision: Value, sealed: &Value| {
-        json!({ "vault_id": "v", "item_id": "i1", "key_version": 1, "revision": revision,
+        json!({ "vault_id": "v", "item_id": "i1", "key_version": 1, "row_revision": revision,
                 "wrapped_item_key": sealed["wrapped_item_key"], "sealed_body": sealed["sealed_body"] })
     };
     let (second, third) = (sealed(2), sealed(3));

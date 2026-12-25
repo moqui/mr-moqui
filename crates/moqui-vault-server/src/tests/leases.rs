@@ -583,7 +583,7 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
         let sealed = fixture
             .maker
             .op(
-                json!({ "op": "item_seal", "revision": revision + 1, "vault_id": fixture.vault_id,
+                json!({ "op": "item_seal", "revision": revision + 1, "opened_revision": revision, "vault_id": fixture.vault_id,
                         "item_id": fixture.password, "key_version": 1, "label": label, "body": body.to_string(),
                         "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 1 }),
             )
