@@ -28,13 +28,13 @@ struct Page {
     tab: String,
 }
 
-struct Server {
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
+pub(super) struct Server {
+    pub(super) factory: Arc<ExecutionContextFactory>,
+    pub(super) facade: EntityFacade,
 }
 
 impl Server {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         let context = ExecutionContextFactory::test_context();
         let factory = Arc::clone(context.factory());
         let facade = moqui_core::testing::open();

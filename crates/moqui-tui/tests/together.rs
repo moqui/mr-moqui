@@ -249,7 +249,7 @@ impl Ben {
         shown.map_or("", |choice| choice.label.as_str())
     }
 
-    /// What goes to the others by `millis` from now, but the field the user is in.
+    /// What goes to the others by `millis` from now, but the field the user is in and what the record has.
     fn sent(&mut self, millis: u64) -> Vec<Value> {
         self.sent_of("k1", millis)
     }
@@ -260,11 +260,16 @@ impl Ben {
         out.extend(self.session.take_frames());
         let of_form = out
             .into_iter()
-            .filter(|frame| frame["key"] == form && frame["form"] != "focus");
+            .filter(|frame| frame["key"] == form && frame["form"] != "focus" && frame["form"] != "record");
         let bare = of_form.map(|mut frame| {
             let fields = frame.as_object_mut().unwrap();
-            fields.remove("tab");
-            fields.remove("key");
+            // of which screen it is said is told in form_chance.rs
+            ["tab", "key", "load"]
+                .iter()
+                .for_each(|name| drop(fields.remove(*name)));
+            if fields["form"] == "join" {
+                fields.remove("no");
+            }
             frame
         });
         bare.collect()
@@ -298,7 +303,8 @@ impl Ben {
         let fields = json!({ "memo": "long", "name": "text", "due": "date YYYY-MM-DD", "at": "instant YYYY-MM-DD HH:mm", "customer": "choice" });
         self.told_of(
             form,
-            json!({ "form": "joined", "fields": fields, "values": values, "saved": saved, "peers": [["m2", ""]], "saving": null, "had": null }),
+            json!({ "form": "joined", "fields": fields, "values": values, "saved": saved, "peers": [["m2", ""]], "saving": null, "had": null,
+                "old": false }),
         );
     }
 
@@ -674,21 +680,28 @@ fn a_save_without_the_room_is_told_later() {
         ben.typed("F.name", "!");
         ben.session.focus_key("F.save");
         ben.session.on_key(&KeyPress::plain(Key::Enter));
+        assert!(
+            ben.session.take_requests().is_empty(),
+            "what the others typed meanwhile goes with it"
+        );
+        assert_eq!(ben.sent(400), [join()]);
+        // but it does not wait long for the room
+        ben.sent(6000);
         let requests = ben.session.take_requests();
-        assert_eq!(requests.len(), 1, "it does not wait for the room");
+        assert_eq!(requests.len(), 1);
         let draft = json!({ "name": ["Fences", "2-1"] });
         if !screen_first {
-            assert_eq!(ben.sent(400), [join()]);
             ben.joined(draft.clone(), &[]);
         }
         let reply = ben.server.answer(&requests[0]);
         ben.session.on_reply(requests[0].id, reply);
         ben.session.run_now(&ben.server);
-        // the form of the screen that came joins again
-        assert_eq!(ben.sent(400).last(), Some(&join()));
-        ben.joined(draft, &[]);
+        let mut sent = ben.sent(400);
+        if screen_first {
+            ben.joined(draft, &[]);
+        }
         assert_eq!((ben.shows("F.name"), ben.question()), ("Fences!", None));
-        let mut sent = ben.sent(300);
+        sent.extend(ben.sent(300));
         sent.retain(|frame| frame["form"] == "set");
         assert_eq!((sent.len(), &sent[0]["value"]), (1, &json!("Fences!")), "{sent:?}");
         ben.acked(&sent[0], "3-1");
@@ -825,8 +838,10 @@ fn changes_are_numbered_on() {
     std::thread::sleep(Duration::from_millis(2));
     ben.session.on_key(&KeyPress::with_alt(Key::Left));
     ben.session.run_now(&ben.server);
-    ben.alt_e();
-    ben.sent(0);
+    if ben.sent(400).is_empty() {
+        ben.alt_e();
+        assert_eq!(ben.sent(0), [join()]);
+    }
     ben.joined(json!({}), &[]);
     ben.typed("F.memo", "!");
     let sent = ben.sent(300);

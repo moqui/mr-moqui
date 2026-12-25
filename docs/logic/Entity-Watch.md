@@ -77,11 +77,12 @@ field they are in, until they choose **Stop editing together** or leave the page
   changed page without a question. What was typed after the form was sent stays, not saved yet. While one save is on its
   way (20 seconds at the most) the others' wait.
 - **Coming back**, after a lost connection or a form drawn again, sends only what the user typed since they last heard from the
-  others. What was saved meanwhile stays saved, and a long text is not there twice.
+  others. What was saved meanwhile stays saved, with what the user typed since put in it, and a long text is not there twice.
+  A save made without a connection is told to the others when there is one again, so no older value goes over it.
 - **Stopping** leaves in the form what it shows, as the user's own. A draft nobody has open is gone after a minute: what
   is not saved is kept nowhere else but in the forms that show it. Who comes back after that starts a new draft with what they typed
-  themselves.
-- **A text over 64 KiB** (less when much of it is changed at once) stays in the user's form, and they are told that the others do not see it.
+  themselves, and with all that a longer text has in their form; what another brings of the same text is there once.
+- **A text over 64 KiB** (less when much of it is changed at once) stays in the user's form, and they are told once that the others do not see it. They can save it.
 - A date and time shows in each user's own time zone, a number with their own separators.
 
 Which forms:
@@ -138,8 +139,10 @@ record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded 
   field both typed in is asked about: **Keep mine** or **Take theirs**. A formatted text, which the terminal only shows, is left out.
   Leaving asks about the user's own edits alone. **Discard** takes only these back: the draft of the others stays as it is, and a user
   who stays on the screen edits the form alone from then on.
-- **Rows of a list** that move as the screen is read again take what was typed in them along, by the record of the row. Text of a row that is not shown any
-  more is kept while the user stays on the screen, which says so, and is in the row again when that is shown.
+- **Rows of a list** that move as the screen is read again take what was typed in them along, and an open editor. A row is known by the
+  key fields of its record, or, where a script made the rows, by what tells it from the others: an id that nobody else has there and
+  that is not a status or a kind, which others may change. Text of a row that is not shown any more, or that cannot be told from another,
+  is kept while the user stays on the screen, which says so, and is in the row again when that is shown. It goes to no other record.
 - The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
   it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
 

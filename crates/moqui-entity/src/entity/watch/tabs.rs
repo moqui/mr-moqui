@@ -99,6 +99,8 @@ pub(super) struct WatchSet {
     pub(super) forms: Box<[Arc<Form>]>,
     /// When what it holds was read, in milliseconds of [`super::now`].
     pub(super) made: u64,
+    /// A record one of its forms is about was changed since, and not by the tab itself last.
+    pub(super) old: bool,
 }
 
 /// Values in numbered places, a freed one used again.
@@ -342,6 +344,7 @@ impl Tabs {
             focus: new.focus.into_boxed_slice(),
             forms: new.forms.into_boxed_slice(),
             made: new.made,
+            old: false,
         });
         self.add_forms(set);
         for (key, entity) in &records {

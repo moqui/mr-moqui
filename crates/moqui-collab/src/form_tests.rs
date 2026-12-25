@@ -180,7 +180,8 @@ fn an_edit_of_a_text_that_is_not_known_or_not_within_it_is_not_made() {
             Some("a\u{1F600}"),
         ),
     ] {
-        assert_eq!(draft.edit("note", edit, base, from).unwrap_err(), NotEdited::Unknown);
+        let made = draft.edit_of("note", edit, (base, from), true);
+        assert_eq!(made.unwrap_err(), NotEdited::Unknown);
     }
     let much = change(0, 0, &"x".repeat(MAX_VALUE));
     assert_eq!(
@@ -286,6 +287,6 @@ fn a_lost_edit_is_asked_for_and_a_text_saved_as_another_begins_anew() {
         assert_eq!(text_of(draft, "note"), "1, two, three, four.");
     }
     // while something unsaved is in it, it is the text of all
-    let stranger = one.edit("note", change(0, 0, "x"), None, Some("another"));
+    let stranger = one.edit_of("note", change(0, 0, "x"), (None, Some("another")), true);
     assert_eq!(stranger.unwrap_err(), NotEdited::Unknown);
 }

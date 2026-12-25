@@ -2625,16 +2625,20 @@ impl Session {
     /// dirty stay, and one whose value changed underneath is asked about.
     fn reindex(&mut self, keep: bool) {
         self.apply_views();
-        if keep {
-            self.together_before();
-        }
+        self.together_before(keep);
         self.index_screen(keep);
         let fresh = self.index.initial_values();
         if keep {
             self.ask_typed_over(&fresh);
         }
         self.note_present(&fresh);
+        let places = self
+            .cursors
+            .keys()
+            .map(|key| (key.clone(), self.buffer(key).to_string()));
+        let places: Vec<(String, String)> = places.collect();
         self.edits.load(fresh, keep);
+        self.keep_places(places);
         if keep {
             self.together_reread_values();
         } else {
@@ -2658,6 +2662,27 @@ impl Session {
             *at = (*at).min(rows.saturating_sub(1));
         }
         self.rebuild_focus();
+    }
+
+    /// The cursor of a field that has another text now is at the same place of that: at its end when it was there.
+    fn keep_places(&mut self, before: Vec<(String, String)>) {
+        for (key, old) in before {
+            let new = self.buffer(&key).to_string();
+            if new == old {
+                continue;
+            }
+            let at = self.cursor(&key);
+            if at >= old.chars().count() {
+                self.cursors.remove(&key);
+            } else {
+                self.cursors
+                    .insert(key.clone(), moqui_lib::text_edit::moved(&old, &new, at));
+            }
+            // a selection and an undo name places in the text as it was
+            if let Some(state) = self.field_edits.get_mut(&key) {
+                (state.anchor, state.history) = (None, crate::edit::History::default());
+            }
+        }
     }
 
     /// Index the levels on screen. With `keep` what was typed in a list goes with its rows.

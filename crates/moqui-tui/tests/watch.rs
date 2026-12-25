@@ -478,18 +478,25 @@ fn said(session: &mut Session, tab: &str, message: Value) {
     push(session, message);
 }
 
-/// The frames of the form that went out by `millis` from now, without the key and the tab, which all have.
+/// The frames of the form that went out by `millis` from now, without the key, the tab and the load, which all have, and but
+/// what the record has.
 fn forms(session: &mut Session, tab: &str, millis: u64) -> Vec<Value> {
     let mut out = session.take_frames();
     session.on_time(Instant::now() + Duration::from_millis(millis));
     out.extend(session.take_frames());
-    let of_form = out.into_iter().filter(|frame| frame.get("form").is_some());
+    let of_form = out
+        .into_iter()
+        .filter(|frame| frame.get("form").is_some_and(|form| form != "record"));
     of_form
         .map(|mut frame| {
             assert_eq!((&frame["tab"], &frame["key"]), (&json!(tab), &json!("k1")));
             let fields = frame.as_object_mut().unwrap();
-            fields.remove("tab");
-            fields.remove("key");
+            ["tab", "key", "load"]
+                .iter()
+                .for_each(|name| drop(fields.remove(*name)));
+            if fields["form"] == "join" {
+                fields.remove("no");
+            }
             frame
         })
         .collect()
@@ -504,7 +511,7 @@ fn together(session: &mut Session, server: &Server, values: Value) -> String {
     let kinds = json!(["text", "plain", "number", "long", "choice", "choices", "instant", "date", "masked"]);
     assert_eq!(forms(session, &tab, 0), [json!({ "form": "join", "kinds": kinds })]);
     let joined = json!({ "form": "joined", "fields": { "name": "text", "note": "text", "memo": "long" }, "values": values,
-        "peers": [["m2", "name"]], "saving": null, "had": null });
+        "peers": [["m2", "name"]], "saving": null, "had": null, "old": false });
     said(session, &tab, joined);
     tab
 }
@@ -678,6 +685,9 @@ fn a_save_is_of_the_one_draft() {
         (&json!(true), &json!("5-1")),
         "{sent:?}"
     );
+    // that it is, the server says
+    let is_saved = json!({ "form": "saved", "ok": true, "own": true, "by": "m1", "fields": { "note": "5-1" } });
+    said(&mut session, &tab, is_saved);
     let posted = server.saved.lock().unwrap();
     assert_eq!(
         (posted.len(), posted[0]["name"].as_str(), posted[0]["note"].as_str()),

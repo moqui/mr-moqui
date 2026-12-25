@@ -808,19 +808,32 @@
         // What the user typed in the forms of a part, to be put in the forms made in their place.
         keepOf(part) {
             const out = [];
-            watch.formsIn(part).forEach((form) => {
-                const names = watch.typedNames(form);
-                if (!names.length) return;
+            watch.formsIn(part).forEach((form) => out.push(...watch.typedIn(form)));
+            return out;
+        },
+        typedIn(form) {
+            const out = [];
+            const saved = form.watchSaved_ || {};
+            const names = watch.typedNames(form);
+            if (names.length) {
                 const multi = form.fields._isMulti === "true";
                 const row = !multi && /_\d+$/.test(nameOf(form));
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
                     out.push({ form, formName: row ? nameOf(form).replace(/_\d+$/, "") : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
-                        inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(form.fieldsOriginal[name]), mine: copy(form.fields[name]),
+                        inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
-            });
+            }
             return out;
+        },
+        // m-form: it was saved with these values and comes again on this screen, where it goes on for those who edit it together:
+        // what was typed since is put in the form made anew.
+        goesOn(form, sent) {
+            if (!watch.on || !moqui.together || !moqui.together.of(form)) return;
+            watch.saved(form, sent);
+            watch.kept = watch.typedIn(form);
+            watch.keptUntil = watch.now() + 20 * SECOND;
         },
         // What Apply cannot keep: text outside the forms, and what was typed in a row that cannot be told from another.
         cannotKeep(parts, kept) {
@@ -907,7 +920,7 @@
                 if (!own(form.fields, at) && !own(values, at) && item.inRow) return true;
                 form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
                 const theirs = copy(values[at]);
-                if (same(theirs, item.base) || same(theirs, item.mine)) form.fields[at] = item.mine;
+                if (same(theirs, item.base) || same(theirs, item.mine) || (moqui.together && moqui.together.settled(form, at))) form.fields[at] = item.mine;
                 else watch.conflict(form, at, { value: item.mine, text: item.mineText, label: item.label, typed: item.text });
                 return false;
             });

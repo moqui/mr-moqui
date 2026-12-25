@@ -48,6 +48,8 @@ unicode-normalization = { workspace = true }
 csv = { workspace = true }
 # The Geo data reader (src/geo/text.rs): one member of a zip read as it inflates, within limits.
 zip = { workspace = true }
+# What two people changed in one text, by words (src/text_edit.rs).
+similar = { workspace = true }
 tracing = { workspace = true }
 # The character set of a vCard 2.1 quoted-printable value (src/pim/line.rs). Already in the graph under reqwest.
 encoding_rs = { workspace = true }

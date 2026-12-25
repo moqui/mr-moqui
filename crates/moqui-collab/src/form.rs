@@ -25,8 +25,8 @@ use std::str::FromStr;
 
 use serde_json::Value as Json;
 
-pub use long::Edit;
 use long::LongText;
+pub use moqui_lib::text_edit::Edit;
 
 /// The kind of a field with a longer text, several people's changes of which are merged.
 pub const LONG: &str = "long";
@@ -191,7 +191,7 @@ impl Draft {
     }
 
     /// Change a longer text: `edits`, the last in the text first, were made in the version `base` of it, or in the text
-    /// `from`, which the page was made with.
+    /// `from`, which the page was made with and the record has now.
     ///
     /// # Errors
     ///
@@ -203,14 +203,36 @@ impl Draft {
         base: Option<Version>,
         from: Option<&str>,
     ) -> Result<Edited, NotEdited> {
-        // with nothing unsaved in it, a text the page was not made of is an old one: the record's is another since
+        self.edit_of(field, edits, (base, from), false)
+    }
+
+    /// The same of a page that may be `old`: the record may have another text now than `from`.
+    ///
+    /// # Errors
+    ///
+    /// An edit that is not made, and why.
+    pub fn edit_of(
+        &mut self,
+        field: &str,
+        edits: Vec<Edit>,
+        (base, from): (Option<Version>, Option<&str>),
+        old: bool,
+    ) -> Result<Edited, NotEdited> {
+        // with nothing unsaved in it, a text that is not what the record has now is an old one: it was saved since
         let unsaved = self.unsaved_in(field);
-        let known = |text: &&LongText| unsaved || from.is_none() || text.knows(base, from);
-        let held = self.texts.get(field).filter(known);
+        let held = self.texts.get(field);
+        if old && !unsaved && held.is_some_and(|text| !text.knows(base, from)) {
+            return Err(NotEdited::Unknown);
+        }
+        let is_now = |text: &&LongText| unsaved || from.is_none_or(|from| old || text.text() == from);
+        let held = held.filter(is_now);
         let began = held.is_none();
         let held = held.map_or_else(|| from.unwrap_or_default().len(), |text| text.text().len());
-        // three bytes at the most for each unit
-        let put = edits.iter().map(|edit| edit.put.len() * 3).sum::<usize>();
+        let bytes = |edit: &Edit| {
+            let chars = char::decode_utf16(edit.put.iter().copied());
+            chars.map(|ch| ch.map_or(3, char::len_utf8)).sum::<usize>()
+        };
+        let put = edits.iter().map(bytes).sum::<usize>();
         if put > 0
             && (held + put > MAX_VALUE
                 || self.size_without(field) + held + put > MAX_DRAFT
@@ -225,7 +247,7 @@ impl Draft {
             before = self.begin(field, begins);
         }
         let text = self.texts.get_mut(field).ok_or(NotEdited::Unknown)?;
-        let Some((update, merged)) = text.edit(edits, base, from, version) else {
+        let Some((update, merged)) = text.edit(edits, base, from, !old, version) else {
             if began {
                 self.texts.remove(field);
                 self.texts.extend(before.map(|text| (field.to_string(), text)));
@@ -248,6 +270,32 @@ impl Draft {
             seed,
             began,
         })
+    }
+
+    /// The record has the longer text `record` now, which was saved by one who did not edit it with the others: what they
+    /// changed is put in the draft, once, however many tell of it. None when that is nothing.
+    pub fn of_record(&mut self, field: &str, record: &str) -> Option<Edited> {
+        if !self.unsaved_in(field) {
+            return None;
+        }
+        let now = self.entries.get(field)?.version;
+        let text = self.texts.get_mut(field)?;
+        let (was, edits) = (text.record(), text.of_record(record));
+        let edits = Some(edits).filter(|edits| !edits.is_empty())?;
+        let edited = self.edit(field, edits, Some(now), None).ok();
+        // too much for the draft: it is still to be put there when there is room
+        if let Some(text) = self.texts.get_mut(field).filter(|_| edited.is_none()) {
+            text.stands_on(was);
+        }
+        edited
+    }
+
+    /// The record has the longer text `record` now, which one who edits it with the others saved: nothing of it is put in the
+    /// draft, which has it from them.
+    pub fn is_record(&mut self, field: &str, record: &str) {
+        if let Some(text) = self.texts.get_mut(field) {
+            text.is_record(record);
+        }
     }
 
     fn unsaved_in(&self, field: &str) -> bool {
@@ -398,6 +446,9 @@ impl Draft {
     pub fn saved(&mut self, saved: &[(String, Version)]) -> Vec<String> {
         let mut done = Vec::new();
         for (field, version) in saved {
+            if let Some(text) = self.texts.get_mut(field) {
+                text.saved(*version);
+            }
             if let Some(entry) = self.entries.get_mut(field) {
                 if entry.value.is_some() && entry.version <= *version {
                     entry.value = None;

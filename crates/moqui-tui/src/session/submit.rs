@@ -350,6 +350,18 @@ impl Session {
             .as_ref()
             .map(|done| done.background_reload_id.clone())
             .unwrap_or_default();
+        // a form filled in with others goes on where the save comes back to its screen, with what was typed meanwhile
+        let goes_on = submitted.as_ref().is_some_and(|done| {
+            let mut to = Location::of_url(&outcome.screen_url);
+            to.parameters.extend(outcome.parameters.clone());
+            let here = self.nav.location();
+            let same = to
+                .parameters
+                .iter()
+                .all(|(name, value)| here.parameters.get(name) == Some(value));
+            let path = to.path == here.path || super::shell::terminal_url(&to.path) == here.path;
+            self.together_goes_with(&done.form) && path && same
+        });
         match then {
             Some(Then::Navigate(url)) => self.navigate(&url, true),
             Some(Then::Quit) => self.quit = true,
@@ -358,7 +370,7 @@ impl Session {
             // and the rest of the screen, with its edits, stays.
             _ if !reload_id.is_empty() && self.reload_container(&reload_id) => {}
             // A keep-open dialog stays on this screen: the screen again, so its list shows what was saved.
-            _ if keep.is_none() && !outcome.screen_url.is_empty() => {
+            _ if keep.is_none() && !outcome.screen_url.is_empty() && !goes_on => {
                 let mut location = Location::of_url(&outcome.screen_url);
                 location.parameters.extend(outcome.parameters.clone());
                 self.focus_after_submit(submitted.as_ref(), &location.path);

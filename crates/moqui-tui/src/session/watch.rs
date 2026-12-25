@@ -778,15 +778,17 @@ impl Session {
 
     fn watch_compare(&mut self, flown: &Flown, result: Result<Watched, LinkError>) {
         let now = Instant::now();
-        let Some(part) = self
-            .watch
-            .parts
-            .get_mut(&flown.key)
-            .filter(|part| Some(part.load) == flown.looks)
-        else {
-            // loaded again or gone meanwhile
+        let Some(part) = self.watch.parts.get_mut(&flown.key) else {
             return;
         };
+        if Some(part.load) != flown.looks {
+            // loaded again meanwhile, of which the server knows the later request: once more
+            if flown.load > part.load {
+                part.told.get_or_insert_default();
+                part.due = Some(now);
+            }
+            return;
+        }
         let told = part.told.take().unwrap_or_default();
         let watched = match result {
             Ok(watched) => watched,
@@ -824,6 +826,7 @@ impl Session {
             // someone took it back
             part.changed = None;
             self.watch_name_changer();
+            self.together_looked();
             return;
         }
         if let Some(changed) = &mut part.changed {
@@ -1187,6 +1190,13 @@ impl Session {
 
     pub(super) fn watch_tab(&self) -> &str {
         &self.watch.tab
+    }
+
+    /// The load that what the form shows is of; 0 when that is known to be older than the record.
+    pub(super) fn watch_load(&self, form: &str) -> u64 {
+        let parts = self.index.forms.get(form).map(|form| self.parts_of(form));
+        let part = parts.and_then(|parts| self.watch.parts.get(parts.first()?));
+        part.filter(|part| part.changed.is_none()).map_or(0, |part| part.load)
     }
 
     /// The body, of a dialog or a container, that the form is in.

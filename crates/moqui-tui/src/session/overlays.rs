@@ -161,11 +161,14 @@ impl Session {
                 }
             }
             // the draft has it already, or what became of it since
-            (ConfirmKind::Changed(field), "Take theirs") if field.draft.is_some() => {}
+            (ConfirmKind::Changed(field), "Take theirs") if field.draft.is_some() => {
+                self.together_chose(&field.key);
+            }
             (ConfirmKind::Changed(field), "Take theirs") => {
                 let theirs = self.edits.original(&field.key).to_string();
                 self.set_buffer(&field.key, theirs);
                 self.field_edits.remove(&field.key);
+                self.together_takes_record(&field.key);
             }
             (ConfirmKind::Stale, "Read it first") => self.refresh(),
             (ConfirmKind::Approval(card), "Details") => {

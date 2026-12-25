@@ -5838,6 +5838,7 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
+ "similar",
  "tar",
  "tokio",
  "tracing",
@@ -6144,7 +6145,6 @@ dependencies = [
  "revue",
  "serde",
  "serde_json",
- "similar",
  "unicode-width 0.2.3",
 ]
 

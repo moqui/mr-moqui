@@ -13,9 +13,9 @@
  */
 
 //! A form filled in by several people together (docs/logic/Entity-Watch.md, Editing a form together): JSON frames with
-//! `form` on the notification socket. A tab sends `join`, `set`, `focus`, `saving`, `saved` and `leave`, and gets `joined`
-//! (the draft, and which fields it shares), `set`, `ack`, `peers`, `saving`, `saved`, `open` (others share a form it shows)
-//! and `left`. A field with a longer text is sent as what was changed in it, and the changes of all are merged ([`edit`]).
+//! `form` on the notification socket. A tab sends `join`, `set`, `record`, `focus`, `saving`, `saved` and `leave`, and gets
+//! `joined` (the draft, and which fields it shares), `set`, `ack`, `peers`, `saving`, `saved`, `open` (others share a form it
+//! shows) and `left`. A field with a longer text is sent as what was changed in it, and the changes of all are merged ([`edit`]).
 //!
 //! What a tab may send and is sent goes by what its own page let its user edit, as Entity Watch keeps it
 //! ([`moqui_core::watch::Form`]), and for no longer than [`FRESH`] after the page was read with the user's access: the page
@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use moqui_collab::form::{allowed, Draft, Edit, Edited, Entry, Heard, NotEdited, Version, LONG};
+use moqui_collab::form::{allowed, Draft, Edit, Edited, Entry, Heard, NotEdited, Version, LONG, MAX_VALUE};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
 use moqui_core::notify::{self, TopicMessage, FORM_DRAFT};
@@ -53,7 +53,7 @@ const MAX_MEMBERS: usize = 50;
 /// The places of a longer text one frame may change.
 const MAX_PLACES: usize = 300;
 /// The bytes of one frame: a value and what names it.
-const MAX_FRAME: usize = moqui_collab::form::MAX_VALUE * 2;
+const MAX_FRAME: usize = MAX_VALUE * 2;
 /// How a value may be written that every page knows. One that knows others says so as it joins (`kinds`): the script of a page
 /// that was open over an update has only these, and is told of no field it could not write.
 const FIRST_KINDS: [&str; 7] = ["text", "plain", "number", "long", "choice", "choices", "instant"];
@@ -67,6 +67,10 @@ struct Member {
     field: String,
     /// How its page can write a value: the first words of a field's kind.
     kinds: Vec<String>,
+    /// Which load of its page it showed as it joined, when it said so.
+    load: Option<u64>,
+    /// The number of its join, which the answer names.
+    join: Option<u64>,
     /// It has the draft: not before the other members of the cluster answered, and not after its queue was full.
     told: bool,
 }
@@ -370,7 +374,8 @@ impl At<'_> {
         let frame = json!({
             "form": "joined", "mark": form_text(room.members[at].mark), "fields": fields, "values": values, "saved": saved, "peers": peers,
             "saving": room.saving.map(|(mark, ..)| form_text(mark)), "had": had,
-            "kept": kept, "arrived": arrived, "draft": room.began.to_string(),
+            "kept": kept, "arrived": arrived, "draft": room.began.to_string(), "old": shown.is_old(room.members[at].load),
+            "join": room.members[at].join,
         });
         room.members[at].told = self.push(socket, tab, frame);
     }
@@ -400,14 +405,17 @@ impl At<'_> {
         });
     }
 
-    fn send_saved(&self, room: &mut Room, except: Option<&TabKey>, mark: u64, ok: bool, saved: &[(String, Version)]) {
-        self.send(room, except, |_, shown| {
+    /// Tell those in the room what was saved. The `tab` that says so is told what of that holds (`own`).
+    fn send_saved(&self, room: &mut Room, tab: Option<&TabKey>, mark: u64, ok: bool, saved: &[(String, Version)]) {
+        self.send(room, None, |member, shown| {
+            let own = Some(&member.tab) == tab;
             let fields: BTreeMap<&str, String> = saved
                 .iter()
                 .filter(|(field, _)| shown.form.kind(field).is_some())
                 .map(|(field, version)| (field.as_str(), version.to_string()))
                 .collect();
-            Some(json!({ "form": "saved", "ok": ok, "by": form_text(mark), "fields": fields }))
+            let frame = json!({ "form": "saved", "ok": ok, "own": own, "by": form_text(mark), "fields": fields });
+            (!own || !saved.is_empty()).then_some(frame)
         });
     }
 }
@@ -482,7 +490,17 @@ pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user
                 .collect()
         });
         let kinds = kinds.unwrap_or_else(|| FIRST_KINDS.map(str::to_string).into());
-        join(&at, &mut held, tab, id, kinds);
+        let member = Member {
+            tab,
+            socket: id,
+            mark: 0,
+            field: String::new(),
+            kinds,
+            load: message.get("load").and_then(Json::as_u64),
+            join: message.get("no").and_then(Json::as_u64),
+            told: false,
+        };
+        join(&at, &mut held, member);
         return true;
     }
     let Some(room) = held.get_mut(&key) else {
@@ -500,6 +518,7 @@ pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user
     }
     match kind {
         "set" => set(&at, room, &tab, id, message),
+        "record" => of_record(&at, room, &tab, id, message),
         "focus" => {
             if let Some(member) = room.at(&tab) {
                 member.field = word("field").unwrap_or_default().chars().take(200).collect();
@@ -522,7 +541,8 @@ pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user
     true
 }
 
-fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, tab: TabKey, socket: u64, kinds: Vec<String>) {
+fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, member: Member) {
+    let (tab, socket) = (member.tab.clone(), member.socket);
     let Some(shown) = at.shown(&tab, socket) else {
         at.push(socket, &tab, json!({ "form": "left", "why": "unknown" }));
         return;
@@ -551,14 +571,7 @@ fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, tab: TabKey, socket: u64, ki
         at.publish(json!({ "op": "ask" }));
     }
     room.empty = None;
-    room.members.push(Member {
-        tab: tab.clone(),
-        socket,
-        mark,
-        field,
-        kinds,
-        told: false,
-    });
+    room.members.push(Member { mark, field, ..member });
     if room.asked.is_none() {
         at.give(room, &tab);
     }
@@ -584,7 +597,8 @@ fn set(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json) 
     // only what the user's own page let them edit
     let kind = shown.form.kind(field).map(ToString::to_string);
     if kind.as_deref() == Some(LONG) {
-        edit(at, room, tab, socket, message);
+        let old = shown.is_old(message.get("load").and_then(Json::as_u64));
+        edit(at, room, tab, socket, message, old);
         return;
     }
     let value = message.get("value").filter(|value| allowed(value));
@@ -620,14 +634,15 @@ fn set(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json) 
 /// A change of a longer text (`edit`: from, how many out, what is put, for each place, the last first), made in the version `base` of it the page was sent,
 /// or in the text `from` it was made with. The answer has the text (`value`) when it is another than the page's with its
 /// change; refused with it, the page makes its change again in that one.
-fn edit(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json) {
+/// `old`: that may be older than the record.
+fn edit(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json, old: bool) {
     let word = |name: &str| message.get(name).and_then(Json::as_str);
     let field = word("field").unwrap_or_default();
     let mut answer = json!({ "form": "ack", "field": field, "no": message.get("no") });
     let from = word("from");
     let made = edits_of(message.get("edit")).map(|edits| {
         let base = word("base").and_then(|base| base.parse().ok());
-        room.draft.edit(field, edits, base, from)
+        room.draft.edit_of(field, edits, (base, from), old)
     });
     match made {
         Some(Ok(edited)) => {
@@ -645,12 +660,55 @@ fn edit(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json)
             answer["refused"] = json!(true);
             let now = room.draft.entries().find(|(name, _)| *name == field);
             let known = matches!(why, Some(Err(NotEdited::Unknown)));
-            if let Some((_, entry)) = now.filter(|(_, entry)| known && entry.value.is_some()) {
-                answer["value"] = json!(entry.value);
+            let value = |entry: &Entry| entry.value.clone().or_else(|| room.saved_value(field, entry).cloned());
+            let now = now.and_then(|(_, entry)| Some((value(entry)?, entry)));
+            if let Some((value, entry)) = now.filter(|_| known) {
+                answer["value"] = value;
                 answer["version"] = json!(entry.version.to_string());
             }
             at.push(socket, tab, answer);
         }
+    }
+}
+
+/// The value of a field as the tab read it in the record. When it is what the draft has, that is saved. When it is another
+/// longer text than the draft was made of, somebody saved it who did not fill the form in with the others, and what they
+/// changed is put in the draft, for all in the room. A tab whose screen may be older than the record is not taken at its word,
+/// and says it again when it has read that. A text the tab saved itself (`own`) is what its own changes are made in.
+fn of_record(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json) {
+    let word = |name: &str| message.get(name).and_then(Json::as_str);
+    let (Some(field), Some(value)) = (word("field"), message.get("value")) else {
+        return;
+    };
+    let own = message.get("own").and_then(Json::as_bool).unwrap_or_default();
+    let load = message.get("load").and_then(Json::as_u64);
+    let Some(shown) = at.shown(tab, socket) else {
+        return;
+    };
+    // of the user's own text it is told what it is, not that the record has it still
+    let old = shown.is_old(load);
+    let Some(kind) = shown.form.kind(field).filter(|_| own || !old).map(ToString::to_string) else {
+        return;
+    };
+    let held = room.draft.unsaved().find(|(name, ..)| *name == field);
+    if let Some((.., entry)) = held.filter(|(_, held, _)| *held == value && !old) {
+        let saved = [(field.to_string(), entry.version)];
+        room.save(&saved);
+        let Some(mark) = room.at(tab).map(|member| member.mark) else {
+            return;
+        };
+        at.send_saved(room, Some(tab), mark, true, &saved);
+        at.publish(json!({ "op": "saved", "ok": true, "mark": mark, "fields": versions(&saved) }));
+        return;
+    }
+    let Some(text) = value.as_str().filter(|text| kind == LONG && text.len() <= MAX_VALUE) else {
+        return;
+    };
+    if own {
+        room.draft.is_record(field, text);
+    } else if let Some(edited) = room.draft.of_record(field, text) {
+        at.send_value(room, None, field, &edited.entry, None);
+        at.publish(edit_json(field, None, &edited, None));
     }
 }
 
@@ -702,7 +760,10 @@ fn saved(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json
     let ok = message.get("ok").and_then(Json::as_bool).unwrap_or_default();
     // a save of fields the user may not edit cannot be
     let shown = at.watches().form_of(tab, socket, at.key);
-    let saved: Vec<(String, Version)> = match (ok, message.get("fields").and_then(Json::as_object)) {
+    // one whose record was saved by another since does not know what that has now
+    let load = message.get("load").and_then(Json::as_u64);
+    let known = ok && shown.as_ref().is_none_or(|shown| !shown.is_old(load));
+    let saved: Vec<(String, Version)> = match (known, message.get("fields").and_then(Json::as_object)) {
         (true, Some(fields)) => fields
             .iter()
             .filter(|(field, _)| shown.as_ref().is_none_or(|shown| shown.form.kind(field).is_some()))
@@ -998,3 +1059,7 @@ fn tidy(at: &At<'_>, room: &mut Room) {
 #[cfg(test)]
 #[path = "form_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "tui"))]
+#[path = "form_chance.rs"]
+mod chance;
