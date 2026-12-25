@@ -157,6 +157,8 @@ mr-mantle asks where the operation is done, so BOSS, Marble, REST and a script a
 | Bank accounts, of a person, a supplier, a customer, an organization or a payroll (`RecentAuth.eecas.xml`, `RecentAuthRules.js`, `store#CustomerBankAccount`): one made, its number, bank or NACHA setup changed, its owner, purpose or start changed (the one that started last is paid), one taken up again after its end, on Settings › Payment methods too (`store#PaymentMethod`) | each | ending or removing one, its label, balances and next check number |
 
 | Two parties made one (`merge#Parties`) where either has a bank account, as the bills of both are then paid there | each | a merge with no bank account; a user's own personal contact, unless it has one itself |
+| The whole number of a card, a bank account, a financial account, an identity document or a work permit shown, which every other answer has masked (`get#PaymentMethodNumber`, `get#FinancialAccountNumber`, `get#QualificationNumber`) | each | its masked form; a bank file and a check, which carry it |
+
 | A payment run, a pay run or a pay adjustment set to approved by a write of its row, as in Tools' Edit (`RecentAuth.eecas.xml`) | each | any other status; hours and salary, which are approved as they are made |
 
 | A shopper's saved cards at a PASS site: one added or ended, and the card that a subscription renews with changed (`ShopCustomer.js`, `ShopSubscriptions.js`) | each | a payment, a new subscription, a renewal cancelled or tried again, and the way back from the provider's page where a card was given |
