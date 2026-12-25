@@ -200,6 +200,21 @@ fn admit(sources: &Sources, ip: IpAddr) -> Option<Admitted> {
     sources.take(ip).ok()
 }
 
+/// Whether `ip` is a trusted proxy, a TCP load balancer that stands for all who come through it.
+fn is_proxy(factory: &Weak<ExecutionContextFactory>, ip: IpAddr) -> bool {
+    let guard = factory.upgrade().and_then(|factory| crate::guard::of(&factory));
+    guard.is_some_and(|guard| guard.trusts(ip))
+}
+
+/// [`admit`], but for a trusted proxy (`proxied`), which has no limit of one source.
+fn admit_from(sources: &Sources, ip: IpAddr, proxied: bool) -> Option<Admitted> {
+    if proxied {
+        sources.take_proxied(ip).ok()
+    } else {
+        admit(sources, ip)
+    }
+}
+
 /// A place for a WebSocket connection from `ip`, counted with the TCP ones.
 pub(crate) fn admit_websocket(factory: &ExecutionContextFactory, ip: IpAddr) -> Option<Admitted> {
     admit(&factory.extension(|_| XmppSlot::default()).sources, ip)
@@ -597,6 +612,7 @@ impl XmppNode {
         self.runtime.spawn(s2s::accept_loop(
             listener,
             Arc::clone(streams),
+            Weak::clone(&self.factory),
             sources,
             Arc::clone(&self.held),
             self.accept.subscribe(),
@@ -961,17 +977,8 @@ async fn accept_loop(
         if moqui_xmpp::conn::blocked(&server, peer.ip()) {
             continue;
         }
-        // a trusted proxy (a TCP load balancer) in front stands for all of its clients
-        let proxied = listening
-            .factory
-            .upgrade()
-            .and_then(|factory| crate::guard::of(&factory));
-        let admitted = if proxied.is_some_and(|guard| guard.trusts(peer.ip())) {
-            sources.take_proxied(peer.ip()).ok()
-        } else {
-            admit(&sources, peer.ip())
-        };
-        let Some(admitted) = admitted else {
+        let proxied = is_proxy(&listening.factory, peer.ip());
+        let Some(admitted) = admit_from(&sources, peer.ip(), proxied) else {
             tracing::debug!("XMPP connection from {peer} refused: too many are open from there or in all");
             continue;
         };

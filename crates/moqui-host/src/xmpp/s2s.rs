@@ -51,7 +51,7 @@ use moqui_xmpp::backend::{services, Backend, Caller};
 use moqui_xmpp::minidom::Element;
 use moqui_xmpp::registry::Routed;
 use moqui_xmpp::s2s::cert::Tls;
-use moqui_xmpp::s2s::limits::Blocks;
+use moqui_xmpp::s2s::limits::{Blocks, Source};
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connecting, Connector, S2s, S2sConfig};
 use moqui_xmpp::session::xml::{attr, set_attr, stanza_error, text_el, E};
@@ -1601,6 +1601,7 @@ impl XmppLink for HostLink {
 pub(crate) async fn accept_loop(
     listener: TcpListener,
     s2s: Arc<S2s>,
+    factory: Weak<moqui_core::context::ExecutionContextFactory>,
     sources: super::Sources,
     held: Arc<Held>,
     mut accept: watch::Receiver<bool>,
@@ -1619,7 +1620,8 @@ pub(crate) async fn accept_loop(
                 }
             },
         };
-        let Some(admitted) = super::admit(&sources, peer.ip()) else {
+        let proxied = super::is_proxy(&factory, peer.ip());
+        let Some(admitted) = super::admit_from(&sources, peer.ip(), proxied) else {
             tracing::debug!("XMPP s2s: a stream from {peer} refused: too many are open from there or in all");
             continue;
         };
@@ -1628,7 +1630,8 @@ pub(crate) async fn accept_loop(
         let hold = held.hold_connection();
         tokio::spawn(async move {
             let _hold = hold;
-            moqui_xmpp::s2s::stream::accept(s2s, stream, peer, false).await;
+            let source = if proxied { Source::Many } else { peer.ip().into() };
+            moqui_xmpp::s2s::stream::accept_from(s2s, stream, peer, source, false).await;
             drop(admitted);
         });
     }

@@ -709,7 +709,7 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   compared in constant time; a node without the secret makes one per process. Every stanza must come `from` a domain
   authenticated on its stream and go `to` one of ours, or the stream ends (`invalid-from`, `host-unknown`,
   `improper-addressing`). Per remote domain a rate (`s2s-rate`, `s2s-burst`), and shared ones for the domains of one parent,
-  for those at one source address and for all (`s2s/limits.rs`): all are asked before any is taken from, so a server past
+  for those at one source address (but a trusted load balancer's address, which stands for many) and for all (`s2s/limits.rs`): all are asked before any is taken from, so a server past
   its own takes nothing of the others', and past any of them its stream is read no faster. A block list, and a
   limit on the pending dialback verifications and the authenticated domains of a stream; a dialback answer counts only for a request
   the stream made and waits for. The services of other servers' stanzas run at most a part of the request workers at

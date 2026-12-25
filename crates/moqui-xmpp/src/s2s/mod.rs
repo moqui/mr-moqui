@@ -335,7 +335,7 @@ impl S2s {
     /// timeout, or cannot be asked now.
     pub(crate) async fn verify_key(
         self: &Arc<S2s>,
-        source: std::net::IpAddr,
+        source: limits::Source,
         receiving: &str,
         originating: &str,
         stream_id: &str,

@@ -31,17 +31,15 @@
 //! nothing costs this one a known amount.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use minidom::Element;
-use moqui_lib::source_guard::source_key;
 use moqui_lib::sync::lock;
 use tokio::sync::{mpsc, oneshot};
 
-use super::limits::parent;
+use super::limits::{parent, Source};
 use super::S2s;
 use crate::session::xml::attr;
 use crate::{framing, jids};
@@ -112,7 +110,7 @@ pub(crate) enum Cmd {
         from: String,
         id: String,
         key: String,
-        source: IpAddr,
+        source: Source,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -124,8 +122,8 @@ struct Handle {
     _kept: oneshot::Sender<()>,
     /// When it was last given something to do.
     used: Instant,
-    /// The source address that had it started to verify a key, until it carries a stanza.
-    verifying: Option<IpAddr>,
+    /// The source that had it started to verify a key, until it carries a stanza.
+    verifying: Option<Source>,
     /// The bare JID of ours whose stanza started it; none for one started to verify a key.
     starter: Option<String>,
     /// The memory of the stanzas waiting for it.
@@ -191,7 +189,7 @@ fn family_has_room(streams: &HashMap<String, Handle>, domain: &str, bytes: usize
 fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max_domains: usize) -> Result<(), String> {
     let family = parent(domain);
     if let Cmd::Verify { source, .. } = cmd {
-        let source = source_key(*source);
+        let source = source.key();
         let (mut all, mut from_source, mut of_family) = (0, 0, 0);
         for (other, handle) in streams.iter() {
             let Some(asked_by) = handle.verifying else {
@@ -202,7 +200,8 @@ fn make_room(streams: &mut HashMap<String, Handle>, domain: &str, cmd: &Cmd, max
             of_family += usize::from(parent(other) == family);
         }
         let most = verify_share(max_domains);
-        if all >= share(max_domains) || from_source >= most || of_family >= most {
+        let source_full = source != Source::Many && from_source >= most;
+        if all >= share(max_domains) || source_full || of_family >= most {
             return Err(format!(
                 "{domain} not asked: {all} streams verify other domains ({from_source} for the same source, \
                  {of_family} of the same parent domain)"
@@ -273,7 +272,7 @@ impl Pool {
         };
         make_room(&mut streams, domain, &cmd, s2s.config.max_domains)?;
         let verifying = match &cmd {
-            Cmd::Verify { source, .. } => Some(source_key(*source)),
+            Cmd::Verify { source, .. } => Some(source.key()),
             Cmd::Stanza(..) => None,
         };
         let starter = starter(&cmd);

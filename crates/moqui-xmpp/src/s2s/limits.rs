@@ -35,6 +35,31 @@ const SHARED: f64 = 4.0;
 /// Every domain together may send this many times one domain's rate.
 const TOTAL: f64 = 20.0;
 
+/// Where a stream another server opened is from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// An address: it is one source's, whose streams share limits.
+    Of(IpAddr),
+    /// A trusted load balancer, which stands for all of the servers behind it: no limit of one source holds.
+    Many,
+}
+
+impl From<IpAddr> for Source {
+    fn from(address: IpAddr) -> Self {
+        Self::Of(address)
+    }
+}
+
+impl Source {
+    /// The source its streams are counted for ([`source_key`]).
+    pub(super) fn key(self) -> Self {
+        match self {
+            Self::Of(address) => Self::Of(source_key(address)),
+            Self::Many => Self::Many,
+        }
+    }
+}
+
 /// Whose allowance.
 #[derive(PartialEq, Eq, Hash, Clone)]
 enum Whose {
@@ -214,21 +239,27 @@ impl Limits {
 
     /// Whether `domain`, on a stream from `source`, may send one more stanza at `now`, which takes it from their
     /// allowances: its own, its parent's, the source's and all domains'.
-    pub fn allow(&self, domain: &str, source: IpAddr, now: Instant) -> bool {
+    pub fn allow(&self, domain: &str, source: impl Into<Source>, now: Instant) -> bool {
         self.wait(domain, source, now).is_none()
     }
 
     /// Take a stanza of `domain`, on a stream from `source`, from their allowances at `now`: none when it was taken, else
     /// how long until they may have one. All of them are asked before any is taken from, so a server past its own rate
     /// takes nothing of what the others share.
-    pub fn wait(&self, domain: &str, source: IpAddr, now: Instant) -> Option<Duration> {
+    pub fn wait(&self, domain: &str, source: impl Into<Source>, now: Instant) -> Option<Duration> {
+        let source = match source.into() {
+            Source::Of(address) => Some((Whose::Source(source_key(address)), SHARED)),
+            Source::Many => None,
+        };
         let mut buckets = lock(&self.buckets);
-        let whose = [
+        let whose: Vec<_> = [
             (Whose::Domain(domain.to_string()), 1.0),
             (Whose::Parent(parent(domain).to_string()), SHARED),
-            (Whose::Source(source_key(source)), SHARED),
             (Whose::All, TOTAL),
-        ];
+        ]
+        .into_iter()
+        .chain(source)
+        .collect();
         let wait = whose
             .iter()
             .filter_map(|(whose, times)| buckets.wait(whose, *times, now))

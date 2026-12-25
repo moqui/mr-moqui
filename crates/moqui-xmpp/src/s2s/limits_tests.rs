@@ -15,7 +15,7 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use super::{parent, Blocks, Limits};
+use super::{parent, Blocks, Limits, Source};
 
 fn address(last: u8) -> IpAddr {
     IpAddr::from([192, 0, 2, last])
@@ -65,6 +65,10 @@ fn domains_of_one_parent_and_of_one_source_share_a_limit() {
     let one_source: Vec<String> = (0..6).map(|n| format!("host{n}.net")).collect();
     assert_eq!(allowed(&one_source, &|_| 100), 4);
     assert!(limits.allow("elsewhere.example", address(200), now));
+    // the servers behind a trusted load balancer are not one source
+    let behind: Vec<String> = (0..6).map(|n| format!("behind{n}.net")).collect();
+    let taken = behind.iter().filter(|domain| limits.allow(domain, Source::Many, now));
+    assert_eq!(taken.count(), 6);
 }
 
 #[test]

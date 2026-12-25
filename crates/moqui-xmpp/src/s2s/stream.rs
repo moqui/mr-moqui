@@ -41,7 +41,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::TlsConnector;
 
 use super::dialback::{self, Dialback, Kind};
-use super::limits::Lists;
+use super::limits::{Lists, Source};
 use super::pool::{Cmd, Queued};
 use super::{cert, resolve, Counters, S2s};
 use crate::conn::ByteStream;
@@ -270,6 +270,15 @@ pub async fn accept<S>(s2s: Arc<S2s>, stream: S, peer: SocketAddr, direct: bool)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    accept_from(s2s, stream, peer, peer.ip().into(), direct).await;
+}
+
+/// [`accept`] of a stream whose limits are `source`'s: those of a trusted load balancer at `peer` are of the many servers
+/// behind it.
+pub async fn accept_from<S>(s2s: Arc<S2s>, stream: S, peer: SocketAddr, source: Source, direct: bool)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let stream: Box<dyn ByteStream> = Box::new(stream);
     let io = if direct {
         match tokio::time::timeout(HANDSHAKE, s2s.tls.acceptor.accept(stream)).await {
@@ -289,6 +298,7 @@ where
         xml: Xml::new(io, s2s.config.max_stanza_bytes.min(framing::UNAUTHENTICATED_MAX)),
         s2s: Arc::clone(&s2s),
         peer,
+        source,
         awaiting_header: true,
         header_sent: false,
         stream_id: String::new(),
@@ -314,6 +324,8 @@ struct Inbound {
     s2s: Arc<S2s>,
     xml: Xml,
     peer: SocketAddr,
+    /// Whose limits hold for it.
+    source: Source,
     /// The certificates the peer presented, once TLS is on.
     peer_certs: Vec<CertificateDer<'static>>,
     /// A stream header is due: at the start, and after STARTTLS and SASL.
@@ -652,7 +664,7 @@ impl Inbound {
         let s2s = Arc::clone(&self.s2s);
         let stream_id = self.stream_id.clone();
         let verdicts = verdicts.clone();
-        let source = self.peer.ip();
+        let source = self.source;
         tokio::spawn(async move {
             let valid = s2s
                 .verify_key(source, &receiving, &originating, &stream_id, &request.key)
@@ -701,7 +713,7 @@ impl Inbound {
     /// meanwhile, so what its server sends waits there. False when it is dropped: its turn is not within [`PAST_RATE`]
     /// (the domain keeps more streams busy than its rate serves), its domain was blocked meanwhile, or federation stopped.
     async fn within_rates(&mut self, domain: &str) -> bool {
-        let source = self.peer.ip();
+        let source = self.source;
         let Some(mut wait) = self.s2s.limits.wait(domain, source, Instant::now()) else {
             return true;
         };
