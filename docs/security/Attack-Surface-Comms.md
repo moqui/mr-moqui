@@ -789,7 +789,9 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   by its id, the way it came (federation or the bridge) and the bare JID of its peer (`JingleSignal::is_of`),
   or are answered `item-not-found` (`unknown-session`). Its media is str0m's full ICE with DTLS-SRTP on a port of
   `sip-server@rtp-ports`, so only an endpoint that completed ICE with the leg's credentials and the DTLS fingerprint in
-  the signalling exchanges audio; the remote candidates come from the gateway's stanzas.
+  the signalling exchanges audio. The remote candidates come from the gateway's stanzas, and each gets the leg's ICE
+  checks: a leg takes only UDP ones that name an address a phone can be at (`media_target_allowed`, as for RTP), and at
+  most 32 (`Remotes`).
 - **Federation behind an edge node** (J4, host `src/xmpp/edge_s2s.rs`, `src/xmpp/wire.rs`; off by default,
   `edge@xmpp-s2s-port`). The edge node's 5269 takes any server's stream for its paired nodes' domains, with the same
   stream checks, limits and dialback as above, under its own certificates and dialback secret. What names a JID its

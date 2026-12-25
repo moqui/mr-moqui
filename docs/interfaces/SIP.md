@@ -306,7 +306,7 @@ route, call handling, voicemail, the pair room, recording and captions are the s
   number whose calls are by its bridge and only from that bridge's gateway. The leg rings (`session-info` ringing), and
   answering it sends `session-accept`. A call out proposes to `<outside>@<gateway>` (on a bridge's session, from the
   node that holds it), and the gateway's `proceed` gets the `session-initiate`; a proposal not taken up in a minute is
-  retracted. `transport-info` candidates join the session; `session-terminate` ends it either way; hold
+  retracted. `transport-info` candidates join the session (at most 32 addresses a call); `session-terminate` ends it either way; hold
   and resume are `session-info` with hold music, as for a trunk's caller.
 - **Media** (`src/sip/jingle_media.rs`): str0m as a full ICE agent with DTLS-SRTP on a socket from `sip-server@rtp-ports`
   (its host candidate the engine's public address), Opus, PCMU or PCMA, decoded and resampled to the room's 48 kHz. The

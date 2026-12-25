@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use moqui_rtc::audio::FRAME;
 use moqui_xmpp::jingle::Jingle;
 
-use super::{Driven, JingleMedia};
+use super::{Driven, JingleMedia, Remotes, CANDIDATES_MAX};
 
 /// A 440 Hz tone, the frame of tick `tick`.
 fn tone(tick: usize) -> Vec<i16> {
@@ -152,4 +152,26 @@ fn a_server_reflexive_address_is_offered_beside_the_host_one() {
     assert!(offer.contains("203.0.113.9 40000 typ srflx"), "{offer}");
     let (_, plain) = JingleMedia::offer(at, None, at, Instant::now()).unwrap();
     assert!(!plain.contains("srflx"));
+}
+
+/// The far end's candidates: those a phone can be at, of the first SDP and those told later alike, up to as many as a
+/// leg checks; one told twice counts once.
+#[test]
+fn a_leg_takes_the_candidates_a_phone_can_be_at_up_to_its_most() {
+    let line = |address: &str, port: usize| format!("candidate:1 1 udp 2130706431 {address} {port} typ host");
+    let mut remotes = Remotes::new("198.51.100.1:20000".parse().unwrap());
+    let sdp = format!(
+        "m=audio 9 UDP/TLS/RTP/SAVPF 0\r\na={}\r\na={}\r\na=mid:0\r\n",
+        line("192.168.1.20", 40_000),
+        line("127.0.0.1", 5_432)
+    );
+    let kept = remotes.of_sdp(&sdp);
+    assert!(kept.contains("192.168.1.20") && !kept.contains("127.0.0.1"), "{kept}");
+    assert!(kept.starts_with("m=audio") && kept.ends_with("a=mid:0\r\n"), "{kept}");
+    assert!(remotes.take(&line("169.254.169.254", 80)).is_none());
+    for n in 1..CANDIDATES_MAX {
+        assert!(remotes.take(&line("203.0.113.5", 40_000 + n)).is_some());
+    }
+    assert!(remotes.take(&line("203.0.113.5", 50_000)).is_none());
+    assert!(remotes.take(&line("192.168.1.20", 40_000)).is_some());
 }
