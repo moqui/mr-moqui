@@ -3979,7 +3979,12 @@ follow its binding's by-hand steps on the instance page.
 
 **Start, stop, restart and remove** run the host type's services (`InstanceHostType`'s start, stop and remove
 services, only of `org.moqui.dev.InstanceServices`), under a lease when the host's client key is a vault item. Remove
-removes the container and, only when asked, its volumes, which hold its data; its row and its vault items stay.
+removes the container and, only when asked, its volumes, which hold its data; its row and its vault items stay. Its volumes, and any copy of them, hold its link key
+and its database's password, so a removed instance is no link's and gets no unseal by transit until it is provisioned
+again, and the database user its provision made is locked on its server (`NOLOGIN`, `ACCOUNT LOCK`; its database stays):
+at once with the environment's machine access, else once an approver opens the lease of the server's admin login, which
+the removal asks for and does not wait for. *Lock database user* on the removed instance's page asks again. To use the
+database elsewhere, unlock the user on the server (`LOGIN`, `ACCOUNT UNLOCK`) with a new password.
 
 **The reconcile job** (`reconcile_AppInstances`, every five minutes) writes what each host says of each instance (its
 state, health and image digest) beside its desired state, and changes nothing on a host. An instance on a host reached

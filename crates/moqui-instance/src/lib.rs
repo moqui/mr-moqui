@@ -30,6 +30,8 @@
 //!   deposited (no lease needed), the database and user made with the admin login, then the volumes, network and
 //!   container with secrets as files; a provision that opens items and has neither is refused, and one that fails is
 //!   undone.
+//! - `removal`: what a removal takes from whoever holds the instance's volumes: its link, its unseals and its database
+//!   user.
 //! - [`lifecycle`]: start, stop, restart, remove and check, through the host type's services by name (the driver
 //!   contract of `InstanceHostType`), each under a lease when its host's key is a vault item.
 //! - [`actions`]: `InstanceAction` rows, and an action asked for from a screen: run now, or a lease asked for and the
@@ -83,6 +85,7 @@ pub mod plan;
 pub mod provision;
 pub mod reconcile;
 pub mod recovery;
+mod removal;
 pub mod rotate;
 pub mod services;
 pub mod shares;

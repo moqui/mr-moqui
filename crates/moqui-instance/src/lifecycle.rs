@@ -196,15 +196,16 @@ pub fn act(
     };
     actions::end_lease(facade, registry, &opened);
     if ran.is_ok() {
-        let desired = match verb {
-            "stop" => "IdsStopped",
-            "remove" => "IdsRemoved",
-            _ => "IdsRunning",
-        };
-        let mut row = crate::plan::own(facade, instance_id)?;
-        row.set("desiredStateEnumId", Value::string(desired));
-        row.update(facade)?;
         if verb == "remove" {
+            crate::link::close_removed(facade, instance_id)?;
+        } else {
+            let desired = if verb == "stop" { "IdsStopped" } else { "IdsRunning" };
+            let mut row = crate::plan::own(facade, instance_id)?;
+            row.set("desiredStateEnumId", Value::string(desired));
+            row.update(facade)?;
+        }
+        if verb == "remove" {
+            report.extend(crate::removal::lock_after(facade, instance_id));
             // Monitor's registration goes with it: its ingest key revoked, its scrape target removed (§4.8)
             report.extend(crate::monitor::unregister(facade, instance_id));
         }

@@ -201,9 +201,12 @@ pub enum Answer {
     Waiting(String),
 }
 
+/// Whether the link key `link_fingerprint` is the one pinned for `row`'s instance, and the instance is not removed.
 fn link_pinned(row: &EntityValue, link_fingerprint: &str) -> bool {
     let pinned = field(row, "linkKeyHash");
-    !pinned.is_empty() && bool::from(pinned.as_bytes().ct_eq(link_fingerprint.as_bytes()))
+    !crate::link::is_removed(row)
+        && !pinned.is_empty()
+        && bool::from(pinned.as_bytes().ct_eq(link_fingerprint.as_bytes()))
 }
 
 /// The proof key of a root key.
@@ -221,7 +224,8 @@ fn in_first_start(row: &EntityValue) -> bool {
 }
 
 /// What an unseal over a link whose key is not pinned is told.
-const NOT_PINNED: &str = "this instance's link key is not pinned on the manager, or was revoked: transit refuses it";
+const NOT_PINNED: &str =
+    "this instance's link key is not pinned on the manager, or was revoked, or the instance was removed: transit refuses it";
 
 /// An unseal by transit (see the module doc). Refused: an instance whose link key is not the one pinned (never paired,
 /// or revoked), an environment whose method is not the manager's transit, a wrap that does not open with its transit
@@ -231,7 +235,7 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     let mut row = instance(facade, ask.instance_id)?;
     if !link_pinned(&row, ask.link_fingerprint) {
         tracing::warn!(
-            "Instances: an unseal of AppInstance {} by a link key that is not pinned (revoked, or never paired) was \
+            "Instances: an unseal of AppInstance {} by a link key that is not pinned (revoked, removed or never paired) was \
              refused",
             ask.instance_id
         );

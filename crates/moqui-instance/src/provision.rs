@@ -753,6 +753,41 @@ pub(crate) fn drop_on(database: &DatabaseUse, admin: &AdminLogin) -> Result<(), 
     }
 }
 
+/// Locks the database's user on its server, for the removed instance `for_instance`.
+pub(crate) fn lock_on(database: &DatabaseUse, admin: &AdminLogin, for_instance: &str) -> Result<(), LibError> {
+    match &database.reach {
+        Reach::Network {
+            host,
+            network,
+            image,
+            server,
+            port,
+            certificate,
+        } => {
+            let server = Server {
+                conf_name: &database.conf_name,
+                host: server,
+                port,
+                certificate,
+            };
+            let shot = database::one_shot_lock(server, admin, &database.user)?;
+            match run_one_shot(host, network, &image.reference, for_instance, shot)? {
+                (0, _) => Ok(()),
+                (exit, lines) => Err(fail(format!("exit {exit}: {}", lines.join("; ")))),
+            }
+        }
+        Reach::Direct { host, port } => database::lock_direct(
+            &database::Direct {
+                conf_name: &database.conf_name,
+                host,
+                port,
+                admin,
+            },
+            &database.user,
+        ),
+    }
+}
+
 /// `check#Database`: whether the admin login connects, and whether the database and the user are there.
 pub(crate) fn check_on(
     database: &DatabaseUse,

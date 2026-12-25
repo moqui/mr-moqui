@@ -945,6 +945,98 @@ fn a_waiting_action_starts_once_its_request_commits_and_runs_as_who_asked() {
     );
 }
 
+/// A removal asks for the lock of the database user its provision made, and never waits for it: an approver opens the
+/// lease of the server's admin login, or the environment's machine access does at once.
+#[test]
+fn a_removed_instances_database_user_is_locked() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "lock", FakeEngine::docker());
+    let app = on_database_host(&facade, &mut fleet, "lock", "app-lock", "lock.db.test");
+    let second = on_database_host(&facade, &mut fleet, "lock", "app-lock2", "lock.db.test");
+    let registry = lease::registry(ctx.factory());
+    for id in [&app, &second] {
+        let lease_id = approved_lease(&facade, &mut fleet, &registry, id);
+        crate::provision::provision(&facade, &registry, id, Some(&lease_id)).unwrap();
+    }
+    let locked = |user: &str| {
+        recorded_for("lock.db.test:5432")
+            .sql
+            .iter()
+            .any(|sql| sql == &format!("ALTER ROLE {user} NOLOGIN"))
+    };
+    let lock_action = |id: &str| {
+        let found: Vec<_> = sys(|| {
+            crate::common::rows(&facade, ACTION, "appInstanceId", id)
+                .unwrap()
+                .into_iter()
+                .filter(|row| crate::common::field(row, "actionEnumId") == "IatLockDatabase")
+                .collect()
+        });
+        let row = found.first().expect("a lock was asked for");
+        (
+            crate::common::field(row, "instanceActionId"),
+            crate::common::field(row, "leaseId"),
+        )
+    };
+    // an instance that is there keeps its user
+    let refused = crate::actions::request(ctx.factory(), &facade, &registry, &app, "lock-database", false).unwrap_err();
+    assert!(refused.message().contains("is not removed"), "{refused}");
+
+    let user = field_of(&facade, INSTANCE, "appInstanceId", &app, "databaseUser");
+    let outcome = sys(|| crate::lifecycle::act(&facade, &registry, &app, "remove", None, false)).unwrap();
+    assert_eq!(
+        field_of(&facade, INSTANCE, "appInstanceId", &app, "desiredStateEnumId"),
+        "IdsRemoved"
+    );
+    let (action, lease_id) = lock_action(&app);
+    assert!(
+        outcome.report.iter().any(|line| line.contains(&lease_id)),
+        "{:?}",
+        outcome.report
+    );
+    assert!(!locked(&user), "its lease is not open yet");
+    fleet.vault.approve(&lease_id);
+    login(&fleet.vault.maker.user);
+    let status = || field_of(&facade, ACTION, "instanceActionId", &action, "statusId");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while (status() == crate::actions::WAITING || status() == crate::actions::RUNNING)
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(status(), crate::actions::DONE);
+    assert!(locked(&user));
+
+    // under machine access it is locked with the removal
+    let binding = "DatabaseHost:dbhost-lock:admin".to_string();
+    let grant = moqui_vault_server::machine::ask_grant(
+        &registry,
+        &facade,
+        &fleet.environment,
+        &fleet.vault.vault_id,
+        std::slice::from_ref(&binding),
+    )
+    .unwrap();
+    fleet.vault.approve(&grant.lease_id);
+    login(&fleet.vault.maker.user);
+    moqui_vault_server::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        "environmentId",
+        &fleet.environment,
+        &[("machineAccess", "Y")],
+    );
+    let user = field_of(&facade, INSTANCE, "appInstanceId", &second, "databaseUser");
+    sys(|| crate::lifecycle::act(&facade, &registry, &second, "remove", None, false)).unwrap();
+    assert!(locked(&user));
+    assert_eq!(
+        field_of(&facade, ACTION, "instanceActionId", &lock_action(&second).0, "statusId"),
+        crate::actions::DONE
+    );
+}
+
 #[test]
 fn stop_start_and_remove_go_through_the_host_type_and_the_reconcile_job_observes() {
     let (ctx, facade) = setup();

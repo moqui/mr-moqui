@@ -52,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="IatUnseal" enumTypeId="InstanceActionType" enumCode="unseal" description="Unseal" sequenceNum="10"/>
     <moqui.basic.Enumeration enumId="IatRollback" enumTypeId="InstanceActionType" enumCode="rollback" description="Rollback" sequenceNum="11"/>
     <moqui.basic.Enumeration enumId="IatBackup" enumTypeId="InstanceActionType" enumCode="backup" description="Backup" sequenceNum="12"/>
+    <moqui.basic.Enumeration enumId="IatLockDatabase" enumTypeId="InstanceActionType" enumCode="lock-database" description="Lock database user" sequenceNum="14"/>
 
     <moqui.basic.StatusType statusTypeId="InstanceActionStatus" description="Managed instance action status"/>
     <moqui.basic.StatusItem statusId="IasWaiting" statusTypeId="InstanceActionStatus" statusCode="waiting" sequenceNum="1" description="Waiting for its lease"/>

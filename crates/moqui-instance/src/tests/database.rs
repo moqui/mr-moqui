@@ -137,6 +137,7 @@ fn a_one_shot_holds_its_logins_in_files_only() {
         database::one_shot_check(bare, &admin("x"), "app", "app"),
         database::one_shot_login(bare, &admin("x"), None),
         database::one_shot_set_password(bare, &admin("x"), "app", "p", database::Whose::User),
+        database::one_shot_lock(bare, &admin("x"), "app"),
     ] {
         let refused = refused.unwrap_err();
         assert!(refused.message().contains("noCertificate"), "{refused}");

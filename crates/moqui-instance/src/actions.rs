@@ -57,6 +57,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // back to the versions the instance's last deploy recorded before it (M3, crate::deploy); Monitor's instance
     // recovery adapter asks for it too (M4)
     ("IatRollback", "rollback"),
+    // a removed instance's, which its removal asks for itself (crate::removal)
+    ("IatLockDatabase", crate::removal::LOCK),
 ];
 
 /// The actions a deploy records (plans/archive/Vault-Instances.md §4.6), which are not asked for by request#InstanceAction.
@@ -74,7 +76,7 @@ pub fn verb(action_enum: &str) -> Result<&'static str, LibError> {
         .map(|(_, verb)| *verb)
         .ok_or_else(|| {
             fail(format!(
-                "{action_enum} is not an instance action: provision, start, stop, restart, remove or rollback"
+                "{action_enum} is not an instance action: provision, start, stop, restart, remove, rollback or lock-database"
             ))
         })
 }
@@ -410,6 +412,9 @@ fn needs_as(
         )?;
         return Ok((plan.bindings, plan.operation, plan.machine_access));
     }
+    if verb == crate::removal::LOCK {
+        return crate::removal::needs(facade, instance_id);
+    }
     let (bindings, operation) = crate::lifecycle::needs(facade, instance_id, verb)?;
     let environment = environment_of(facade, &instance(facade, instance_id)?)?;
     Ok((bindings, operation, field(&environment, "machineAccess") == "Y"))
@@ -442,6 +447,7 @@ fn run_as(
     match verb {
         "provision" => crate::provision::provision_as(facade, registry, instance_id, lease_id, may_pair),
         "rollback" => crate::deploy::rollback_last(facade, registry, instance_id, lease_id),
+        crate::removal::LOCK => crate::removal::lock(facade, registry, instance_id, lease_id),
         _ => crate::lifecycle::act(facade, registry, instance_id, verb, lease_id, remove_volumes),
     }
 }
@@ -473,6 +479,21 @@ pub fn request(
     // with authorization disabled and cannot infer this from its own execution context.
     let may_pair = verb == "provision" && crate::provision::may_pair();
     let _authz = crate::common::authz_off();
+    request_as(factory, facade, registry, instance_id, verb, remove_volumes, may_pair)
+}
+
+/// [`request`] once its caller was checked, with authorization off: a screen's, Monitor's recovery step, and what a
+/// removal asks for after it.
+pub(crate) fn request_as(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    registry: &Arc<LeaseRegistry>,
+    instance_id: &str,
+    verb: &str,
+    remove_volumes: bool,
+    may_pair: bool,
+) -> Result<Requested, LibError> {
+    let environment = environment_of(facade, &instance(facade, instance_id)?)?;
     let (bindings, operation, machine_access) = needs_as(facade, instance_id, verb, may_pair)?;
     if bindings.is_empty() || machine_access {
         let outcome = run_as(facade, registry, instance_id, verb, None, remove_volumes, may_pair)?;

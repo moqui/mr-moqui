@@ -125,6 +125,14 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="submitButton"><default-field title="Provision"><submit/></default-field></field>
                 </form-single>
                 </widgets></section>
+                <section name="RemovedActions" condition="appInstance.desiredStateEnumId == 'IdsRemoved' &amp;&amp; Array.from(dependencyList).some(dependency =&gt; dependency.dependencyRole == 'database')"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
+                <form-single name="LockDatabase" transition="requestInstanceAction">
+                    <field name="appInstanceId"><default-field><hidden/></default-field></field>
+                    <field name="actionEnumId"><default-field><hidden default-value="IatLockDatabase"/></default-field></field>
+                    <field name="submitButton"><default-field title="Lock database user"><submit confirmation="Keep the database user of ${appInstanceId} from signing in? Its database stays."/></default-field></field>
+                </form-single>
+                </widgets></section>
                 <section name="MadeActions" condition="made"><widgets>
                 <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="Start" transition="requestInstanceAction">

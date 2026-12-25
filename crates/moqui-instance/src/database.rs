@@ -478,24 +478,71 @@ pub fn one_shot_set_password(
 ) -> Result<OneShot, LibError> {
     let statements = password_statements(server.conf_name, user, password, whose)?;
     let user = identifier(user, "user")?;
+    let said = [
+        format!("setting the password of {user} failed"),
+        format!("set the password of {user}"),
+    ];
+    one_shot_apply(server, admin, "password.sql", &statements, said)
+}
+
+/// A one-shot that runs `statements`, its secret file `name`, on the server as `admin` and says what it did: exit 5 when the admin login is
+/// refused, 6 when a statement fails.
+fn one_shot_apply(
+    server: Server,
+    admin: &AdminLogin,
+    name: &str,
+    statements: &str,
+    [failed, done]: [String; 2],
+) -> Result<OneShot, LibError> {
     let (flag, source) = if server.conf_name == "postgres" {
-        ("-c", "-f /run/secrets/password.sql")
+        ("-c", "-f")
     } else {
-        ("-e", "< /run/secrets/password.sql")
+        ("-e", "<")
     };
     let script = format!(
         "set -u\n{}\
          q {flag} 'SELECT 1' >/dev/null 2>&1 || {{ echo 'moqui: the admin login was refused'; exit 5; }}\n\
-         q {source} >/dev/null 2>&1 || {{ echo 'moqui: setting the password of {user} failed'; exit 6; }}\n\
-         echo 'moqui: set the password of {user}'\n",
+         q {source} /run/secrets/{name} >/dev/null 2>&1 || {{ echo 'moqui: {failed}'; exit 6; }}\n\
+         echo 'moqui: {done}'\n",
         client_lines(server, &admin.user)?
     );
     let mut files = login_files(server, admin)?;
-    files.push((
-        "password.sql".to_string(),
-        Zeroizing::new(statements.as_bytes().to_vec()),
-    ));
+    files.push((name.to_string(), Zeroizing::new(statements.as_bytes().to_vec())));
     Ok(one_shot(script, files))
+}
+
+/// The statements that keep `user` from signing in, its database and password as they were: `NOLOGIN` on Postgres, and
+/// the sessions it has ended; `ACCOUNT LOCK` on MySQL.
+fn lock_statements(conf_name: &str, user: &str) -> Result<String, LibError> {
+    let user = identifier(user, "user")?;
+    match conf_name {
+        "postgres" => Ok(format!(
+            "ALTER ROLE {user} NOLOGIN;\nSELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '{user}';\n"
+        )),
+        "mysql" | "mysql8" => Ok(format!("ALTER USER '{user}'@'%' ACCOUNT LOCK;\n")),
+        other => Err(fail(format!("No database kind {other}: postgres or mysql"))),
+    }
+}
+
+/// The one-shot that locks `user` on the server ([`one_shot_apply`]'s exits).
+pub fn one_shot_lock(server: Server, admin: &AdminLogin, user: &str) -> Result<OneShot, LibError> {
+    let statements = lock_statements(server.conf_name, user)?;
+    let said = [format!("locking {user} failed"), format!("locked {user}")];
+    one_shot_apply(server, admin, "lock.sql", &statements, said)
+}
+
+/// Locks `user` on a database host as its leased admin, over verified TLS.
+pub fn lock_direct(direct: &Direct, user: &str) -> Result<(), LibError> {
+    let statements = lock_statements(direct.conf_name, user)?;
+    apply_direct(direct, &statements)
+}
+
+fn apply_direct(direct: &Direct, statements: &str) -> Result<(), LibError> {
+    let mut conn = connect(direct, admin_database(direct.conf_name)?)?;
+    for statement in statements.split(";\n").filter(|statement| !statement.trim().is_empty()) {
+        conn.execute(statement, &[])?;
+    }
+    Ok(())
 }
 
 /// The one-shot that signs in to the server as `login` (to `database` on Postgres, `postgres` when none) and does
@@ -530,11 +577,7 @@ pub fn one_shot_login(server: Server, login: &AdminLogin, database: Option<&str>
 /// Sets `user`'s password on a database host as its leased admin, over verified TLS ([`password_statements`]).
 pub fn set_password_direct(direct: &Direct, user: &str, password: &str, whose: Whose) -> Result<(), LibError> {
     let statements = password_statements(direct.conf_name, user, password, whose)?;
-    let mut conn = connect(direct, admin_database(direct.conf_name)?)?;
-    for statement in statements.split(";\n").filter(|statement| !statement.trim().is_empty()) {
-        conn.execute(statement, &[])?;
-    }
-    Ok(())
+    apply_direct(direct, &statements)
 }
 
 /// Signs in to a database host as `login`, to `database`, over verified TLS: a rotation's check of the new value.

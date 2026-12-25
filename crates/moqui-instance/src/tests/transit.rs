@@ -240,6 +240,17 @@ fn a_first_pin_after_the_first_start_and_a_method_not_the_managers_are_not_unsea
         Answer::Sealed { .. }
     ));
 
+    // a removed instance gets no unseal, and gets them again once it is wanted running again
+    let ask_of = |remote| ask(&late, "fp-late", remote, &wrap, &public);
+    super::set_instance(&facade, &late, &[("desiredStateEnumId", Value::string("IdsRemoved"))]);
+    let refused = sys(|| transit::unseal(&facade, &ask_of("10.0.0.1"))).unwrap_err();
+    assert!(refused.message().contains("was removed"), "{refused}");
+    super::set_instance(&facade, &late, &[("desiredStateEnumId", Value::string("IdsRunning"))]);
+    assert!(matches!(
+        sys(|| transit::unseal(&facade, &ask_of("10.0.0.1"))).unwrap(),
+        Answer::Sealed { .. }
+    ));
+
     // a tpm environment: no transit key is made for it, and transit refuses its unseal
     let tpm_env = environment(&facade, "IupAutomatic", "tpm", "");
     let tpm = instance(&facade, &tpm_env, "fp-tpm");
