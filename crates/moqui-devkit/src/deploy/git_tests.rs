@@ -1234,6 +1234,19 @@ fn a_one_time_fetch_token_is_kept_nowhere() {
         kept("component-kept", false),
         ("deploy".to_string(), "mqcd_0123".to_string())
     );
+    // a component that is removed is fetched no more: neither its row nor its repository's keeps the token
+    deployed(&entity, &[("accessToken", "mqcd_0123"), ("remoteUrl", SOURCE_URL)]);
+    crate::deploy::load::forget_token(factory, &entity, "site", "component-kept");
+    let token = |name: &str, key: &str, id: &str| {
+        let equals = moqui_core::entity::Condition::equals(key, moqui_lib::object::Value::string(id));
+        let row = entity.find(name).unwrap().condition(equals).one().unwrap().unwrap();
+        super::text(&row, "accessToken")
+    };
+    assert_eq!(token("moqui.server.DeployedComponent", "componentName", "site"), "");
+    assert_eq!(
+        token("moqui.resource.GitRepository", "repositoryId", "component-kept"),
+        ""
+    );
 }
 
 /// Each fetch stages into a directory of its own beside where the files go, which goes with it unless it is kept; a row names

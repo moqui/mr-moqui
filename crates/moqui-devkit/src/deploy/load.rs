@@ -928,8 +928,37 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
         ..LoadReport::default()
     };
     record(factory, &report, "remove", &[]);
+    forget_token(factory, &facade, name, &text(&row, "gitRepositoryId"));
     tracing::warn!(target: moqui_core::live_settings::AUDIT, "Component {name} removed; it is left out at the next start");
     Ok(Removed::MovedTo(moved))
+}
+
+/// Delete the access token kept for the fetches of the component `name`, on its row and on that of its repository: nothing
+/// fetches it any more. One that is not deleted is logged by the row it is on.
+pub(super) fn forget_token(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &moqui_core::entity::EntityFacade,
+    name: &str,
+    repository_id: &str,
+) {
+    let rows = [
+        (DEPLOYED, "componentName", name),
+        ("moqui.resource.GitRepository", "repositoryId", repository_id),
+    ];
+    for (entity, key, value) in rows.into_iter().filter(|(_, _, value)| !value.is_empty()) {
+        let cleared = in_context(factory, || {
+            facade
+                .find(entity)?
+                .condition(Condition::equals(key, Value::string(value)))
+                .disable_authz()
+                .update_all([("accessToken".to_string(), Value::Null)])
+        });
+        if let Err(err) = cleared {
+            tracing::error!(
+                "The access token of the removed component {name} was not deleted from {entity} {value}: {err}"
+            );
+        }
+    }
 }
 
 /// Keep what a load did: the component's row and a history row. A failure is logged.

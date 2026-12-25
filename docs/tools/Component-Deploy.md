@@ -183,7 +183,8 @@ again, each file in its own transaction. A rerun is safe: a record that is there
 `DeployedComponentHistory` keeps each load. **Remove** leaves a deployed component out at the next start: its directory
 moves to `.removed/` beside it. What it loaded stays until the restart, and its tables and data stay after. A working
 clone with changes that are not committed, or commits not pushed, is not removed at first: the screen lists the changes
-and asks again with **Remove Anyway**, which moves the clone aside with its changes.
+and asks again with **Remove Anyway**, which moves the clone aside with its changes. The access token kept for its fetches
+is deleted, so a later deploy from the same repository asks for it again.
 
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
