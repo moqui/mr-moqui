@@ -29,7 +29,8 @@
 //! - **A channel message** of a channel a room is mapped to is posted through `ingest#Event` as the name before its
 //!   colon (where the network puts the sender in the text, as MeshCore does; else the sending node as its driver shows
 //!   it, a radio running Meshtastic's `Ann (!a1b2c3d4)`), an external actor with no key behind it (`name:<name>`):
-//!   nothing verifies it.
+//!   nothing verifies it. Past [`NEW_NAMES_A_DAY`] names new to a bridge, one no one has yet is posted under a person all
+//!   of them share, the name before what it said.
 //!
 //! - **Admin over a mesh** (plans/archive/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered
 //!   address, every command line (`!<command>`, and a confirmation number when one waits for the address) passes the
@@ -43,7 +44,7 @@
 
 use std::collections::BTreeMap;
 
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
@@ -52,8 +53,8 @@ use serde_json::{json, Value as Json};
 
 use super::fit::fit;
 use super::line::{bare_code, parse, AppRoom, Line};
-use super::radio::{fingerprint, Session, REPLY_FLIGHT_WAIT};
-use super::{Inner, LinkTry};
+use super::radio::{fingerprint, stamp, Session, REPLY_FLIGHT_WAIT};
+use super::{now_millis, Inner, LinkTry};
 use crate::sms::with_mark;
 use moqui_core::service::mesh_admin;
 
@@ -63,6 +64,11 @@ const MESH_ADMIN: &str = "org.moqui.chat.MeshAdminServices";
 pub const REFUSED: &str = "That is not available here.";
 /// The most strangers a radio answers an hour, whatever their keys.
 pub const STRANGERS_AN_HOUR: u32 = 10;
+/// The most names new on a bridge's channels that become people of their own in a day.
+pub const NEW_NAMES_A_DAY: i64 = 50;
+/// Who a name past that is posted as, on every channel of the bridge: no name a radio gives reads as this id.
+const OTHERS_ID: &str = "name:";
+const OTHERS_NAME: &str = "Others on the mesh";
 /// The help a stranger gets, when the radio answers strangers.
 pub const STRANGER_HELP: &str =
     "This radio is a Moqui server's. To use it, link your radio: Settings > Chat > Mesh in the app shows a code to send here.";
@@ -778,6 +784,45 @@ fn heard_by_another(facade: &EntityFacade, bridge: &str, external_room: &str, ev
     Ok(false)
 }
 
+/// Who `name` of a channel is on `bridge`, with what the message shows: a person of that name, or past
+/// [`NEW_NAMES_A_DAY`] (or when that is not read) the one the others share, the name before the text.
+fn channel_person(facade: &EntityFacade, bridge: &str, name: &str, said: &str) -> (String, String, String) {
+    let id = format!("name:{name}");
+    let people = || -> Result<_, LibError> {
+        Ok(facade
+            .find("moqui.chat.ChatExternalUser")?
+            .eq("chatBridgeId", Value::string(bridge))
+            .disable_authz())
+    };
+    let is_own = || -> Result<bool, LibError> {
+        if people()?.eq("externalUserId", Value::string(&id)).one()?.is_some() {
+            return Ok(true);
+        }
+        let day_ago = stamp(now_millis() - 24 * 3_600_000);
+        let new = people()?
+            .condition(Condition::like("externalUserId", Value::string("name:%")))
+            .condition(Condition::greater("createdDate", day_ago))
+            .count()?;
+        Ok(new < NEW_NAMES_A_DAY)
+    };
+    match is_own() {
+        Ok(true) => (id, name.to_string(), said.to_string()),
+        Ok(false) => (
+            OTHERS_ID.to_string(),
+            OTHERS_NAME.to_string(),
+            format!("{name}: {said}"),
+        ),
+        Err(error) => {
+            tracing::warn!("Mesh radio of bridge {bridge}: the names on its channels were not read: {error}");
+            (
+                OTHERS_ID.to_string(),
+                OTHERS_NAME.to_string(),
+                format!("{name}: {said}"),
+            )
+        }
+    }
+}
+
 /// A channel message on `channel`: to the room mapped to that channel, as its sender ([`channel_sender`]).
 pub fn channel(
     inner: &Inner,
@@ -822,9 +867,10 @@ pub fn channel(
             }
         }
     }
+    let (person, shown, said) = channel_person(facade, bridge, name, said);
     let item = json!({"itemId": "1", "type": "message", "externalRoomId": room, "externalEventId": event,
         // a name with no key behind it: nothing verifies it (plans/archive/Chat-Mesh.md §4.3)
-        "externalUserId": format!("name:{name}"), "displayName": name, "text": said,
+        "externalUserId": person, "displayName": shown, "text": said,
         "originDate": i64::from(sent_at) * 1000});
     let values = params(
         json!({"chatBridgeId": bridge, "transactionId": event, "transportVerified": true,

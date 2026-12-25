@@ -63,7 +63,9 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   after longer waits up to an hour. A mapping that ended leaves its slot empty, also one that ended while the server was
   down; a channel on the radio that was never this bridge's stays.
 - **In:** a channel's text is `name: text`, written by the sender's radio; the room gets the text from the name before
-  the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified.
+  the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified. At most
+  50 names new to a bridge become people of their own in a day; past that a new name's lines are those of one person,
+  "Others on the mesh", with the name before the text (`Zoe: on my way`).
 - **Out:** `Sender: text`. The radio puts its own name first (`HQ: Ann: running late`), so the limit counts it: 160
   bytes in all. A person of another network is named with it (`Ana (XMPP): ...`); every sender's name, a local
   user's too, is cut to 20 characters on the mesh, here and in a follower's `tag sender: text`.

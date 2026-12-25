@@ -242,7 +242,7 @@ pub(crate) fn update_state(
     }
 }
 
-fn stamp(millis: i64) -> Value {
+pub(super) fn stamp(millis: i64) -> Value {
     moqui_core::user::stamp_value(millis)
 }
 

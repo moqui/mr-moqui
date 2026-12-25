@@ -769,6 +769,48 @@ fn a_prefix_two_contacts_share_is_refused() {
     assert!(bed.messages(&bed.room).is_empty(), "and nothing posted");
 }
 
+#[test]
+fn the_names_of_a_channel_past_a_day_s_new_ones_are_one_person_and_the_text_says_which() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
+    for number in 0..crate::mesh::inbound::NEW_NAMES_A_DAY {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatExternalUser",
+            &[
+                ("chatExternalUserId", text(&format!("XU{number}"))),
+                ("chatBridgeId", text(BRIDGE)),
+                ("externalUserId", text(&format!("name:n{number}"))),
+                ("displayName", text(&format!("n{number}"))),
+                ("createdDate", Value::I64(now())),
+            ],
+        );
+    }
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.session.borrow_mut().as_mut().unwrap().refresh(&bed.facade);
+    }
+    let secret = hashtag_secret("#ops");
+    let sent = u32::try_from(now() / 1000).unwrap();
+    for (at, line) in ["n3: known", "Zoe: new here", "Yan: and me"].iter().enumerate() {
+        assert!(bed.hq.queue_channel_message(&secret, sent, line));
+        let until = Instant::now() + WAIT;
+        while bed.messages(&bed.room).len() <= at {
+            assert!(Instant::now() < until, "{line} came");
+            bed.step();
+        }
+    }
+    let texts: Vec<String> = bed.messages(&bed.room).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, vec!["known", "Zoe: new here", "Yan: and me"]);
+    let people = usize::try_from(crate::mesh::inbound::NEW_NAMES_A_DAY).unwrap() + 1;
+    assert_eq!(
+        bed.count("moqui.chat.ChatExternalUser", &[]),
+        people,
+        "one more for both"
+    );
+}
+
 /// The bed's room mapped to a channel of its radio, until `thru`.
 fn channel_mapping(bed: &Bed, id: &str, channel: &str, thru: Option<i64>) {
     let mut fields = vec![
