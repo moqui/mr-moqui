@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         with an app password (docs/interfaces/Sync.md). Each checks the drive's members and shares itself, as for the Files screens. -->
     <moqui.security.ArtifactGroup artifactGroupId="DriveDeviceServices" description="Drive services of devices (WebDAV, SFTP)"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="DriveDeviceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.resource\.FileServices\.(get#UserDrives|list#Folder|get#ResourceInfo|upload#Resource|create#Folder|rename#Resource|move#Resource|copy#Resource|trash#Resource)"/>
+            artifactName="org\.moqui\.resource\.FileServices\.(get#UserDrives|list#Folder|get#ResourceInfo|upload#Resource|create#Folder|rename#Resource|move#Resource|copy#Resource|trash#Resource|keep#ReplacedShares)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="DriveDeviceServicesALL" userGroupId="ALL_USERS" artifactGroupId="DriveDeviceServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 

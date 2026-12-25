@@ -621,12 +621,13 @@ fn delete(context: &Context<'_>, drive: &Drive, path: &str) -> DavResponse {
         Err(err) => return server_error(&err),
     }
     match trash(drive, path) {
-        Ok(()) => DavResponse::status(204),
+        Ok(_) => DavResponse::status(204),
         Err(response) => response,
     }
 }
 
-fn trash(drive: &Drive, path: &str) -> Result<(), DavResponse> {
+/// Move the item to its drive's trash: the ID of its trash item, empty when nothing went there.
+fn trash(drive: &Drive, path: &str) -> Result<String, DavResponse> {
     let out = call(
         &format!("{FILES}.trash#Resource"),
         &[
@@ -635,13 +636,14 @@ fn trash(drive: &Drive, path: &str) -> Result<(), DavResponse> {
         ],
     )
     .map_err(|err| DavResponse::text(status_of_error(&err), &err))?;
-    if let Some(row) = maps(out.get("trashList")).first() {
-        if text_of(row, "outcome") == "failed" {
-            let error = text_of(row, "error");
-            return Err(DavResponse::text(status_of_error(&error), &error));
-        }
+    let Some(row) = maps(out.get("trashList")).into_iter().next() else {
+        return Ok(String::new());
+    };
+    if text_of(&row, "outcome") == "failed" {
+        let error = text_of(&row, "error");
+        return Err(DavResponse::text(status_of_error(&error), &error));
     }
-    Ok(())
+    Ok(text_of(&row, "trashId"))
 }
 
 fn mkcol(context: &Context<'_>, drive: &Drive, path: &str) -> DavResponse {
@@ -741,13 +743,15 @@ fn move_or_copy(context: &Context<'_>, drives: &[Drive], drive: &Drive, path: &s
         Ok(found) => found.is_some(),
         Err(err) => return server_error(&err),
     };
+    let mut replaced = String::new();
     if target_exists {
         if !overwrite(context.request) {
             return DavResponse::status(412);
         }
-        if let Err(response) = trash(target_drive, &target_path) {
-            return response;
-        }
+        replaced = match trash(target_drive, &target_path) {
+            Ok(trash_id) => trash_id,
+            Err(response) => return response,
+        };
     }
     let (source_parent, source_name) = split_parent(path);
     let (target_parent, target_name) = split_parent(&target_path);
@@ -808,6 +812,22 @@ fn move_or_copy(context: &Context<'_>, drives: &[Drive], drive: &Drive, path: &s
             ],
         ) {
             return DavResponse::text(status_of_error(&err), &err);
+        }
+    }
+    if !replaced.is_empty() {
+        // a program that saves by a new file and a move over the old one leaves the file shared as it was
+        if let Err(err) = call(
+            &format!("{FILES}.keep#ReplacedShares"),
+            &[
+                ("driveId", Value::string(&target_drive.drive_id)),
+                ("path", Value::string(&target_path)),
+                ("trashId", Value::string(&replaced)),
+            ],
+        ) {
+            tracing::error!(
+                "dav files: the shares of {target_path} in drive {} were not kept: {err}",
+                target_drive.drive_id
+            );
         }
     }
     DavResponse::status(if target_exists { 204 } else { 201 })

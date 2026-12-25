@@ -126,6 +126,14 @@ function restored(driveId, trashId) {
     share.update()
   }
 }
+/** Those of the path itself work on: another file, or another folder, was put in the item's place as it went to the trash. */
+function replaced(driveId, path, trashId, isFile) {
+  for (const share of find(SHARE, {driveId, trashId}).list()) {
+    if (clean(share.path) !== path || (share.isDirectory === 'Y') === isFile) continue
+    share.trashId = null
+    share.update()
+  }
+}
 /** They ended: the item was deleted for good. */
 function gone(driveId, trashId) {
   for (const share of find(SHARE, {driveId, trashId, revokedDate: null}).list()) {
@@ -134,4 +142,4 @@ function gone(driveId, trashId) {
   }
 }
 
-;({covers, person, isFor, isOpen, declinesOf, declinedDate, memberLevel, sharesOf, answer, trashed, restored, gone})
+;({covers, person, isFor, isOpen, declinesOf, declinedDate, memberLevel, sharesOf, answer, trashed, restored, replaced, gone})

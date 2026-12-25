@@ -118,7 +118,7 @@ feature("a share works while its maker may edit the file, by membership or a sha
     }
 })
 
-feature("the shares and links of a file in the trash come back with it, and end when it is deleted for good, whatever is at the path now", {
+feature("the shares and links of a file in the trash come back with it, and end when it is deleted for good, whatever is at the path now; those of a file written over stay", {
     when() {
         const path = "sent/report.txt"
         put(path, "one")
@@ -131,7 +131,14 @@ feature("the shares and links of a file in the trash come back with it, and end 
         out.replaced = works()
         const first = trash(path)
         out.trashed = works()
-        as(OWNER, () => invoke("restore#Resource", {trashId: first}))
+        // a write over a file that moves another into its place
+        put("sent/new.txt", "three")
+        as(OWNER, () => invoke("rename#Resource", {path: "sent/new.txt", newName: "report.txt"}))
+        const stranger = as(OTHER, () => invoke("keep#ReplacedShares", {path, trashId: first})).error
+        as(OWNER, () => invoke("keep#ReplacedShares", {path, trashId: first}))
+        out.moved = [stranger, ...works()]
+        const again = trash(path)
+        as(OWNER, () => invoke("restore#Resource", {trashId: again}))
         out.restored = works()
         const second = trash("sent")
         put(path, "another file")
@@ -144,9 +151,10 @@ feature("the shares and links of a file in the trash come back with it, and end 
         out.ended = all("moqui.resource.ResourceShare", {driveId, path}).list().filter(row => row.revokedDate != null).length
         return out
     },
-    then({before, replaced, trashed, restored, another, gone, newShare, ended}) {
+    then({before, replaced, trashed, moved, restored, another, gone, newShare, ended}) {
         before == [1, true] && replaced == before
         trashed == [0, false]
+        moved == ["File not found", 1, true]
         restored == [1, true]
         another == [0, false] && gone == [0, false]
         newShare == 1 && ended == 2

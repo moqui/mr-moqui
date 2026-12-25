@@ -2048,7 +2048,7 @@ along with this software (see the LICENSE.md file). If not, see
             tree each moves, with its history, into the drive's hidden trash folder (.trash/trashId/name); on a git drive
             each is deleted in one commit, its ResourceTrash.versionName the version before the delete (restore writes it
             back). The shares and links of an item give nothing while it is in the trash, and work again once it is
-            restored. trashList has each item's path, trashId and outcome. Edit permission.</description>
+            restored, or once another is put in its place (keep#ReplacedShares). trashList has each item's path, trashId and outcome. Edit permission.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -2107,6 +2107,27 @@ along with this software (see the LICENSE.md file). If not, see
                 removed.push(row.path)
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, removePathList: removed}).disableAuthz().call()
+        ]]></script></actions>
+    </service>
+
+    <service verb="keep" noun="ReplacedShares" allow-remote="false">
+        <description>Internal, for a write over a file or folder that puts the old one in the trash (trashId) and another in
+            its place, as a WebDAV move or copy does: the shares and links of the path itself stay with the path, when what is
+            there now is a file as before, or a folder as before. Those of what was in a replaced folder stay with the trash
+            item. Edit permission.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path" required="true"/>
+            <parameter name="trashId" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const {clean} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: path}).call()
+            if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('File not found')); return }
+            if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
+            const change = ec.resource.getLastChange(`${access.drive.rootLocation.replace(/\/+$/, '')}/${clean(path)}`)
+            if (change != null) ec.resource.script('component://framework/service/org/moqui/resource/Shares.js')
+                    .replaced(driveId, clean(path), trashId, change.isFile === true)
         ]]></script></actions>
     </service>
 

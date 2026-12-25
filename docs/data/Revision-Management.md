@@ -280,7 +280,8 @@ has the edit right on its path themselves, as a member or by a share that works,
 maker always does; nobody shares with themselves. A share with a group or a party is declined by each member for
 themselves (`ResourceShareDecline`), and the others have it as before. The shares and links of an item in the trash give
 nothing, also when something new is at its path: a restore brings them back, and a delete for good ends them
-(`resource/Shares.js`). A mirror and an archived drive are read only. What
+(`resource/Shares.js`). A write over a file keeps them: an upload is a new version of it, and a WebDAV move or copy over it,
+as a program that saves by a temporary file makes, leaves them with the path (`keep#ReplacedShares`). A mirror and an archived drive are read only. What
 the user cannot reach is "not found". `get#DriveAccess` answers the level, and every service asks it, so a records drive's
 rule (below) holds for every caller.
 
