@@ -1021,6 +1021,18 @@ fn new_recovery_shares_are_made_while_unsealed_by_what_opens_the_seal() {
     assert!(opens(&scratch, &renewed));
 }
 
+/// The directory a seal is made in is its owner's alone.
+#[cfg(unix)]
+#[test]
+fn a_seal_makes_its_directory_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let db = scratch.0.join("new").join("db");
+    let made = Keeper::open(&db.join("seal.json"), SealConf::with_purpose("dev")).unwrap();
+    made.start(Mode::Operator).unwrap();
+    assert_eq!(std::fs::metadata(&db).unwrap().permissions().mode() & 0o777, 0o700);
+}
+
 /// [`keeper`], for a test whose own variable is named `keeper`.
 fn reopen(scratch: &Scratch, purpose: &str) -> Keeper {
     keeper(scratch, purpose)

@@ -316,7 +316,7 @@ pub fn stage(target: &Path, file: &mut SealFile, root: &super::RootKey) -> Resul
 pub fn stage_as_is(target: &Path, file: &SealFile) -> Result<Staged, Error> {
     let text = file.to_text()?;
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)
+        moqui_lib::private_fs::create_dir_all(dir)
             .map_err(|err| Error::new(format!("could not make {}", dir.display())).with_source(err))?;
     }
     let temp = temp_path(target);
@@ -420,7 +420,7 @@ pub struct FileLock {
 /// The lock file cannot be made or locked.
 pub fn lock(target: &Path) -> Result<FileLock, Error> {
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)
+        moqui_lib::private_fs::create_dir_all(dir)
             .map_err(|err| Error::new(format!("could not make {}", dir.display())).with_source(err))?;
     }
     let path = target.with_file_name(format!("{FILE_NAME}.lock"));
