@@ -26,6 +26,7 @@
 //!   the server's sign-in factor and the module's `item_otp` share it.
 //! - [`managed`] (§4.4, §4.5) is a managed instance's sealed start: transit by its manager, its unsealed proof, and
 //!   its recovery shares to holders (feature `json`).
+//! - [`listed`] reads a vault's items as the server lists them, whose bodies may take several answers (the native clients').
 //! - [`fill`] is the rules of which items may be filled where (plans/archive/Autofill-Tools.md §3.4), with the Public Suffix
 //!   List (feature `fill`, the apps').
 //! - [`vectors`] writes the known-answer vectors of `testdata/vectors.json`, natively and in the wasm module.
@@ -47,6 +48,8 @@ pub mod kdf;
 pub mod keys;
 pub mod keyversion;
 pub mod lease;
+#[cfg(any(test, all(feature = "json", feature = "std")))]
+pub mod listed;
 pub mod machine;
 #[cfg(any(test, feature = "json"))]
 pub mod managed;

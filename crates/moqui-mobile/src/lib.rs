@@ -49,6 +49,8 @@ mod calls;
 mod commands;
 mod contacts;
 mod dial;
+mod download;
+mod download_ask;
 mod host;
 mod join;
 mod keystore;
@@ -166,6 +168,8 @@ pub fn run() {
             moqui_client_tauri::speech_speak,
             moqui_client_tauri::speech_models,
             scheme::scheme_fetch,
+            download::download_url,
+            download::download_blob,
             commands::client_show_shell,
             commands::open_in_shell,
             commands::notify,
@@ -367,8 +371,9 @@ fn shell_webview(app: &AppHandle, host: &Arc<MobileHost>) -> tauri::Result<()> {
     let load_host = Arc::clone(host);
     let name = serde_json::to_string(&device_name()).unwrap_or_else(|_| "\"\"".to_string());
     let script = format!("window.__moquiDeviceName = {name};\n{BRIDGE}");
-    // the webview's first load is the host's own showing of the shell
-    host.page.host_shows_shell();
+    // the webview's first load is the host's own showing of the shell; a later one's (the activity made again) is told
+    // by the activity (`Native.webViewMade`)
+    host.page.webview_made();
     WebviewWindowBuilder::new(
         app,
         MAIN,

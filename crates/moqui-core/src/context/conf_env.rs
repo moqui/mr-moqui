@@ -501,25 +501,31 @@ pub fn secret_set(selector: &str) -> Option<zeroize::Zeroizing<String>> {
 /// the server factory this process booted last. `None` when none has it; an error of the store is logged.
 #[must_use]
 pub fn secret(selector: &str) -> Option<zeroize::Zeroizing<String>> {
+    try_secret(selector).unwrap_or_else(|err| {
+        tracing::warn!("The secret {selector} could not be read: {err}");
+        None
+    })
+}
+
+/// [`secret`] for code that makes one where none is kept, which must not take one it cannot read for none.
+///
+/// # Errors
+///
+/// The server is sealed, or the store cannot be read or refuses the secret.
+pub fn try_secret(selector: &str) -> Result<Option<zeroize::Zeroizing<String>>, Error> {
     let name = env_name_of(selector);
     if !name.is_empty() {
         let given = env::get_property(&name).or_else(|| std::env::var(&name).ok().filter(|value| !value.is_empty()));
         if let Some(value) = given {
             // the use log of secret handles (plans/archive/Sealed-Secrets.md §3.10); the factory's reader counts its own
             crate::secret_log::note_use(selector);
-            return Some(zeroize::Zeroizing::new(value.trim().to_string()));
+            return Ok(Some(zeroize::Zeroizing::new(value.trim().to_string())));
         }
     }
-    let of = |factory: &super::ExecutionContextFactory| {
-        factory.secret(selector).unwrap_or_else(|err| {
-            tracing::warn!("The secret {selector} could not be read: {err}");
-            None
-        })
-    };
-    if let Some(found) = super::ExecutionContext::with_current(|ec| of(ec.factory())) {
+    if let Some(found) = super::ExecutionContext::with_current(|ec| ec.factory().secret(selector)) {
         return found;
     }
-    super::ExecutionContextFactory::running().and_then(|factory| of(&factory))
+    super::ExecutionContextFactory::running().map_or(Ok(None), |factory| factory.secret(selector))
 }
 
 /// [`setting`] on `factory`: the process property or OS environment variable of the attribute's environment name, else

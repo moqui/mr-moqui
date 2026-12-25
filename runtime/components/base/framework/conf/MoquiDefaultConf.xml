@@ -27,8 +27,8 @@
         say, on the socket itself. shares and threshold: the recovery shares made at init, threshold of shares recover
         the root key, and the shamir method's shares. systemd-creds-command: the tpm method's program, an absolute path,
         empty for /usr/bin/systemd-creds or /bin/systemd-creds. unseal-max-delay-seconds: the longest wait after wrong
-        passphrases or shares, which doubles from one second. socket, systemd-creds-command and
-        unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
+        passphrases or shares, which doubles from one second. socket, shares, threshold,
+        systemd-creds-command and unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
         is ignored. kms-*: the kms method (plans/archive/Sealed-Secrets.md S11): kms-provider aws, gcp or azure; kms-key the key
         (an AWS key id, ARN or alias, a GCP projects/.../cryptoKeys/... name, an Azure key URL); kms-region AWS's;
         kms-endpoint and kms-token-endpoint the API's and the tokens' addresses in place of the provider's;
@@ -713,6 +713,12 @@
             memory-available-warning="10" memory-available-critical="5" cpu-load-warning="80" cpu-load-critical="100"
             open-files-warning="80" open-files-critical="95" swap-warning="50" swap-critical=""
             certificate-days-warning="30" certificate-days-critical="7"/>
+    <!-- What the server keeps of who uses it. visit-enabled: a moqui.server.Visit for each session, with its client's
+        browser and address; false keeps none, so the lists of sessions name no device or address and there is no notice of a
+        sign-in from a new one (docs/security/Attack-Surface-Admin.md); a session is still listed while it lives, and ended.
+        visitor-enabled: a Visitor for each browser, known again by its moqui.visitor cookie for a year; false makes neither.
+        visit-ip-info-on-login: a sign-in asks org.moqui.impl.ServerServices.get#VisitClientIpData where the visit's
+        address is; the framework's own service asks nobody, a component's of that name may. -->
     <server-stats visit-enabled="true" visit-ip-info-on-login="true" visitor-enabled="true"/>
 
     <webapp-list>
@@ -2118,8 +2124,8 @@
         before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
         address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
-        "hidden" for each IP address in a line but loopback's, for a server whose log is to have none of its clients'
-        (a public demo); an operator needs them to see who was refused. -->
+        "hidden" for each IP address in a line but loopback's, and in a stored request trace, for a server that is to
+        keep none of its clients' there (a public demo); an operator needs them to see who was refused. -->
     <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
             client-address="true"/>
 
@@ -2158,13 +2164,20 @@
         which signs each lease and which members check once by its fingerprint; at CHANGEME it is generated at its first
         read and kept in the seal's store (a SecretValue, Sealed-Secrets S4). A new value is a new lease key, which every
         approver checks again. device-memory-max-hours: the longest a desktop or mobile app may remember a user's open
-        personal key (§3.5, V5), at most 24; 0 offers no device memory. screen-names: the screen names whose paths under
+        personal key (§3.5, V5), at most 24; 0 offers no device memory. How much a person keeps, 0 for no limit of one: the
+        personal vaults they own (max-vaults), the items in those (max-items) and the megabytes of the sealed items with
+        their earlier revisions (max-megabytes); the earlier revisions kept of an item of any vault, the oldest going first
+        (max-revisions), but none before it was replaced for keep-revision-days (up to four times as many stay then); the deliveries of one sender that wait unfiled with one recipient (max-unfiled-deliveries); and
+        the leases a person asked for that wait for an approval, in all vaults (max-waiting-leases). An
+        operational vault counts for nobody. What is stored stays readable and removable above a limit. screen-names: the screen names whose paths under
         /qapps/ and /apps/ are vault screens, comma-separated (the desktop and mobile apps' own list is the same and fixed);
         screen-policy: the directives the Content-Security-Policy of a request that resolves to a vault screen (the /qapps page's
         too) adds to the site's screen-render policy, where the response sets none of its own: a directive the site sets is kept,
         given only the worker's blob: and 'wasm-unsafe-eval'. No inline script; 'unsafe-eval' is the template compiler's. The
         shell loads a vault screen as a new page. Empty takes none. -->
     <vault key-fetch-max-age="300" lease-max-hours="4" lease-key="CHANGEME" device-memory-max-hours="8"
+            max-vaults="100" max-items="5000" max-revisions="50" keep-revision-days="30" max-megabytes="100" max-unfiled-deliveries="20"
+            max-waiting-leases="20"
             screen-names="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys"
             screen-policy="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"/>
 
@@ -2172,7 +2185,7 @@
         url is its manager's HTTPS address and pin the SHA-256 fingerprint of the manager's link key, which a provision
         sets in the container's settings (neither is a secret); token-file is the one-time pairing token a provision gives
         it as a file; key-store is where its link key is kept, file (runtime/db/manage_link_key, mode 0600) or
-        systemd-creds (bound to the host's TPM2, with seal@systemd-creds-command); bootstrap-wait-seconds is how long a
+        systemd-creds (bound to the host's TPM2 and Secure Boot state, with seal@systemd-creds-command); bootstrap-wait-seconds is how long a
         first start waits for its bootstrap bundle once unsealed. On a manager: link-url is the address its instances
         dial (its HTTPS listener), which a provision gives them; ssh-command is the ssh program of the SSH transport;
         address-change-wait-seconds is how long after an instance's link went down a link of it from another address is

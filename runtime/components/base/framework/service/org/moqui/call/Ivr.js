@@ -123,7 +123,7 @@ function checkTarget(type, id) {
   switch (type) {
     case 'CtgUser': {
       const account = one(ACCOUNT, { userId: id })
-      return account && account.disabled !== 'Y' ? null : refuse('notFound', 'User not found')
+      return account && ec.user.accountOpen(account.username) ? null : refuse('notFound', 'User not found')
     }
     case 'CtgGroup': return one(GROUP, { ringGroupId: id }) ? null : refuse('notFound', 'Ring group not found')
     case 'CtgQueue': return one(QUEUE, { callQueueId: id }) ? null : refuse('notFound', 'Queue not found')

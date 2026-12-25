@@ -89,13 +89,12 @@ fn a_lease_key_check_covers_only_that_lease_key() {
     // a lease-key check covers no personal key, and gives no key a member list is trusted by
     assert!(check.covers_personal(&alice_verify, &alice.public()).is_err());
     assert!(check.signed_by(&alice_verify).is_ok());
-    assert!(check.checked_verify_key(&alice_verify).is_err());
+    assert!(check.anchor(&alice_verify).is_err());
     let bob = PersonalKey::generate(&mut rng).public();
     let person = KeyCheck::of_personal("alice", "pk-a", &alice, "bob", "pk-b", &bob, 1);
-    assert_eq!(
-        person.checked_verify_key(&alice_verify).unwrap().as_bytes(),
-        bob.verify.as_bytes()
-    );
+    let anchor = person.anchor(&alice_verify).unwrap();
+    assert_eq!((anchor.user_id.as_str(), anchor.key_id.as_str()), ("bob", "pk-b"));
+    assert_eq!(anchor.public, bob);
     let changed = SigningKey::random(&mut rng).verifying_key();
     assert!(matches!(
         check.covers_lease_key(&alice_verify, &changed),

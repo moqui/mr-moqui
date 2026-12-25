@@ -169,7 +169,7 @@ if (true) {
 
 #### An out-map and the request's values
 
-In a screen or a transition every value of the request is a context name, so a request can have a value under a name the
+In a screen, a transition or an agent tool every value of the request (of the page, for a tool) is a context name, so a request can have a value under a name the
 actions use for results. After a `<service-call>` such a name holds the service's answer alone:
 
 - **`out-map="found"`.** When `found` is still what the request sent, the results begin a map of their own. After a call that
@@ -186,7 +186,9 @@ failed the request's values stay as they were, for the error response. In a serv
 holds its own parameters.
 
 This is what the `<service-call>` element does. A script that calls a service takes the answer as it is, or merges it into
-a map of its own; and a call that the actions skip changes no name, so set the name to null before the condition.
+a map of its own (`report = null` first, as the Accounting reports of mr-boss do; `found = Object.assign({}, found || {},
+answer)` alone keeps the request's `found`); and a call that the actions skip changes no name, so set the name to null
+before the condition.
 
 Declare as `<parameter>` what a screen takes under the name of a result that one of its calls may leave out.
 
@@ -340,7 +342,9 @@ is its first child element only.
   rule that failed is kept in a row of its own (its `pendingRules`), which the scheduler tries alone later, up to five
   attempts, so the rules that ran are not run again. So a `tx-commit` rule runs at least once, and a rule with an
   effect outside the database, such as sending an email, checks that it has not already had it
-  (plans/archive/High-Level-Review.md HL-025). Give a rule an `id`: it names the rule in the log and in the outbox.
+  (plans/archive/High-Level-Review.md HL-025). A call with a value under a secret's name (`newPassword`, `clientSecret`,
+  `apiKey`) is not kept in the outbox: its rules run once, after the commit, and on the caller's thread when the service
+  queue is full or stopping. Give a rule an `id`: it names the rule in the log and in the outbox.
 - **A refusal needs `force-new`.** A `pre-service` rule that calls a service which adds an error stops the guarded
   service. The refusing service joins the guarded service's transaction and marks it rollback-only, so the user sees
   a second error, "Transaction marked for rollback ...", beside the refusal. Give the refusing service

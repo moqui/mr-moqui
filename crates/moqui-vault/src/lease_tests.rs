@@ -51,7 +51,7 @@ fn setup() -> Setup {
         };
         wrapped.push((
             leased.item_id.clone(),
-            vault::wrap_item_key(&vault_key, &key, item_ref, &mut rng),
+            vault::wrap_item_key(&vault_key, &key, 1, item_ref, &mut rng),
         ));
         item_keys.push(key);
     }

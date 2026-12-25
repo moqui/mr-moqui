@@ -422,6 +422,10 @@ function startImport(p) {
     }
     if (!/^[0-9][0-9.-]{0,39}$/.test(release))
         return refuse("RELEASE_INVALID", say("${release} is not a release version", {release}))
+    // the region's row locked for this transaction: of two starts, the second sees the first's run
+    find(REGION, {regionId: region.regionId}).forUpdate(true).one()
+    if (runningOf(region.regionId, theme.overtureThemeId))
+        return refuse("RUN_IN_PROGRESS", L("A run of this region and theme is in progress: cancel it or wait for it"))
     const run = asSystem(() => {
         if (!one(REGION_THEME, {regionId: region.regionId, overtureThemeId: theme.overtureThemeId}))
             ec.entity.makeValue(REGION_THEME).setAll({regionId: region.regionId, overtureThemeId: theme.overtureThemeId}).create()

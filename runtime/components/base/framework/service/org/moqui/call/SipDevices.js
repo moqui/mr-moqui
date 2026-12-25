@@ -211,7 +211,7 @@ function create(p) {
   const userId = blank(p.userId) ? me : String(p.userId)
   if (userId !== me && !isAdmin()) return refuse('notAllowed', 'You may add phones only for yourself')
   const account = one('moqui.security.UserAccount', { userId })
-  if (!account || account.disabled === 'Y') return refuse('notFound', 'User not found')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notFound', 'User not found')
   if (find(DEVICE).condition('userId', userId).condition('statusId', 'SdsActive').count() >= MAX_DEVICES) {
     return refuse('tooManyDevices', 'Remove a phone before adding another')
   }
@@ -495,7 +495,7 @@ function receiveDeviceCall(p) {
     return refuse('notAllowed', 'The edge node had no digest answer of this phone checked')
   }
   const account = one('moqui.security.UserAccount', { userId: device.userId })
-  if (!account || account.disabled === 'Y') return refuse('notAllowed', 'This phone was removed')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notAllowed', 'This phone was removed')
   try {
     ec.user.internalLoginUser(account.username)
   } catch (err) {
@@ -506,7 +506,7 @@ function receiveDeviceCall(p) {
   const to = String(p.toUser || '').trim()
   if (!to) return refuse('notFound', 'Nothing was dialed')
   const callee = /^[+0-9*#]+$/.test(to) ? null : find('moqui.security.UserAccount').condition('username', to).one()
-  if (callee && callee.disabled !== 'Y' && callee.userId !== device.userId) {
+  if (callee && ec.user.accountOpen(callee.username) && callee.userId !== device.userId) {
     const out = ec.resource.script(CALLS).execute('startFromDevice', { calleeUserIdList: [callee.userId], sipDeviceId: device.sipDeviceId,
       mediaNodeId: p.instanceId }) || {}
     return out.callSessionId ? { callSessionId: out.callSessionId, callLegId: out.callLegId } : { reasonCode: out.reasonCode || 'notFound' }

@@ -2564,7 +2564,16 @@ module.exports = {
             if (device.current) { this.devicesOpen = false; this.signOut(); return; }
             this.$q.dialog({ title: t('Sign out'), message: fill(t('Sign {name} out? It needs to sign in again.'), { name: device.deviceName }), cancel: true })
                 .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
-                    .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
+                    .then((result) => {
+                        this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey);
+                        this.showMadeKeys(device, (result && result.json && result.json.madeKeyList) || []);
+                    }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
+        },
+        // the keys made on a device just signed out that still work, for Git or another machine: named, and ended from the list
+        showMadeKeys(device, keys) {
+            if (!keys.length) return;
+            this.$q.dialog({ title: t('Keys made on this device'), message: fill(t('These keys were made on {name} and still work. If you lost it, sign them out in this list too: {keys}'),
+                { name: device.deviceName, keys: keys.map((key) => key.deviceName + ' (' + key.scope + ')').join(', ') }) });
         },
         // a device's offline map in Apps and devices: its name and the revision the device took
         packageLine(pkg) { return fill(t('Offline map {name}, revision {revision}'), { name: pkg.name, revision: pkg.revision }); },
@@ -9098,7 +9107,7 @@ const roomTemplate = `
             <q-list dense separator class="m-chat-room-bridges">
                 <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)">
                     <q-item-section>
-                        <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
+                        <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridgeLink(bridge)" :href="bridgeLink(bridge)" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption, bridge.meshChannel)}}</q-item-label>
                         <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
@@ -12278,6 +12287,8 @@ const chatRoom = {
             const hours = Math.round(minutes / 60);
             return hours < 36 ? fill(t('Newest from the mesh: {hours} h ago'), { hours }) : fill(t('Newest from the mesh: {days} days ago'), { days: Math.round(hours / 24) });
         },
+        // the room's address on its network, when a page may follow it
+        bridgeLink(bridge) { return moqui.followableLink(bridge.externalRoomUrl); },
         newBridge() {
             this.bridgeForm = { open: true, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
                 mesh: false, filterEnumId: 'CrfAll', digestMinutes: 0, priorityEnumId: 'CrpRest', busy: false };
@@ -19110,10 +19121,10 @@ module.exports = {
                                                 (bridge.externalRoomName)
                                                   ? (_openBlock(), _createElementBlock("span", { key: 0 }, [
                                                       _createTextVNode(" · "),
-                                                      (bridge.externalRoomUrl)
+                                                      (_ctx.bridgeLink(bridge))
                                                         ? (_openBlock(), _createElementBlock("a", {
                                                             key: 0,
-                                                            href: bridge.externalRoomUrl,
+                                                            href: _ctx.bridgeLink(bridge),
                                                             target: "_blank",
                                                             rel: "noopener noreferrer"
                                                           }, _toDisplayString(bridge.externalRoomName), 9, ["href"]))

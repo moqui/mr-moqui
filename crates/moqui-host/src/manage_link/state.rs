@@ -44,6 +44,8 @@ pub struct SentShare {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShareSet {
     pub set_id: String,
+    /// The link key it was signed with, which its holders filed.
+    pub link_fingerprint: String,
     pub threshold: u32,
     pub shares: Vec<SentShare>,
     /// The manager refused it for good: a new set is made for the current holders.
@@ -134,6 +136,7 @@ impl LinkState {
             "bootstrapDone": self.bootstrap_done,
             "shareSet": self.share_set.as_ref().map(|set| json!({
                 "setId": set.set_id,
+                "linkFingerprint": set.link_fingerprint,
                 "threshold": set.threshold,
                 "refused": set.refused,
                 "shares": set.shares.iter().map(|share| json!({
@@ -184,6 +187,7 @@ fn share_set_from(kept: &Value) -> ShareSet {
     let text = |value: &Value, name: &str| value[name].as_str().unwrap_or_default().to_string();
     ShareSet {
         set_id: text(kept, "setId"),
+        link_fingerprint: text(kept, "linkFingerprint"),
         threshold: kept["threshold"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())

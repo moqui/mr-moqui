@@ -28,6 +28,69 @@ use crate::sign::{SigningKey, VerifyingKey};
 use crate::text;
 use crate::Error;
 
+/// Words and runs a guesser tries first: a passphrase that holds one is refused ([`passphrase_problem`]).
+const COMMON: &[&str] = &[
+    "password",
+    "passw0rd",
+    "p@ssw0rd",
+    "123456",
+    "qwerty",
+    "asdfgh",
+    "letmein",
+    "welcome",
+    "iloveyou",
+    "admin",
+    "monkey",
+    "dragon",
+    "football",
+    "baseball",
+    "sunshine",
+    "princess",
+    "abc123",
+    "111111",
+    "000000",
+    "trustno1",
+    "changeme",
+    "secret",
+    "master",
+    "starwars",
+    "whatever",
+    "superman",
+    "correcthorsebatterystaple",
+    "moqui",
+];
+
+/// What is wrong with a new key passphrase, or a vault's or an export's password, in words
+/// for the person; `None` when it passes: its length, how many characters differ, the common words and the user's own
+/// name in it, and a mix of kinds below 16 characters. The server never sees a passphrase, so the client that makes the
+/// wrap asks this. Commons › Vault's page has the same rule as it is typed (`passwordProblem`): change both.
+pub fn passphrase_problem(passphrase: &str, username: &str) -> Option<&'static str> {
+    let length = passphrase.chars().count();
+    if length < 12 {
+        return Some("use at least 12 characters");
+    }
+    if passphrase.chars().collect::<std::collections::BTreeSet<_>>().len() < 6 {
+        return Some("use more different characters");
+    }
+    let lower = Zeroizing::new(passphrase.to_lowercase());
+    if COMMON.iter().any(|word| lower.contains(word)) {
+        return Some("do not use a common password or word in it");
+    }
+    if username.chars().count() > 2 && lower.contains(&username.to_lowercase()) {
+        return Some("do not use your username in it");
+    }
+    let kinds: [fn(char) -> bool; 4] = [
+        |c| c.is_ascii_lowercase(),
+        |c| c.is_ascii_uppercase(),
+        |c| c.is_ascii_digit(),
+        |c| !c.is_ascii_alphanumeric(),
+    ];
+    if length < 16 && kinds.iter().filter(|kind| passphrase.chars().any(**kind)).count() < 3 {
+        return Some("use 16 or more characters, or mix letters, digits and symbols");
+    }
+    None
+}
+
 /// Random bytes in a recovery code: 256 bits, so it cannot be guessed and needs no Argon2id.
 const RECOVERY_CODE_BYTES: usize = 32;
 const RECOVERY_SALT_LEN: usize = 16;

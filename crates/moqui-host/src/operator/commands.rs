@@ -13,9 +13,9 @@
  */
 
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
-//! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and
-//! `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
-//! (docs/security/Factor-Recovery.md), and `listeners` and `listener`
+//! `seal`, `rekey`, `recovery-shares` and `recovery-shares-keep`, `rotate-root`, `export-seal` and `secret-put`,
+//! `secret-list`, `secret-rm` and `secret-accept` (S4), `rotate` and `keyring-reset` (S1, S2), `end-links`
+//! ([`super::end_links`]), `factor-recovery` (docs/security/Factor-Recovery.md), and `listeners` and `listener`
 //! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
 //! `command` and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases,
@@ -23,11 +23,17 @@
 //! answered.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
+use moqui_core::entity::EntityFacade;
 use moqui_core::listeners::{Actor, Change};
-use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, UnsealInput};
+use moqui_core::seal::{
+    secrets, Init, Keeper, MethodKind, PreparedRecovery, Rekey, RekeyAuth, RotateRoot, SharesAuth, UnsealInput,
+};
+use moqui_lib::sync::lock;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -47,15 +53,16 @@ struct Request {
     force: bool,
     /// `rotate --emergency`: previous signing keys verify nothing from now on.
     emergency: bool,
-    /// The recovery shares of `rekey` and `rotate-root`.
+    /// The recovery shares of `rekey` and `rotate-root`; the `shamir` method's own of `recovery-shares`.
     shares: Vec<Zeroizing<String>>,
     /// What authorizes a `rekey`: `shares` (the default), `passphrase` (with `current_passphrase`) or `dev`.
     auth: Option<String>,
-    /// The current `passphrase` seal's passphrase, for a `rekey` it authorizes (`passphrase` is the new one).
+    /// The current `passphrase` seal's passphrase, for a `rekey` (`passphrase` is the new one) or `recovery-shares`.
     current_passphrase: Option<Zeroizing<String>>,
     /// A recovery bundle to restore (`init --from`).
     bundle: Option<String>,
-    /// A secret's name and value (`secret put`, `secret rm`); a listener's name (`listener`).
+    /// A secret's name and value (`secret put`, `secret rm`); a listener's name (`listener`); what `recovery-shares`
+    /// answered to keep its shares with (`recovery-shares-keep`).
     name: Option<String>,
     value: Option<Zeroizing<String>>,
     /// `listener`: on or off, a new port and host, SSH's access mode, the reason, whether to end its connections now,
@@ -73,6 +80,9 @@ struct Request {
     confirm_public_http: bool,
     confirm_dependents: bool,
     persist: bool,
+    /// `secret-accept`: the secrets the operator was shown and agreed to take, each with its row's generation; none
+    /// asks what waits.
+    listed: Option<Vec<(String, u64)>>,
     /// `end-links`: what to end, or why the request does not say it.
     end_links: Option<Result<Ask, String>>,
 }
@@ -110,8 +120,13 @@ impl Request {
                 .collect(),
             _ => Vec::new(),
         };
+        let listed = value["listed"].as_array().map(|listed| {
+            let one = |one: &Value| Some((one["name"].as_str()?.to_string(), one["held"].as_u64()?));
+            listed.iter().filter_map(one).collect()
+        });
         Ok(Self {
             command,
+            listed,
             method,
             passphrase,
             auth,
@@ -141,7 +156,174 @@ impl Request {
     }
 }
 
-/// Run one request line for a peer with `access` whose user id is `uid` (on the audit log of a listener change).
+/// A command that changes the seal, the keys or the stored secrets, or gives them out, as its record names it: with
+/// what it acts on, never a value.
+struct Acted {
+    what: String,
+    /// The entity and the key its audit row is of; the seal's own are the keyring's `seal`.
+    entity: &'static str,
+    subject: String,
+    /// A command that writes the rows of what it did itself, one a key (`rotate`, `retire`), and whose record says why
+    /// it failed: the reasons name purposes and keys.
+    own_rows: bool,
+}
+
+impl Acted {
+    /// None for a command that changes nothing here, or keeps a record of its own (`listener`, `end-links`,
+    /// `factor-recovery`).
+    fn of(request: &Request) -> Option<Self> {
+        let of_seal = |what: String| Self {
+            what,
+            entity: moqui_core::seal::keyring::ENTITY,
+            subject: "seal".to_string(),
+            own_rows: false,
+        };
+        let name = Self::name_of(request);
+        let named = |command: &str, entity: &'static str| Self {
+            what: format!("{command} {name}"),
+            entity,
+            subject: name.clone(),
+            own_rows: false,
+        };
+        let method = || match request.method.as_deref().map(MethodKind::parse) {
+            None => String::new(),
+            Some(Ok(method)) => format!(" --method {}", method.name()),
+            Some(Err(_)) => format!(" --method {REFUSED_NAME}"),
+        };
+        let forced = if request.force { " --force" } else { "" };
+        let emergency = if request.emergency { " --emergency" } else { "" };
+        Some(match request.command.as_str() {
+            "init" if request.take_shares => of_seal("init --take-shares".to_string()),
+            "init" if request.bundle.is_some() => of_seal("init --from".to_string()),
+            "init" => of_seal(format!("init{}", method())),
+            "unseal" if request.recovery => of_seal("unseal --recovery".to_string()),
+            command @ ("unseal" | "seal" | "export-seal" | "recovery-shares" | "recovery-shares-keep") => {
+                of_seal(command.to_string())
+            }
+            "rekey" => of_seal(format!("rekey{}", method())),
+            "rotate-root" => of_seal(format!("rotate-root{forced}")),
+            command @ ("secret-put" | "secret-rm" | "secret-accept") => Self {
+                subject: secrets::canonical(&name),
+                ..named(&command.replace('-', " "), secrets::ENTITY)
+            },
+            "keyring-reset" => named("keyring-reset", moqui_core::seal::keyring::ENTITY),
+            "rotate" => Self {
+                what: format!("rotate {name}{emergency}{forced}"),
+                own_rows: true,
+                ..named("rotate", moqui_core::seal::keyring::ENTITY)
+            },
+            "retire" => Self {
+                own_rows: true,
+                ..named("retire", moqui_core::seal::keyring::ENTITY)
+            },
+            "ssh-host-key" if !matches!(request.name.as_deref().map_or("", str::trim), "" | "status") => Self {
+                subject: SSH_HOST_KEY.to_string(),
+                ..named("ssh-host-key", secrets::ENTITY)
+            },
+            _ => return None,
+        })
+    }
+
+    /// The name `request` acts on, where the command takes it: one that is refused is not written down, as it may be
+    /// something else, a value given in the name's place.
+    fn name_of(request: &Request) -> String {
+        use moqui_core::seal::keyring::purpose;
+        let name = request.name.as_deref().unwrap_or_default().trim();
+        let taken = match request.command.as_str() {
+            "rotate" => name == "all" || purpose(name).is_ok(),
+            "keyring-reset" => name == "all" || purpose(name).is_ok(),
+            "retire" => name
+                .rsplit_once('.')
+                .is_some_and(|(of, generation)| purpose(of).is_ok() && generation.parse::<u64>().is_ok()),
+            "ssh-host-key" => matches!(name, "next" | "switch"),
+            _ => secrets::given_name(name).is_ok(),
+        };
+        if taken { name } else { REFUSED_NAME }.to_string()
+    }
+
+    /// Record how it ended, for the peer `uid`: a line of the audit log, and a row of the audit table with `facade`,
+    /// where the database is open and the command has not written its own.
+    fn record(&self, facade: Option<&EntityFacade>, uid: u32, outcome: &str) {
+        self.log(uid, outcome);
+        if let Some(facade) = facade {
+            self.row(facade, uid, outcome);
+        }
+    }
+
+    /// The line of the audit log.
+    fn log(&self, uid: u32, outcome: &str) {
+        let line = format!("Operator command {:?} by uid {uid}: {outcome}", self.what);
+        super::syslog::write(&line);
+        tracing::warn!(target: moqui_core::live_settings::AUDIT, "{line}");
+    }
+
+    /// The row of the audit table.
+    fn row(&self, facade: &EntityFacade, uid: u32, outcome: &str) {
+        let summary = format!("{}: {outcome}, by moqui operator (uid {uid})", self.what);
+        moqui_core::service::keys::audit_operator(facade, self.entity, &self.subject, &summary);
+    }
+
+    /// The row of a seal that is done, with the database that was open before it, written on a thread of its own: a
+    /// database that does not answer holds the operator's answer up for [`SEAL_ROW`] at most.
+    fn row_after_seal(self, facade: EntityFacade, uid: u32, outcome: String) {
+        let (written, wait) = std::sync::mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("moqui-operator-audit".to_string())
+            .spawn(move || {
+                self.row(&facade, uid, &outcome);
+                let _ = written.send(());
+            });
+        if started.is_err() || wait.recv_timeout(SEAL_ROW).is_err() {
+            tracing::error!(
+                "The audit row of the seal was not written within {} s: the audit log has its record",
+                SEAL_ROW.as_secs()
+            );
+        }
+    }
+
+    /// How the command that gave `answer` ended. Why another than a rotation failed is in the operator's answer alone.
+    fn outcome(&self, answer: &Result<Value, Error>) -> String {
+        match answer {
+            Err(err) if self.own_rows && self.subject != REFUSED_NAME => format!("failed: {}", err.message()),
+            Err(_) => "failed".to_string(),
+            Ok(answer) if answer["removed"] == Value::Bool(false) => "done, there was none".to_string(),
+            Ok(_) if self.what == "recovery-shares" => "a new set shown, not kept yet".to_string(),
+            // a share that is not the last one opens nothing yet
+            Ok(answer) if self.what.starts_with("unseal") && answer["status"]["state"] != "unsealed" => format!(
+                "a share taken, {} of {}, not unsealed yet",
+                answer["status"]["entered"], answer["status"]["needed"]
+            ),
+            Ok(answer) => match answer["failed"].as_array().map_or(0, Vec::len) {
+                0 => "done".to_string(),
+                failed => format!("done, but for {failed}"),
+            },
+        }
+    }
+}
+
+/// How long recovery shares that were shown wait for the operator to say that they have them.
+const SHOWN_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// The recovery shares that `recovery-shares` showed last, not kept yet: no share, but what the seal takes of them.
+struct ShownShares {
+    /// What the one who was shown them keeps them with.
+    token: Zeroizing<String>,
+    uid: u32,
+    seal: PathBuf,
+    at: Instant,
+    prepared: PreparedRecovery,
+}
+
+static SHOWN_SHARES: Mutex<Option<ShownShares>> = Mutex::new(None);
+
+/// What the record of a command has in the place of a name, or a method, that was not taken.
+const REFUSED_NAME: &str = "(a name that is not taken)";
+
+/// How long the audit row of a seal may keep the operator waiting for the answer.
+const SEAL_ROW: Duration = Duration::from_secs(3);
+
+/// Run one request line for a peer with `access` whose user id is `uid`, which the record of a command that changes
+/// something names ([`Acted`], the audit log of a listener change).
 pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Value {
     let request = match Request::parse(line) {
         Ok(request) => request,
@@ -155,9 +337,35 @@ pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Valu
         if request.command == "listener" {
             audit_refused(&request, uid, "statusOnly");
         }
+        if let Some(acted) = Acted::of(&request) {
+            acted.record(database(keeper).as_ref(), uid, "refused, this user may run only status");
+        }
         return refusal("refused: this user may run only status (root or the operator group may run the others)");
     }
-    match command(keeper, uid, request) {
+    let acted = Acted::of(&request);
+    let sealing = request.command == "seal";
+    let asking = request.command == "secret-accept" && request.listed.is_none();
+    // the keys are dropped before anything waits for the database, which the seal then closes
+    let open = if sealing { database(keeper) } else { None };
+    if let Some(acted) = acted.as_ref().filter(|_| sealing) {
+        acted.log(uid, "asked");
+    }
+    let answer = command(keeper, uid, request);
+    // what waits was only shown
+    if let Some(acted) = acted.filter(|_| !(asking && answer.is_ok())) {
+        let outcome = acted.outcome(&answer);
+        if sealing {
+            acted.log(uid, &outcome);
+            if let Some(facade) = open {
+                acted.row_after_seal(facade, uid, outcome);
+            }
+        } else {
+            // a server that is not up yet has the log alone
+            let rows = database(keeper).filter(|_| answer.is_err() || !acted.own_rows);
+            acted.record(rows.as_ref(), uid, &outcome);
+        }
+    }
+    match answer {
         Ok(answer) => answer,
         Err(err) => refusal(&err.to_string()),
     }
@@ -185,12 +393,27 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         "status" => Ok(json!({"ok": true, "status": status(keeper)})),
         "init" => {
             if request.take_shares {
-                let shares = keeper.take_shares()?;
+                let shares =
+                    keeper
+                        .take_shares()
+                        .map_err(|err| match of_runtime(keeper, crate::manage_link::holders_of) {
+                            Some(url) => Error::new(format!(
+                        "no recovery shares are held: the holders of this instance's environment have them, one each, \
+                         from its manager ({url})"
+                    )),
+                            None => err,
+                        })?;
                 return Ok(json!({"ok": true, "recovery_shares": texts(&shares), "status": status(keeper)}));
             }
             if let Some(bundle) = request.bundle {
-                keeper.restore(&bundle)?;
-                return Ok(json!({"ok": true, "status": status(keeper)}));
+                let restored = keeper.restore(&bundle)?;
+                return Ok(json!({
+                    "ok": true,
+                    "status": status(keeper),
+                    "bundle_created": restored.created,
+                    "bundle_database": restored.database,
+                    "other_database": restored.other_database,
+                }));
             }
             let method = match request.method.filter(|method| !method.is_empty()) {
                 Some(method) => method,
@@ -205,7 +428,6 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
-            tracing::info!("Operator: the seal was made ({method})");
             Ok(json!({
                 "ok": true,
                 "recovery_shares": texts(&issued.recovery_shares),
@@ -259,6 +481,55 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 "warning": warning,
             }))
         }
+        "recovery-shares" => {
+            not_managed(keeper)?;
+            // what opens the seal now; an automatic method opens it for root, not for the operator group
+            let auth = match (request.current_passphrase, request.shares) {
+                (Some(passphrase), _) => SharesAuth::Passphrase(passphrase),
+                (None, shares) if !shares.is_empty() => SharesAuth::MethodShares(shares),
+                _ if uid == 0 => SharesAuth::HostRoot,
+                _ => {
+                    return Err(Error::new(
+                        "new recovery shares open the seal by themselves: with an automatic method only root makes them \
+                         (run this as root), and otherwise the current passphrase or the shamir method's shares authorize \
+                         them",
+                    ))
+                }
+            };
+            // shown first, and kept once the operator says that they have them: until then the old ones open the seal
+            let (prepared, shares) = keeper.new_recovery_shares(&auth)?;
+            let token = secrets::random_password()?;
+            *lock(&SHOWN_SHARES) = Some(ShownShares {
+                token: token.clone(),
+                uid,
+                seal: keeper.path().to_path_buf(),
+                at: Instant::now(),
+                prepared,
+            });
+            Ok(json!({"ok": true, "recovery_shares": texts(&shares), "keep": token.as_str()}))
+        }
+        "recovery-shares-keep" => {
+            let shown = lock(&SHOWN_SHARES).take_if(|shown| {
+                shown.uid == uid
+                    && shown.seal == keeper.path()
+                    && request.name.as_deref() == Some(shown.token.as_str())
+                    && shown.at.elapsed() < SHOWN_FOR
+            });
+            let shown = shown.ok_or_else(|| {
+                Error::new(
+                    "these recovery shares are not kept: they were made too long ago, or others were made after them. The \
+                     ones from before still open the seal; run `moqui operator recovery-shares` again",
+                )
+            })?;
+            keeper.commit_recovery_shares(shown.prepared).map_err(|err| {
+                Error::new(format!(
+                    "these recovery shares are not kept: {err}. The ones from before still open the seal, and these open \
+                     nothing: throw them away. Look at the owner, the mode and the free space of runtime/db, and run \
+                     `moqui operator recovery-shares` again"
+                ))
+            })?;
+            Ok(json!({"ok": true, "status": status(keeper)}))
+        }
         "rotate-root" => {
             // the root key every member's seal.json holds: not rotated on one member alone unless forced, and refused
             // when the members cannot be read (§3.3)
@@ -304,9 +575,8 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .value
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| Error::new("secret put needs a value"))?;
-            secrets::operator_put(keeper, database(keeper).as_ref(), &name, &value, request.force)?;
-            tracing::info!("Operator: the secret {name} was put");
-            Ok(json!({"ok": true, "name": secrets::canonical(&name)}))
+            let warning = secrets::operator_put(keeper, database(keeper).as_ref(), &name, &value, request.force)?;
+            Ok(json!({"ok": true, "name": secrets::canonical(&name), "warning": warning}))
         }
         "secret-list" => {
             let listed = secrets::list_from(keeper, database(keeper).as_ref())?;
@@ -314,11 +584,18 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         }
         "secret-rm" => {
             let name = secret_name(request.name)?;
-            let removed = secrets::operator_remove(keeper, database(keeper).as_ref(), &name)?;
-            if removed {
-                tracing::info!("Operator: the secret {name} was removed");
+            let (removed, warning) = secrets::operator_remove(keeper, database(keeper).as_ref(), &name)?;
+            Ok(json!({"ok": true, "removed": removed, "warning": warning}))
+        }
+        "secret-accept" => {
+            let name = secret_name(request.name)?;
+            match request.listed {
+                Some(listed) => accept(keeper, database(keeper), &listed),
+                None => {
+                    let waiting = secrets::waiting(keeper, &open_database(database(keeper))?, &name)?;
+                    Ok(json!({"ok": true, "waiting": waiting}))
+                }
             }
-            Ok(json!({"ok": true, "removed": removed}))
         }
         "listeners" => {
             let factory = serving(keeper)?;
@@ -347,7 +624,8 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
             let purpose = purpose.trim();
-            // an audit row for each rotation and each failure, with no value, as the Keys screen writes
+            // an audit row for each rotation, and each that failed among all, with no value, as the Keys screen writes;
+            // a rotation refused as a whole has the command's own record
             let by = format!(" by moqui operator (uid {uid})");
             let audit = |name: &str, summary: String| {
                 moqui_core::service::keys::audit_rotation(&facade, name, &format!("{summary}{by}"));
@@ -367,16 +645,10 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 // answered whole, so the client names each purpose rotated and each one that failed
                 json!({"ok": true, "rotated": done, "failed": failed})
             } else {
-                match moqui_core::seal::keyring::rotate_with(keeper, &facade, purpose, emergency, request.force) {
-                    Ok(rotated) => {
-                        audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
-                        json!({"ok": true, "rotated": [rotated]})
-                    }
-                    Err(err) => {
-                        audit(purpose, format!("rotation failed{in_emergency}: {}", err.message()));
-                        return Err(err);
-                    }
-                }
+                let rotated =
+                    moqui_core::seal::keyring::rotate_with(keeper, &facade, purpose, emergency, request.force)?;
+                audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
+                json!({"ok": true, "rotated": [rotated]})
             };
             if emergency {
                 // the operator is told what to change at the providers (§3.11)
@@ -389,9 +661,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 match serving(keeper)
                     .and_then(|factory| moqui_core::user::session::end_every_session(&factory, &facade))
                 {
-                    Ok((_, sessions)) => answer["sessionsEnded"] = json!(sessions),
+                    Ok(ended) => {
+                        answer["sessionsEnded"] = json!(ended.sessions);
+                        answer["accountsNotEnded"] = json!(ended.accounts_not_ended);
+                    }
                     Err(err) => {
-                        tracing::error!(error = %err, "the sessions were not ended after an emergency rotation")
+                        tracing::error!(error = %err, "the sessions were not ended after an emergency rotation");
+                        answer["sessionsNotEnded"] = json!(true);
                     }
                 }
             }
@@ -417,17 +693,36 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .filter(|purpose| !purpose.trim().is_empty())
                 .ok_or_else(|| Error::new("name the purpose: keyring-reset <purpose> --accept"))?;
             if !request.force {
-                return Err(Error::new(
-                    "a keyring reset leaves every value written under the lost keys unreadable: add --accept",
-                ));
+                return Err(Error::new(RESET_UNACCEPTED));
             }
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
-            let key_id = moqui_core::seal::keyring::accept_reset(keeper, &facade, purpose.trim())?;
-            tracing::warn!("Operator: the keyring's {purpose} key was reset to {key_id}");
-            Ok(json!({"ok": true, "keyId": key_id}))
+            reset(keeper, &facade, purpose.trim())
         }
         other => Err(Error::new(format!("unknown operator command {other:?}"))),
     }
+}
+
+/// The answer to a `keyring-reset` without `--accept`.
+pub(super) const RESET_UNACCEPTED: &str =
+    "a keyring reset leaves every value written under the lost keys unreadable: add --accept";
+
+/// `keyring-reset`, accepted: of one purpose, or with `all` of each whose keys the database holds and none opens
+/// (`moqui_core::seal::keyring::accept_reset_all`).
+pub(super) fn reset(keeper: &Keeper, facade: &moqui_core::entity::EntityFacade, purpose: &str) -> Result<Value, Error> {
+    let (key_ids, unopened) = if purpose == "all" {
+        moqui_core::seal::keyring::accept_reset_all(keeper, facade)?
+    } else {
+        let key_id = moqui_core::seal::keyring::accept_reset(keeper, facade, purpose)?;
+        (
+            vec![key_id],
+            moqui_core::seal::keyring::unopened_secrets(keeper, facade)?,
+        )
+    };
+    tracing::warn!(
+        "Operator: the keyring's keys were reset ({purpose}): {}",
+        key_ids.join(", ")
+    );
+    Ok(json!({"ok": true, "keyId": key_ids.join(", "), "unopened": unopened}))
 }
 
 /// A service of the recovery of a lost second factor, run for this command (docs/security/Factor-Recovery.md); its refusal,
@@ -693,6 +988,24 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
         })
 }
 
+/// What `ask` says of the runtime directory of `keeper`'s seal.
+fn of_runtime(keeper: &Keeper, ask: fn(&std::path::Path) -> Option<String>) -> Option<String> {
+    keeper.path().parent()?.parent().and_then(ask)
+}
+
+/// Refuse new recovery shares on an instance that is paired with a manager: it seals each share to a holder and knows
+/// the set by them, so one made here would leave its holders with shares that open nothing.
+fn not_managed(keeper: &Keeper) -> Result<(), Error> {
+    match of_runtime(keeper, crate::manage_link::manager_of) {
+        None => Ok(()),
+        Some(url) => Err(Error::new(format!(
+            "the recovery shares of this instance are its manager's to replace ({url}), which gives each to a holder: \
+             change there who is in the recovery group of its environment (recoveryUserGroupId, System › Instances), and \
+             the instance makes a new set for them (docs/Run-Deploy.md, Managed instances)"
+        ))),
+    }
+}
+
 /// Move the database's rows to the keys of a new root key now, where this server serves, and the rest of the way in the
 /// background: what the operator has to do for it, if anything. With no server the next start does it.
 fn settled(keeper: &Keeper) -> Option<String> {
@@ -716,15 +1029,94 @@ fn settled(keeper: &Keeper) -> Option<String> {
     answer
 }
 
+/// `secret accept` of `name` ([`secrets::given_name`]) on the database `facade` of a server that is stopped, recorded
+/// for the user `uid` as [`run`] does: what waits is taken when `agreed` says so of its list, and `declined` answered
+/// else.
+pub(super) fn accept_stopped(
+    keeper: &Keeper,
+    facade: Option<EntityFacade>,
+    name: &str,
+    uid: u32,
+    agreed: impl FnOnce(&Value) -> bool,
+) -> Result<Value, Error> {
+    let asked = open_database(facade.clone()).and_then(|facade| secrets::waiting(keeper, &facade, name));
+    let answer = match asked {
+        Ok(waiting) if !agreed(&json!(waiting)) => return Ok(json!({"ok": true, "declined": true})),
+        Ok(waiting) => {
+            let listed: Vec<_> = waiting.into_iter().map(|one| (one.name, one.held)).collect();
+            accept(keeper, facade.clone(), &listed)
+        }
+        Err(err) => Err(err),
+    };
+    let acted = Acted {
+        what: format!("secret accept {name}"),
+        entity: secrets::ENTITY,
+        subject: secrets::canonical(name),
+        own_rows: false,
+    };
+    acted.record(facade.as_ref(), uid, &acted.outcome(&answer));
+    answer
+}
+
+/// `keyring-reset` of `purpose` or `all`, accepted, on the database `facade` of a server that is stopped, recorded for the
+/// user `uid` as [`run`] does.
+pub(super) fn reset_stopped(
+    keeper: &Keeper,
+    facade: Option<EntityFacade>,
+    purpose: &str,
+    uid: u32,
+) -> Result<Value, Error> {
+    let answer = open_database(facade.clone()).and_then(|facade| reset(keeper, &facade, purpose));
+    let acted = reset_acted(purpose);
+    acted.record(facade.as_ref(), uid, &acted.outcome(&answer));
+    answer
+}
+
+/// Record that the `keyring-reset` of `purpose` by the user `uid` ended before the stopped server's database was open.
+pub(super) fn reset_not_opened(purpose: &str, uid: u32) {
+    reset_acted(purpose).log(uid, "failed, the runtime's database was not opened");
+}
+
+fn reset_acted(purpose: &str) -> Acted {
+    let taken = purpose == "all" || moqui_core::seal::keyring::purpose(purpose).is_ok();
+    let name = if taken { purpose } else { REFUSED_NAME };
+    Acted {
+        what: format!("keyring-reset {name}"),
+        entity: moqui_core::seal::keyring::ENTITY,
+        subject: name.to_string(),
+        own_rows: false,
+    }
+}
+
+/// Record that the `secret accept` of `name` by the user `uid` ended before the stopped server's database was open.
+pub(super) fn accept_not_opened(name: &str, uid: u32) {
+    Acted {
+        what: format!("secret accept {name}"),
+        entity: secrets::ENTITY,
+        subject: secrets::canonical(name),
+        own_rows: false,
+    }
+    .log(uid, "failed, the runtime's database was not opened");
+}
+
+/// `secret-accept`: the stored secrets a restored database holds from before are taken, those `listed`.
+fn accept(keeper: &Keeper, facade: Option<EntityFacade>, listed: &[(String, u64)]) -> Result<Value, Error> {
+    let done = secrets::operator_accept(keeper, &open_database(facade)?, listed)?;
+    Ok(json!({"ok": true, "accepted": done.taken, "failed": done.failed, "warning": done.warning}))
+}
+
+/// The database `facade`, once it is open.
+fn open_database(facade: Option<EntityFacade>) -> Result<EntityFacade, Error> {
+    facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))
+}
+
 /// The name a `secret` command gives.
 fn secret_name(name: Option<String>) -> Result<String, Error> {
-    name.map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| Error::new("name the secret: secret put|rm <name>"))
+    secrets::given_name(name.as_deref().unwrap_or_default()).map(str::to_string)
 }
 
 /// The entity facade of the server this keeper's runtime runs, once its database is open: where a SecretValue is kept.
-fn database(keeper: &Keeper) -> Option<moqui_core::entity::EntityFacade> {
+fn database(keeper: &Keeper) -> Option<EntityFacade> {
     serving(keeper).ok().and_then(|factory| factory.entity())
 }
 
@@ -735,4 +1127,4 @@ fn texts(shares: &[Zeroizing<String>]) -> Vec<&str> {
 
 #[cfg(test)]
 #[path = "commands_tests.rs"]
-mod tests;
+pub(super) mod tests;

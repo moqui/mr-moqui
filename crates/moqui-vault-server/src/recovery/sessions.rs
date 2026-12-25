@@ -35,8 +35,8 @@ use super::{
 };
 use crate::common::{
     authz_off, bump_revision, check_id, fail, field, find, int_field, json, membership, now, out, refused, required,
-    user, value, vault_row, Out, Params, MAX_WRAP_HEX, MEMBER, PERSONAL_KEY, RECOVERY_DELIVERY, RECOVERY_SESSION,
-    SHARED_KEY,
+    user, value, vault_row, Out, Params, MAX_WRAP_HEX, MEMBER, PERSONAL_KEY, RECOVERY_DELIVERY, RECOVERY_KEY,
+    RECOVERY_SESSION, SHARED_KEY,
 };
 use crate::events::{self, Event};
 use crate::members::{
@@ -55,9 +55,9 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     Ok(())
 }
 
-const OPEN: &str = "VrsOpen";
+pub(super) const OPEN: &str = "VrsOpen";
 const COMPLETED: &str = "VrsCompleted";
-const CANCELLED: &str = "VrsCancelled";
+pub(super) const CANCELLED: &str = "VrsCancelled";
 
 /// How long a session takes shares and may complete: a day. Its ephemeral key is in the recovering client's memory
 /// only, so a session outlives no restart of that client in any case.
@@ -111,6 +111,50 @@ fn delivered_by(facade: &EntityFacade, session_id: &str) -> Result<Vec<EntityVal
         .order_by("deliveredDate", false)
         .list()?
         .into_values())
+}
+
+/// The other holders whose delivered share counts for the session `starter` started: one who no longer holds
+/// `VAULT_RECOVERY`, or the share, does not.
+fn counted_holders(
+    facade: &EntityFacade,
+    session_id: &str,
+    recovery_key_id: &str,
+    starter: &str,
+) -> Result<BTreeSet<String>, LibError> {
+    let mut counted = BTreeSet::new();
+    for delivered in delivered_by(facade, session_id)? {
+        let user_id = field(&delivered, "userId");
+        if user_id != starter
+            && super::user_may_hold(&user_id)?
+            && holder_row(facade, recovery_key_id, &user_id)?.is_some()
+        {
+            counted.insert(user_id);
+        }
+    }
+    Ok(counted)
+}
+
+/// How many holders ever sealed a share of this recovery key to a session `starter` started, in whatever state, of any
+/// vault, also one deleted since: the starter's client may have kept each, and shares of one split combine whichever
+/// session they came through.
+fn ever_given(facade: &EntityFacade, recovery_key_id: &str, starter: &str) -> Result<usize, LibError> {
+    let sessions = find(facade, RECOVERY_SESSION)?
+        .eq("recoveryKeyId", Value::string(recovery_key_id))
+        .eq("holderUserId", Value::string(starter))
+        .select_field("recoverySessionId")
+        .list()?;
+    let mut holders = BTreeSet::new();
+    for session in sessions.iter() {
+        for delivered in delivered_by(facade, &field(session, "recoverySessionId"))? {
+            holders.insert(field(&delivered, "userId"));
+        }
+    }
+    Ok(holders.len())
+}
+
+/// How many other holders' shares a recovery with this key needs beside the starter's own.
+fn others_needed(key: &EntityValue) -> usize {
+    usize::try_from(int_field(key, "sharesNeeded") - 1).unwrap_or(usize::MAX)
 }
 
 /// A vault's latest member-list entry, after checking that it lists `recovery_key_id` as its recovery key.
@@ -176,6 +220,10 @@ fn start_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     let Some(listed) = people(&latest).find(|m| m.user_id == *subject) else {
         return Err(fail(format!("{subject} is not a member of this vault")));
     };
+    if crate::members::left_people(facade, &vault, &latest)?.contains(subject) {
+        return Err(fail(format!("{subject} left this vault: its manager adds them again")));
+    }
+    crate::common::require_open_account(subject)?;
     let active = active_key(facade, subject)?
         .filter(|row| field(row, "personalKeyId") == session.subject_key_id)
         .ok_or_else(|| fail(format!("The key named for {subject} is not their active personal key")))?;
@@ -233,6 +281,7 @@ fn start_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         },
     )?;
     notify_members(
+        facade,
         &latest,
         &session.vault_id,
         subject,
@@ -289,7 +338,10 @@ fn list_vault_recovery_sessions(_params: &Params, facade: &EntityFacade) -> Out 
 }
 
 /// `deliver#VaultRecoveryShare`: another holder's share, sealed in their client to the session's ephemeral key and
-/// signed with their active key. One share per holder per session; never the recovering holder's own.
+/// signed with their active key. One share per holder per session; never the recovering holder's own. Once the holders
+/// who gave that starter a share, in this session or an earlier one, are as many as a recovery needs, the starter's
+/// client can rebuild the whole recovery key, whatever becomes of the sessions (completed, cancelled, run out), so the
+/// key is marked used in this transaction.
 fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -346,13 +398,25 @@ fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
+    // locked, so that of two shares given at once to two sessions the later sees the other
+    let key = find(facade, RECOVERY_KEY)?
+        .eq("recoveryKeyId", Value::string(&session.recovery_key_id))
+        .for_update(true)
+        .one()?
+        .ok_or_else(|| fail("The session's recovery key is gone"))?;
+    // every share given counts here, one of a holder who lost the permission since too: the client has it
+    if ever_given(facade, &session.recovery_key_id, &session.holder_user_id)? >= others_needed(&key) {
+        super::mark_used(facade, &session.recovery_key_id)?;
+    }
     Ok(out([("recoverySessionId", Value::string(session_id))]))
 }
 
-/// `get#VaultRecoverySession`: to the recovering holder, all their client needs to finish: the session, the recovery
-/// key's record and its maker's public halves, their own sealed share, the delivered shares (each with its holder's
-/// row and public halves), the vault's member-list chain, the recovery member's wrap of the current key version, and
-/// the vault's revision.
+/// `get#VaultRecoverySession`: to the recovering holder, while the session is open, all their client needs to finish: the
+/// session, the recovery key's record and its maker's public halves, their own sealed share, the delivered shares (each
+/// with its holder's row and public halves), the vault's member-list chain and the vault's revision. The recovery
+/// member's wrap of the current key version comes only once the other holders' shares needed are delivered, and with a
+/// recent sign-in: a client may have kept a whole recovery key, and that wrap is what the key opens. The holders whose
+/// delivered share does not count, who lost `VAULT_RECOVERY` or the share since, are named (`notCounted`).
 fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -362,6 +426,7 @@ fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
     if field(&row, "holderUserId") != me {
         return Err(fail(format!("No recovery session {session_id}")));
     }
+    require_open(&row)?;
     let recovery_key_id = field(&row, "recoveryKeyId");
     let key = key_row(facade, &recovery_key_id)?.ok_or_else(|| fail("The session's recovery key is gone"))?;
     let record = record_of_row(&key)?;
@@ -395,13 +460,25 @@ fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
         .iter()
         .map(shapes::key_version_json)
         .collect();
-    let recovery_wrap = find(facade, MEMBER)?
-        .eq("vaultId", Value::string(&vault_id))
-        .eq("userId", Value::string(recovery_member_id(&recovery_key_id)))
-        .eq("keyVersion", Value::I64(int_field(&vault, "keyVersion")))
-        .one()?
-        .map(|wrap| wrap_json(&wrap))
-        .unwrap_or(Json::Null);
+    let counted = counted_holders(facade, &session_id, &recovery_key_id, &me)?;
+    let not_counted: Vec<Value> = delivered_by(facade, &session_id)?
+        .iter()
+        .map(|delivered| field(delivered, "userId"))
+        .filter(|user_id| !counted.contains(user_id))
+        .map(Value::string)
+        .collect();
+    let recovery_wrap = if counted.len() >= others_needed(&key) {
+        require_holder_rights()?;
+        find(facade, MEMBER)?
+            .eq("vaultId", Value::string(&vault_id))
+            .eq("userId", Value::string(recovery_member_id(&recovery_key_id)))
+            .eq("keyVersion", Value::I64(int_field(&vault, "keyVersion")))
+            .one()?
+            .map(|wrap| wrap_json(&wrap))
+            .unwrap_or(Json::Null)
+    } else {
+        Json::Null
+    };
     Ok(out([
         ("session", value(&session_json(&row))),
         ("statusId", Value::string(field(&row, "statusId"))),
@@ -411,6 +488,7 @@ fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
         ("deliveries", value(&Json::Array(deliveries))),
         ("entries", value(&Json::Array(entries))),
         ("recoveryWrap", value(&recovery_wrap)),
+        ("notCounted", Value::List(not_counted)),
         ("revision", Value::I64(int_field(&vault, "revision"))),
     ]))
 }
@@ -426,6 +504,9 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     require_holder_rights()?;
     let mine = my_key(facade, &me)?;
     let session_id = required(params, "recoverySessionId")?;
+    // the vault first, then the session, as whatever ends a vault's sessions locks them
+    let vault_id = field(&session_row(facade, &session_id, false)?, "vaultId");
+    let mut vault = vault_row(facade, &vault_id, true)?;
     let mut row = session_row(facade, &session_id, true)?;
     require_open(&row)?;
     if field(&row, "holderUserId") != me || field(&row, "holderKeyId") != field(&mine, "personalKeyId") {
@@ -434,29 +515,19 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         ));
     }
     let session = session_of_row(&row)?;
+    crate::common::require_open_account(&session.subject_user_id)?;
     let key = key_row(facade, &session.recovery_key_id)?.ok_or_else(|| fail("The session's recovery key is gone"))?;
-    let shares: BTreeSet<String> = delivered_by(facade, &session_id)?
-        .iter()
-        .map(|d| field(d, "userId"))
-        .filter(|user_id| *user_id != me)
-        .collect();
-    let needed = int_field(&key, "sharesNeeded") - 1;
-    // a delivering holder who no longer holds VAULT_RECOVERY, or the share, does not count
-    let mut counted = BTreeSet::new();
-    for user_id in &shares {
-        if super::user_may_hold(user_id)? && holder_row(facade, &session.recovery_key_id, user_id)?.is_some() {
-            counted.insert(user_id.clone());
-        }
-    }
-    let shares = counted;
-    if (shares.len() as i64) < needed {
+    let needed = others_needed(&key);
+    let shares = counted_holders(facade, &session_id, &session.recovery_key_id, &me)?;
+    if shares.len() < needed {
         return Err(fail(format!(
             "{} of the {needed} other holders' shares needed are in this recovery",
             shares.len()
         )));
     }
-    let vault_id = session.vault_id.clone();
-    let mut vault = vault_row(facade, &vault_id, true)?;
+    if session.vault_id != vault_id {
+        return Err(fail("The session names another vault"));
+    }
     check_revision(params, &vault)?;
     let (mut entries, latest) = latest_with_recovery(facade, &vault_id, &session.recovery_key_id)?;
     let entry = entry_param(params)?;
@@ -475,6 +546,9 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail(format!(
             "The session's new key is no longer {subject}'s active key"
         )));
+    }
+    if crate::members::left_people(facade, &vault, &latest)?.contains(subject) {
+        return Err(fail(format!("{subject} left this vault: its manager adds them again")));
     }
     // each person once, on both sides, so the member's old key is gone (the chain checks it too)
     let people: BTreeSet<&str> = entry.members.iter().map(|m| m.user_id.as_str()).collect();
@@ -569,8 +643,6 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     row.set("statusId", Value::string(COMPLETED));
     row.set("endedDate", now());
     row.update(facade)?;
-    // the recovering client held the whole recovery key: it is used, and every vault that lists it should replace it
-    super::mark_used(facade, &session.recovery_key_id)?;
     let mut holders: Vec<String> = shares.into_iter().collect();
     holders.insert(0, me.clone());
     events::write(
@@ -590,6 +662,7 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         },
     )?;
     notify_members(
+        facade,
         &entry,
         &vault_id,
         subject,
@@ -617,6 +690,12 @@ fn cancel_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     if field(&row, "statusId") != OPEN {
         return Err(fail("That recovery has ended"));
     }
+    mark_cancelled(facade, &mut row)?;
+    Ok(out([("recoverySessionId", Value::string(session_id))]))
+}
+
+/// An open session's row cancelled, with its event.
+fn mark_cancelled(facade: &EntityFacade, row: &mut EntityValue) -> Result<(), LibError> {
     row.set("statusId", Value::string(CANCELLED));
     row.set("endedDate", now());
     row.update(facade)?;
@@ -624,11 +703,24 @@ fn cancel_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         facade,
         Event {
             kind: "VeRecoveryCancelled",
-            vault_id: Some(&vault_id),
-            subject_user_id: Some(&field(&row, "subjectUserId")),
-            detail: Some(format!("session {session_id}")),
+            vault_id: Some(&field(row, "vaultId")),
+            subject_user_id: Some(&field(row, "subjectUserId")),
+            detail: Some(format!("session {}", field(row, "recoverySessionId"))),
             ..Event::default()
         },
-    )?;
-    Ok(out([("recoverySessionId", Value::string(session_id))]))
+    )
+}
+
+/// Cancels the open recoveries of `vault_id` for `user_id`, who left it.
+pub(crate) fn cancel_of_subject(facade: &EntityFacade, vault_id: &str, user_id: &str) -> Result<(), LibError> {
+    let open = find(facade, RECOVERY_SESSION)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("subjectUserId", Value::string(user_id))
+        .eq("statusId", Value::string(OPEN))
+        .for_update(true)
+        .list()?;
+    for mut row in open.into_values() {
+        mark_cancelled(facade, &mut row)?;
+    }
+    Ok(())
 }

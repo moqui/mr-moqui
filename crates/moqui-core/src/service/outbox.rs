@@ -64,8 +64,9 @@ fn backoff_millis(attempts: i64) -> i64 {
 }
 
 /// Write `rules` (tx-commit rules of a call with the original caller) to the outbox in the transaction
-/// `tx` has in place. Its id, or None when that transaction is not the outbox's (not the default group's), so the rules
-/// run from memory only, as before the outbox.
+/// `tx` has in place. Its id, or None when that transaction is not the outbox's (not the default group's), or when the
+/// call has a value under a secret's name, which no stored call keeps: the rules run from memory only, as before the
+/// outbox.
 ///
 /// # Errors
 ///
@@ -78,10 +79,17 @@ pub(crate) fn write(facade: &EntityFacade, tx: &TransactionManager, rules: &TxRu
         tracing::debug!(service = %rules.service, "the call's transaction is not the outbox's; its tx-commit rules are not kept in the outbox");
         return Ok(None);
     }
+    let results = rules.results.as_ref();
+    if let Some(name) =
+        super::jobs::secret_named(&rules.parameters).or_else(|| results.and_then(super::jobs::secret_named))
+    {
+        tracing::info!(service = %rules.service, "{name} of the call holds a secret, so its tx-commit rules are not kept in the outbox: they run after the commit only");
+        return Ok(None);
+    }
     // a value leased from a vault is never kept in a stored call (Vault-Instances §3.7)
     let what = format!("tx rules of {}", rules.service);
     crate::vault_hooks::refuse_leased(&what, &rules.parameters).map_err(Error::from)?;
-    if let Some(results) = &rules.results {
+    if let Some(results) = results {
         crate::vault_hooks::refuse_leased(&what, results).map_err(Error::from)?;
     }
     // Written by the framework for the call, whatever the caller may write.

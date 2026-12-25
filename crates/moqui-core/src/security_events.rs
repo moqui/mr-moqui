@@ -53,10 +53,14 @@ pub const FACTOR_RECOVERY: &str = "factor_recovery";
 pub const SEAL: &str = "seal";
 /// The server was unsealed.
 pub const UNSEAL: &str = "unseal";
+/// A start found a `seal.json` that was replaced before and put back (`crate::seal`).
+pub const EARLIER_SEAL: &str = "earlier_seal";
 /// A key of the keyring was rotated (`moqui operator rotate`).
 pub const ROTATION: &str = "key_rotation";
 /// An operator accepted a reset of the keyring (`moqui operator keyring-reset --accept`).
 pub const KEYRING_RESET: &str = "keyring_reset";
+/// An operator took the stored secrets a restored database holds (`moqui operator secret accept`).
+pub const SECRETS_ACCEPTED: &str = "stored_secrets_accepted";
 
 /// Record one security event of `event` (one of the constants here), with a detail for the log line that names no
 /// secret.

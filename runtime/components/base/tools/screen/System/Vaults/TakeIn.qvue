@@ -28,9 +28,20 @@ along with this software (see the LICENSE.md file). If not, see
             <q-list bordered separator class="q-mb-md">
                 <q-item v-for="item in data.deposited" :key="item.vaultItemId">
                     <q-item-section avatar><q-icon :name="taken[item.vaultItemId] ? 'sym_o_check_circle' : 'sym_o_key'"></q-icon></q-item-section>
-                    <q-item-section><q-item-label>{{item.itemName}}</q-item-label><q-item-label caption>{{item.bindingKey}} · {{item.vaultItemTypeId}} · {{t('revision')}} {{item.revision}}</q-item-label></q-item-section>
+                    <q-item-section><q-item-label>{{item.itemName}}</q-item-label><q-item-label caption>{{item.bindingKey}} · {{item.vaultItemTypeId}} · {{t('revision')}} {{item.revision}}</q-item-label>
+                        <q-item-label v-if="taken[item.vaultItemId] && taken[item.vaultItemId] !== 'proved'" caption class="text-warning">{{t('Taken in without proof that this server deposited it. Check the value at its source before you approve a lease of it.')}}</q-item-label>
+                        <q-item-label v-else-if="unproved[item.vaultItemId] === 'refuted'" caption class="text-negative">{{t('This server\'s lease key did not sign it. Take it in only when you know who made it.')}}</q-item-label>
+                        <q-item-label v-else-if="unproved[item.vaultItemId] === 'otherKey'" caption class="text-negative">{{t('It is signed by another lease key than the one you checked. Compare the fingerprint first, or take it in only when you know who made it.')}}</q-item-label></q-item-section>
+                    <q-item-section v-if="unproved[item.vaultItemId]" side><q-checkbox v-model="anyway[item.vaultItemId]" :label="t('Take in anyway')"></q-checkbox></q-item-section>
                 </q-item>
             </q-list>
+            <div v-if="leaseKeyState !== 'checked'" class="q-mb-md">
+                <div v-if="leaseKeyState === 'other'" class="text-weight-medium text-negative">{{t('This server\'s lease key is another than the one you checked')}}</div>
+                <div v-else class="text-weight-medium">{{t('Not proved yet: that this server deposited these items')}}</div>
+                <div class="text-caption m-muted">{{t('The server signs each deposit with its lease key. Compare these words with the server\'s operator by another channel, and your client proves each item before it takes it in.')}}</div>
+                <div class="text-subtitle1 q-my-sm" style="font-family:monospace">{{data.leaseKeyFingerprint}}</div>
+                <q-checkbox v-model="fingerprintMatches" :label="t('The operator read me the same words')"></q-checkbox>
+            </div>
             <q-input v-model="passphrase" type="password" outlined dense autocomplete="off" :label="t('Your key passphrase')" class="q-mb-sm" @keyup.enter="takeIn"></q-input>
             <q-btn unelevated no-caps color="primary" icon="sym_o_move_to_inbox" :label="t('Take in')" :loading="busy"
                     :disable="busy || !passphrase || !data.depositWrappedPrivate" @click="takeIn"></q-btn>
@@ -45,10 +56,16 @@ const t = (text) => moqui.t(text);
 module.exports = {
     name: 'VaultTakeIn',
     inject: { mScreen: { default: null } },
-    data() { return { data: null, error: null, passphrase: '', busy: false, client: null, taken: {} }; },
+    data() { return { data: null, error: null, passphrase: '', busy: false, client: null, taken: {}, unproved: {}, anyway: {}, fingerprintMatches: false }; },
     computed: {
         base() { return this.mScreen ? this.mScreen.path : this.$root.basePath + '/System/Vaults/TakeIn'; },
-        vaultId() { return (this.$root.currentParameters || {}).vaultId || ''; }
+        vaultId() { return (this.$root.currentParameters || {}).vaultId || ''; },
+        /** Whether the server's lease key is the one this user checked ('checked'), 'other' than that, or 'none' is checked. */
+        leaseKeyState() {
+            const checks = ((this.data && this.data.keyChecks) || []).filter((check) => check.checked_key_id === 'lease-key');
+            if (!checks.length) return 'none';
+            return checks.some((check) => check.checked_verify === this.data.leaseKey) ? 'checked' : 'other';
+        }
     },
     methods: {
         t,
@@ -86,6 +103,8 @@ module.exports = {
                 return this.client.start().then(() => this.client);
             });
         },
+        /** The items not taken in yet. */
+        waiting() { return this.data.deposited.filter((item) => !this.taken[item.vaultItemId]); },
         takeIn() {
             if (this.busy) return;
             this.busy = true;
@@ -102,16 +121,32 @@ module.exports = {
                 if (!wrap) throw new Error(t('You hold no wrap of this vault\'s key version'));
                 return client.call('vault_key_open', { entries: this.data.entries, key_checks: this.data.keyChecks || [], wrap });
             }).then(() => {
-                // one item after another: each names the revision it was made from, and one refused stops the rest
-                return this.data.deposited.filter((item) => !this.taken[item.vaultItemId]).reduce((done, item) => done.then(() =>
-                    client.call('deposit_adopt', { vault_id: this.vaultId, item_id: item.vaultItemId, key_version: version,
-                        label: { item_type: item.vaultItemTypeId, binding: item.bindingKey, name: item.itemName },
-                        deposit_wrapped_private: this.data.depositWrappedPrivate, wrapped_item_key: item.wrappedItemKey })
-                    .then((adopted) => this.post('take', { vaultItemId: item.vaultItemId, expectedRevision: item.revision,
-                        keyVersion: version, wrappedItemKey: adopted.wrapped_item_key }))
-                    .then(() => { this.taken = Object.assign({}, this.taken, { [item.vaultItemId]: true }); })), Promise.resolve());
+                if (this.leaseKeyState === 'checked' || !this.fingerprintMatches) return null;
+                return client.call('key_check_make', { lease_key: this.data.leaseKey, fingerprint: this.data.leaseKeyFingerprint, checked_at: Date.now() })
+                    .then((check) => this.post('storeCheck', { check: JSON.stringify(check) }))
+                    .then((stored) => { this.data = Object.assign({}, this.data, { keyChecks: stored.keyChecks || this.data.keyChecks }); });
             }).then(() => {
-                moqui.notifyMessages([{ type: 'success', message: t('Deposited items taken in') }], null);
+                // one item after another: each names the revision it was made from, and one refused stops the rest
+                return this.waiting().reduce((done, item) => done.then(() => {
+                    const deposit = { vault_id: this.vaultId, item_id: item.vaultItemId, key_version: version,
+                        label: { item_type: item.vaultItemTypeId, binding: item.bindingKey, name: item.itemName },
+                        wrapped_item_key: item.wrappedItemKey, revision: item.revision, body_hash: item.bodyHash || null,
+                        deposit_signature: item.depositSignature || null, lease_key: this.data.leaseKey, key_checks: this.data.keyChecks || [] };
+                    return client.call('deposit_origin', deposit).then(({ origin }) => {
+                        // one not signed by the server's lease key, or by another than the one checked, waits for the user's
+                        // word, and the others go on
+                        const asks = origin === 'refuted' || origin === 'otherKey';
+                        if (asks && !this.anyway[item.vaultItemId]) { this.unproved[item.vaultItemId] = origin; return null; }
+                        return client.call('deposit_adopt', Object.assign({ deposit_wrapped_private: this.data.depositWrappedPrivate, take_unproved: asks }, deposit))
+                            .then((adopted) => this.post('take', { vaultItemId: item.vaultItemId, expectedRevision: item.revision,
+                                keyVersion: version, wrappedItemKey: adopted.wrapped_item_key, origin: adopted.origin }).then(() => {
+                                this.taken = Object.assign({}, this.taken, { [item.vaultItemId]: adopted.origin });
+                                delete this.unproved[item.vaultItemId];
+                            }));
+                    });
+                }), Promise.resolve());
+            }).then(() => {
+                if (!this.waiting().length) moqui.notifyMessages([{ type: 'success', message: t('Deposited items taken in') }], null);
             }).catch((err) => { this.error = String(err && err.message || err); })
             .then(() => { this.busy = false; this.passphrase = ''; if (client) client.lock(); });
         }

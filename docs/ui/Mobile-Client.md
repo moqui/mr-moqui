@@ -64,7 +64,7 @@ own `/qapps`), never both:
   `notify` is titled after its server too (`commands.rs` `notification_title`); only the shell's, which carries its
   nonce, shows as the app's (SEC-CLI-119).
 - **A camera capture stays in the app.** A page's file input with `capture` (Chat's camera input) has the camera app
-  write the photo or video to `captures/` in the app's cache, the FileProvider's one path, never to shared storage or
+  write the photo or video to `captures/` in the app's cache, a path of the FileProvider's, never to shared storage or
   the camera app's own place; a cancelled capture's file goes at once, the rest when the next webview starts (wry's
   patch, SEC-CLI-89, SEC-CLI-110).
 - **A server page's storage scope** (MoquiLib `scopedKey`) and the scopes it is to clear are asked of the host as the
@@ -87,6 +87,59 @@ own `/qapps`), never both:
   its `Location`.
 - **The shell's files** are embedded in the app (Tauri's assets of `target/mobile-shell`, which `./moq android` stages
   as the desktop bundle's) and served under the same CSP.
+
+## Downloads
+
+The WebView saves nothing by itself, so the host saves what a page downloads in the phone's Downloads (`src/download.rs`,
+the Kotlin `Downloads`):
+
+- **A document that is an attachment**, or that the WebView cannot show (a PDF, a CSV, an archive): the page is answered
+  204 and stays as it is, its call and its sockets with it (`PageState::stayed`).
+- **A link with `download`** to a path on the page's server: the bridge hands it to the host (`download_url`), which asks
+  the account's server for it with the account's key, as a fetch of the page's. A link to another site is not taken.
+- **A file the page made** (a blob or `data:` link, `moqui.saveBlob`): the bridge sends it in parts (`download_blob`).
+
+**Whose download it is** (`src/download_ask.rs`). A tap, or Enter, Space or a pad's press, allows one download with no
+question, for ten seconds, so a page may fetch what it saves first. The activity sees the tap
+(`MainActivity.dispatchTouchEvent`), not the page, whose script can call the commands itself. Any other download is asked
+about in the app's own dialog (`DownloadQuestion`), with the server's name and the file's as it will be saved, the ending
+of the server's type with it: one question at a time, the page's others waiting for its answer. A no, or no answer in a
+minute, refuses the page's downloads that follow no tap until another page loads. A page of the same server that loads with
+no tap since the no, as one that loads itself again does, is not asked about either: its downloads are refused until the
+person taps. The question goes with its page and with its activity, as a no (`AppQuestion`, the vault's and the location
+share's too). With the app not in front the file is refused, without a question. A tap by an accessibility service
+(TalkBack) does not reach the activity, so there the question is asked. The shell's own page needs none for the files it
+makes and links.
+
+A tap counts for an attachment that the page goes to only when the request's `Referer` is of the page's origin, or when
+the host opened it (a link in the shell): a frame of another origin can take the whole page to a file with a tap in the
+frame. So a link with `rel="noreferrer"`, or on a page whose policy is `no-referrer`, is asked about.
+
+**Frames.** An attachment is saved for the page's main frame and for a frame of the same origin that is not sandboxed;
+another frame's is refused and logged. The WebView does not say which frame asked, so two things are checked: the
+request's `Referer` is of the page's origin (a sandboxed document, a `data:` one and another site's have none of it), and
+the page says it has the frame (`frame_script`). While the page has a sandboxed frame or another site's, it vouches only
+for a frame whose `src` is the file's address. A blob link in a frame saves nothing.
+
+The body is written as it comes, never held whole. The file is pending in MediaStore, which no other app sees, until it
+is whole; one that is refused, cut or finds no space is deleted, and one left by an ended process goes at the next
+start. The server's name for a file (else the link's) is made a plain one: no directory, leading dot, control character
+or character that reorders the name, a run of white space made one, at most 200 bytes with its extension kept. MediaStore
+numbers a name it has already, up to 31; the next file of the name has the time in it (`DownloadRules.keep`). Up to 16 run
+at once.
+
+When an account is removed from the app its downloads stop, no file of them is left, and the person is told. Files saved
+before stay in the phone's Downloads: they are the person's, and the app does not delete them.
+
+A message on the screen and a notification say that the file is in Downloads, or why it was not saved. The
+notification's tap opens the file with an app the person picks, and Share hands it on; nothing opens by itself, and a file the
+phone could install or run (`DownloadRules.runnable`) has its tap show the system's Downloads instead. Each file's tap and
+Share are intents of its own (`DownloadRules.codes`). Android 8 and 9
+have no Downloads an app may write without a permission: there the file is in the app's own Download folder, opened and
+shared through the FileProvider.
+
+A download has the proxy's ten minutes. It goes on while the app is in the background as long as Android lets the
+process run; there is no resume and no cancel.
 
 ## Keys, store, conf and sign-in
 
@@ -329,9 +382,16 @@ and at the start screen Back leaves the app.
   every configuration change itself (`configChanges`: orientation, size, density, font scale and weight, locale,
   layout direction, colour mode, keyboard, navigation, touchscreen, mcc and mnc), and one made again keeps the client.
 - **The renderer gone** (a crash, or Android ending it for memory): the patched WebView client makes the activity again
-  with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
-  here as at any new document (the other party's server hears of it when the page's socket goes). A second within a
-  minute ends the activity. Unhandled, the WebView ended the app's whole process.
+  with a new WebView, the client kept as for a configuration change, and the shell loads again, from a server's page too
+  (`PageState::webview_made`); the page's calls end
+  here as at any new document, and the host leaves them for the page that could not (`calls::Legs`: the leg of each
+  call, held ones too, as the page's `joined` said it; one `leaveCall` each, by the leg's id), so the others hear it at
+  once. The leave has five seconds, and a person who comes back is not put out by it: a leave not sent yet is dropped as
+  they join again, the join waits for one on its way (`native::await_leave`), and it names the lost page's connection
+  (`generation`, from the socket's `joined`), so the server refuses one that comes after the next page's. A second
+  within a minute ends the activity, after the same. When Android ends the app's whole process nothing is left to say
+  so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the
+  app's whole process.
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
@@ -370,6 +430,14 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   joins through WebrootCall.js only when the host hands it the answer, once (`moquiDesktop.takeAnswer`,
   `call_take_answer`), so a link to a call screen on the web or in a page never answers. A process that was dead
   starts the activity cold: the link waits for the host, the shell starts signed in from the store and then joins.
+- **An Answer that has to ask first** (`IncomingCallActivity`, `CallRules.afterAsked`) is one press: when the person has
+  answered Android's question for the camera or the microphone, the call is answered by itself. Without the camera a
+  video call is answered with sound alone. Without the microphone the page joins, to hear and see the others, and says
+  that they do not hear it. What was refused at the Answer is not asked again to join (`MainActivity.requestPermissions`).
+  When the ring ended while the question was open, the ring screen stays to say so (ended, or answered or declined on
+  another device). When another call rings by then the screen shows that one, and its Answer and Decline are that call's
+  (`CallRules.ringShown`). Each time the screen changes from one call to another the two buttons rest for a second,
+  disabled (`CallRules.ringPressFrom`), so a press meant for the call before does not answer or decline the next.
 - **A network change in a call.** `MainActivity`'s `NetworkWatch` (a `ConnectivityManager` default-network callback,
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no
@@ -378,11 +446,12 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   On WebView 124, starting the app without a default network can leave calls without ICE candidates after the network returns.
   If a call stays at Reconnecting, restore Wi-Fi or mobile data. Force stop MR Moqui in Android Settings, reopen it, and rejoin.
 - **The call in the app.** WebrootCall.js tells the host what the call does (`moquiDesktop.callState`, the shell's
-  `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up, `left` when it is
+  `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up (with the page's leg), `left` when it is
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),
   `screen` and `offScreen` as its call screen shows and goes, and `held` when call waiting puts it on hold (the native
   code keeps its call; mapping it to Telecom's hold is the Android part of plans/archive/Comms-Messaging.md phase 4). The Telecom call and the foreground service last while
-  the page has the call; one the page has not joined in 30 seconds is given up, and a `ringEnded` (timed out,
+  the page has the call; one the page has not joined in 30 seconds is given up (while the page's own question for the
+  camera or the microphone is open, as on a locked phone until its unlock, in two minutes), and a `ringEnded` (timed out,
   declined, canceled) ends one not yet joined. Over the lock screen the app shows only the call screen of a call
   answered on the ring screen: leaving it (another screen, a server page) shows the lock screen, which asks for the
   unlock, and the app stops showing over it when no such call is left. The ongoing call's Hang up, and a headset's or
@@ -1057,7 +1126,9 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - UnifiedPush is not checked with a distributor: the emulator has none, and its opening (the account's keys) is the
   Rust tests'. A real distributor (ntfy) delivering to a phone is not tried yet. A local sender's notification shows initials
   only: the server keeps no user image (above, The sender's face).
-- Downloads and attachments a server page opens are not saved by the host, and an event stream is answered 503.
+- An event stream is answered 503.
+- A download has no resume and no cancel, and nothing keeps the process for it in the background ([Downloads](#downloads)).
+  Its Android 8 and 9 path (the app's own folder) has not been run on one.
 - A form posted by navigation is refused with 405 (above), not sent without its body; the bridge's `fetch` covers the
   webroot's requests.
 - SSO is checked to the hand-back's intent and its refusal of an unknown sign-in; a sign-in through a provider waits
@@ -1141,7 +1212,8 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   again (its build script marked changed) when they still name a SIM plugin, so the default APK never merges the
   plugins.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
-  (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
+  (`PackageDownloadRules`: the map download's constraints and its resume; `DownloadRules`: a saved file's type, number and
+  what is not opened; `CallRules`: the ring's time, an Answer that asked for the camera first, the audio route,
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the
   contacts' question once; `ChatRules`: channels, tags, links, mute; `LocationRules`: live location's interval moving,
   still and approximate, its stop rules, its start only from the app in front, the provider and the notification's

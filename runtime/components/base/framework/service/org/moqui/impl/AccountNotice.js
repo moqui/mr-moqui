@@ -205,10 +205,10 @@ function clientOf(row) {
     return {visit, address: text(visit?.clientIpAddress || row.clientIpAddress), agent: text(visit?.initialUserAgent || row.clientUserAgent)}
 }
 const isKnown = client => !!client.address && !!client.agent
-// Of one visit, or of one browser started again. What names no visit and no client is like nothing else: a program's key
+// Of one visit, or session where the server keeps no visits, or of one browser started again. What names no visit and no client is like nothing else: a program's key
 // signs in so, and so does whoever tries a password from outside a browser.
 function sameWay(a, b) {
-    if (text(a.visitId) && text(a.visitId) === text(b.visitId)) return true
+    if (["visitId", "sessionKey"].some(name => text(a[name]) && text(a[name]) === text(b[name]))) return true
     const [one, other] = [clientOf(a), clientOf(b)]
     return isKnown(one) && isKnown(other) && one.address === other.address && one.agent === other.agent
 }
@@ -227,9 +227,9 @@ function isFinished(notice) {
 }
 // note#SignIn, once an attempt's UserLoginHistory row is written.
 function noteSignIn(p) {
-    const {userId, visitId} = p
+    const {userId, visitId, sessionKey} = p
     if (!enabled()) return {noted: false}
-    const from = {visitId, clientIpAddress: p.clientIpAddress, clientUserAgent: p.clientUserAgent}
+    const from = {visitId, sessionKey, clientIpAddress: p.clientIpAddress, clientUserAgent: p.clientUserAgent}
     if (p.resultEnumId === "UlrCodeAsked") {
         if (untold(userId, "AnkNoCode").limit(WAITING_MOST).list().length < WAITING_MOST)
             note(userId, "AnkNoCode", {...from, dueDate: nowMillis() + CODE_MILLIS})
@@ -800,9 +800,24 @@ const endings = {
         })
     }
 }
+// An end date that passed closed an account with no change of it: the managers of its person's vaults are told now. What goes
+// wrong is logged, and the reminders go on.
+function tellVaultManagers() {
+    ec.message.pushErrors()
+    try {
+        ec.service.sync().name("org.moqui.security.VaultServices.tell#VaultManagers").disableAuthz().call()
+        if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+    } catch (error) {
+        ec.logger.error("The vaults' managers were not told of closed accounts: " + firstLine(error))
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
 // send#ExpiryReminders, the daily job: each credential once at each of the times, the nearest when several passed. One that
 // was made for less than such a time is not reminded of at it.
 function remind() {
+    tellVaultManagers()
     const now = nowMillis()
     find(NOTICE).condition("toldDate", "<", time(now - KEEP_DAYS * DAY)).deleteAll()
     find(MAIL).condition("mailDate", "<", time(now - KEEP_DAYS * DAY)).deleteAll()

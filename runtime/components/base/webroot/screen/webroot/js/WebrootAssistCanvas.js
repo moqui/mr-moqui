@@ -671,7 +671,7 @@
             return src ? h("img", { src, alt: textOf(props.alt), style: "max-width:100%;" }) : h("div", { class: "text-caption m-muted" }, "[image: " + textOf(props.alt || props.src) + "]");
         },
         // the drawer's own Markdown in its strict mode: no image of any kind and no link but a checked path of the apps, so
-        // data in the text cannot reach another site (m-markdown keeps remote images)
+        // data in the text cannot reach another site (m-markdown shows this site's images, and links to those of others)
         MarkDownRenderer: (ctx, props) => h(R("m-assist-markdown"), { text: textOf(props.textMarkdown), strict: true,
             class: props.variant === "card" ? "q-pa-sm bordered rounded-borders" : "" }),
         Mermaid: (ctx, props) => h(R("m-mermaid"), { text: textOf(props.text), height: canvas.cssLength(props.height, "300px") }),

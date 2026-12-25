@@ -66,6 +66,8 @@ const allowedAuthz = [
 const allowedPermissions = [
     "ADMIN_ACCESS_VIEW", "ADMIN_AUDIT_VIEW", "ADMIN_BACKUP_VIEW", "ADMIN_CONNECTION_VIEW", "ADMIN_IDENTITY_VIEW",
     "ADMIN_OPERATION_VIEW", "ADMIN_OVERVIEW_VIEW", "ADMIN_SETTINGS_VIEW", "ADMIN_TRANSFER_VIEW", "AIDE_READ", "AgentUse",
+    // a demo server has no language model, so no agent of a visitor's runs that could watch a record
+    "AgentWatchAll",
     "MONITOR_EVAL", "MONITOR_INCIDENT", "REST_SCHEMA",
 ]
 // the ADMIN grants of the components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
@@ -350,11 +352,11 @@ feature("the demo's conf turns on the Login screen's Test Login", {
 })
 
 // Every visitor is John Doe, who reads every entity: a record that has its visitor's address is stored without it, when it
-// is made and when the address is written again; no request trace, which has the address, is stored, and the log has none.
+// is made and when the address is written again; no visit and no request trace is stored, and the log has no address.
 feature("no visitor's address is kept", {
     when() {
         const records = [
-            ["moqui.server.Visit", "visitId", ["clientIpAddress", "clientHostName"], { initialLocale: "en" }],
+            ["moqui.security.UserLoginHistory", "userLoginHistoryId", ["clientIpAddress"], { successfulLogin: "N" }],
             ["moqui.security.ArtifactAuthzFailure", "failureId", ["clientIpAddress"], { artifactName: "DemoSpec" }],
             ["moqui.terminal.TerminalSession", "terminalSessionId", ["clientIp"], { username: "demo.spec" }],
             ["moqui.resource.GitUpdate", "updateId", ["remoteAddress"], { source: "push" }],
@@ -384,6 +386,8 @@ feature("no visitor's address is kept", {
     },
     then({ wrong }) {
         wrong == ""
+        ["visit-enabled", "visitor-enabled", "visit-ip-info-on-login"]
+            .every((name) => ec.factory.getConfValue("server-stats@" + name) == "false")
         ec.factory.getConfValue("telemetry@enabled") == "false"
         ec.factory.getConfValue("logging@client-address") == "false"
     },

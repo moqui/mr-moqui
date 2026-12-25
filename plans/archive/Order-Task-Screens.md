@@ -1,6 +1,7 @@
 # Order and Task screens, and custom fields, before the release
 
-Status 2026-12-23: approved, under way. Progress is in [Batches](#batches). The coordinator is the only one who edits this file.
+Status 2026-12-25: built and merged, but for answers to a notice by mail, which are past 0.1.0 ([Future-Plans](../Future-Plans.md#answering-a-work-items-notice-by-mail)); archived. What each batch did is in [Batches](#batches); small points left are in
+[Future-Plans](../Future-Plans.md#small-points-left-by-the-order-and-task-work), the gateway checks that need real accounts in [Testing-Needed](../Testing-Needed.md). Approved 2026-12-23.
 
 ## Settled before building
 
@@ -37,7 +38,7 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   processor and are never sent to or stored on the server, which keeps the vault's reference and the masked card. Where the gateway
   that the order uses has no vault set up, the choice is there but disabled and says why (the user, 2026-12-23).
   Staff may type a number that a customer reads to them; the guide says plainly that their computers then fall under the card
-  industry's rules (the user, 2026-12-23). No sandbox has been used: the checks are in [Testing-Needed](Testing-Needed.md), most
+  industry's rules (the user, 2026-12-23). No sandbox has been used: the checks are in [Testing-Needed](../Testing-Needed.md), most
   likely for the first sites that use a gateway, and PayTrace's card entry is off until one has checked it.
 - O13. An approved order keeps its ship-to address, its facility and its lines in Marble's order screen and over REST too; they change by
   a proposal. Purchasing may still switch a line of an approved order to drop shipping, which moves it to another facility (the user,
@@ -78,7 +79,7 @@ note audiences. A lane that needs a change in another's file asks the coordinato
   its one form. The services always write that way, from the definition.
 - F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
   A record made from one of another kind (an invoice from an order, a task from a request) does not: carrying values
-  between kinds is for later ([Future-Plans](Future-Plans.md#custom-fields)). Batch 11 brings the copies in line.
+  between kinds is for later ([Future-Plans](../Future-Plans.md#custom-fields)). Batch 11 brings the copies in line.
 - F8. A bulk delete, update or purge is refused when a map given as its condition names a field the entity does not have (the user,
   2026-12-23), so a mistyped name cannot take every row. Finds, counts and lists drop such a name, as before. Moqui Java drops it
   everywhere.
@@ -373,7 +374,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 - **On screen:** a built server with the demo data. Pictures at 1920, 1440, 1280, 1024 with the Assist drawer open, and 390, for both
   screens in each app that mounts them, plus the terminal render, following `docs/dev/UI-Review.md`.
 - **Before each commit:** the pre-commit skill's focused checks, with `moqui lint --screens` clean. **At the end:** one
-  [full run](../docs/Build-Test.md#the-full-run): the lints, `./moq test-framework` and `./moq test-apps`.
+  [full run](../../docs/Build-Test.md#the-full-run): the lints, `./moq test-framework` and `./moq test-apps`.
 - **Permission asked first:** running any whole acceptance suite, and raising a test budget. mr-boss's budgets were set close to what was
   measured, so some raise is likely.
 - **Acceptance walks to write**, each run alone: a phone order taken, changed, approved and returned; an item from new to closed with
@@ -392,14 +393,14 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 7 | Tasks | merged 2026-12-23 |
 | 8 | Tasks | merged 2026-12-24, a list's view that sends only its own rows too |
 | 9 | Tasks | merged 2026-12-24: each item's own flow, flows for each type, moves by role, field rules, and their settings |
-| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail are past 0.1.0 (the user, 2026-12-24; [Future-Plans](Future-Plans.md#answering-a-work-items-notice-by-mail)) |
+| 10 | Tasks | commit commands merged 2026-12-24 (words, time, an agent's changes); answers by mail are past 0.1.0 (the user, 2026-12-24; [Future-Plans](../Future-Plans.md#answering-a-work-items-notice-by-mail)) |
 | 11 | Last | pages, lists, new forms and Settings merged 2026-12-24; tasks, import, orders and the demo fields merged the same day |
 | 12 | Quantity | merged 2026-12-23 |
 | 13 | Quantity: billing a line sold by the box; three older billing faults | merged 2026-12-23 |
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |
 | 15 | Orders: a new card through the processor's vault (O12) | merged 2026-12-24: each entry has a customer record of its own at the gateway; PayTrace's fields stay off in production until they have a host name of their own; sandbox checks in Testing-Needed |
 | 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
-| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | built, with one order of locks for an order's records; reviewed, fixes in the works |
+| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | merged 2026-12-24, with one order of locks for an order's records; one follow-up on a cancel beside a capture is in work |
 | 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | merged 2026-12-24, with Un-approve (O15) |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its

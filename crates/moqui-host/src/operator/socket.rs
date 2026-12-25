@@ -204,7 +204,8 @@ pub(crate) fn granted_group(file_uid: u32, file_gid: u32, dir_uid: u32, dir_mode
 /// user's that nobody answers on (left by a process that ended).
 pub(crate) fn bind_own(path: &Path) -> Result<UnixListener, Error> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
+        // the first to come to a runtime makes its `db`, which holds the seal and the database: this user's alone
+        moqui_lib::private_fs::create_dir_all(dir)
             .map_err(|err| Error::new(format!("could not make {}", dir.display())).with_source(err))?;
     }
     if let Ok(meta) = std::fs::symlink_metadata(path) {

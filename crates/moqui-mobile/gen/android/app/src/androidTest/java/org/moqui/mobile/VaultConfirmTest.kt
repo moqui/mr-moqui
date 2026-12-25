@@ -54,7 +54,7 @@ class VaultConfirmTest {
     fun theDialogSaysTheAppsWordsAndOnlyItsYesIsYes() {
         // no "The app was stopped" notice over the activity (MainActivity.tellForceStopOnce): an earlier run force-stopped it
         context.getSharedPreferences("moqui-push", Context.MODE_PRIVATE).edit().putLong("forceStopTold", Long.MAX_VALUE).commit()
-        ActivityScenario.launch(MainActivity::class.java)
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
         val until = System.currentTimeMillis() + 15_000
         while ((CallManager.appActivity() == null || !LocationShare.foreground) && System.currentTimeMillis() < until) Thread.sleep(50)
 
@@ -86,5 +86,13 @@ class VaultConfirmTest {
         onView(withText(unnamed)).inRoot(isDialog()).check(matches(isDisplayed()))
         onView(withText(R.string.ask_not_now)).inRoot(isDialog()).perform(click())
         assertEquals("Not now is a no", false, answer(10))
+
+        // the activity made again under the question (a renderer gone): a no at once, and the wait's end finds no dialog
+        ask("restore", 0, account, 8)
+        onView(withText(restore)).inRoot(isDialog()).check(matches(isDisplayed()))
+        scenario.recreate()
+        assertEquals("the question goes with its activity", false, answer(4))
+        onView(withText(R.string.vault_restore_title)).check(doesNotExist())
+        Thread.sleep(8_000)
     }
 }

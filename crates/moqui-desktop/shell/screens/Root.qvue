@@ -1837,7 +1837,16 @@ module.exports = {
             if (device.current) { this.devicesOpen = false; this.signOut(); return; }
             this.$q.dialog({ title: t('Sign out'), message: fill(t('Sign {name} out? It needs to sign in again.'), { name: device.deviceName }), cancel: true })
                 .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
-                    .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
+                    .then((result) => {
+                        this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey);
+                        this.showMadeKeys(device, (result && result.json && result.json.madeKeyList) || []);
+                    }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
+        },
+        // the keys made on a device just signed out that still work, for Git or another machine: named, and ended from the list
+        showMadeKeys(device, keys) {
+            if (!keys.length) return;
+            this.$q.dialog({ title: t('Keys made on this device'), message: fill(t('These keys were made on {name} and still work. If you lost it, sign them out in this list too: {keys}'),
+                { name: device.deviceName, keys: keys.map((key) => key.deviceName + ' (' + key.scope + ')').join(', ') }) });
         },
         // a device's offline map in Apps and devices: its name and the revision the device took
         packageLine(pkg) { return fill(t('Offline map {name}, revision {revision}'), { name: pkg.name, revision: pkg.revision }); },

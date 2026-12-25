@@ -23,6 +23,8 @@
 //!   goes there ([`MobileHooks`]); the bridge's `fetch` follows a redirect itself.
 //! - **One init script for every page.** A server page's storage scope and the scopes to clear are asked of the host
 //!   at its start ([`PAGE_PATH`]), as an app window's init script has them on the desktop.
+//! - **No downloads.** The WebView saves nothing itself: a document it would have to download is saved by the host
+//!   ([`MobileHooks`], src/download.rs), and the page stays.
 //! - **No `Sec-Fetch-*`.** The scheme hears whether the page itself asked from two marks, the main frame's document
 //!   (wry's patch) and the bridge's on the page's own GETs, and tells the server the rest came from another site
 //!   ([`page_site`], SEC-CLI-102).
@@ -32,7 +34,7 @@ use std::collections::HashMap;
 
 use base64::Engine;
 use moqui_client::assets::{asset, Asset, Assets};
-use moqui_client::proxy::site_by_origin;
+use moqui_client::proxy::{site_by_origin, Upstream};
 use moqui_client_tauri::scheme::{answer, answered, plain, run, SchemeHooks, MAIN_FRAME_HEADER};
 use moqui_client_tauri::{ClientState, ShellFiles, APP_ORIGIN, SHELL_ORIGIN};
 use serde_json::{json, Value};
@@ -71,9 +73,17 @@ impl ShellFiles for EmbeddedShell {
 pub(crate) const OWN_HEADER: &str = "x-moqui-own";
 
 /// The hooks of Android's WebView.
-pub(crate) struct MobileHooks;
+pub(crate) struct MobileHooks {
+    /// Who asks: the page itself (the main frame's document) or a frame, for a document that is a download.
+    pub(crate) asker: crate::download::Asker,
+}
 
 impl SchemeHooks for MobileHooks {
+    /// A document that is an attachment, or that the WebView does not show, is saved by the host (src/download.rs).
+    fn take(&self, document: bool, upstream: Upstream, path: &str) -> Result<Response<Vec<u8>>, Box<Upstream>> {
+        crate::download::take_document(document, &self.asker, upstream, path)
+    }
+
     fn adapt(&self, document: bool, response: Response<Vec<u8>>) -> Response<Vec<u8>> {
         redirect_page(document, response)
     }
@@ -225,7 +235,27 @@ fn respond(app: &AppHandle, label: &str, request: tauri::http::Request<Vec<u8>>,
             "The app's webview sends no request body this way; the page's fetch does",
         );
     }
-    answered(app, label, request, origin, &MobileHooks)
+    let referer = request.headers().get("referer").and_then(|value| value.to_str().ok());
+    let main_frame = request.headers().contains_key(MAIN_FRAME_HEADER);
+    let own = crate::download_ask::own_referer(referer, origin);
+    let url = crate::download_ask::page_address(origin, request.uri());
+    let mut began = crate::download_ask::gate().began(std::time::Instant::now());
+    // a frame of another origin may take the whole page to a file: the tap that let it was not the page's
+    let opened = main_frame && crate::native::host().is_some_and(|host| host.page.take_opened(&url));
+    if main_frame && !own && !opened {
+        began = crate::download_ask::gate().not_the_pages(began);
+    }
+    let hooks = MobileHooks {
+        asker: crate::download::Asker {
+            main_frame,
+            own,
+            url,
+            account: crate::native::host()
+                .and_then(|host| moqui_client::app::ClientHost::page_account(host.as_ref(), label)),
+            began,
+        },
+    };
+    answered(app, label, request, origin, &hooks)
 }
 
 /// `moqui-shell`: the shell's files, and the rest forwarded to the current account's server.
@@ -270,16 +300,11 @@ pub(crate) async fn scheme_fetch(
     headers: HashMap<String, String>,
     body: Option<String>,
 ) -> Result<Value, String> {
-    let page = webview.url().map_err(|err| err.to_string())?;
-    let origin = page.origin().ascii_serialization();
-    let shell_page = origin == SHELL_ORIGIN && {
-        let state = moqui_client_tauri::state(&app)?;
-        moqui_client_tauri::ShellHost::is_shell_page(state.shell.as_ref(), &webview, nonce.as_deref())
-    };
-    refuse_fetch(&origin, shell_page)?;
+    let (page, origin) = page_of(&app, &webview, nonce.as_deref())?;
     let request = fetch_request(&page, &method, &url, &headers, body.as_deref())?;
     let label = webview.label().to_string();
     let answered = tauri::async_runtime::spawn_blocking(move || {
+        crate::native::await_leave(request.uri().path(), request.body());
         let state = moqui_client_tauri::state(&app)?;
         let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             answer(&state, &label, request, &origin, &FetchHooks)
@@ -290,6 +315,19 @@ pub(crate) async fn scheme_fetch(
     .await
     .map_err(|err| format!("The request did not finish: {err}"))?;
     answered
+}
+
+/// The page that asks the host for a request of its own, and its origin: the shell's only with the nonce of its load
+/// ([`refuse_fetch`]).
+pub(crate) fn page_of(app: &AppHandle, webview: &Webview, nonce: Option<&str>) -> Result<(tauri::Url, String), String> {
+    let page = webview.url().map_err(|err| err.to_string())?;
+    let origin = page.origin().ascii_serialization();
+    let shell_page = origin == SHELL_ORIGIN && {
+        let state = moqui_client_tauri::state(app)?;
+        moqui_client_tauri::ShellHost::is_shell_page(state.shell.as_ref(), webview, nonce)
+    };
+    refuse_fetch(&origin, shell_page)?;
+    Ok((page, origin))
 }
 
 /// The request of a page at `page` for [`scheme_fetch`]: on the page's own origin, which is one of the app's, with the

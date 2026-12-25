@@ -81,19 +81,27 @@ feature("a room's timeline, its pages and the counts", {
     },
 })
 
-feature("search: a member finds the room's messages, a stranger only the public room's", {
+feature("search: a member finds the room's messages, a stranger only those of a room that is public now", {
     when() {
         const finds = (userId) => {
             as(userId)
             return chat("search#ChatEvents", { searchText: "forecast", limit: 50 }).eventList
                 .filter((hit) => hit.chatRoomId == room.team || hit.chatRoomId == room.lobby).map((hit) => hit.roomName).sort()
         }
-        return { searchAvailable: ec.search.isAvailable(), ben: finds("chatSpecBen"), cal: finds("chatSpecCal") }
+        const visibility = (visibilityEnumId) => { as("chatSpecAnn"); chat("update#Room", { chatRoomId: room.lobby, visibilityEnumId }) }
+        const out = { searchAvailable: ec.search.isAvailable(), ben: finds("chatSpecBen"), cal: finds("chatSpecCal") }
+        visibility("members")
+        Object.assign(out, { annMembers: finds("chatSpecAnn"), calMembers: finds("chatSpecCal") })
+        visibility("users")
+        return Object.assign(out, { calAgain: finds("chatSpecCal") })
     },
-    then({ searchAvailable, ben, cal }) {
+    then({ searchAvailable, ben, cal, annMembers, calMembers, calAgain }) {
         searchAvailable
         ben == ["Spec lobby", "Spec team"]
         cal == ["Spec lobby"]
+        annMembers == ["Spec lobby", "Spec team"]
+        calMembers == []
+        calAgain == ["Spec lobby"]
     },
 })
 

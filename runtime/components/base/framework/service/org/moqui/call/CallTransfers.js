@@ -155,14 +155,14 @@ function callerIdFor(session, userId) {
 }
 
 /**
- * Where a transfer or an add goes: a user (enabled, not the user themselves), a number (the user's checks for a call they
+ * Where a transfer or an add goes: a user (their account open, not the user themselves), a number (the user's checks for a call they
  * place; one of this deployment's numbers goes to what it routes to, a user or a queue) or a queue. {type, id, name} or
  * the refusal.
  */
 function resolveTarget(type, id, me) {
   if (type === 'user') {
     const account = blank(id) ? null : one(ACCOUNT, { userId: id })
-    if (!account || account.disabled === 'Y') return { refusal: refuse('notFound', 'User not found') }
+    if (!account || !ec.user.accountOpen(account.username)) return { refusal: refuse('notFound', 'User not found') }
     if (account.userId === me) return { refusal: refuse('badTarget', 'Choose someone else') }
     // an app's call-target providers may keep transfer and add targets to the user's own (Calls.js refusedTargets): the
     // same answer as for no such user
@@ -431,7 +431,7 @@ function refer(p) {
   if (!edgeAllowed({ callLegId: leg.callLegId })) return refuse('notFound', 'Call not found')
   const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
   const account = participant?.userId ? one(ACCOUNT, { userId: participant.userId }) : null
-  if (!account || account.disabled === 'Y') return refuse('notFound', 'Call not found')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notFound', 'Call not found')
   try {
     ec.user.internalLoginUser(account.username)
   } catch (err) {

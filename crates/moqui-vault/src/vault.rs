@@ -28,7 +28,7 @@ use crate::keys::Key32;
 use crate::names::{refs, ItemLabel, Names, Purpose};
 use crate::personal::{self, PersonalKey, PersonalPublic};
 use crate::rng::Rng;
-use crate::sign::{Statement, VerifyingKey, SIGNATURE_LEN};
+use crate::sign::{SigningKey, Statement, VerifyingKey, SIGNATURE_LEN};
 use crate::Error;
 
 const GENERATED_INFO: &[u8] = b"moqui-vault generated key";
@@ -246,29 +246,86 @@ pub fn new_item_key(rng: &mut dyn Rng) -> Key32 {
     Key32::random(rng)
 }
 
-/// Wraps an item key by the vault key.
-pub fn wrap_item_key(vault_key: &Key32, item_key: &Key32, item: ItemRef, rng: &mut dyn Rng) -> Vec<u8> {
+/// Wraps an item key by the vault key, with the key version it was made at in front of it (8 bytes): a rotation's
+/// rewrap keeps it, so a member's client learns the key's age from the wrap and not from the server's row. 0 for a key
+/// the server made ([`unwrap_deposited_item_key`]), which no write keeps.
+pub fn wrap_item_key(vault_key: &Key32, item_key: &Key32, made_at: u64, item: ItemRef, rng: &mut dyn Rng) -> Vec<u8> {
     let parts = item.names(Purpose::ItemKey).parts(&[]);
-    aead::seal(vault_key, &refs(&parts), item_key.as_bytes(), rng)
+    let mut plain = Zeroizing::new(Vec::with_capacity(VERSION_LEN + item_key.as_bytes().len()));
+    plain.extend_from_slice(&made_at.to_be_bytes());
+    plain.extend_from_slice(item_key.as_bytes());
+    aead::seal(vault_key, &refs(&parts), &plain, rng)
 }
+
+const VERSION_LEN: usize = 8;
 
 /// Unwraps an item key; one moved to another item, vault or version, or an operational item under another type,
 /// binding or name, does not open.
 pub fn unwrap_item_key(vault_key: &Key32, wrapped: &[u8], item: ItemRef) -> Result<Key32, Error> {
+    unwrap_dated_item_key(vault_key, wrapped, item).map(|(key, _)| key)
+}
+
+/// As [`unwrap_item_key`], with the key version the item key was made at.
+pub fn unwrap_dated_item_key(vault_key: &Key32, wrapped: &[u8], item: ItemRef) -> Result<(Key32, u64), Error> {
     let parts = item.names(Purpose::ItemKey).parts(&[]);
-    Key32::from_slice(&aead::open(vault_key, &refs(&parts), wrapped)?)
+    let plain = aead::open(vault_key, &refs(&parts), wrapped)?;
+    let (made_at, key) = plain
+        .split_first_chunk::<VERSION_LEN>()
+        .ok_or(Error::Format("an item key's wrap starts with a key version"))?;
+    Ok((Key32::from_slice(key)?, u64::from_be_bytes(*made_at)))
 }
 
-/// Seals an item's JSON body under its item key, padded, at most 64 KiB.
-pub fn seal_item_body(item_key: &Key32, item: ItemRef, body: &[u8], rng: &mut dyn Rng) -> Result<Vec<u8>, Error> {
-    let parts = item.body_names().parts(&[]);
-    aead::seal_body(item_key, &refs(&parts), body, rng)
+/// The last part of a body's names: the body starts with its revision.
+const BODY_WITH_REVISION: &[u8] = b"revision";
+
+/// An opened body: the item's revision it was sealed as, by who sealed it, and its JSON. `Debug` shows no bytes.
+pub struct OpenedBody {
+    pub revision: u64,
+    pub json: Zeroizing<Vec<u8>>,
 }
 
-/// Opens a body; `item.key_version` is not part of a body's names, so a body opens across a rotation.
-pub fn open_item_body(item_key: &Key32, item: ItemRef, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let parts = item.body_names().parts(&[]);
-    aead::open_body(item_key, &refs(&parts), sealed)
+impl std::fmt::Debug for OpenedBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedBody")
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Seals an item's JSON body as the item's `revision` (from 1: the one this write makes) under its item key, padded,
+/// at most 64 KiB with the revision, which is sealed in front of the JSON. So a client that keeps the highest revision
+/// it opened tells an older copy by the body itself, whatever revision the server's row names.
+pub fn seal_item_body(
+    item_key: &Key32,
+    item: ItemRef,
+    revision: u64,
+    body: &[u8],
+    rng: &mut dyn Rng,
+) -> Result<Vec<u8>, Error> {
+    if revision == 0 {
+        return Err(Error::Format("an item's revision is from 1"));
+    }
+    let mut sealed = Zeroizing::new(Vec::with_capacity(REVISION_LEN + body.len()));
+    sealed.extend_from_slice(&revision.to_be_bytes());
+    sealed.extend_from_slice(body);
+    let parts = item.body_names().parts(&[BODY_WITH_REVISION]);
+    aead::seal_body(item_key, &refs(&parts), &sealed, rng)
+}
+
+const REVISION_LEN: usize = 8;
+
+/// Opens a body and the revision sealed in it; `item.key_version` is not part of a body's names, so a body opens
+/// across a rotation. The item's row may name a later revision: taking a deposit in moves the row's and leaves the body.
+pub fn open_item_body(item_key: &Key32, item: ItemRef, sealed: &[u8]) -> Result<OpenedBody, Error> {
+    let parts = item.body_names().parts(&[BODY_WITH_REVISION]);
+    let opened = aead::open_body(item_key, &refs(&parts), sealed)?;
+    let Some((revision, json)) = opened.split_first_chunk::<REVISION_LEN>() else {
+        return Err(Error::Format("a body starts with its revision"));
+    };
+    Ok(OpenedBody {
+        revision: u64::from_be_bytes(*revision),
+        json: Zeroizing::new(json.to_vec()),
+    })
 }
 
 /// Seals a personal vault's header (its name, as the client writes it) under the vault key of `key_version`, padded:
@@ -305,10 +362,11 @@ pub fn rewrap_item_key(
     new_version: u64,
     rng: &mut dyn Rng,
 ) -> Result<Vec<u8>, Error> {
-    let item_key = unwrap_item_key(old_key, wrapped, item)?;
+    let (item_key, made_at) = unwrap_dated_item_key(old_key, wrapped, item)?;
     Ok(wrap_item_key(
         new_key,
         &item_key,
+        made_at,
         ItemRef {
             key_version: new_version,
             ..item
@@ -483,6 +541,44 @@ pub fn wrap_item_key_to_deposit(
         item_key.as_bytes(),
         rng,
     )
+}
+
+/// A deposit, as the server signs it with its lease key: the vault, the item, the key version and the label, the item's
+/// revision, the hash of its sealed body and that of its wrapped item key. The deposit key's public half is in the clear,
+/// so whoever writes the vault's rows could wrap a key to it and seal a body under that key; only the server's lease key
+/// makes this signature.
+#[derive(Clone, Copy, Debug)]
+pub struct Deposited<'a> {
+    pub item: ItemRef<'a>,
+    pub revision: u64,
+    /// [`body_hash`] of the sealed body, which a member's client is given instead of an operational body.
+    pub body_hash: &'a [u8],
+    pub wrapped: &'a [u8],
+}
+
+/// The hash of a sealed body that a deposit's signature is over.
+pub fn body_hash(sealed: &[u8]) -> [u8; 32] {
+    Sha256::digest(sealed).into()
+}
+
+impl Deposited<'_> {
+    fn parts(&self) -> Vec<Vec<u8>> {
+        let mut parts = self.item.names(Purpose::DepositItemKey).parts(&[]);
+        parts.push(self.revision.to_be_bytes().to_vec());
+        parts.push(self.body_hash.to_vec());
+        parts.push(Sha256::digest(self.wrapped).to_vec());
+        parts
+    }
+
+    /// The server's signature.
+    pub fn sign(&self, lease_key: &SigningKey) -> Vec<u8> {
+        lease_key.sign(Statement::DepositedItem, &refs(&self.parts())).to_vec()
+    }
+
+    /// A client's check that the server with `lease_key` made this deposit.
+    pub fn verify(&self, lease_key: &VerifyingKey, signature: &[u8]) -> Result<(), Error> {
+        lease_key.verify(Statement::DepositedItem, &refs(&self.parts()), signature)
+    }
 }
 
 /// A member's unwrap of a deposited item key, with the deposit key's private half; the client then wraps it by the

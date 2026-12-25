@@ -112,6 +112,21 @@ fn list_columns_kept_with_the_form_match_the_fields_read_from_it() {
     );
 }
 
+/// A find selects a field with a `hide` expression only while it is shown, a custom field too, which it selects by its key.
+#[test]
+fn a_field_that_may_be_hidden_is_selected_by_its_expression() {
+    let form = parse(
+        r#"<form-list name="L" list="rows">
+                <field name="a"><default-field><display/></default-field></field>
+                <field name="b" hide="hideB"><default-field><display/></default-field></field>
+                <field name="customFields.c" custom-key="c:text" hide="hideC"><default-field><display/></default-field></field>
+            </form-list>"#,
+    );
+    let (selected, shown) = super::select_attributes(&form);
+    assert_eq!(selected, "a");
+    assert_eq!(shown, r#"((hideB) ? "" : "b"), ((hideC) ? "" : "customFields.c:text")"#);
+}
+
 #[test]
 fn an_override_form_replaces_attributes_the_entity_find_and_the_layout() {
     let base = parse(

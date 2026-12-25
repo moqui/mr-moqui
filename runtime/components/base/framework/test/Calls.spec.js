@@ -239,9 +239,31 @@ feature("presence stays in a call while one of two calls ends", {
     }
 })
 
+// The phone app leaves for a page it lost (its renderer gone), and the person is back in the call before that leave comes
+feature("a leave for a lost page's connection does not end a call its person came back to", {
+    when() {
+        const callLegId = as(B, "get#Call", {callSessionId: direct}).call.myLegId
+        const lost = as(B, "bind#Connection", {callSessionId: direct, callLegId}).generation
+        const back = as(B, "bind#Connection", {callSessionId: direct, callLegId}).generation
+        const late = as(B, "leave#Call", {callSessionId: direct, callLegId, generation: lost})
+        return {lost, back, late, row: session(direct), leg: legs(direct).find(l => l.callLegId == callLegId)}
+    },
+    then({lost, back, late, row, leg}) {
+        back == lost + 1
+        late.errors == ""
+        late.reasonCode == "cameBack"
+        late.call.status == "active"
+        row.statusId == "CssActive"
+        leg.statusId == "ClsAnswered"
+    }
+})
+
 feature("leaving a direct call ends it, and each side has its history", {
     when() {
-        const left = as(B, "leave#Call", {callSessionId: direct})
+        // as the phone app leaves for a lost page: by its connection, here the last one
+        const callLegId = as(B, "get#Call", {callSessionId: direct}).call.myLegId
+        const {generation} = as(B, "bind#Connection", {callSessionId: direct, callLegId})
+        const left = as(B, "leave#Call", {callSessionId: direct, callLegId, generation})
         const again = as(B, "leave#Call", {callSessionId: direct})
         const join = as(A, "join#Call", {callSessionId: direct})
         return {left, again, join, row: session(direct), legs: legs(direct), a: log(direct, A), b: log(direct, B)}

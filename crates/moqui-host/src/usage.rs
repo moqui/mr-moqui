@@ -1024,7 +1024,7 @@ moqui operator <command> [--socket PATH | --files]
     runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
     the socket's group run the rest. With no server answering there, the command works on the files of the
     runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root,
-    export-seal and end-links; the others say they need the running server. --files asks for the files, and is refused
+    export-seal, secret accept, keyring-reset and end-links; the others say they need the running server. --files asks for the files, and is refused
     while a server answers. A write there is refused to a user other than the owner of runtime/db.
     Passphrases and shares are read with echo off, or a line each from standard input when it is not a
     terminal.
@@ -1042,6 +1042,11 @@ moqui operator <command> [--socket PATH | --files]
                              root key and the recovery shares stay. From the dev seal (a production server waits
                              with one, and moqui load refuses it): a new root key, and the recovery shares made and
                              shown once
+    recovery-shares          Make new recovery shares in place of lost ones, once unsealed, and print them once: by the
+                             current passphrase (a passphrase seal), the shares that unseal it (shamir), or as root
+                             (tpm, kms, transit). They are kept once you say that you wrote them down; until then the
+                             ones from before open the seal, and after it only the bundles made before. On a cluster
+                             run it on each member; on a managed instance the manager replaces them
     rotate-root [--force]    A new root key, with the recovery shares: seal.json's wraps and bootstrap secrets are
                              written again, with new keys for the keyring's rows and the stored secrets, and
                              switched in one rename; the server then moves the rows to the new keys. Refused on a
@@ -1059,8 +1064,15 @@ moqui operator <command> [--socket PATH | --files]
                              A bootstrap secret goes to seal.json, any other to the SecretValue table. The value
                              is read with echo off, from standard input, or from PATH, and is never printed.
                              A new entity-facade@crypt-pass needs --force; the old one becomes crypt-pass-old
-    secret list              The kept secrets' names, kinds (bootstrap or value) and generations
+    secret list              The kept secrets' names, kinds (bootstrap or value) and generations, and which of them
+                             the server does not use, as the database holds an earlier one than seal.json names, or
+                             none at all
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
+    secret accept NAME|all [--yes]
+                             After you restored the database from a backup: use the secret it holds, or every one,
+                             though seal.json names a later generation. It lists them first, with their dates, and
+                             asks; --yes does not ask. On a cluster run it on one member. With the server stopped it
+                             works on the database itself, as end-links does
     rotate PURPOSE|all [--emergency] [--force]
                              A new version of a keyring purpose (field, vault-machine, session, pass-handle,
                              email-view, server-grant, bounce-tag, mcp-state; all: each the database holds), active at
@@ -1076,14 +1088,16 @@ moqui operator <command> [--socket PATH | --files]
                              Roll the SSH host key: next makes the coming key and shows its fingerprint for the
                              clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
                              status shows both
-    keyring-reset PURPOSE --accept
+    keyring-reset PURPOSE|all --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
                              the lost keys stay unreadable. Restore the SecretKeyring rows from a backup, or the
                              seal the rows are of from its recovery bundle, instead where there is one. It is the
                              way for a database copied from another server, to be used under this one's seal. No
-                             row that does not open is replaced. Refused where the rows are under a newer root key than this seal's:
-                             restore the seal from its recovery bundle
+                             row that does not open is replaced. all: each purpose whose keys the database holds and
+                             none opens. With the server stopped it works on the database itself, as end-links does:
+                             the way on where the server does not start under this seal. Refused where the rows are
+                             under a newer root key than this seal's: restore the seal from its recovery bundle
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
@@ -1120,7 +1134,7 @@ moqui operator <command> [--socket PATH | --files]
                              device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
                              tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
                              --jobs every job. It prints what it leaves, with the option for each kind not
-                             asked for. --dry-run counts and changes nothing. The run is on the audit log with
+                             asked for. --dry-run counts and changes no record. The run is on the audit log with
                              its counts and reason, and on the security log with its counts; a kind that fails
                              is named, the others go on, and the exit status is 1.
                              With the server stopped it works on the database itself, with no listener, no job
@@ -1515,8 +1529,8 @@ pub fn command_usage(command: &str) -> Error {
         "models" => "moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | rekey --method M [--recovery] | recovery-shares | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | secret rm NAME | secret accept NAME|all [--yes] | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE|all --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
              [--socket PATH | --files]"

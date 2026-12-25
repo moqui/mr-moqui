@@ -21,6 +21,14 @@ class SimCallRulesTest {
     }
 
     @Test
+    fun anAnswerIsForTheCallItNamesWhileItRings() {
+        val states = listOf(SimCallRules.STATE_ACTIVE, SimCallRules.STATE_RINGING)
+        assertEquals(1, SimCallRules.ringingNamed(listOf("first", "second"), states, "second"))
+        assertEquals(-1, SimCallRules.ringingNamed(listOf("first", "second"), states, "first"))
+        assertEquals(-1, SimCallRules.ringingNamed(listOf("first", "second"), states, null))
+    }
+
+    @Test
     fun anEmergencyCallbackIsOnlyAnswered() {
         val callback = SimCallRules.controls(SimCallRules.STATE_RINGING, SimCallRules.CAPABILITY_RESPOND_VIA_TEXT, true, 1, false, false)
         assertTrue(callback.answer)

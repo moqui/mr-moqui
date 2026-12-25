@@ -433,6 +433,77 @@ fn a_command_over_a_mesh_never_widens_its_own_access() {
     assert!(!over_ip());
 }
 
+/// What follows from ending a relationship or closing a room goes over a mesh too: an invitation, a link, a share or a
+/// grant is ended by it, by a value, a service or an update of several, and is not made, widened or opened again.
+#[test]
+fn a_command_over_a_mesh_ends_what_lets_someone_in_and_opens_nothing() {
+    const LINK: &str = "moqui.chat.ChatInviteLink";
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    crate::service::load_definitions().unwrap();
+    let _authz = ctx.disable_authz();
+    let now = now_millis();
+    let link = |id: &str| {
+        [
+            ("chatInviteLinkId", Value::string(id)),
+            ("expireDate", stamp(now + 60_000)),
+        ]
+    };
+    for id in ["L1", "L2", "L3"] {
+        made(&facade, LINK, &link(id)).unwrap();
+    }
+    ctx.set_mesh_origin("S1");
+    let set = |id: &str, fields: &[(&str, Value)]| -> Result<(), LibError> {
+        let mut row = facade
+            .find(LINK)?
+            .eq("chatInviteLinkId", Value::string(id))
+            .one()?
+            .unwrap();
+        for (field, value) in fields {
+            row.set(*field, value.clone());
+        }
+        row.update(&facade)
+    };
+    assert!(made(&facade, LINK, &link("L4")).is_err(), "a new one");
+    assert!(
+        set("L1", &[("expireDate", stamp(now + 120_000))]).is_err(),
+        "a later end"
+    );
+    assert!(set("L1", &[("expireDate", Value::Null)]).is_err(), "no end");
+    let ended = ("revokedDate", stamp(now));
+    assert!(
+        set("L1", &[ended.clone(), ("chatRoomId", Value::string("R"))]).is_err(),
+        "more than its end"
+    );
+    set("L1", &[("expireDate", stamp(now + 30_000))]).expect("a sooner end");
+    set("L1", &[ended.clone(), ("revokedByUserId", Value::string("ann"))]).expect("revoked");
+    assert!(set("L1", &[("revokedDate", Value::Null)]).is_err(), "opened again");
+    let parameters = BTreeMap::from([
+        ("chatInviteLinkId".to_string(), Value::string("L2")),
+        ("revokedDate".to_string(), stamp(now)),
+    ]);
+    crate::service::call::sync(&format!("update#{LINK}"), &parameters).expect("by a service");
+    facade
+        .find(LINK)
+        .unwrap()
+        .eq("chatInviteLinkId", Value::string("L3"))
+        .update_all([("revokedDate".to_string(), stamp(now))])
+        .expect("by an update of several");
+    let open = facade
+        .find(LINK)
+        .unwrap()
+        .eq("revokedDate", Value::Null)
+        .count()
+        .unwrap();
+    assert_eq!(open, 0);
+}
+
 #[test]
 fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
     let ctx = ExecutionContextFactory::test_context_in(
@@ -681,6 +752,14 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.basic.DataSource",
         "moqui.security.UserPasswordHistory",
         "moqui.security.UserResetPassword",
+        "mantle.party.UserInvitation",
+        "mantle.party.UserInvitationGroup",
+        "mantle.party.ExternalAccessContact",
+        "mantle.work.calendar.CalendarShare",
+        "mantle.party.contact.ContactBookShare",
+        "moqui.terminal.TerminalSessionShare",
+        "moqui.edge.EdgeClient",
+        "moqui.server.instance.AppInstancePairing",
     ] {
         assert!(guarded_write(entity), "{entity}");
     }
@@ -690,6 +769,9 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.database.DatabaseAudit",
         "moqui.chat.ChatRoomMember",
         "moqui.agent.AgentRun",
+        "moqui.agent.AgentApproval",
+        "moqui.maps.LocationShare",
+        "moqui.security.public.VerifiedAddress",
         "moqui.resource.wiki.WikiPageHistory",
         "moqui.screen.form.FormResponse",
         "moqui.etl.EtlRun",
@@ -788,7 +870,7 @@ fn a_command_key_ends_with_the_device_that_made_it() {
         )
         .unwrap();
     }
-    move_device_key(&facade, "PHONE", "PHONE_RENEWED");
+    move_device_key(&facade, "PHONE", "PHONE_RENEWED").unwrap();
     let kept = load_address(&facade, "CA1").unwrap().unwrap();
     assert!(
         matches!(kept.key, Key::Good(_)) && kept.admin_enabled,

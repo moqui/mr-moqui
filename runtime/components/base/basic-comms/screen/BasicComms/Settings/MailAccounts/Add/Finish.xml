@@ -35,6 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         const L = (text) => text.length > 255 ? text : ec.l10n.localize(text)
         hasAccount = false
         deliveredHere = false
+        finishError = null
         if (!emailAccountId) return
         const detail = ec.service.sync().name('org.moqui.comms.MailSettingsServices.get#MailAccountDetail').parameter('emailAccountId', emailAccountId).call()
         if (ec.message.hasError() || !detail?.found) { finishError = ec.message.getErrorsString(); ec.message.clearErrors(); return }

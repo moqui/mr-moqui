@@ -481,7 +481,7 @@ function checkSend(p) {
       return refused
     }
     const account = userId ? one('moqui.security.UserAccount', { userId }) : null
-    if (!account || account.disabled === 'Y' || (account.terminateDate && ms(account.terminateDate) <= nowMs())) {
+    if (!account || !ec.user.accountOpen(account.username)) {
       return adderNo('adderNotAllowed', 'The person who added this text member can no longer send texts: a moderator adds them again')
     }
     if (!Array.from(voice('grants', { userId }).numberList || []).includes(from)) {

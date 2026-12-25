@@ -23,10 +23,28 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-# the server's runtime is out of reach; only the worker's temporary profiles are written
-InaccessiblePaths=-/opt/moqui/runtime -/opt/moqui/conf -/opt/moqui/.env -/var/lib/moqui -/etc/moqui
+# The server's runtime, which is /opt/moqui itself, is out of reach: the worker sees an empty directory there with the
+# program alone in it. Only the worker's temporary profiles are written.
+TemporaryFileSystem=/opt/moqui:ro
+BindReadOnlyPaths=/opt/moqui/moqui
+InaccessiblePaths=-/var/lib/moqui -/etc/moqui
 ReadWritePaths=/var/tmp
 LimitCORE=0
+# As moqui.service; no RestrictNamespaces, which Chromium's sandbox needs.
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+# Never this network's own link addresses (a cloud machine's metadata). Better, name what the worker needs and refuse
+# the rest: the node that dials it, the site's address, the calls' media server and the name server.
+#   IPAddressDeny=any
+#   IPAddressAllow=localhost 10.0.0.0/24
+# Where /etc/resolv.conf names a name server at a link-local address (some clouds do), allow that one address:
+#   IPAddressAllow=169.254.169.253
+IPAddressDeny=link-local
 
 [Install]
 WantedBy=multi-user.target

@@ -15,15 +15,20 @@
 //! `moqui operator` on a runtime's files, with no server (plans/archive/Sealed-Secrets.md §3.3): the commands that need
 //! only `seal.json` (`status`, `init`, `rekey`, `rotate-root`, `export-seal`) run in this process on the keeper of the
 //! runtime in the working directory, under the seal file's lock, by the same handler the operator socket runs
-//! ([`super::commands::run`]), and `end-links` works on the runtime's database ([`super::end_links::stopped`]). The others act on a running server and say so. When a server answers on a socket of the
-//! runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the files are
-//! not touched: that server holds the seal, and `--socket` reaches it.
+//! ([`super::commands::run`]), and `end-links`, `secret-accept` and `keyring-reset` work on the runtime's
+//! database ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
+//! of the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the
+//! files are not touched: that server holds the seal, and `--socket` reaches it. What a command changes or gives out is
+//! recorded in the runtime's log files, as a server records it, or for a user who does not own the runtime in the
+//! system's log.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use moqui_core::seal::Keeper;
 use moqui_lib::error::Error;
+use moqui_lib::node::MNode;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -40,6 +45,10 @@ pub(crate) struct Files {
     keeper: Arc<Keeper>,
     runtime: PathBuf,
     framework: PathBuf,
+    /// The merged conf, for its `logging` settings.
+    conf: MNode,
+    /// Whether this process writes the runtime's log files ([`Self::log`]): the command line's, not a test's.
+    logs: bool,
 }
 
 impl Files {
@@ -51,7 +60,9 @@ impl Files {
     /// client does not send to by itself.
     pub(crate) fn open() -> Result<Self, Error> {
         let (runtime, framework) = crate::runtime_framework_dirs();
-        Self::open_in(runtime, &framework)
+        let mut files = Self::open_in(runtime, &framework)?;
+        files.logs = true;
+        Ok(files)
     }
 
     /// [`Self::open`] for the runtime `runtime` with its framework at `framework`.
@@ -83,7 +94,34 @@ impl Files {
             keeper,
             runtime,
             framework: framework.to_path_buf(),
+            conf: gate.conf,
+            logs: false,
         })
+    }
+
+    /// Write the log of a command that changes something to the runtime's log files, so its record is there with the
+    /// server's; a user who does not own the runtime writes nothing in it, and the record goes to the system's log
+    /// ([`super::syslog`]). The terminal shows the errors, and all of it where the command boots the runtime (`all`).
+    fn log(&self, all: bool) {
+        if !self.logs {
+            return;
+        }
+        if all {
+            crate::logging::install();
+        } else {
+            crate::logging::install_with_console(Some(tracing::Level::ERROR));
+        }
+        if self.check_owner().is_ok() {
+            crate::logging::attach_files_by(&self.runtime, |name| {
+                moqui_core::context::conf_env::conf_attribute(&self.conf, &format!("logging@{name}"))
+            });
+        } else if !super::syslog::open() {
+            tracing::error!(
+                "This command is recorded nowhere: the log files of {} are another user's, and this host has no system \
+                 log. Keep note of it",
+                self.runtime.display()
+            );
+        }
     }
 
     /// The seal file worked on.
@@ -105,6 +143,54 @@ impl Files {
             self.check_owner()?;
             return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
         }
+        if command == "keyring-reset" {
+            if request["force"] != Value::Bool(true) {
+                return Err(Error::new(super::commands::RESET_UNACCEPTED));
+            }
+            self.check_owner()?;
+            self.log(true);
+            // the way on where the server does not start, as the database's keys and secrets are of a seal that is lost
+            let purpose = request["name"].as_str().unwrap_or_default().trim().to_string();
+            let opened = Arc::new(AtomicBool::new(false));
+            let (given_up, seen) = (purpose.clone(), Arc::clone(&opened));
+            let answer = super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
+                let keeper = factory
+                    .seal_keeper()
+                    .filter(|keeper| keeper.is_unsealed())
+                    .ok_or_else(|| Error::new("this runtime's seal is not open"))?;
+                seen.store(true, Ordering::SeqCst);
+                super::commands::reset_stopped(&keeper, factory.entity(), &given_up, uid)
+                    .map_err(|err| Error::new(err.message()))
+            });
+            if answer.is_err() && !opened.load(Ordering::SeqCst) {
+                super::commands::reset_not_opened(&purpose, uid);
+            }
+            return answer;
+        }
+        if command == "secret-accept" {
+            let name = moqui_core::seal::secrets::given_name(request["name"].as_str().unwrap_or_default())
+                .map_err(|err| Error::new(err.message()))?
+                .to_string();
+            self.check_owner()?;
+            self.log(true);
+            // a server that does not start for a secret its restored database holds from before is helped here
+            let yes = request["yes"] == Value::Bool(true);
+            let opened = Arc::new(AtomicBool::new(false));
+            let (accepted, seen) = (name.clone(), Arc::clone(&opened));
+            let answer = super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
+                let keeper = factory
+                    .seal_keeper()
+                    .ok_or_else(|| Error::new("this runtime has no seal: it keeps no secret"))?;
+                seen.store(true, Ordering::SeqCst);
+                let agreed = |waiting: &Value| super::client::accept_agreed(waiting, yes);
+                super::commands::accept_stopped(&keeper, factory.entity(), &accepted, uid, agreed)
+                    .map_err(|err| Error::new(err.message()))
+            });
+            if answer.is_err() && !opened.load(Ordering::SeqCst) {
+                super::commands::accept_not_opened(&name, uid);
+            }
+            return answer;
+        }
         let refused = if !ON_FILES.contains(&command.as_str()) || request["take_shares"] == Value::Bool(true) {
             Some(Error::new(format!(
                 "`{}` acts on a running server, and none answers: start it (`moqui` in {}; it waits sealed), then \
@@ -125,6 +211,9 @@ impl Files {
         super::client::scrub(&mut request);
         if let Some(refused) = refused {
             return Err(refused);
+        }
+        if command != "status" {
+            self.log(false);
         }
         let mut answer = super::commands::run(&self.keeper, Access::All, uid, &line);
         if answer["ok"] == Value::Bool(true) {

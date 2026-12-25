@@ -59,6 +59,34 @@ const disabledForGood = field => field("disabled") === "Y" && !field("disabledDa
 const closed = field =>
     disabledForGood(field) || (field("terminateDate") != null && timeOf(field("terminateDate")) <= timeOf(now()))
 const service = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call()
+// What follows a closing, and what the vaults' managers hear: handed over to run once the change is committed
+// (follow#AccountChange). What goes wrong in handing it over is logged, and the change goes on.
+function afterCommit(userId, calls) {
+    ec.message.pushErrors()
+    try {
+        service("org.moqui.impl.UserServices.follow#AccountChange", {calls})
+        if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+    } catch (error) {
+        ec.logger.error("What follows the change of account " + userId + " was not done: " + (error?.message || error))
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+// follow#AccountChange: right after the commit, each in a transaction of its own and as nobody, whoever made the change, so
+// that one that fails, which is logged, neither keeps the account open nor stops the others.
+const FOLLOWERS = [
+    "org.moqui.impl.UserServices.end#IssuedAccess",
+    "org.moqui.public.AccountServices.end#OpenRegistration",
+    "org.moqui.security.VaultServices.tell#VaultManagers"
+]
+function followChange({calls}) {
+    ec.artifactExecution.runAsSystem(() => {
+        for (const {name, parameters} of calls)
+            if (FOLLOWERS.includes(name)) ec.service.special().name(name).parameters(parameters).runOnCommit()
+    })
+    return {}
+}
 // After an update of a UserAccount, whichever service or screen made it.
 function accountChanged(value, before) {
     if (!before || !["disabled", "terminateDate", "emailAddress"].some(name => value.isFieldGiven(name))) return
@@ -69,16 +97,27 @@ function accountChanged(value, before) {
     // a passing end date is no update, so an account past its own is closed when it is disabled too
     const closes = closed(after) && !(disabledForGood(after) ? disabledForGood(earlier) : closed(earlier))
     const moves = !!earlier("emailAddress") && address(after("emailAddress")) !== address(earlier("emailAddress"))
-    // a user who changes their own address keeps the invitations others sent them
-    if (closes || moves)
-        service("org.moqui.impl.UserServices.end#IssuedAccess", {
+    // what an earlier closing did not end, or an end date that passed, does not come back with the account
+    const opens = closed(earlier) && !closed(after)
+    const later = []
+    // an address is moved, and an account opened, only with what went before it ended; a closing stands whatever follows
+    const follow = closes && !moves ? (name, parameters) => later.push({name, parameters}) : service
+    // a user who changes their own address keeps the invitations others sent them, and an account that opens again its
+    // newer ones
+    if (closes || moves || opens)
+        follow("org.moqui.impl.UserServices.end#IssuedAccess", {
             userId,
             emailAddress: earlier("emailAddress"),
-            invitations: closes || ec.user.userId !== userId
+            invitations: closes || (moves && ec.user.userId !== userId),
+            endedByUserId: ec.user.userId
         })
     // enabled or disabled: the account is in somebody's hands and waits for no first verification any more
     if ((after("disabled") || "N") !== (earlier("disabled") || "N"))
-        service("org.moqui.public.AccountServices.end#OpenRegistration", {userId})
+        follow("org.moqui.public.AccountServices.end#OpenRegistration", {userId})
+    // the managers of the vaults its person is a member of hear that it closed, or is open again
+    if (closed(after) !== closed(earlier) || closes)
+        later.push({name: "org.moqui.security.VaultServices.tell#VaultManagers", parameters: {userId}})
+    if (later.length) afterCommit(userId, later)
 }
 
-;({end, accountChanged})
+;({end, accountChanged, followChange})

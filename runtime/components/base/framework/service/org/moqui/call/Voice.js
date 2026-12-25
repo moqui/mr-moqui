@@ -539,7 +539,7 @@ function receive(p) {
   if (menu && !one('moqui.call.IvrMenu', { ivrMenuId: number.routeId })) return { reasonCode: 'notFound' }
   if (queue && !one('moqui.call.CallQueue', { callQueueId: number.routeId })) return { reasonCode: 'notFound' }
   const account = access || group || menu || queue ? null : one('moqui.security.UserAccount', { userId: number.routeId })
-  if (!access && !group && !menu && !queue && (!account || account.disabled === 'Y')) return { reasonCode: 'notFound' }
+  if (!access && !group && !menu && !queue && (!account || !ec.user.accountOpen(account.username))) return { reasonCode: 'notFound' }
   if (!voiceNodes().some((n) => n.instanceId === p.instanceId)) return { reasonCode: 'voiceUnavailable' }
   // the edge node's engine (E8) takes calls only as itself
   if (!edgeAllowed({ instanceId: p.instanceId })) return refuse('notAllowed', 'The edge node takes calls only on its own SIP engine')
@@ -860,7 +860,7 @@ function fallbackOf(number) {
   if (number.routeTypeEnumId === 'PnrUser') {
     const userId = number.routeId
     const account = one('moqui.security.UserAccount', { userId })
-    if (!account || account.disabled === 'Y') return null
+    if (!account || !ec.user.accountOpen(account.username)) return null
     const handling = one('moqui.call.CallHandlingSetting', { userId })
     if (handling && handling.ringMobile === 'Y' && !blank(handling.mobileNumber)) {
       const check = forwardCheck({ phoneNumber: handling.mobileNumber, userId })

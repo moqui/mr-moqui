@@ -29,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
             waits only at its start, at the front and every 15 minutes, which the room's line says) and importDone as
             given, else kept. sync false turns it off: the bridge is
             disabled, and with deleteRooms its rooms are left by their owner, archived, unmapped and their texts deleted by
-            retention within a day. Refused without a device key (deviceKeyRequired), with chat@sim-sync false (syncOff), and
-            for a bad install id or lines (badInstall, badLines).</description>
+            retention within a day. Refused without a device key (deviceKeyRequired), with chat@sim-sync false or an administrator's disable
+            of the user's SIM bridge (syncOff, for this install or a new one of theirs), and for a bad install id or lines (badInstall, badLines).</description>
         <in-parameters>
             <parameter name="installId" required="true"/>
             <parameter name="phoneName"/>

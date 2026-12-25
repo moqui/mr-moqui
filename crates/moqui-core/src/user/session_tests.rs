@@ -683,7 +683,8 @@ fn every_session_ends_with_every_sign_in_by_a_password() {
     let standing = |user: &str| PasswordStanding::of(user).unwrap().unwrap();
     let before = ["ada", "bob"].map(|user| (user, standing(user)));
 
-    assert_eq!(end_every_session(&factory, &facade).unwrap(), (1, 1));
+    let ended = end_every_session(&factory, &facade).unwrap();
+    assert_eq!((ended.accounts, ended.sessions, ended.accounts_not_ended), (1, 1, 0));
     assert!(load_session_optional(&facade, &session_id).is_none());
     for (user, standing) in &before {
         assert!(!standing.holds(user).unwrap(), "{user}, who has no session row, too");
@@ -1742,25 +1743,31 @@ fn signing_out_everywhere_from_elsewhere_ends_both_ids_at_once() {
     }
 }
 
-/// An account that is closed signs neither id in.
+/// An account that is closed, or is not there any more, signs neither id in.
 #[test]
 fn a_closed_account_ends_the_old_id_and_the_new() {
-    let (_lock, ctx, facade, _key) = setup();
-    let _entered = ctx.enter();
-    let factory = Arc::clone(ctx.factory());
-    let ((_, old_cookie), (_, new_cookie), before) = renewed_ada(&factory, &facade);
-    let mut account = facade
-        .find("moqui.security.UserAccount")
-        .unwrap()
-        .eq("userId", Value::string("ada"))
-        .one()
-        .unwrap()
-        .unwrap();
-    account.set("disabled", Value::string("Y"));
-    account.update(&facade).unwrap();
-    assert_eq!(user_of(&factory, &old_cookie, None), Some(None));
-    assert_eq!(user_of(&factory, &new_cookie, None), Some(None));
-    assert_eq!(user_of(&factory, &old_cookie, Some(before)), Some(None));
+    for gone in [false, true] {
+        let (_lock, ctx, facade, _key) = setup();
+        let _entered = ctx.enter();
+        let factory = Arc::clone(ctx.factory());
+        let ((_, old_cookie), (_, new_cookie), before) = renewed_ada(&factory, &facade);
+        let mut account = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string("ada"))
+            .one()
+            .unwrap()
+            .unwrap();
+        if gone {
+            account.delete(&facade).unwrap();
+        } else {
+            account.set("disabled", Value::string("Y"));
+            account.update(&facade).unwrap();
+        }
+        assert_eq!(user_of(&factory, &old_cookie, None), Some(None), "{gone}");
+        assert_eq!(user_of(&factory, &new_cookie, None), Some(None), "{gone}");
+        assert_eq!(user_of(&factory, &old_cookie, Some(before)), Some(None), "{gone}");
+    }
 }
 
 /// The ids a session had are remembered while it lives, the last of them: by a server that has only its row too, and past
@@ -2607,6 +2614,141 @@ fn one_visit_per_bound_session_reuses_a_known_visitor() {
     assert_eq!(count_entity(&facade, VISITOR), 2);
 }
 
+/// `server-stats@visit-enabled` false: no Visit is stored, and scripts and other records see none; the session has a key of
+/// its own instead, which stays its key, and by which its user, and nobody else, ends it from another browser with what a
+/// PASS frontend holds of it.
+#[test]
+fn with_no_visits_a_session_is_ended_by_a_key_of_its_own() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    set_off(&factory, &["visit-enabled"]);
+    let browser = |user: &'static str| {
+        let factory = Arc::clone(&factory);
+        std::thread::spawn(move || {
+            let ctx = factory.new_context();
+            let _entered = ctx.enter();
+            let guard = bind(&factory, None, None, false).unwrap();
+            set_user(user, user);
+            start_deferred_visit().unwrap();
+            assert!(visit_id().unwrap().is_none(), "no visit is named");
+            let key = session_key().unwrap();
+            start_deferred_visit().unwrap();
+            assert_eq!(session_key().as_deref(), Some(key.as_str()));
+            flush_dirty(&factory).unwrap();
+            (guard.session_id(), key)
+        })
+        .join()
+        .unwrap()
+    };
+    let (ada_id, ada_key) = browser("ada");
+    let (bob_id, bob_key) = browser("bob");
+    assert!(ada_key.starts_with(SESSION_KEY) && ada_key.len() <= 40, "{ada_key}");
+    assert_ne!(ada_key, bob_key);
+    assert_eq!(count_entity(&facade, VISIT), 0);
+    assert_eq!(count_entity(&facade, VISITOR), 2);
+    assert_eq!(text(&load_session(&facade, &ada_id), "visitId"), ada_key);
+
+    let _guard = bind(&factory, None, None, false).unwrap();
+    set_user("ada", "ada");
+    start_deferred_visit().unwrap();
+    let own = session_key().unwrap();
+    assert!(end_user_visit(&own)
+        .unwrap_err()
+        .to_string()
+        .contains("current session"));
+    assert!(end_user_visit(&bob_key)
+        .unwrap_err()
+        .to_string()
+        .contains("not one of yours"));
+    assert_eq!(
+        end_user_sessions("ada", Some(std::slice::from_ref(&bob_key))).unwrap(),
+        0
+    );
+    assert!(lock_sessions(&factory).is_live(&bob_id));
+    assert_eq!(end_user_visit(&ada_key).unwrap(), 1);
+    assert!(!lock_sessions(&factory).is_live(&ada_id));
+    assert!(read_row(&facade, &ada_id).unwrap().is_none());
+    // an administrator's end of the named session, and of every one
+    assert_eq!(end_user_sessions("bob", Some(&[bob_key])).unwrap(), 1);
+    assert!(!lock_sessions(&factory).is_live(&bob_id));
+    let (again, _) = browser("bob");
+    assert_eq!(end_user_sessions("bob", None).unwrap(), 1);
+    assert!(!lock_sessions(&factory).is_live(&again));
+}
+
+/// With no visits a sign-in is written before its response: its row alone lists it, and says whose the key is where it is
+/// ended by name from another browser. A session of nobody waits for the flush.
+#[test]
+fn with_no_visits_a_sign_in_is_written_before_its_response() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    set_off(&factory, &["visit-enabled"]);
+    let guard = bind(&factory, None, None, false).unwrap();
+    let id = guard.session_id();
+    save_parameter("k", "v");
+    start_deferred_visit().unwrap();
+    end_request().unwrap();
+    assert!(load_session_optional(&facade, &id).is_none(), "nobody's: later");
+    // written with no user, as by a flush between two requests
+    flush_dirty(&factory).unwrap();
+    set_user("ada", "ada");
+    end_request().unwrap();
+    let row = load_session(&facade, &id);
+    assert_eq!(text(&row, "userId"), "ada");
+    assert_eq!(Some(text(&row, "visitId")), session_key());
+    save_parameter("k", "v2");
+    let before = text(&row, "sessionRevision");
+    end_request().unwrap();
+    assert_eq!(
+        text(&load_session(&facade, &id), "sessionRevision"),
+        before,
+        "a later change waits for the flush"
+    );
+}
+
+/// `server-stats@visitor-enabled` false: no Visitor and no cookie of one, and a cookie from before is not read; the visit
+/// is stored without. Both off, a request stores nothing.
+#[test]
+fn with_no_visitors_there_is_no_visitor_cookie() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    let known = {
+        let guard = bind(&factory, None, Some("missing-visitor"), false).unwrap();
+        guard.visitor_id().unwrap()
+    };
+    assert_eq!((count_entity(&facade, VISITOR), count_entity(&facade, VISIT)), (1, 1));
+    set_off(&factory, &["visitor-enabled"]);
+    let guard = bind(&factory, None, Some(&known), false).unwrap();
+    assert!(guard.visitor_id().is_none() && guard.visitor_cookie_header().is_none());
+    assert!(visit_id().unwrap().is_some());
+    drop(guard);
+    assert_eq!((count_entity(&facade, VISITOR), count_entity(&facade, VISIT)), (1, 2));
+    set_off(&factory, &["visit-enabled", "visitor-enabled"]);
+    let guard = bind(&factory, None, Some(&known), false).unwrap();
+    assert!(guard.visitor_cookie_header().is_none() && visit_id().unwrap().is_none());
+    assert!(session_key().is_some());
+    assert_eq!((count_entity(&facade, VISITOR), count_entity(&facade, VISIT)), (1, 2));
+}
+
+/// A declined request takes back the Visitor it made where no visits are kept.
+#[test]
+fn a_declined_request_takes_back_its_visitor_with_no_visits() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    set_off(&factory, &["visit-enabled"]);
+    let _scope = RequestSessionScope::begin();
+    decline_session();
+    let guard = bind(&factory, None, Some("missing-visitor"), false).unwrap();
+    assert_eq!(count_entity(&facade, VISITOR), 1);
+    take_back_request_visit();
+    assert_eq!(count_entity(&facade, VISITOR), 0);
+    assert!(guard.visitor_id().is_none() && session_key().is_none());
+}
+
 /// The visit gets the client address once: a later request from the same address of the session writes nothing,
 /// and one from a new address writes it.
 #[test]
@@ -3202,6 +3344,14 @@ fn setup_with(
     let facade = crate::testing::open();
     ctx.factory().set_entity(facade.clone());
     (lock, ctx, facade, key)
+}
+
+/// Set these attributes of `server-stats` to `false`.
+fn set_off(factory: &ExecutionContextFactory, names: &[&str]) {
+    let settings = names
+        .iter()
+        .map(|name| (format!("server-stats@{name}"), "false".to_string()));
+    factory.set_conf_overlay(settings.collect());
 }
 
 fn cookie_tests_lock() -> MutexGuard<'static, ()> {

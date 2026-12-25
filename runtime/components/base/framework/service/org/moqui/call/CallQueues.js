@@ -103,7 +103,7 @@ function agentBusy(agent, atMs, offered) {
   if (agent.paused === 'Y') return 'paused'
   if (agent.wrapUpUntilDate && ms(agent.wrapUpUntilDate) > atMs) return 'wrapUp'
   const account = one(ACCOUNT, { userId: agent.userId })
-  if (!account || account.disabled === 'Y') return 'disabled'
+  if (!account || !ec.user.accountOpen(account.username)) return 'disabled'
   if (one(STATUS, { userId: agent.userId })?.inCall === 'Y') return 'inCall'
   if (offered.has(agent.userId)) return 'offered'
   return null
@@ -507,7 +507,7 @@ function storeAgent(p) {
   if (denied) return denied
   if (!one(QUEUE, { callQueueId: p.callQueueId })) return refuse('notFound', 'Queue not found')
   const account = p.userId ? one(ACCOUNT, { userId: p.userId }) : null
-  if (!account || account.disabled === 'Y') return refuse('notFound', 'User not found')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notFound', 'User not found')
   const row = one(AGENT, { callQueueId: p.callQueueId, userId: p.userId })
   const sequenceNum = intOr(p.sequenceNum, row ? intOr(row.sequenceNum, 0) : (rows(AGENT, { callQueueId: p.callQueueId }).length + 1) * 10)
   if (row) {

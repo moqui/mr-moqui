@@ -226,8 +226,16 @@
         return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
     };
 
+    // A link a notification may follow, the same rule as MoquiLib.js's followableLink: a path, or an http, https, mailto or
+    // tel URL, cleaned as a browser reads it; else null.
+    const followableLink = (link) => {
+        const text = String(link == null ? "" : link).replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, "").trim();
+        const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text);
+        return text && (!scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase())) ? text : null;
+    };
+
     const pure = { normalizeDateTime, sentNumber, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
-        datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId };
+        datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId, followableLink };
 
     // ---------- the browser client ----------
 
@@ -1097,9 +1105,10 @@
         if (!data || !data.title || data.showAlert !== true) return;
         notify(data.title, ["success", "warning", "danger"].indexOf(data.type) >= 0 ? data.type : "info");
         const toast = $("#toasts") && $("#toasts").lastElementChild;
-        if (toast && data.link) {
+        const href = followableLink(data.link);
+        if (toast && href) {
             const text = toast.lastChild;
-            const link = el("a", { href: data.link }, data.title);
+            const link = el("a", { href }, data.title);
             if (text && text.nodeType === 3) toast.replaceChild(link, text);
         }
     };

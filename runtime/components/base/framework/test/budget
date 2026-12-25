@@ -18,7 +18,9 @@
 # Dec 16, 2026: server raised further with the user's agreement to the final ./moq test-framework and test-apps of the data
 # model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 42.5 s measured, the higher of the day's two runs,
 # rounded up. A review of regression vs acceptance is due.
-server = 43
+# Dec 25, 2026: server raised with the user's agreement to the full ./moq test-all after the order, task and custom field work and the
+# second security review's fixes: 63.3 s measured, rounded up. Most of it is new specs: account notices, recent sign-ins, factor recovery.
+server = 64
 # Nov 20, 2026: raised with the user's agreement (the measured share, rounded up) for the vaults, sealed start and managed
 # instances build (plans/archive/Vault-Instances.md V0 to V5, M1 to M6; plans/archive/Sealed-Secrets.md S3, S4, S11): client 4.4 s measured, set to 5.
 # Dec 10, 2026: raised 1 s with the user's agreement after the Assist model testing and the Marble duplicates work: 5.2 to 5.4 s measured in ./moq test-framework.

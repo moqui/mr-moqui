@@ -33,6 +33,9 @@ struct Fake {
     sealed: AtomicBool,
     ran: AtomicUsize,
     secrets: Mutex<Vec<String>>,
+    /// The recovery shares held since an automatic init, and the new split of a set made after.
+    held: Option<String>,
+    prepared: AtomicUsize,
 }
 
 impl Managed for Fake {
@@ -81,6 +84,43 @@ impl Managed for Fake {
     fn store_bundle(&self, _values: &Values) -> Result<(), String> {
         Ok(())
     }
+    fn held_shares(&self) -> Option<Vec<Zeroizing<String>>> {
+        self.held.clone().map(|share| vec![Zeroizing::new(share)])
+    }
+    fn prepare_new_shares(&self) -> Result<Vec<Zeroizing<String>>, String> {
+        self.prepared.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![Zeroizing::new("new".to_string())])
+    }
+}
+
+/// The held shares go to the holders as long as none has one: at the first send, and again when that set was refused
+/// for good. A set in place of one that went is a new split, also while the first ones are held still.
+#[test]
+fn the_held_shares_go_only_to_the_first_holders() {
+    use super::shares::{due, split_for};
+    use super::state::ShareSet;
+    let held = Fake {
+        held: Some("held".to_string()),
+        ..Fake::default()
+    };
+    let lost = Fake::default();
+    let sent = |refused| ShareSet {
+        refused,
+        ..ShareSet::default()
+    };
+    for (managed, set, split) in [
+        (&held, None, "held"),
+        (&held, Some(sent(true)), "held"),
+        // a holder of it was replaced
+        (&held, Some(sent(false)), "new"),
+        (&lost, None, "new"),
+        (&lost, Some(sent(true)), "new"),
+    ] {
+        let why = due(set.as_ref(), managed.held.is_some(), 5, true).unwrap();
+        let shares = split_for(managed, why).unwrap();
+        assert_eq!(shares[0].as_str(), split, "{set:?}");
+    }
+    assert_eq!(held.prepared.load(Ordering::SeqCst), 1);
 }
 
 fn command(body: Body) -> Command {
@@ -285,7 +325,9 @@ fn the_link_key_is_kept_owner_only_and_gives_the_same_keys_again() {
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\necho \"$1\" >> '{}'\nLC_ALL=C exec tr 'A-Za-z' 'N-ZA-Mn-za-m'\n",
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1\" in\n  encrypt) \
+                 echo DHzAexF2RZGcSwvqCLwg/iAAAAABAAAADAAAABAAAAABAQEBAQEBAQEBAQEAAAAAgAAAAAAAAAALACMAAgAAAAIAAAACAgIC; \
+                 base64 ;;\n  decrypt) base64 -d | tail -c +73 ;;\nesac\n",
                 log.display()
             ),
         )
@@ -298,10 +340,20 @@ fn the_link_key_is_kept_owner_only_and_gives_the_same_keys_again() {
         let made = LinkKey::load_or_create(&tpm_file, &store, "i").unwrap();
         let again = LinkKey::load_or_create(&tpm_file, &store, "i").unwrap();
         assert_eq!(made.fingerprint(), again.fingerprint());
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "encrypt\ndecrypt\n");
-        // the bytes the stub wrote are not taken as a plain file's seed
-        let plain = LinkKey::load_or_create(&tpm_file, &KeyStore::File, "i").unwrap();
-        assert_ne!(plain.fingerprint(), made.fingerprint());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=moqui-manage-link - -\n\
+             decrypt --name=moqui-manage-link - -\n"
+        );
+        // what the stub wrote is not taken as a plain file's seed
+        assert!(LinkKey::load_or_create(&tpm_file, &KeyStore::File, "i").is_err());
+
+        // one that is not bound to the TPM is not kept
+        std::fs::write(&stub, "#!/bin/sh\nexec base64\n").unwrap();
+        let unbound = dir.join("db").join("unbound_key");
+        let refused = LinkKey::load_or_create(&unbound, &store, "i").unwrap_err();
+        assert!(refused.contains("manage@key-store=\"file\""), "{refused}");
+        assert!(!unbound.exists());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

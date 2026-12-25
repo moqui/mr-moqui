@@ -58,7 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
             const days = (stamp) => stamp ? Math.floor((ec.user.timestampMillis(now) - ec.user.timestampMillis(stamp)) / 86400000) : null
             itemList = Array.from(call('list#VaultItems', {vaultId})?.itemList || []).map(item => Object.assign({}, item, {
                 ageDays: days(item.lastModifiedDate || item.createdDate),
-                wrapText: item.itemKeyWrapEnumId === 'VwDeposit' ? ec.l10n.localize('Deposited: a member takes it in') : ''}))
+                wrapText: item.itemKeyWrapEnumId === 'VwDeposit' ? ec.l10n.localize('Deposited: a member takes it in')
+                    : item.depositOrigin && item.depositOrigin !== 'proved' ? ec.l10n.localize('Taken in without proof that this server deposited it') : ''}))
             depositedCount = itemList.filter(item => item.itemKeyWrapEnumId === 'VwDeposit').length
             leaseList = Array.from(call('list#VaultLeases', {vaultId})?.leaseList || []).map(lease => Object.assign({}, lease, {
                 expiresText: lease.expiresAt ? ec.l10n.format(Number(lease.expiresAt), 'yyyy-MM-dd HH:mm') : '',

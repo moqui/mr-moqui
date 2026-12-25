@@ -65,7 +65,7 @@ fn a_listener_request_takes_its_fields_and_is_kept_unless_it_says_not() {
 }
 
 /// The audit log's lines while `run` runs on this thread.
-fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+pub(in crate::operator) fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[derive(Clone, Default)]
     struct Capture(Arc<Mutex<Vec<String>>>);
     struct Message(String);
@@ -97,6 +97,140 @@ fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
     let result = tracing::subscriber::with_default(capture.clone(), run);
     let lines = lock(&capture.0).clone();
     (result, lines)
+}
+
+/// Each command that changes the seal or a secret, or gives them out, is on the audit log with the peer's uid and how
+/// it ended, and with no passphrase, share or value; one that reads is not.
+#[test]
+fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let (keeper, dir) = keeper("recorded");
+    let ((), lines) = audited(|| {
+        let ran = |uid: u32, request: serde_json::Value| run(&keeper, Access::All, uid, &request.to_string());
+        let made = ran(
+            7,
+            json!({"command": "init", "method": "passphrase", "passphrase": "the first passphrase"}),
+        );
+        assert_eq!(made["ok"], true, "{made}");
+        ran(0, json!({"command": "status"}));
+        ran(0, json!({"command": "export-seal"}));
+        let renew = json!({"command": "recovery-shares"});
+        assert_eq!(
+            ran(8, renew)["ok"],
+            false,
+            "an operator who is not root, and gives nothing"
+        );
+        let renew = json!({"command": "recovery-shares", "current_passphrase": "the first passphrase"});
+        let shown = ran(8, renew);
+        assert_eq!(shown["recovery_shares"].as_array().unwrap().len(), 5);
+        let keep = json!({"command": "recovery-shares-keep", "name": shown["keep"]});
+        // only by the one who was shown them, and once
+        for (uid, kept) in [(9, false), (8, true), (8, false)] {
+            assert_eq!(ran(uid, keep.clone())["ok"], kept);
+        }
+        ran(8, json!({"command": "seal"}));
+        ran(8, json!({"command": "unseal", "passphrase": "another passphrase"}));
+        ran(
+            8,
+            json!({"command": "secret-put", "name": "ops-token", "value": "the token's value"}),
+        );
+        for (command, name) in [
+            ("secret-put", "ops-token=the-value"),
+            ("secret-rm", "the value"),
+            ("rotate", "x"),
+        ] {
+            let refused = ran(8, json!({"command": command, "name": name, "value": "x"}));
+            assert!(
+                refused["ok"] == false && !refused.to_string().contains("the-value"),
+                "{refused}"
+            );
+        }
+        ran(8, json!({"command": "rekey", "method": "another"}));
+        run(&keeper, Access::Status, 9, r#"{"command":"export-seal"}"#);
+        ran(8, json!({"command": "rotate", "name": "all", "emergency": true}));
+        ran(8, json!({"command": "retire", "name": "field.1"}));
+        run(&keeper, Access::Status, 9, r#"{"command":"rotate","name":"field"}"#);
+    });
+    assert_eq!(
+        lines,
+        [
+            r#"Operator command "init --method passphrase" by uid 7: done"#,
+            r#"Operator command "export-seal" by uid 0: done"#,
+            r#"Operator command "recovery-shares" by uid 8: failed"#,
+            r#"Operator command "recovery-shares" by uid 8: a new set shown, not kept yet"#,
+            r#"Operator command "recovery-shares-keep" by uid 9: failed"#,
+            r#"Operator command "recovery-shares-keep" by uid 8: done"#,
+            r#"Operator command "recovery-shares-keep" by uid 8: failed"#,
+            r#"Operator command "seal" by uid 8: asked"#,
+            r#"Operator command "seal" by uid 8: done"#,
+            r#"Operator command "unseal" by uid 8: failed"#,
+            r#"Operator command "secret put ops-token" by uid 8: failed"#,
+            r#"Operator command "secret put (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "secret rm (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "rotate (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "rekey --method (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "export-seal" by uid 9: refused, this user may run only status"#,
+            r#"Operator command "rotate all --emergency" by uid 8: failed: this server does not serve yet"#,
+            r#"Operator command "retire field.1" by uid 8: failed: this server does not serve yet"#,
+            r#"Operator command "rotate field" by uid 9: refused, this user may run only status"#,
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An instance that is paired with a manager makes no recovery shares of its own, whoever asks: its manager gives them
+/// to the holders. One that has yet to pair makes them.
+#[cfg(feature = "manage")]
+#[test]
+fn a_managed_instance_leaves_its_recovery_shares_to_its_manager() {
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let (keeper, dir) = keeper("managed-shares");
+    let ran = |request: serde_json::Value| run(&keeper, Access::All, 0, &request.to_string());
+    ran(json!({"command": "init", "method": "passphrase", "passphrase": "the first passphrase"}));
+    let ask = |instance: &str| {
+        let state = json!({"url": "https://manager.example:8443", "appInstanceId": instance});
+        std::fs::write(dir.join("db/manage_link.json"), state.to_string()).unwrap();
+        ran(json!({"command": "recovery-shares", "current_passphrase": "the first passphrase"}))
+    };
+    assert_eq!(ask("")["recovery_shares"].as_array().unwrap().len(), 5);
+    let refused = ask("prod-1");
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.contains("https://manager.example:8443") && error.contains("recovery group"),
+        "{error}"
+    );
+    // a set that went to the holders is what `init --take-shares` names, once none is held
+    let taken = || ran(json!({"command": "init", "take_shares": true}))["error"].to_string();
+    assert!(!taken().contains("the holders"));
+    let set = json!({"setId": "s", "threshold": 3, "shares": [], "refused": false});
+    let state = json!({"url": "https://manager.example:8443", "appInstanceId": "prod-1", "shareSet": set});
+    std::fs::write(dir.join("db/manage_link.json"), state.to_string()).unwrap();
+    assert!(taken().contains("the holders"), "{}", taken());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A share that opens nothing yet is recorded as taken, and the last one as the unseal it is.
+#[test]
+fn a_share_entered_is_recorded_as_taken_until_the_last_one_unseals() {
+    let (keeper, dir) = keeper("share");
+    let ran = |request: serde_json::Value| run(&keeper, Access::All, 7, &request.to_string());
+    let made = ran(json!({"command": "init", "method": "shamir"}));
+    let shares = made["method_shares"].as_array().unwrap().clone();
+    let ((), lines) = audited(|| {
+        ran(json!({"command": "seal"}));
+        for share in &shares[..3] {
+            assert_eq!(ran(json!({"command": "unseal", "share": share}))["ok"], true);
+        }
+    });
+    assert_eq!(
+        lines[2..],
+        [
+            r#"Operator command "unseal" by uid 7: a share taken, 1 of 3, not unsealed yet"#,
+            r#"Operator command "unseal" by uid 7: a share taken, 2 of 3, not unsealed yet"#,
+            r#"Operator command "unseal" by uid 7: done"#,
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// `listeners` and `listener` are the operator's (root and the operator group), and act on the server this runtime

@@ -436,6 +436,24 @@ impl TransactionManager {
         }
     }
 
+    /// Runs `body` in a transaction of its own, as [`TransactionAttribute::ForceNew`], on a connection taken first and
+    /// waited for no longer than `wait`: for a read that has something to go on with when none is free, on a thread
+    /// that may hold one already. `wait` bounds the wait for one to be returned to the pool, not the connect of a new
+    /// one or the test of an idle one, which take what the driver allows them.
+    ///
+    /// # Errors
+    ///
+    /// Of kind `Unavailable`, with `body` not run, when no connection is free by then; otherwise as [`Self::run`].
+    pub fn run_apart<T, F>(&self, wait: Duration, body: F) -> Result<T, Error>
+    where
+        F: FnOnce() -> Result<T, Error>,
+    {
+        self.run_bounded(true, false, None, || {
+            self.enlist(self.inner.pool.checkout_ordinary_within(wait)?)?;
+            body()
+        })
+    }
+
     /// Ends the innermost `begin` on this thread. A joined call gives its join back and does nothing else.
     ///
     /// For the call that began the frame: runs the cache-flush and feed-insert hooks, commits, returns the
@@ -528,14 +546,7 @@ impl TransactionManager {
         }
         let slot = self.active_conn()?;
         if slot.borrow().is_none() {
-            let mut pooled = self.inner.pool.checkout_ordinary()?;
-            if let Err(err) = pooled.conn().begin() {
-                pooled.discard();
-                return Err(err);
-            }
-            *slot.borrow_mut() = Some(pooled);
-            // Once per frame: the enlisted connection stays until the frame ends.
-            self.install_canceller();
+            self.enlist(self.inner.pool.checkout_ordinary()?)?;
         }
         let mut borrow = match slot.try_borrow_mut() {
             Ok(borrow) => borrow,
@@ -559,6 +570,19 @@ impl TransactionManager {
             let _ = self.mark_rollback_only(info);
         }
         result
+    }
+
+    /// Begin a transaction on `pooled` and make it the active frame's connection, once per frame: it stays until the
+    /// frame ends.
+    fn enlist(&self, mut pooled: PooledConn) -> Result<(), Error> {
+        let slot = self.active_conn()?;
+        if let Err(err) = pooled.conn().begin() {
+            pooled.discard();
+            return Err(err);
+        }
+        *slot.borrow_mut() = Some(pooled);
+        self.install_canceller();
+        Ok(())
     }
 
     /// Close the connection enlisted in the active frame when the frame ends, instead of returning it to the pool: a
@@ -729,7 +753,10 @@ impl TransactionManager {
     fn check_force_new(&self) -> Result<(), Error> {
         let parking = usize::from(self.active_conn().is_ok_and(|slot| slot.borrow().is_some()));
         if self.parked_in_thread() + parking > self.park_budget() {
-            return Err(Error::new("park budget exceeded"));
+            return Err(Error::from(crate::error::Error::of_kind(
+                crate::error::ErrorKind::Unavailable,
+                "park budget exceeded",
+            )));
         }
         Ok(())
     }

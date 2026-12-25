@@ -224,8 +224,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="speed" type="number-float" ai-opt-out="true"/>
         <field name="batteryLevel" type="number-integer"><description>The battery of the device that sent it, 0 to 100
             percent, when the device gave one</description></field>
-        <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When the server received it: a viewer reads the trail
-            from when the audience first reached them on, by this time, never the device's (plans/archive/Location-Sharing.md
+        <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When the server received it: a viewer reads the points
+            both taken and received from when the audience first reached them on (plans/archive/Location-Sharing.md
             §3.4)</description></field>
         <relationship type="one" related="moqui.maps.LocationShare"/>
         <index name="LOC_TRAIL_RECEIVED"><index-field name="locationShareId"/><index-field name="receivedDate"/></index>

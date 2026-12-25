@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The FileProvider's one folder (AndroidManifest.xml): the camera captures of a page's file input, in the app's cache
+<!-- The FileProvider's folders (AndroidManifest.xml): the app's own Download folder (Downloads.kt, only on Android 8 and
+     9, which have no other it may write), whose one file the person opens or shares, and the camera captures of a page's file input, in the app's cache
      (wry's RustWebChromeClient.createCaptureFile; SEC-CLI-89, SEC-CLI-110). Nothing on shared storage, nor the whole
      cache. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <cache-path name="captures" path="captures/" />
+  <external-files-path name="downloads" path="Download/" />
 </paths>

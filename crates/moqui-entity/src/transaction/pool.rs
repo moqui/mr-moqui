@@ -544,19 +544,26 @@ impl Pool {
     }
 
     pub(super) fn checkout_ordinary(&self) -> Result<PooledConn, Error> {
-        self.acquire(Class::Ordinary)
+        self.acquire(Class::Ordinary, None)
+    }
+
+    /// [`Self::checkout_ordinary`], waiting no longer than `within` for a connection to come back.
+    pub(super) fn checkout_ordinary_within(&self, within: Duration) -> Result<PooledConn, Error> {
+        self.acquire(Class::Ordinary, Some(within))
     }
 
     pub(super) fn checkout_reserve(&self) -> Result<PooledConn, Error> {
         if self.inner.config.reserve == 0 {
             return Err(Error::new("pool has no reserve connections"));
         }
-        self.acquire(Class::Reserve)
+        self.acquire(Class::Reserve, None)
     }
 
     /// A failed test drops its connection. Once as many have failed as were idle when the checkout began (a server
     /// restart leaves every idle connection dead), the idle list is passed over for a new connection.
-    fn acquire(&self, class: Class) -> Result<PooledConn, Error> {
+    fn acquire(&self, class: Class, within: Option<Duration>) -> Result<PooledConn, Error> {
+        let configured = self.inner.config.acquire_timeout;
+        let timeout = within.map_or(configured, |within| within.min(configured));
         let mut failures = 0usize;
         let mut budget: Option<usize> = None;
         let mut failed_test: Option<Error> = None;
@@ -619,7 +626,7 @@ impl Pool {
                     if let Some(hook) = BEFORE_WAIT.with(std::cell::Cell::take) {
                         hook();
                     }
-                    if !self.wait_for_return(started, notified)? {
+                    if !self.wait_for_return(started, timeout, notified).map_err(unavailable)? {
                         break Err(unavailable(Error::new("timed out waiting for a connection")));
                     }
                 }
@@ -646,8 +653,7 @@ impl Pool {
     /// sent since (a return, or the failed connect of the only connection being opened, between that lock hold and
     /// this one) reached no waiter, so the checkout looks again at once instead of sleeping to its deadline. Every
     /// `notify_all` follows a [`State::note_wake`] under the lock.
-    fn wait_for_return(&self, started: Instant, notified: u64) -> Result<bool, Error> {
-        let timeout = self.inner.config.acquire_timeout;
+    fn wait_for_return(&self, started: Instant, timeout: Duration, notified: u64) -> Result<bool, Error> {
         if timeout.is_zero() {
             return Ok(false);
         }

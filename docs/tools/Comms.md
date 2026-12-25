@@ -554,7 +554,8 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - **Call links.** A link to a meeting for people with no account (Calls, Call links): they open it in a browser and give
   their name, then wait in the lobby until someone in the call lets them in (or come straight in, as the link says).
   The link's address is shown once, when it is made; Open starts its meeting with you as host, and Revoke takes its
-  guests out. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
+  guests out. A link made in a room gives the room's meeting: its call shows in the room and Assist answers there, while
+  the one who made the link is in the room. After they left it the link still works, as a meeting of its own. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
   with Join. Settings, Calls has the microphone, camera and speaker, the ringtone, whether calls start muted
   or with the camera off, and Push to talk, for this browser, and Always relay my calls, for all your devices: a call with one other
   person here goes straight between your devices when it can, and relayed it goes through the server, so they never

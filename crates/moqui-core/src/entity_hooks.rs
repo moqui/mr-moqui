@@ -62,11 +62,15 @@ moqui_entity::hooks::submit! {
         },
         authz_disabled: || ExecutionContext::with_current(|ec| ec.authz_disabled()).unwrap_or(false),
         disable_authz: || ExecutionContext::with_current(|ec| Box::new(ec.disable_authz()) as Guard),
-        push_entity: |name, action, requires_authz, sub_type| {
+        push_entity: |name, action, requires_authz, sub_type, changes| {
             ExecutionContext::with_current(|ec| {
                 // a command over a mesh never widens its own access (plans/archive/Chat-Mesh.md §4.6), authorization or
                 // not
-                if action != "view" && ec.mesh_origin().is_some() && crate::service::mesh_admin::guarded_write(name) {
+                if action != "view"
+                    && ec.mesh_origin().is_some()
+                    && crate::service::mesh_admin::guarded_write(name)
+                    && !(action == "update" && crate::service::mesh_admin::only_ends(name, changes))
+                {
                     tracing::warn!(entity = %name, "a {action} of {name} was refused: not offered over a mesh");
                     return Err(crate::context::Error::new(format!(
                         "{name} is not changed by a command over a mesh"
@@ -79,6 +83,9 @@ moqui_entity::hooks::submit! {
                 ec.set_hit_detail(Some(sub_type), None);
                 Ok(())
             })
+        },
+        judges_update: |name| {
+            crate::service::mesh_admin::ends_by_update(name) && crate::service::mesh_admin::mesh_origin().is_some()
         },
         entity_permitted: |name, action, requires_authz| {
             ExecutionContext::with_current(|_| crate::user::permitted_unfiltered(name, action, requires_authz))

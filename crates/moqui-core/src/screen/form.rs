@@ -177,10 +177,11 @@ impl FormInstance {
 /// that groups its rows does not group them by what the user does not see.
 fn select_attributes(form: &MNode) -> (String, String) {
     let fields = form.children_named("field");
+    // by the name the find selects the field by
     let hide_of = |name: &str| {
         fields
             .iter()
-            .find(|field| field.attribute_is("name", name))
+            .find(|field| super::custom_fields::select_name(field, field.attribute("name").unwrap_or_default()) == name)
             .and_then(|field| field.attribute("hide"))
             .filter(|hide| !hide.trim().is_empty() && hide != "true" && hide != "false")
     };

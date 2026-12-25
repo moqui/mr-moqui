@@ -1708,6 +1708,44 @@ pub fn guarded_write(entity_name: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// The entities of [`GUARDED_ENTITIES`] whose rows let someone in, an invitation, a link, a share or a grant: a command
+/// over a mesh ends one ([`only_ends`]), as when a relationship ends and the contact's access with it.
+const LET_IN: &[&str] = &[
+    "ChatInviteLink",
+    "CallLink",
+    "UserInvitation",
+    "PublicSiteInvitation",
+    "ExternalAccessContact",
+    "ResourceDriveMember",
+    "ResourceShare",
+    "TerminalSessionShare",
+    "CalendarShare",
+    "ContactBookShare",
+];
+
+/// Whether an update of `entity_name` may be one that only ends a row ([`only_ends`]).
+pub(crate) fn ends_by_update(entity_name: &str) -> bool {
+    LET_IN.contains(&entity_name.rsplit('.').next().unwrap_or(entity_name))
+}
+
+/// Whether an update that makes `changes` only ends or revokes an invitation, a link, a share or a grant: its end is set
+/// or comes sooner, or it is marked as revoked. One that changes anything else, an end put later or taken off among it, is
+/// refused as any other write of the entity ([`guarded_write`]).
+pub(crate) fn only_ends(entity_name: &str, changes: &[moqui_entity::hooks::FieldChange<'_>]) -> bool {
+    let millis = crate::user::value_millis;
+    ends_by_update(entity_name)
+        && changes
+            .iter()
+            .any(|(field, ..)| matches!(*field, "thruDate" | "expireDate" | "revokedDate"))
+        && changes.iter().all(|(field, old, new)| match *field {
+            "thruDate" | "expireDate" => millis(new).is_some_and(|end| old.is_null() || millis(old) > Some(end)),
+            "revokedDate" => old.is_null() && !new.is_null(),
+            "revokedByUserId" => old.is_null(),
+            "statusId" => to_plain_string(new).ends_with("Revoked"),
+            _ => false,
+        })
+}
+
 /// The entities of [`guarded_write`] by name, of any use but `configuration` (refused by their use):
 ///
 /// - the mesh: a registered address's switches, key and replay state, its link codes, the trusted mark, the sessions,
@@ -1719,6 +1757,10 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   verifier, and the chat devices and keys that read a user's end-to-end encrypted rooms;
 /// - who holds what: groups and their members and permissions, permissions, capability bundles, artifact groups,
 ///   grants and filters, entity filters, the terminal's OS accounts, and the sign-in providers and their role maps;
+/// - who is let in: chat invite and call links, the applications' invitations of staff and of outside contacts and the
+///   contacts' grants, a terminal session's, a calendar's and a contact book's shares, an edge node's and a managed
+///   instance's pairing, and the leave for an outside pipeline run. An update that only ends an invitation, a link, a
+///   share or a grant goes ([`only_ends`]);
 /// - the keyring and sealed values, and a vault's members, machine access and keys;
 /// - work that runs later as its user: service jobs, their parameters and users, the tx rules' outbox, a scheduled chat
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
@@ -1730,6 +1772,12 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   git repositories and their mirrors and leases, CI environments, runner pools, runners and secrets, deployments,
 ///   external data sources (credentials), a managed instance's actions and its recovery and sealed shares, and a
 ///   deployed component's attestation and history.
+///
+/// This is every write, a service's own among them, so it is not every entity the generic tools leave to its services
+/// (`sensitive::is_write_refused`, which those tools ask over a mesh too): an agent's run and its approvals, a chat
+/// room's members, a log, and the link or grant that an order, an invoice or a closed case makes are written as the
+/// user's work goes on. Left out on purpose, as ordinary work writes them: `AgentApproval`, `ExternalAccessCapability`,
+/// `PublicAccessGrant`, `LocationShare`, `VerifiedAddress` and `StoreDownloadGrant`.
 pub const GUARDED_ENTITIES: &[&str] = &[
     // the mesh
     "ChatAddress",
@@ -1776,6 +1824,20 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ChatInviteLink",
     "CallLink",
     "ChatBridge",
+    // an invitation of the applications and what it gives (mr-mantle's): an account's groups, a site's portal
+    "UserInvitation",
+    "UserInvitationGroup",
+    "PublicSiteInvitation",
+    "ExternalAccessContact",
+    // a terminal session, a calendar and a contact book shared (mr-mantle's the last two), and the pairing of an edge
+    // node and of a managed instance
+    "TerminalSessionShare",
+    "CalendarShare",
+    "ContactBookShare",
+    "EdgeClient",
+    "AppInstancePairing",
+    // the leave for an outside pipeline run
+    "SmithyRunApproval",
     // nontransactional, granting access or running later
     "ResourceDrive",
     "ResourceDriveMember",
@@ -2365,22 +2427,21 @@ pub(crate) fn forget_device_key(facade: &EntityFacade, hashed: &str) {
 }
 
 /// Move the command keys the device key `old_key` made to its renewal `new_key` (both stored hashes), so they end with
-/// it. In a transaction of its own, logged.
-pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) {
-    if old_key.is_empty() || new_key.is_empty() || !crate::entity::info::is_entity_defined(facade, ADDRESS) {
-        return;
+/// it. In the renewal's transaction.
+///
+/// # Errors
+///
+/// Returns an error when a row cannot be read or written; the renewal then fails.
+pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), LibError> {
+    if !crate::entity::info::is_entity_defined(facade, ADDRESS) {
+        return Ok(());
     }
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let moved = super::chat_bridge::force_new(facade, ADDRESS, || {
-        facade
-            .find(ADDRESS)?
-            .eq("commandLoginKey", Value::string(old_key))
-            .disable_authz()
-            .update_all([("commandLoginKey".to_string(), Value::string(new_key))])
-    });
-    if let Err(error) = moved {
-        tracing::error!("mesh admin: the command keys of a renewed device key were not moved: {error}");
-    }
+    facade
+        .find(ADDRESS)?
+        .eq("commandLoginKey", Value::string(old_key))
+        .disable_authz()
+        .update_all([("commandLoginKey".to_string(), Value::string(new_key))])?;
+    Ok(())
 }
 
 /// `end#DeviceCommandKey` (internal): [`forget_device_key`] for an administrator's end of a device key (Identity.js).

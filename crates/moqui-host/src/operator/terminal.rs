@@ -18,7 +18,7 @@
 //! beside its operator socket, which still takes an operator's `unseal` ([`attend`]). The questions and what they do are
 //! the desktop app's ([`crate::parent_seal::open`]): the production seal of a runtime with none or with the dev seal (a
 //! passphrase, and the recovery shares shown once), the passphrase, or the recovery shares and then a new passphrase.
-//! Secrets are read with the echo off ([`super::client::read_secret`]), and the shares are shown on standard error.
+//! Secrets are read with the echo off ([`super::client::secret_line`]), and the shares are shown on standard error.
 
 use std::io::{BufRead as _, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +28,7 @@ use moqui_core::context::Error;
 use moqui_core::seal::{GateRequest, Keeper, MethodKind, Mode, Start, UnsealInput};
 use zeroize::Zeroizing;
 
+use super::client::{new_passphrase_once, secret_line, SecretReader};
 use crate::parent_seal::{Answer, Ask, Parent};
 
 /// Whether this process asks at its terminal ([`install`]).
@@ -151,7 +152,9 @@ fn answer(keeper: &Keeper, ask: &Ask) -> Result<Answer, Error> {
                 eprintln!("{error}");
             }
             eprintln!("The recovery shares opened the seal. Choose a new passphrase for it (Enter keeps the old one).");
-            Ok(new_passphrase().map_or(Answer::Cancel, |passphrase| Answer::Passphrase(passphrase.to_string())))
+            let passphrase = new_passphrase(&mut secret_line)
+                .inspect_err(|err| eprintln!("The seal is open and keeps its old passphrase: {err}"))?;
+            Ok(passphrase.map_or(Answer::Cancel, |passphrase| Answer::Passphrase(passphrase.to_string())))
         }
         Ask::Recovery { shares, threshold } => {
             eprintln!(
@@ -202,7 +205,7 @@ fn make_seal(keeper: &Keeper, dev: bool, first: bool) -> Result<Answer, Error> {
             return Ok(Answer::Cancel);
         }
     }
-    let Some(passphrase) = new_passphrase() else {
+    let Some(passphrase) = new_passphrase(&mut secret_line)? else {
         return Ok(Answer::Cancel);
     };
     // the seal opens as it is made, before its shares are shown: a server's boot waits for them
@@ -215,9 +218,10 @@ fn open_answer(keeper: &Keeper) -> Result<Answer, Error> {
     let status = keeper.status();
     let path = keeper.path().display();
     if status.method == MethodKind::Passphrase.name() && status.entering.is_none() {
-        let Ok(entered) = super::client::read_secret(&format!(
+        let Some(entered) = secret_line(&format!(
             "Passphrase of the seal {path} (r for the recovery shares, Enter to stop): "
-        )) else {
+        ))?
+        else {
             return Ok(Answer::Cancel);
         };
         if entered.as_str() != "r" {
@@ -242,10 +246,11 @@ fn open_answer(keeper: &Keeper) -> Result<Answer, Error> {
     let wanted = usize::from(threshold).saturating_sub(status.entered).max(1);
     let mut shares = Vec::new();
     for number in 1..=wanted {
-        let Ok(share) = super::client::read_secret(&format!(
+        let Some(share) = secret_line(&format!(
             "Recovery share {} of {threshold} (Enter to stop): ",
             status.entered + number
-        )) else {
+        ))?
+        else {
             break;
         };
         shares.push(share.to_string());
@@ -276,13 +281,14 @@ fn wait_before_retry(keeper: &Keeper) {
     }
 }
 
-/// A new passphrase, entered twice, asked again until one is taken; `None` when the operator enters nothing.
-fn new_passphrase() -> Option<Zeroizing<String>> {
+/// A new passphrase, entered twice, asked again until one is taken; `None` when the operator enters nothing. A line that
+/// `read` cannot read ends it with that error.
+fn new_passphrase(read: &mut SecretReader<'_>) -> Result<Option<Zeroizing<String>>, Error> {
     loop {
-        match super::client::new_passphrase() {
-            Ok(passphrase) => return Some(passphrase),
-            Err(err) if err.to_string().contains("nothing was entered") => return None,
-            Err(err) => eprintln!("{err}"),
+        match new_passphrase_once(read)? {
+            None => return Ok(None),
+            Some(Ok(passphrase)) => return Ok(Some(passphrase)),
+            Some(Err(why)) => eprintln!("{why}"),
         }
     }
 }
@@ -301,3 +307,7 @@ fn confirm(prompt: &str, default: bool) -> Result<bool, Error> {
         answer => answer.starts_with('y'),
     })
 }
+
+#[cfg(test)]
+#[path = "terminal_tests.rs"]
+mod tests;

@@ -205,6 +205,32 @@ feature("a GET of sso/logout, setPrefGoLast or createFieldDynamic changes nothin
     },
 })
 
+// The id of a rich-text image is the capability (16 random bytes): whoever is signed in and has it, from a text they
+// read, sees the image, whatever their rights on the file's own records. An id that is not one, or no login, has nothing.
+feature("a rich-text image is sent to a user with view rights only, by its id alone", {
+    given() { requireFixture(VIEW_USER, VIEW_PASSWORD) },
+    when() {
+        const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        const viewer = formSession(VIEW_USER, VIEW_PASSWORD)
+        const made = viewer.post("/richTextImage", {
+            multipart: { contentFile: { fileName: "picture.png", contentType: "image/png", base64: PNG } }, accept: "json" })
+        const url = made.json().url
+        const another = url.slice(0, -1) + (url.endsWith("0") ? "1" : "0")
+        return { url, own: viewer.get(url), other: viewer.get(another), anonymous: session().get(url),
+            // no artifact authorization at all
+            reader: formSession("sec.none.only", "Thistle-ridge-70!").get(url) }
+    },
+    then({ url, own, reader, other, anonymous }) {
+        /^\/richTextImage\/[0-9a-f]{32}$/.test(url)
+        own.status == 200
+        own.header("Content-Type") == "image/png"
+        own.header("Cache-Control").includes("no-store")
+        reader.status == 200
+        other.status == 404
+        anonymous.status == 401
+    },
+})
+
 // plans/archive/Security-Review.md SEC-RTE-05, SEC-FIL-01: /resources is read-only, so its file changes are refused when another
 // site started the request; a read is not
 feature("a /resources file change another site started is refused", {

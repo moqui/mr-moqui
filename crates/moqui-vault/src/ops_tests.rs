@@ -186,7 +186,7 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     let mut rng = TestRng::new("ops-items");
     let mut s = shared(&mut rng);
     let label = json!({ "item_type": "login", "binding": "b", "name": "n" });
-    let seal = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{\"v\":1}" });
+    let seal = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{\"v\":1}" });
     let sealed = call(&mut s.alice, &mut rng, seal).unwrap();
     assert_eq!(sealed["new_item_key"], json!(true));
     let open = json!({ "op": "item_open", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label,
@@ -198,11 +198,11 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     let mut moved = open.clone();
     moved["label"]["binding"] = json!("other");
     assert!(call(&mut s.alice, &mut rng, moved).is_err());
-    let again = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}",
+    let again = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}",
                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
         call(&mut s.alice, &mut rng, again).unwrap()["new_item_key"],
-        json!(false)
+        json!(true)
     );
     assert!(call(
         &mut s.alice,
@@ -226,7 +226,7 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     after["wrapped_item_key"] = rotated["item_keys"][0]["wrapped_item_key"].clone();
     assert_eq!(call(&mut s.alice, &mut rng, after).unwrap()["body"], json!("{\"v\":1}"));
     // The first write after the change makes a new item key, not the old one under the new version.
-    let stale = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 2, "label": label, "body": "{}",
+    let stale = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 2, "label": label, "body": "{}",
                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
         call(&mut s.alice, &mut rng, stale).unwrap()["new_item_key"],
@@ -237,13 +237,175 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
     assert!(call(&mut s.alice, &mut rng, open).unwrap_err().contains("locked"));
 }
 
+/// The revision an item was written as is in its sealed body: an open answers it, and a client that names the highest
+/// it has opened is refused an older copy, but for one it opens as an earlier version.
+#[test]
+fn an_items_revision_is_in_its_body_and_an_older_copy_is_refused() {
+    let mut rng = TestRng::new("ops-revision");
+    let mut s = shared(&mut rng);
+    let mut seal = |revision: u64, body: &str| {
+        let args = json!({ "op": "item_seal", "revision": revision, "vault_id": "v", "item_id": "i", "key_version": 1,
+                           "opened_revision": 1, "body": body });
+        call(&mut s.alice, &mut rng, args)
+    };
+    let second = seal(2, "{\"n\":2}").unwrap();
+    let third = seal(3, "{\"n\":3}").unwrap();
+    assert!(seal(0, "{}").is_err());
+    let open = |sealed: &Value| {
+        json!({ "op": "item_open", "vault_id": "v", "item_id": "i", "key_version": 1,
+                "wrapped_item_key": sealed["wrapped_item_key"], "sealed_body": sealed["sealed_body"] })
+    };
+    let opened = call(&mut s.alice, &mut rng, open(&third)).unwrap();
+    assert_eq!((&opened["revision"], &opened["body"]), (&json!(3), &json!("{\"n\":3}")));
+    let mut again = open(&third);
+    again["seen_revision"] = json!(3);
+    assert!(call(&mut s.alice, &mut rng, again).is_ok());
+    let mut older = open(&second);
+    older["seen_revision"] = json!(3);
+    older["revision"] = json!(4);
+    for op in ["item_open", "item_summary"] {
+        older["op"] = json!(op);
+        let refused = call(&mut s.alice, &mut rng, older.clone()).unwrap_err();
+        assert_eq!(refused, format!("refused: {OLDER_ITEM}"));
+    }
+    older["current"] = json!(false);
+    assert_eq!(call(&mut s.alice, &mut rng, older).unwrap()["revision"], json!(2));
+
+    // the server's row is never behind its body, and a write is above the body opened and the highest seen
+    let mut behind = open(&third);
+    behind["row_revision"] = json!(2);
+    let refused = call(&mut s.alice, &mut rng, behind.clone()).unwrap_err();
+    assert_eq!(refused, format!("refused: {ROW_BEHIND}"));
+    // taking a deposit in moves the row alone
+    behind["row_revision"] = json!(4);
+    assert!(call(&mut s.alice, &mut rng, behind).is_ok());
+    let mut write = |revision: u64, seen: u64| {
+        let args = json!({ "op": "item_seal", "revision": revision, "opened_revision": 3, "seen_revision": seen,
+                           "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}" });
+        call(&mut s.alice, &mut rng, args).map(|_| ())
+    };
+    assert_eq!(write(3, 3), Err(format!("refused: {ROW_BEHIND}")));
+    assert_eq!(write(4, 4), Err(format!("refused: {OLDER_ITEM}")));
+    assert_eq!(write(4, 3), Ok(()));
+}
+
+/// A deposited item says where it came from by the server's lease key: proved to a person who checked that key, told as
+/// not proved to one who has not, and taken in against a checked key only on their word; a removal waits on none.
+#[test]
+fn a_deposit_is_proved_by_the_lease_key_its_person_checked() {
+    let mut rng = TestRng::new("ops-deposit-origin");
+    let mut s = shared(&mut rng);
+    let label = json!({ "item_type": "login", "binding": "AppInstance:1:redis", "name": "redis" });
+    let made = call(
+        &mut s.alice,
+        &mut rng,
+        json!({ "op": "deposit_key_new", "vault_id": "v", "key_version": 1 }),
+    )
+    .unwrap();
+    let hex_of = |name: &str| unhex(made["deposit"][name].as_str().unwrap()).unwrap();
+    let deposit = vault::DepositPublic {
+        vault_id: "v".to_string(),
+        key_version: 1,
+        public: crate::hpke::PublicKey::from_bytes(&hex_of("public")).unwrap(),
+        signer_user_id: "alice".to_string(),
+        signer_key_id: "pk-alice".to_string(),
+        signature: hex_of("signature"),
+    };
+    let item = ItemRef {
+        vault_id: "v",
+        item_id: "d",
+        key_version: 1,
+        label: Some(crate::names::ItemLabel {
+            item_type: "login",
+            binding: "AppInstance:1:redis",
+            name: "redis",
+        }),
+    };
+    let alice = public_of(&s.alice_made, "public").unwrap().verify;
+    let item_key = vault::new_item_key(&mut rng);
+    let wrapped = vault::wrap_item_key_to_deposit(&deposit, &alice, &item_key, item, &mut rng).unwrap();
+    let (server, other) = (SigningKey::random(&mut rng), SigningKey::random(&mut rng));
+    let key_of = |key: &SigningKey| hex(key.verifying_key().as_bytes());
+    let check = call(
+        &mut s.alice,
+        &mut rng,
+        json!({ "op": "key_check_make", "lease_key": key_of(&server), "checked_at": 1,
+                "fingerprint": fingerprint::lease_key(&server.verifying_key()) }),
+    )
+    .unwrap();
+    let body_hash = vault::body_hash(b"the sealed body");
+    let deposited = vault::Deposited {
+        item,
+        revision: 1,
+        body_hash: &body_hash,
+        wrapped: &wrapped,
+    };
+    let genuine = hex(&deposited.sign(&server));
+    let forged = hex(&deposited.sign(&other));
+    let adopt = |signature: &str, lease_key: &str, checks: Value, take: bool| {
+        json!({ "op": "deposit_adopt", "vault_id": "v", "item_id": "d", "key_version": 1, "label": label,
+                "deposit_wrapped_private": made["wrapped_private"], "wrapped_item_key": hex(&wrapped),
+                "revision": 1, "body_hash": hex(&body_hash), "deposit_signature": signature, "lease_key": lease_key,
+                "key_checks": checks, "take_unproved": take })
+    };
+    let mut origin = |request: Value| {
+        call(&mut s.alice, &mut rng, request).map(|answer| answer["origin"].as_str().unwrap().to_string())
+    };
+    let refused = Err(format!("refused: {UNPROVED_DEPOSIT}"));
+    let stated = key_of(&server);
+    assert_eq!(
+        origin(adopt(&genuine, &stated, json!([check]), false)).unwrap(),
+        "proved"
+    );
+    // a deposit from before the server's lease key changed is proved by the check of the key before
+    assert_eq!(
+        origin(adopt(&genuine, &key_of(&other), json!([check]), false)).unwrap(),
+        "proved"
+    );
+    assert_eq!(origin(adopt(&genuine, &stated, json!([]), false)).unwrap(), "unchecked");
+    assert_eq!(origin(adopt(&forged, &stated, json!([check]), false)), refused);
+    assert_eq!(origin(adopt("", &stated, json!([check]), false)), refused);
+    assert_eq!(origin(adopt("not hex", &stated, json!([check]), false)), refused);
+    // signed by neither the key checked nor the server's own; the signature is over the revision and the body, too
+    assert_eq!(origin(adopt(&forged, &stated, json!([]), false)), refused);
+    for (name, value) in [("revision", json!(2)), ("body_hash", json!(hex(&[0; 32])))] {
+        let mut changed = adopt(&genuine, &stated, json!([check]), false);
+        changed[name] = value;
+        assert_eq!(origin(changed), refused);
+    }
+    // the server's lease key is another than the one checked
+    assert_eq!(
+        origin(adopt(&forged, &key_of(&other), json!([check]), false)),
+        Err(format!("refused: {OTHER_LEASE_KEY}"))
+    );
+    assert_eq!(
+        origin(adopt(&forged, &key_of(&other), json!([check]), true)).unwrap(),
+        "otherKey"
+    );
+    let mut asked = adopt(&forged, &stated, json!([check]), false);
+    asked["op"] = json!("deposit_origin");
+    assert_eq!(origin(asked).unwrap(), "refuted");
+    assert_eq!(
+        origin(adopt(&forged, &stated, json!([check]), true)).unwrap(),
+        "refuted"
+    );
+
+    let rotate = json!({ "op": "vault_rotate", "entries": [s.entry], "operational": true, "key_checks": [check],
+        "members": [{ "user_id": "alice", "role": "manage", "key_id": "pk-alice", "public": s.alice_made["public"] }],
+        "lease_key": stated, "deposit_wrapped_private": made["wrapped_private"],
+        "items": [{ "item_id": "d", "label": label, "wrapped_item_key": hex(&wrapped), "deposited": true,
+                    "deposit_signature": "not hex" }] });
+    let rotated = call(&mut s.alice, &mut rng, rotate).unwrap();
+    assert_eq!(rotated["unproved"], json!([{ "item_id": "d", "origin": "refuted" }]));
+    assert_eq!(rotated["item_keys"][0]["origin"], json!("refuted"));
+}
+
 #[test]
 fn a_lease_is_approved_only_under_a_checked_lease_key_and_its_time_limit() {
     let mut rng = TestRng::new("ops-lease");
     let mut s = shared(&mut rng);
     let label = json!({ "item_type": "database-credential", "binding": "AppInstance:1:dbPassword", "name": "db" });
-    let seal =
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}" });
+    let seal = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "label": label, "body": "{}" });
     let sealed = call(&mut s.alice, &mut rng, seal).unwrap();
     let server = SigningKey::random(&mut rng);
     let (_, public) = lease::new_lease_key(&mut rng).unwrap();
@@ -315,7 +477,7 @@ fn check_as(session: &mut Session, rng: &mut TestRng, user: &str, key_id: &str, 
 fn a_recovery_of_k_holders_combines_in_the_module_and_rewraps_to_the_new_key() {
     let mut rng = TestRng::new("ops-recovery");
     let mut s = shared(&mut rng);
-    let seal = json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{\"x\":1}" });
+    let seal = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{\"x\":1}" });
     let sealed = call(&mut s.alice, &mut rng, seal).unwrap();
 
     // Three holders; h0 makes the recovery key, split 2 of 3, after checking the other two.
@@ -641,7 +803,7 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
     let sealed = call(
         &mut s.alice,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "body": body.to_string() }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": body.to_string() }),
     )
     .unwrap();
     let summary = call(
@@ -655,18 +817,12 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
     assert_eq!(summary["fields"], json!({ "username": "ada" }));
     assert!(!summary.to_string().contains("hunter2") && !summary.to_string().contains("1234"));
 
-    // the same key version with an item key made at it is kept; one made at an earlier version is replaced
-    let reseal = |made_at: u64| {
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
-                "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": made_at })
-    };
+    // a personal item's key made at the current key version is kept
+    let reseal = json!({ "op": "item_seal", "revision": 2, "opened_revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
+                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
-        call(&mut s.alice, &mut rng, reseal(1)).unwrap()["new_item_key"],
+        call(&mut s.alice, &mut rng, reseal.clone()).unwrap()["new_item_key"],
         json!(false)
-    );
-    assert_eq!(
-        call(&mut s.alice, &mut rng, reseal(0)).unwrap()["new_item_key"],
-        json!(true)
     );
 
     let forget = json!({ "op": "vault_key_forget", "vault_id": "v", "key_version": 1 });
@@ -675,7 +831,7 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
         json!(true)
     );
     assert_eq!(call(&mut s.alice, &mut rng, forget).unwrap()["forgotten"], json!(false));
-    assert!(call(&mut s.alice, &mut rng, reseal(1)).unwrap_err().contains("locked"));
+    assert!(call(&mut s.alice, &mut rng, reseal).unwrap_err().contains("locked"));
 }
 
 #[test]
@@ -845,7 +1001,7 @@ fn one_time_codes_come_from_the_module_without_the_seed() {
     let sealed = call(
         &mut s.alice,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "o", "key_version": 1, "body": body.to_string() }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "o", "key_version": 1, "body": body.to_string() }),
     )
     .unwrap();
     let item = |op: &str| {
@@ -869,7 +1025,7 @@ fn one_time_codes_come_from_the_module_without_the_seed() {
     let plain = call(
         &mut s.alice,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "n", "key_version": 1, "body": "{\"v\":1,\"fields\":{}}" }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "n", "key_version": 1, "body": "{\"v\":1,\"fields\":{}}" }),
     )
     .unwrap();
     let mut no_seed = item("item_otp");
@@ -1015,7 +1171,7 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
         .unwrap_err()
         .contains("relying party"));
     // a passkey body with no item key of its own to move from: refused, never a key the module did not make
-    let forged = json!({ "op": "item_seal", "vault_id": "v", "item_id": "pk2", "key_version": 1,
+    let forged = json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "pk2", "key_version": 1,
                          "body": json!({ "v": 1, "type": "passkey", "fields": { "rpId": "example.com",
                                          "privateKey": body["fields"]["privateKey"] } }).to_string() });
     assert!(call(&mut session, &mut rng, forged)
@@ -1027,11 +1183,62 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     let resealed = call(
         &mut session,
         &mut rng,
-        json!({ "op": "item_seal", "vault_id": "v", "item_id": "pk1", "key_version": 1, "body": edited.to_string(),
-                "wrapped_item_key": made["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": 1 }),
+        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "pk1", "key_version": 1, "body": edited.to_string(),
+                "wrapped_item_key": made["wrapped_item_key"], "wrapped_key_version": 1 }),
     )
     .unwrap();
     assert_eq!(resealed["new_item_key"], json!(false));
     assert_args["sealed_body"] = resealed["sealed_body"].clone();
     assert!(call(&mut session, &mut rng, assert_args).is_ok());
+}
+
+/// An instance's recovery share opens under the link key the instance named in the sealed value; a delivery signed again
+/// under another key, with the manager naming that one as the instance's, is refused.
+#[test]
+fn a_recovery_share_opens_only_under_the_link_key_the_instance_sealed_with_it() {
+    use crate::managed;
+    let mut rng = TestRng::new("ops-instance-share");
+    let mut bob = Session::default();
+    let made = make(&mut bob, &mut rng, "bob");
+    let public = public_of(&made, "public").unwrap();
+    let (instance, manager) = (SigningKey::random(&mut rng), SigningKey::random(&mut rng));
+    let fingerprint = |key: &SigningKey| managed::link_fingerprint(key.verifying_key().as_bytes());
+    let value = managed::ShareValue {
+        instance_id: "prod-1".to_string(),
+        instance_name: String::new(),
+        link_fingerprint: fingerprint(&instance),
+        set_id: "s".to_string(),
+        index: 1,
+        of: 3,
+        threshold: 2,
+        share: zeroize::Zeroizing::new("share-one".to_string()),
+    };
+    let mut open = |signed_by: &SigningKey| {
+        let sent = delivery::send(
+            "s-1",
+            To {
+                user_id: "bob",
+                key_id: "pk-bob",
+                public: &public,
+            },
+            managed::SHARE_PURPOSE,
+            value.to_text().as_bytes(),
+            crate::delivery::Sender {
+                kind: "instance",
+                id: "prod-1",
+                key: signed_by,
+            },
+            &mut rng,
+        )
+        .unwrap();
+        let request = json!({ "op": "instance_share_open", "delivery": delivery_json(&sent),
+                              "link_public": hex(signed_by.verifying_key().as_bytes()),
+                              "link_fingerprint": fingerprint(signed_by) });
+        call(&mut bob, &mut rng, request)
+    };
+    assert!(open(&manager).unwrap_err().contains("names another link key"));
+    assert_eq!(
+        open(&instance).unwrap()["link_fingerprint"],
+        json!(fingerprint(&instance))
+    );
 }

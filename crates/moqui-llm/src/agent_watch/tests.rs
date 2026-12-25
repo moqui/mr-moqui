@@ -521,6 +521,17 @@ fn a_person_sees_what_their_agents_watch_and_ends_it() {
     assert_eq!(drawer(OTHER, "stopWatch", first.clone()).unwrap_err().status, 404);
     assert_eq!(drawer(USER, "stopWatch", first).unwrap()["stopped"], true);
     assert_eq!(watching(USER).len(), 1);
+    // what a preview stops stands on, as its row does once the preview is over
+    let standing = || bed.facade.watches().standing().len();
+    assert_eq!(standing(), 1);
+    bed.facade.set_sim_active(true);
+    let previewed = super::end(
+        &bed.facade,
+        both[1]["watchId"].as_str().unwrap(),
+        super::EndReason::Stopped,
+    );
+    bed.facade.set_sim_active(false);
+    assert!(previewed.unwrap() && standing() == 1);
     // a conversation put away watches nothing
     drawer(USER, "archive", json!({"conversationId": started.conversation_id})).unwrap();
     assert!(watching(USER).is_empty());

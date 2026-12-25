@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- A chat message in the search index: its room, its sender and its current text. ChatServices indexes it on
         send#Message and edit#Message and deletes it on redact#Message (no DataFeed); search#ChatEvents searches it with
-        a filter of the rooms the user may read: the user's rooms and the public ones (roomVisibilityEnumId CrvUsers). -->
+        a filter of the rooms the user may read, by id: the user's rooms and the ones that are public now. -->
     <moqui.entity.document.DataDocument dataDocumentId="MoquiChatEvent" indexName="moqui" documentName="Chat Message"
             primaryEntityName="moqui.chat.ChatEvent" documentTitle="${bodyText}">
         <fields fieldSeqId="01" fieldPath="chatRoomId"/>

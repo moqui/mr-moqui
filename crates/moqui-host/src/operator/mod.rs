@@ -38,6 +38,8 @@ pub(crate) mod peer;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod socket;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod syslog;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub(crate) mod terminal;
 #[cfg(not(all(feature = "axum", any(feature = "postgres", feature = "mysql"))))]
 #[path = "terminal_off.rs"]

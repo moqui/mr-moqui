@@ -46,7 +46,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What a call's page shows of recording: the policy (enabled, ackRequired), whether the current user may
             record (canRecord), the call's recording going now (recording: callRecordingId, state recording or paused,
             pauseReason, kind, startedDate; null when none), and this leg's notice (myConsent: noticed, ackRequired,
-            acknowledged, withdrawn). A guest passes their credential. A call the user cannot see is "not found".</description>
+            acknowledged, withdrawn). A guest passes their credential, and their recording is its state, pauseReason,
+            ackRequired, kind and period only; lastError is for a host and the recording's owner. A call the user cannot see is "not found".</description>
         <in-parameters>
             <parameter name="callSessionId"/>
             <parameter name="credential"/>

@@ -1041,7 +1041,7 @@ fn evict(facade: &EntityFacade, meta: &ReadMeta, operation: &str, values: &Field
     }
     let views = views_by_member(facade);
     for view in views.get(&meta.full_name).into_iter().flatten() {
-        clear_named(facade, view)?;
+        clear_own(facade, view)?;
     }
     Ok(cached)
 }
@@ -1178,7 +1178,7 @@ fn sweep(facade: &EntityFacade, meta: &ReadMeta, writes: &[(&str, &FieldMap)]) -
     }
     let views = views_by_member(facade);
     for view in views.get(&meta.full_name).into_iter().flatten() {
-        clear_named(facade, view)?;
+        clear_own(facade, view)?;
     }
     Ok(cached)
 }
@@ -1277,6 +1277,8 @@ fn judge(condition: &Condition, values: &FieldMap) -> Option<bool> {
             }
             (!unknown).then_some(false)
         }
+        // every row is in no value, one with an empty field too, as the SQL has it
+        Condition::NotIn(_, list) if list.is_empty() => Some(true),
         Condition::NotIn(name, list) => judge(&Condition::In(name.clone(), list.clone()), values).map(|found| {
             let got_null = field(name).is_none_or(Value::is_null);
             !found && !got_null
@@ -1748,8 +1750,19 @@ pub fn clear_keys_cache(facade: &EntityFacade, entity_name: &str, keys: &[FieldM
     cleared
 }
 
-/// Clear the list and count caches of `full_name`, and those of the views it is a member of.
+/// Clear the list and count caches of `full_name`, and those of the views it is a member of: at the end of a frame that
+/// wrote an entity with no cached find of its own too, since another thread may have cached a view's find meanwhile.
 fn clear_named(facade: &EntityFacade, full_name: &str) -> Result<(), Error> {
+    clear_own(facade, full_name)?;
+    let views = views_by_member(facade);
+    for view in views.get(full_name).into_iter().flatten() {
+        clear_own(facade, view)?;
+    }
+    Ok(())
+}
+
+/// Clear the list and count caches of `full_name` alone.
+fn clear_own(facade: &EntityFacade, full_name: &str) -> Result<(), Error> {
     let (lists, counts) = facade.with_slot(OneCaches::default, |caches| {
         // The fence first, as in `evict`.
         if let Some(generation) = caches.generations.get(full_name) {
@@ -3315,110 +3328,97 @@ pub fn condition_fields(condition: &Condition, fields: &mut std::collections::BT
 }
 
 fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
+    known(condition, fields) == Some(true)
+}
+
+/// Whether the row meets `condition` as SQL tells it: `None` where a comparison is with a field that has no value, or
+/// with a null among the values given, which neither the condition nor its `NOT` finds.
+fn known(condition: &Condition, fields: &FieldMap) -> Option<bool> {
     if let Some(matched) = json_match::matches(condition, fields, false) {
-        return matched;
+        return (matched || !json_match::is_unknown(condition, fields)).then_some(matched);
     }
+    let get = |field: &FieldRef| field_value(fields, &field.name);
+    // the field's value where it has one and the condition gives one
+    let both = |field: &FieldRef, value: &Value| {
+        let got = get(field);
+        (!got.is_null() && !value.is_null()).then_some(got)
+    };
+    let order = |field: &FieldRef, value: &Value, wanted: fn(Ordering) -> bool| {
+        both(field, value).map(|got| cmp_present(&got, value).is_some_and(wanted))
+    };
+    let text = |field: &FieldRef, text: &Value, wanted: fn(&str, &str) -> bool| {
+        both(field, text).map(|got| wanted(&to_plain_string(&got), &to_plain_string(text)))
+    };
     match condition {
-        Condition::Equals(field, expected) => same_value(&field_value(fields, &field.name), expected),
-        Condition::NotEquals(field, expected) => {
-            let got = field_value(fields, &field.name);
-            !got.is_null() && !same_value(&got, expected)
-        }
         // A null value is IS NULL and IS NOT NULL in the SQL, as Java writes it.
-        Condition::Like(field, pattern)
-        | Condition::Contains(field, pattern)
-        | Condition::Begins(field, pattern)
-        | Condition::Between(field, pattern, _)
-            if pattern.is_null() =>
+        Condition::Equals(field, value)
+        | Condition::Like(field, value)
+        | Condition::Contains(field, value)
+        | Condition::Begins(field, value)
+            if value.is_null() =>
         {
-            field_value(fields, &field.name).is_null()
+            Some(get(field).is_null())
         }
-        Condition::NotLike(field, pattern)
-        | Condition::NotContains(field, pattern)
-        | Condition::NotBetween(field, pattern, _)
-            if pattern.is_null() =>
+        Condition::NotEquals(field, value)
+        | Condition::NotLike(field, value)
+        | Condition::NotContains(field, value)
+            if value.is_null() =>
         {
-            !field_value(fields, &field.name).is_null()
+            Some(!get(field).is_null())
         }
-        Condition::Less(field, expected) => {
-            cmp_present(&field_value(fields, &field.name), expected) == Some(Ordering::Less)
-        }
-        Condition::Greater(field, expected) => {
-            cmp_present(&field_value(fields, &field.name), expected) == Some(Ordering::Greater)
-        }
-        Condition::LessEqual(field, expected) => {
-            cmp_present(&field_value(fields, &field.name), expected).is_some_and(|ord| ord != Ordering::Greater)
-        }
-        Condition::GreaterEqual(field, expected) => {
-            cmp_present(&field_value(fields, &field.name), expected).is_some_and(|ord| ord != Ordering::Less)
-        }
-        Condition::In(field, values) => {
-            if values.is_empty() {
-                return false;
-            }
-            let got = field_value(fields, &field.name);
-            values.iter().any(|value| same_value(&got, value))
-        }
-        Condition::NotIn(field, values) => {
-            if values.is_empty() {
-                return true;
-            }
-            let got = field_value(fields, &field.name);
-            !got.is_null() && !values.iter().any(|value| same_value(&got, value))
-        }
+        Condition::Between(field, low, high) if low.is_null() && high.is_null() => Some(get(field).is_null()),
+        Condition::NotBetween(field, low, high) if low.is_null() && high.is_null() => Some(!get(field).is_null()),
+        Condition::Equals(field, value) => both(field, value).map(|got| same_value(&got, value)),
+        Condition::NotEquals(field, value) => both(field, value).map(|got| !same_value(&got, value)),
+        Condition::Less(field, value) => order(field, value, Ordering::is_lt),
+        Condition::Greater(field, value) => order(field, value, Ordering::is_gt),
+        Condition::LessEqual(field, value) => order(field, value, Ordering::is_le),
+        Condition::GreaterEqual(field, value) => order(field, value, Ordering::is_ge),
+        Condition::In(field, values) => in_list(&get(field), values),
+        Condition::NotIn(field, values) => in_list(&get(field), values).map(|found| !found),
         Condition::Between(field, low, high) => {
-            let got = field_value(fields, &field.name);
-            let above = cmp_present(&got, low).is_some_and(|ord| ord != Ordering::Less);
-            let below = cmp_present(&got, high).is_some_and(|ord| ord != Ordering::Greater);
-            above && below
+            every([order(field, low, Ordering::is_ge), order(field, high, Ordering::is_le)])
         }
         Condition::NotBetween(field, low, high) => {
-            let got = field_value(fields, &field.name);
-            let below = cmp_present(&got, low) == Some(Ordering::Less);
-            let above = cmp_present(&got, high) == Some(Ordering::Greater);
-            below || above
+            some([order(field, low, Ordering::is_lt), order(field, high, Ordering::is_gt)])
         }
-        // A caller-bound placeholder has no value to compare.
-        Condition::Bound(..) => false,
-        // Another record, which `parents::meets` reads, and a member of a view, whose rows are not judged in memory.
-        Condition::Exists(_) | Condition::OfMember(..) => false,
-        Condition::Like(field, pattern) => compare_like(&field_value(fields, &field.name), pattern),
-        Condition::NotLike(field, pattern) => !compare_like(&field_value(fields, &field.name), pattern),
-        // As the SQL reads them: the text taken literally, and a null field matches neither.
-        Condition::Contains(field, text) => {
-            text_of(&field_value(fields, &field.name)).is_some_and(|got| got.contains(&to_plain_string(text)))
-        }
-        Condition::NotContains(field, text) => {
-            text_of(&field_value(fields, &field.name)).is_some_and(|got| !got.contains(&to_plain_string(text)))
-        }
-        Condition::Begins(field, text) => {
-            text_of(&field_value(fields, &field.name)).is_some_and(|got| got.starts_with(&to_plain_string(text)))
-        }
-        Condition::IsNull(field) => field_value(fields, &field.name).is_null(),
-        Condition::IsNotNull(field) => !field_value(fields, &field.name).is_null(),
-        Condition::And(list) => list.iter().all(|child| eval_condition(child, fields)),
-        Condition::Or(list) => list.iter().any(|child| eval_condition(child, fields)),
+        Condition::Like(field, pattern) => both(field, pattern).map(|got| compare_like(&got, pattern)),
+        Condition::NotLike(field, pattern) => both(field, pattern).map(|got| !compare_like(&got, pattern)),
+        // As the SQL reads them: the text taken literally.
+        Condition::Contains(field, value) => text(field, value, |got, part| got.contains(part)),
+        Condition::NotContains(field, value) => text(field, value, |got, part| !got.contains(part)),
+        Condition::Begins(field, value) => text(field, value, |got, part| got.starts_with(part)),
+        Condition::IsNull(field) => Some(get(field).is_null()),
+        Condition::IsNotNull(field) => Some(!get(field).is_null()),
+        Condition::And(list) => every(list.iter().map(|child| known(child, fields))),
+        Condition::Or(list) => some(list.iter().map(|child| known(child, fields))),
         Condition::Not(inner) => match moqui_db::sql::json_negation(inner) {
-            Some(opposite) => eval_condition(&opposite, fields),
-            None => !json_match::is_unknown(inner, fields) && !eval_condition(inner, fields),
+            Some(opposite) => known(&opposite, fields),
+            None => known(inner, fields).map(|matched| !matched),
         },
-        Condition::FullText(_, _) => false,
+        // A caller-bound placeholder has no value to compare; another record, which `parents::meets` reads; a member of
+        // a view, whose rows are not judged in memory; a text search.
+        Condition::Bound(..) | Condition::Exists(_) | Condition::OfMember(..) | Condition::FullText(_, _) => {
+            Some(false)
+        }
         // As Java's `WhereCondition.mapMatches`: raw SQL cannot be checked here, so the row stays.
-        Condition::Where(_) => true,
+        Condition::Where(_) => Some(true),
         Condition::CompareFields(left, op, right) => {
-            let ordering = cmp_present(&field_value(fields, &left.name), &field_value(fields, &right.name));
-            match (op, ordering) {
-                (CompareOp::Equals, _) => field_value(fields, &left.name) == field_value(fields, &right.name),
-                (CompareOp::NotEquals, ordering) => ordering.is_some_and(|ord| ord != Ordering::Equal),
-                (CompareOp::Less, ordering) => ordering == Some(Ordering::Less),
-                (CompareOp::Greater, ordering) => ordering == Some(Ordering::Greater),
-                (CompareOp::LessEqual, ordering) => ordering.is_some_and(|ord| ord != Ordering::Greater),
-                (CompareOp::GreaterEqual, ordering) => ordering.is_some_and(|ord| ord != Ordering::Less),
-            }
+            let value = get(right);
+            let got = both(left, &value)?;
+            let ordering = cmp_present(&got, &value);
+            Some(match op {
+                CompareOp::Equals => got == value,
+                CompareOp::NotEquals => ordering.is_some_and(Ordering::is_ne),
+                CompareOp::Less => ordering.is_some_and(Ordering::is_lt),
+                CompareOp::Greater => ordering.is_some_and(Ordering::is_gt),
+                CompareOp::LessEqual => ordering.is_some_and(Ordering::is_le),
+                CompareOp::GreaterEqual => ordering.is_some_and(Ordering::is_ge),
+            })
         }
         Condition::IgnoreCase(inner) => {
             if let Some(matched) = json_match::matches(inner, fields, true) {
-                return matched;
+                return (matched || !json_match::is_unknown(inner, fields)).then_some(matched);
             }
             let upper: FieldMap = fields
                 .iter()
@@ -3427,9 +3427,39 @@ fn eval_condition(condition: &Condition, fields: &FieldMap) -> bool {
                     other => (name.clone(), other.clone()),
                 })
                 .collect();
-            eval_condition(&upper_values(inner.as_ref().clone()), &upper)
+            known(&upper_values(inner.as_ref().clone()), &upper)
         }
     }
+}
+
+/// SQL's `IN`: an empty field, or one not among values of which one is null, is neither in the list nor out of it.
+fn in_list(got: &Value, values: &[Value]) -> Option<bool> {
+    if values.is_empty() {
+        return Some(false);
+    }
+    if got.is_null() {
+        return None;
+    }
+    let found = values.iter().any(|value| same_value(got, value));
+    (found || !values.iter().any(Value::is_null)).then_some(found)
+}
+
+/// SQL's `AND`: a no among the parts is a no, whatever is unknown.
+fn every(parts: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut all = Some(true);
+    for part in parts {
+        match part {
+            Some(false) => return part,
+            None => all = None,
+            Some(true) => {}
+        }
+    }
+    all
+}
+
+/// SQL's `OR`: a yes among the parts is a yes, whatever is unknown.
+fn some(parts: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    every(parts.into_iter().map(|part| part.map(|matched| !matched))).map(|none| !none)
 }
 
 /// The condition with every text value upper-cased, to compare against upper-cased fields.
@@ -3464,11 +3494,6 @@ fn field_value(fields: &FieldMap, name: &str) -> Value {
         Some(value) => value.clone(),
         None => json_match::read(fields, name).unwrap_or(Value::Null),
     }
-}
-
-/// A row's value as text, `None` when it is null.
-fn text_of(value: &Value) -> Option<String> {
-    (!value.is_null()).then(|| to_plain_string(value))
 }
 
 /// Whether a row's value equals a condition's as the database would compare them: the same value, or of other types

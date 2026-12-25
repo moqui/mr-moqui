@@ -336,15 +336,14 @@ function settingsBox(p, create) {
 
 /**
  * The box a number's calls leave messages in when nothing here decided where the call went: the user's it rings (made
- * when they have none; not for a disabled user), or its ring group's fallback box, followed through other groups; null
+ * when they have none; not for a user whose account is closed), or its ring group's fallback box, followed through other groups; null
  * for any other route (Voice.js fallbackOf gives the same).
  */
 function boxOfRoute(phoneNumber) {
   const number = blank(phoneNumber) ? null : one(NUMBER, { phoneNumber })
   if (!number || blank(number.routeId)) return null
   if (number.routeTypeEnumId === 'PnrUser') {
-    const account = one('moqui.security.UserAccount', { userId: number.routeId })
-    return account && account.disabled !== 'Y' ? boxOf(number.routeId, true) : null
+    return accountOpen(number.routeId) ? boxOf(number.routeId, true) : null
   }
   if (number.routeTypeEnumId !== 'PnrRingGroup') return null
   let groupId = number.routeId
@@ -630,6 +629,12 @@ function countBoxFailure(box) {
   return count >= BOX_FAILURES
 }
 
+/** Whether a box's user still has their account: not disabled for good or past its end date; a password's short lock does not close it. */
+function accountOpen(userId) {
+  const account = one('moqui.security.UserAccount', { userId })
+  return !!account && !!ec.user.accountOpen(account.username)
+}
+
 /** The box a number entered on the access number names: the one user its PhoneNumber rings; null for any other. */
 function boxOfNumber(digits) {
   if (digits.length < 4) return null
@@ -653,8 +658,8 @@ function burnCheck(pin) {
  * Internal (the SIP engine): a PIN entered over the phone, for the box of the call (voicemailBoxId, after * in its
  * greeting) or the box a number names (boxNumber, on the access number). An answer, never an error, so the failure counts
  * commit: accepted with the box's new messages (oldest first), or not (blocked when the box or the source is now blocked).
- * A box that does not exist, has no PIN, or is blocked is refused the same way, after the same work, so a caller learns
- * nothing of which boxes exist. Failures are counted per box (VoicemailBox.pin*) and per source (the caller's number).
+ * A box that does not exist, has no PIN, is blocked, or is of a user whose account is closed is refused the same way, after
+ * the same work, so a caller learns nothing of which boxes exist; a ring group's box has no user. Failures are counted per box (VoicemailBox.pin*) and per source (the caller's number).
  */
 function checkPin(p) {
   // the edge node's engine (E8): only for a call whose media is on it, whose PIN then opens the box for that call
@@ -679,6 +684,7 @@ function checkPin(p) {
   let accepted = false
   if (!blocked && box && !blank(box.pinHash) && PIN_PATTERN.test(pin)) accepted = ec.user.passwordsMatch(pin, box.pinHash, 'argon2')
   else burnCheck(pin)
+  if (accepted && !blank(box.userId)) accepted = accountOpen(box.userId)
   if (!accepted) {
     let nowBlocked = blocked
     if (!blocked) {

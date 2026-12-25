@@ -261,7 +261,9 @@ pub fn key() -> Result<Option<Arc<DkimKey>>, String> {
     static KEY: Mutex<Option<Arc<DkimKey>>> = Mutex::new(None);
     let mut kept = lock(&KEY);
     // the handle (plans/archive/Sealed-Secrets.md §3.1): the conf's own key, or the one the seal's store keeps
-    let given = moqui_core::context::conf_env::secret_set(DKIM_KEY);
+    let given = moqui_core::context::conf_env::try_secret(DKIM_KEY)
+        .map_err(|err| format!("{DKIM_KEY} could not be read, and none is made in its place: {err}"))?
+        .filter(|text| !moqui_core::seal::secrets::left_to_store(text));
     if let Some(key) = kept
         .as_ref()
         .filter(|key| given.as_deref().is_some_and(|text| key.text == *text))
@@ -583,8 +585,11 @@ fn roll_dkim_key_as_allowed(
         .is_some_and(|text| text == "true");
     let current = key().map_err(Error::new)?;
     let current_selector = selector();
+    // one that is there and cannot be read is not taken for none: another would be made over it
     let read_next = || -> Result<Option<DkimKey>, Error> {
-        moqui_core::context::conf_env::secret_set(DKIM_KEY_NEXT)
+        moqui_core::context::conf_env::try_secret(DKIM_KEY_NEXT)
+            .map_err(|err| Error::new(format!("the coming DKIM key could not be read: {err}")))?
+            .filter(|text| !text.trim().is_empty() && !text.trim().ends_with("CHANGEME"))
             .map(|text| DkimKey::parse(&text).map_err(Error::new))
             .transpose()
     };

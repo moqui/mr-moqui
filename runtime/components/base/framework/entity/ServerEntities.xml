@@ -87,7 +87,9 @@ along with this software (see the LICENSE.md file). If not, see
             generic-access="none">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
-        <field name="visitId" type="id"/>
+        <field name="visitId" type="id"><description>The session's Visit, or, where the server keeps none
+            (server-stats@visit-enabled false), a key made for this session alone, "session:" and a random id, by which it
+            is listed and ended</description></field>
         <field name="visitorId" type="id"/>
         <field name="locale" type="text-short"/>
         <field name="timeZone" type="text-short"/>
@@ -947,7 +949,8 @@ along with this software (see the LICENSE.md file). If not, see
             of EmailMessages are its own, with their state at the owner (it implements
             OperationServices.find#MailOutcomeOwners); recoverService, when it names one, is the owner's own retry and
             reconciliation of such a message (OperationServices.recover#OwnedMailOutcome), which checks the owner's
-            permission itself: the registration adds no right. A row naming a service that is not there is logged by name
+            permission itself: the registration adds no right. The queue closes such a message only when the owner's answer
+            says it may (abandonEligible). A row naming a service that is not there is logged by name
             when read and left out, and every message is then held for its owner (no retry here) until it answers.</description>
         <field name="ownerKey" type="id" is-pk="true"/>
         <field name="title" type="text-medium"/>

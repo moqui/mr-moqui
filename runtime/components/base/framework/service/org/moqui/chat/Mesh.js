@@ -329,7 +329,8 @@ function revokeUserAddresses(p) {
         const now = ec.user.nowTimestamp
         find(CODE).condition({userId: p.userId, usedDate: null}).condition("expireDate", "greater", now).updateAll({expireDate: now})
     }
-    const rows = Array.from(addresses.list())
+    // not the whole rows, which have the apps' command keys
+    const rows = Array.from(addresses.selectField("chatAddressId").list())
     for (const address of rows) endAddress(address)
     return {revokedCount: rows.length}
 }
@@ -678,7 +679,8 @@ function postLine(p) {
             ec.transaction.commit(began)
         } catch (err) {
             ec.transaction.rollback(began, "A line from a mesh radio was not posted", err)
-            // the same message posted by another worker at once: its mapping's unique key stopped this one
+            // the same message posted by another worker at once in the same room: the unique key (bridge, room, event) of
+            // its mapping stopped this one. Two workers with it for two rooms of the key at once each post it
             const raced = knownOf()
             if (raced) {
                 ec.message.clearErrors()

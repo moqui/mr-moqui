@@ -281,7 +281,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="search" noun="Recipients">
         <description>The recipients the To, Cc and Bcc chips offer for the term: the users of this system (by name or
-            address) and the addresses of the user's recent mail, then what was typed when it is an address. Options
+            address) the user may reach (as CommsServices.search#Users: none of the system's own accounts, no external user,
+            and nobody an app's chat-target provider refuses) and the addresses of the user's recent mail, then what was
+            typed when it is an address. Options
             {value, label, kind address}: value is the address as a header ("Name" &lt;address&gt;). The people, contact
             groups and mailboxes of an app's contact books are its own (its inbox-source answers this operation).</description>
         <in-parameters>
@@ -307,10 +309,24 @@ along with this software (see the LICENSE.md file). If not, see
                 optionList.push({value: clean ? `"${clean}" <${String(address).trim()}>` : String(address).trim(), label: clean ? `${clean} <${String(address).trim()}>` : String(address).trim(), kind: 'address'})
             }
             const userId = ec.user.userId
-            // users of this system, by name or address
-            if (optionList.length < max) for (const account of ec.entity.find('moqui.security.UserAccount').condition(cf.makeCondition([like('username'), like('userFullName'),
-                    like('emailAddress')], 'or')).condition('emailAddress', 'not-equals', null).condition(cf.makeCondition('disabled', 'not-equals', 'Y', true))
-                    .selectField('emailAddress').selectField('userFullName').limit(max).disableAuthz().list()) add(account.emailAddress, account.userFullName)
+            // users of this system, by name or address: the term is text, its % and _ no wildcards; more than a page is read,
+            // so the people left out below seldom leave it short
+            const termText = text.replace(/[\\%_]/g, '\\$&')
+            const has = (field) => cf.makeCondition(field, 'like', `%${termText}%`, false, true)
+            const accounts = Array.from(ec.entity.find('moqui.security.UserAccount').condition(cf.makeCondition([has('username'), has('userFullName'),
+                    has('emailAddress')], 'or')).condition('emailAddress', 'not-equals', null).condition(cf.makeCondition('disabled', 'not-equals', 'Y', true))
+                    .condition('username', 'not-like', '\\_%').selectField('userId').selectField('emailAddress').selectField('userFullName')
+                    .orderBy('^userFullName,^username').limit(Math.min(max * 3, 150)).disableAuthz().list())
+            if (accounts.length) {
+                const ids = accounts.map((account) => account.userId)
+                // a failed check leaves everyone out
+                const outside = ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers').parameter('userIdList', ids).disableAuthz().call()
+                const left = new Set(outside ? Array.from(outside.externalUserIdList || []) : ids)
+                const inside = ids.filter((id) => !left.has(id))
+                if (inside.length) for (const id of ec.service.sync().name('org.moqui.chat.ChatServices.get#RefusedUsers')
+                        .parameters({userIdList: inside, hook: 'chat-target'}).call()?.refusedUserIdList || []) left.add(id)
+                for (const account of accounts) if (!left.has(account.userId) && optionList.length < max) add(account.emailAddress, account.userFullName)
+            }
             // the user's recent correspondents: addresses of the latest mail in the accounts the user reaches
             if (optionList.length < max) {
                 const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').requireNewTransaction(true).call()

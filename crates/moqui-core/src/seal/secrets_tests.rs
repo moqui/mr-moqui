@@ -99,11 +99,22 @@ fn a_secret_value_is_sealed_under_its_name_and_generation_and_a_moved_row_does_n
     assert!(listed.contains(&Listed {
         name: "ops-token".to_string(),
         kind: "value",
-        generation: 2
+        generation: 2,
+        recorded: None,
+        missing: false
     }));
     assert!(remove_from(&again, Some(&facade), "ops-token").unwrap());
-    assert!(row(&facade, "ops-token").is_none());
     assert!(read_from(&again, &facade, "ops-token").unwrap().is_none());
+    let left = |listed: Vec<Listed>| listed.iter().any(|one| one.name == "ops-token");
+    assert!(!left(list_from(&again, Some(&facade)).unwrap()));
+    assert!(ages(&again, &facade)
+        .unwrap()
+        .iter()
+        .all(|(name, _)| name != "ops-token"));
+    assert!(
+        !remove_from(&again, Some(&facade), "ops-token").unwrap(),
+        "removed once"
+    );
 }
 
 #[test]
@@ -236,12 +247,11 @@ fn a_generated_pair_is_made_in_one_transaction_and_a_lost_race_takes_the_winners
     let scratch = Scratch::new();
     let keeper = opened(&scratch, "dev");
     let facade = crate::testing::open();
-    let key = keeper.secret_value_key().unwrap();
     let first = make(CLUSTER_CERT, Made::ClusterPair).unwrap();
-    assert!(create_rows(&key.write, &facade, &first).unwrap());
+    assert!(create_rows(&keeper, &facade, &first).unwrap().is_some());
     // the second member's pair finds the rows there and writes neither half
     let second = make(CLUSTER_KEY, Made::ClusterPair).unwrap();
-    assert!(!create_rows(&key.write, &facade, &second).unwrap());
+    assert!(create_rows(&keeper, &facade, &second).unwrap().is_none());
     let ctx = ExecutionContextFactory::test_context_with_conf(
         r#"<moqui-conf><cluster-member tls-cert="CHANGEME" tls-key="CHANGEME"/></moqui-conf>"#,
     );
@@ -249,6 +259,36 @@ fn a_generated_pair_is_made_in_one_transaction_and_a_lost_race_takes_the_winners
     ctx.factory().set_seal_keeper(Arc::clone(&keeper));
     assert_eq!(ctx.factory().secret(CLUSTER_CERT).unwrap().unwrap(), first[0].1);
     assert_eq!(ctx.factory().secret(CLUSTER_KEY).unwrap().unwrap(), first[1].1);
+}
+
+/// A database an operator gave to another seal (`keyring-reset`) still holds the pair of the one before, which the start
+/// needs: it is made again. A secret an operator put stays as it is, for the seal it is of. A seal the database was not
+/// given to replaces nothing.
+#[cfg(feature = "cluster-tls")]
+#[test]
+fn the_cluster_pair_of_a_seal_that_was_given_up_is_made_again() {
+    let (first_dir, second_dir) = (Scratch::new(), Scratch::new());
+    let facade = crate::testing::open();
+    let conf = r#"<moqui-conf><cluster-member tls-cert="CHANGEME" tls-key="CHANGEME"/></moqui-conf>"#;
+    let secret = |keeper: &Arc<Keeper>, name: &str| {
+        let ctx = ExecutionContextFactory::test_context_with_conf(conf);
+        ctx.factory().set_entity(facade.clone());
+        ctx.factory().set_seal_keeper(Arc::clone(keeper));
+        ctx.factory().secret(name).ok().flatten()
+    };
+    let first = opened(&first_dir, "dev");
+    let before = secret(&first, CLUSTER_CERT).unwrap();
+    write_to(&first, Some(&facade), "ops-token", "x").unwrap();
+    let sealed = field(&row(&facade, "ops-token").unwrap(), "sealedValue");
+
+    let second = opened(&second_dir, "dev");
+    assert!(secret(&second, CLUSTER_CERT).is_none());
+    assert_eq!(secret(&first, CLUSTER_CERT).unwrap(), before);
+    crate::seal::keyring::accept_reset(&second, &facade, "field").unwrap();
+    let after = secret(&second, CLUSTER_CERT).expect("made again");
+    assert_ne!(after, before);
+    assert!(secret(&second, CLUSTER_KEY).is_some());
+    assert_eq!(field(&row(&facade, "ops-token").unwrap(), "sealedValue"), sealed);
 }
 
 /// `moqui operator secret rm` keeps the passes the fields and the connection depend on, and a new crypt pass needs
@@ -270,7 +310,10 @@ fn the_crypt_pass_is_replaced_only_by_force_and_the_guarded_passes_are_not_remov
         assert!(operator_remove(&keeper, Some(&facade), name).is_err(), "{name}");
     }
     write_to(&keeper, Some(&facade), "ops-token", "x").unwrap();
-    assert!(operator_remove(&keeper, Some(&facade), "ops-token").unwrap());
+    assert_eq!(
+        operator_remove(&keeper, Some(&facade), "ops-token").unwrap(),
+        (true, None)
+    );
 }
 
 /// A member whose seal is not the cluster's (it made its own against a shared database) is refused when it reads the
@@ -285,6 +328,220 @@ fn a_seal_under_which_no_stored_secret_opens_is_refused_with_an_alert() {
     let second = opened(&second_dir, "dev");
     let err = read_from(&second, &facade, "ops-token").unwrap_err();
     assert!(err.to_string().contains("not the one"), "{err}");
+    // the callers of the next second get the same, and the rows are read again after it
+    row(&facade, "ops-token").unwrap().delete(&facade).unwrap();
+    let again = read_from(&second, &facade, "ops-token").unwrap_err();
+    assert_eq!(again.to_string(), err.to_string());
+    assert!(!lock(&second.secret_values).due());
+    lock(&second.secret_values).retry_at = None;
+    assert!(read_from(&second, &facade, "ops-token").unwrap().is_none());
+}
+
+/// The keeper of another member of the cluster: the same seal in a runtime of its own.
+fn member_of(scratch: &Scratch, member: &Scratch) -> Arc<Keeper> {
+    let own = file::path_in(&member.0);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::copy(file::path_in(&scratch.0), own).unwrap();
+    opened(member, "dev")
+}
+
+/// The row `backup` as a restored database has it.
+fn restore(facade: &EntityFacade, backup: &crate::entity::EntityValue) {
+    let mut row = facade.make_value(ENTITY).unwrap();
+    for name in ["secretName", "generation", "sealedValue"] {
+        row.set(name, backup.get(name).unwrap().clone());
+    }
+    row.update(facade).unwrap();
+}
+
+/// Read the rows again, as [`REFRESH`] has a server do.
+fn read_again(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Option<String>, Error> {
+    lock(&keeper.secret_values).clear();
+    Ok(read_from(keeper, facade, name)?.map(|value| value.to_string()))
+}
+
+/// What `moqui operator secret accept` does once the operator agreed to what it lists.
+fn accept(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Vec<String>, Vec<String>), Error> {
+    let listed: Vec<_> = waiting(keeper, facade, name)?
+        .into_iter()
+        .map(|one| (one.name, one.held))
+        .collect();
+    let done = operator_accept(keeper, facade, &listed)?;
+    assert_eq!(done.warning, None);
+    Ok((done.taken, done.failed))
+}
+
+fn recorded(keeper: &Keeper, name: &str) -> Option<u64> {
+    keeper.seal_file().unwrap().secret_generations.get(name).copied()
+}
+
+/// `seal.json` names the newest generation of each stored secret, on the member that put it and on the others as they
+/// read it; a database of an earlier time is taken by an operator, once for the whole cluster, or by another put.
+#[test]
+fn a_stored_secret_of_an_earlier_generation_waits_for_an_operator_to_take_it() {
+    let (scratch, member_dir) = (Scratch::new(), Scratch::new());
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    write_to(&keeper, Some(&facade), "other-token", "another").unwrap();
+    let member = member_of(&scratch, &member_dir);
+    let backup = row(&facade, "ops-token").unwrap();
+    write_to(&keeper, Some(&facade), "ops-token", "the second").unwrap();
+    assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+    assert_eq!(recorded(&member, "ops-token"), Some(1));
+    assert_eq!(
+        read_again(&member, &facade, "ops-token").unwrap().as_deref(),
+        Some("the second")
+    );
+    assert_eq!(recorded(&member, "ops-token"), Some(2));
+    // a restart names it still
+    assert_eq!(recorded(&opened(&scratch, "dev"), "ops-token"), Some(2));
+    // nothing waits: accept has nothing to do
+    assert!(accept(&keeper, &facade, "ops-token").is_err());
+    assert_eq!(accept(&keeper, &facade, "all").unwrap(), (vec![], vec![]));
+
+    // the database is restored from the backup
+    restore(&facade, &backup);
+    for server in [&keeper, &member] {
+        let waits = read_again(server, &facade, "ops-token").unwrap_err().to_string();
+        assert!(waits.contains("moqui operator secret accept ops-token"), "{waits}");
+        assert!(row_value(server, &facade, "ops-token").is_err());
+        assert_eq!(
+            read_again(server, &facade, "other-token").unwrap().as_deref(),
+            Some("another"),
+            "the others serve"
+        );
+    }
+    let listed = list_from(&keeper, Some(&facade)).unwrap();
+    let one = listed.iter().find(|one| one.name == "ops-token").unwrap();
+    assert_eq!((one.generation, one.recorded), (1, Some(2)));
+
+    let waits = waiting(&member, &facade, "all").unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!((waits[0].held, waits[0].recorded, waits[0].removed), (1, 2, false));
+    assert!(waits[0].written.ends_with(" UTC"), "{waits:?}");
+    // only as it was listed
+    let changed = operator_accept(&member, &facade, &[("ops-token".to_string(), 7)]).unwrap();
+    assert!(
+        changed.taken.is_empty() && changed.failed[0].contains("changed since it was listed"),
+        "{changed:?}"
+    );
+    let (taken, failed) = accept(&member, &facade, "all").unwrap();
+    assert_eq!((taken, failed), (vec!["ops-token".to_string()], vec![]));
+    for server in [&keeper, &member] {
+        assert_eq!(
+            read_again(server, &facade, "ops-token").unwrap().as_deref(),
+            Some("the first")
+        );
+        assert_eq!(recorded(server, "ops-token"), Some(3));
+    }
+    // or the secret is put again
+    restore(&facade, &backup);
+    assert!(read_again(&keeper, &facade, "ops-token").is_err());
+    write_to(&keeper, Some(&facade), "ops-token", "the third").unwrap();
+    assert_eq!(
+        read_from(&keeper, &facade, "ops-token").unwrap().unwrap().as_str(),
+        "the third"
+    );
+    assert_eq!(generation_of(&row(&facade, "ops-token").unwrap()), 4);
+}
+
+/// A removed secret stays removed on every member, whichever row a restored backup brings, until it is put again.
+#[test]
+fn a_removed_secret_stays_removed_on_every_member() {
+    let (scratch, member_dir) = (Scratch::new(), Scratch::new());
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    let member = member_of(&scratch, &member_dir);
+    let backup = row(&facade, "ops-token").unwrap();
+    assert!(remove_from(&keeper, Some(&facade), "ops-token").unwrap());
+    assert!(read_again(&member, &facade, "ops-token").unwrap().is_none());
+    restore(&facade, &backup);
+    for server in [&keeper, &member] {
+        assert!(read_again(server, &facade, "ops-token").is_err());
+    }
+    write_to(&member, Some(&facade), "ops-token", "the second").unwrap();
+    assert_eq!(
+        read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+        Some("the second")
+    );
+    // a backup from after the removal: what waits is the removal, and taken it is one again
+    assert!(remove_from(&keeper, Some(&facade), "ops-token").unwrap());
+    let removal = row(&facade, "ops-token").unwrap();
+    write_to(&keeper, Some(&facade), "ops-token", "the third").unwrap();
+    restore(&facade, &removal);
+    assert!(waiting(&keeper, &facade, "ops-token").unwrap()[0].removed);
+    assert_eq!(accept(&keeper, &facade, "ops-token").unwrap().0, ["ops-token"]);
+    assert!(read_again(&keeper, &facade, "ops-token").unwrap().is_none());
+}
+
+/// A secret that is put, removed or accepted while `seal.json` cannot be written is so in the database, and the
+/// operator is told; the next read records it.
+#[cfg(unix)]
+#[test]
+fn an_operator_is_told_when_seal_json_could_not_record_a_secret() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return; // root writes in any directory
+    }
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    let put = |value: &str| operator_put(&keeper, Some(&facade), "ops-token", value, false).unwrap();
+    assert_eq!(put("the first"), None);
+    let db = file::path_in(&scratch.0).parent().unwrap().to_path_buf();
+    let mode = |mode| std::fs::set_permissions(&db, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let warning = put("the second");
+    mode(0o700);
+    assert!(warning.unwrap().contains("runtime/db"));
+    assert_eq!(recorded(&keeper, "ops-token"), Some(1));
+    assert_eq!(
+        read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+        Some("the second")
+    );
+    assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+    let backup = row(&facade, "ops-token").unwrap();
+    mode(0o500);
+    let (removed, warning) = operator_remove(&keeper, Some(&facade), "ops-token").unwrap();
+    mode(0o700);
+    assert!(removed && warning.unwrap().contains("runtime/db"));
+    assert!(read_again(&keeper, &facade, "ops-token").unwrap().is_none());
+    restore(&facade, &backup);
+    mode(0o500);
+    let done = operator_accept(&keeper, &facade, &[("ops-token".to_string(), 2)]).unwrap();
+    mode(0o700);
+    assert_eq!(done.taken, ["ops-token"]);
+    assert!(done.warning.unwrap().contains("runtime/db"));
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
+}
+
+/// A clean database under a kept seal has its generated secrets made again, above the generation the seal names.
+#[test]
+fn a_generated_secret_is_made_again_above_the_generation_the_seal_names() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let name = "push/web@vapid-key";
+    let first = crate::testing::open();
+    let made = row_or_create(&keeper, &first, name, || random_secret().unwrap()).unwrap();
+    let clean = crate::testing::open();
+    let listed = list_from(&keeper, Some(&clean)).unwrap();
+    let gone = listed.iter().find(|one| one.name == name).unwrap();
+    assert!(gone.missing && gone.generation == 1, "recorded, and no row");
+    let again = row_or_create(&keeper, &clean, name, || random_secret().unwrap()).unwrap();
+    assert_ne!(made, again);
+    assert_eq!(generation_of(&row(&clean, name).unwrap()), 2);
+    assert_eq!(recorded(&keeper, name), Some(2));
+    assert_eq!(row_or_create(&keeper, &clean, name, || unreachable!()).unwrap(), again);
+    // one that was removed is made again too
+    assert!(remove_from(&keeper, Some(&clean), name).unwrap());
+    row_or_create(&keeper, &clean, name, || random_secret().unwrap()).unwrap();
+    assert_eq!(generation_of(&row(&clean, name).unwrap()), 4);
+    // the database from before is kept as it is, for an operator to take
+    assert!(row_or_create(&keeper, &first, name, || random_secret().unwrap()).is_err());
+    assert_eq!(accept(&keeper, &first, name).unwrap().0, [name]);
+    assert_eq!(row_or_create(&keeper, &first, name, || unreachable!()).unwrap(), made);
 }
 
 /// A script's `System.getProperty` answers no name the store keeps (SEC-SCR-03 extended to SecretValue names).
@@ -298,4 +555,136 @@ fn a_name_the_store_keeps_is_a_secret_name() {
     assert!(is_secret_name("secrets-test-relay-token") && is_secret_name("Secrets-Test-Relay-Token"));
     assert!(is_secret_name("tls-key/example.com") && is_secret_name(EDGE_MEMBER_KEY));
     assert!(!is_secret_name("secrets-test-plain-setting"));
+}
+
+/// The rows are due: [`REFRESH`] is over.
+fn due(keeper: &Keeper) {
+    let mut cache = lock(&keeper.secret_values);
+    cache.loaded_at = Instant::now().checked_sub(LATE);
+    cache.retry_at = None;
+}
+
+fn value(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Option<String> {
+    let value = read_from(keeper, facade, name).unwrap();
+    value.map(|value| value.to_string())
+}
+
+/// `body` in a transaction whose connection is the last one of the pool of `connections` ordinary ones.
+fn with_every_connection_held(facade: &EntityFacade, connections: u32, body: &dyn Fn()) {
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    tx.run(TransactionAttribute::ForceNew, None, || {
+        assert!(row(facade, "ops-token").is_some(), "a connection is taken");
+        match connections {
+            1 => body(),
+            more => with_every_connection_held(facade, more - 1, body),
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// What a transaction sees and nobody else does is not kept for the other threads, nor recorded: the row it found
+/// before another one was put, in a transaction cache and in a snapshot, and one that it wrote and rolls back.
+#[test]
+fn the_secrets_kept_for_the_process_are_read_apart_from_the_callers_transaction() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    for (facade, attribute) in [
+        (crate::testing::open(), TransactionAttribute::ForceCache),
+        (crate::testing::open_snapshot_reads(), TransactionAttribute::ForceNew),
+    ] {
+        write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+        let tx = facade.transactions_for(ENTITY).unwrap();
+        tx.run(attribute, None, || {
+            let rows = facade.find(ENTITY)?.list()?;
+            assert_eq!(rows.len(), 1);
+            assert!(row(&facade, "ops-token").is_some());
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    write_to(&keeper, Some(&facade), "ops-token", "the second").unwrap();
+                    write_to(&keeper, Some(&facade), "new-token", "a new one").unwrap();
+                });
+            });
+            for (name, now) in [("ops-token", "the second"), ("new-token", "a new one")] {
+                assert_eq!(read_again(&keeper, &facade, name).unwrap().as_deref(), Some(now));
+                assert_eq!(row_value(&keeper, &facade, name).unwrap().unwrap().as_str(), now);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(remove_from(&keeper, Some(&facade), "new-token").unwrap());
+    }
+
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "the third").unwrap();
+    let named = recorded(&keeper, "ops-token").unwrap();
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    let ended = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut loaded = row(&facade, "ops-token").unwrap();
+        let sealed = seal_value(
+            &keeper.secret_value_key().unwrap().write,
+            "ops-token",
+            named + 5,
+            Some("loaded"),
+        );
+        loaded.set("generation", Value::I64(i64::try_from(named).unwrap() + 5));
+        loaded.set("sealedValue", Value::string(sealed));
+        loaded.update(&facade)?;
+        assert_eq!(
+            read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+            Some("the third")
+        );
+        assert_eq!(
+            row_value(&keeper, &facade, "ops-token").unwrap().unwrap().as_str(),
+            "the third"
+        );
+        tx.set_rollback_only("the load is given up")
+    });
+    assert!(ended.is_err(), "rolled back");
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the third"));
+    assert_eq!(recorded(&keeper, "ops-token"), Some(named));
+}
+
+/// With every connection of the pool held, and while another thread reads the rows, the values in memory are answered
+/// at once, and read again soon after; the first read of a process is on the caller's connection, for that call alone.
+#[test]
+fn the_secrets_in_memory_are_used_while_the_rows_cannot_be_read() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open_with_row_locks(&[], 4);
+    let member_dir = Scratch::new();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the first"));
+    let member = member_of(&scratch, &member_dir);
+    write_to(&member, Some(&facade), "ops-token", "the second").unwrap();
+
+    due(&keeper);
+    lock(&keeper.secret_values).reading = true;
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the first"));
+    lock(&keeper.secret_values).reading = false;
+
+    let other = opened(&scratch, "dev");
+    with_every_connection_held(&facade, 2, &|| {
+        let began = Instant::now();
+        assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the first"));
+        assert!(!lock(&keeper.secret_values).due(), "not tried again at once");
+        assert!(lock(&keeper.secret_values).late, "logged");
+        // the first read of this one
+        assert_eq!(value(&other, &facade, "ops-token").as_deref(), Some("the second"));
+        assert_eq!(
+            row_value(&other, &facade, "ops-token").unwrap().unwrap().as_str(),
+            "the second"
+        );
+        assert!(lock(&other.secret_values).loaded_at.is_none(), "not kept");
+        assert_eq!(recorded(&other, "ops-token"), Some(1), "nor recorded");
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    });
+    lock(&keeper.secret_values).retry_at = None;
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
+    // of two puts at once the later generation stays, whichever thread is here last
+    let earlier = Zeroizing::new("the first".to_string());
+    keep(&keeper, &facade, "ops-token", 1, Some(earlier));
+    assert_eq!(value(&keeper, &facade, "ops-token").as_deref(), Some("the second"));
+    assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+    assert!(!lock(&keeper.secret_values).late);
 }

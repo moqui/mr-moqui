@@ -77,7 +77,7 @@ feature("what the server serves of a personal vault holds no item's name, type o
         const memberWraps = members.map(m => a.c.call("vault_key_wrap_member", { vault_id: vaultId, key_version: 1,
             member_user_id: m.user_id, member_key_id: m.key_id, member_public: m.public, key_checks: checks(a) }))
         const created = api(a, "POST", "/vaults", { vaultId, vaultKindEnumId: "VkPersonal", lockEnumId: "VlSharedKey", entry, memberWraps })
-        const sealed = a.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, body: JSON.stringify(BODY) })
+        const sealed = a.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, revision: 1, body: JSON.stringify(BODY) })
         const item = api(a, "POST", `/vaults/${vaultId}/items`, { vaultItemId: itemId, keyVersion: 1,
             wrappedItemKey: sealed.wrapped_item_key, bodyCipher: sealed.sealed_body })
         const served = [api(a, "GET", `/vaults/${vaultId}`), api(a, "GET", `/vaults/${vaultId}/items`), api(b, "GET", "/vaults")]
@@ -184,13 +184,13 @@ feature("a removed member gets no wrap, a write at the old key version is refuse
             entry: rotated.entry, itemKeys: rotated.item_keys, memberWraps: rotated.member_wraps })
         const bVault = api(b, "GET", `/vaults/${vaultId}`)
         const bItems = api(b, "GET", `/vaults/${vaultId}/items`)
-        const old = a.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, body: "{}" })
+        const old = a.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, revision: 2, opened_revision: 1, body: "{}" })
         const oldWrite = api(a, "PUT", `/items/${itemId}`, { expectedRevision: 1, keyVersion: 1,
             wrappedItemKey: old.wrapped_item_key, bodyCipher: old.sealed_body })
         const current = api(a, "GET", `/vaults/${vaultId}/items`).itemList[0]
-        // the item key was made at version 1 (itemKeyVersion, which the rotation left): this first write after it makes a new one
-        const sealed = a.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 2, body: JSON.stringify(BODY),
-            wrapped_item_key: current.wrappedItemKey, wrapped_key_version: current.keyVersion, item_key_version: current.itemKeyVersion })
+        // the item key was made at version 1, as its wrap says after the rotation too: this first write after it makes a new one
+        const sealed = a.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 2, revision: 2, opened_revision: 1, body: JSON.stringify(BODY),
+            wrapped_item_key: current.wrappedItemKey, wrapped_key_version: current.keyVersion })
         const newWrite = api(a, "PUT", `/items/${itemId}`, { expectedRevision: 1, keyVersion: 2, newItemKey: sealed.new_item_key,
             wrappedItemKey: sealed.wrapped_item_key, bodyCipher: sealed.sealed_body })
         const cVault = api(c, "GET", `/vaults/${vaultId}`)
@@ -211,5 +211,20 @@ feature("a removed member gets no wrap, a write at the old key version is refuse
         events.includes("VeMemberRemoved")
         events.includes("VeKeyRotated")
         events.includes("VeItemUpdated")
+    }
+})
+
+feature("a member who leaves is given nothing of the vault any more, and the others see that they left", {
+    when() {
+        const { a, c } = users
+        const left = api(c, "POST", `/vaults/${vaultId}/leave`, {})
+        return { left, after: api(c, "GET", `/vaults/${vaultId}`), kept: api(a, "GET", `/vaults/${vaultId}`), userId: c.userId }
+    },
+    then({ left, after, kept, userId }) {
+        left.vaultId == vaultId
+        refused(after, "No vault")
+        kept.leftUserIds.length == 1
+        kept.leftUserIds[0] == userId
+        !kept.memberList.some(m => m.userId == userId)
     }
 })

@@ -60,6 +60,14 @@ feature("a bridged room that is not connected shows its bridge, its external mem
             memberUserIdList: [USER]}).chatRoomId
         const mapped = call(BRIDGES + ".store#RoomBridge", {chatRoomId: room, chatBridgeId: bridge, externalRoomId: "+15550142"})
         const again = call(BRIDGES + ".store#RoomBridge", {chatRoomId: room, chatBridgeId: bridge, externalRoomId: "+15550142"})
+        // its link is a web address; its name changes alone
+        const mapping = () => sys(() => ec.entity.find("moqui.chat.ChatRoomBridge").condition("chatRoomBridgeId", mapped.chatRoomBridgeId).one())
+        const change = (fields) => call(BRIDGES + ".store#RoomBridge", Object.assign({chatRoomBridgeId: mapped.chatRoomBridgeId}, fields))
+        const linked = change({externalRoomUrl: "https://sms.example.com/rooms/142"})
+        const otherScheme = change({externalRoomUrl: "ftp://sms.example.com/rooms/142"})
+        const renamed = change({externalRoomName: "Order line"})
+        const mappingAfter = {url: mapping().externalRoomUrl, name: mapping().externalRoomName}
+        change({externalRoomUrl: "", externalRoomName: ""})
         const ingested = (call(BRIDGES + ".ingest#Event", {chatBridgeId: bridge, token: "spec-token", transactionId: "spec-1",
             itemList: [{itemId: "m1", type: "message", externalRoomId: "+15550142", externalEventId: "sms-1", externalUserId: "+15550199",
                 displayName: "Riley Outside", text: "Is the order ready?"}]}))
@@ -115,11 +123,15 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         ec.user.internalLoginUser("john.doe")
         const ownerRetry = call(BRIDGES + ".retry#Delivery", {chatBridgeDeliveryId: delivery.chatBridgeDeliveryId})
         return {mapped, again, ingested, wrongToken, sent, timeline, roomOut, rooms, room, tui, tuiRooms, view, tuiFailed, adminQvt, adminTui,
-            strangerList, memberRetry, strangerStore, ownerRetry, rawBatch, rawItem}
+            strangerList, memberRetry, strangerStore, ownerRetry, rawBatch, rawItem, linked, otherScheme, renamed, mappingAfter}
     },
     then({mapped, again, ingested, wrongToken, sent, timeline, roomOut, rooms, room, tui, tuiRooms, view, tuiFailed, adminQvt, adminTui,
-            strangerList, memberRetry, strangerStore, ownerRetry, rawBatch, rawItem}) {
+            strangerList, memberRetry, strangerStore, ownerRetry, rawBatch, rawItem, linked, otherScheme, renamed, mappingAfter}) {
         mapped.errors == ""
+        linked.errors == ""
+        otherScheme.reasonCode == "badLink"
+        renamed.errors == ""
+        mappingAfter.url == "https://sms.example.com/rooms/142" && mappingAfter.name == "Order line"
         again.reasonCode == "mappingExists"
         ingested.errors == ""
         ingested.outcomeList[0].outcome == "accepted"

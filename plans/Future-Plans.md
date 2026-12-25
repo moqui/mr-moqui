@@ -867,7 +867,7 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
 
 ## Custom fields
 
-From [Order-Task-Screens](Order-Task-Screens.md) (part B). The user held this for later on 2026-12-23.
+From [Order-Task-Screens](archive/Order-Task-Screens.md) (part B). The user held this for later on 2026-12-23.
 
 - **Carrying values to a record of another kind.** A copy of the same kind of record keeps its custom fields; a record made from one of
   another kind starts with none. There are many cases: an order to its invoice, shipment, return or payment, and the lines of each; a
@@ -881,7 +881,7 @@ From [Order-Task-Screens](Order-Task-Screens.md) (part B). The user held this fo
 
 ## Answering a work item's notice by mail
 
-From [Order-Task-Screens](Order-Task-Screens.md) (C.4, T12). A person answers the mail of a notice and the answer becomes a comment, with optional
+From [Order-Task-Screens](archive/Order-Task-Screens.md) (C.4, T12). A person answers the mail of a notice and the answer becomes a comment, with optional
 command lines. It is built and not merged: branch `otc/commands` in mr-moqui, mr-mantle, mr-boss and mr-l10n. The user moved it past 0.1.0 on
 2026-12-24, when its fifth review found another way to pass a person's rights on. Commit commands are merged and do not need it. Its entities
 are new ones (`WorkItemReplyToken`, `WorkItemReply`), so adding them after the release costs no migration.
@@ -899,7 +899,7 @@ copy, a true answer held without telling its sender, and four small ones. Before
 
 ## Small points left by the order and task work
 
-From [Order-Task-Screens](Order-Task-Screens.md), found in its reviews in December 2026. None is new with that work unless it says so.
+From [Order-Task-Screens](archive/Order-Task-Screens.md), found in its reviews in December 2026. None is new with that work unless it says so.
 
 - **Specs with the organization filters on.** Specs run with authorization off, so they do not show what the filters hide; run once with them on, they
   showed six faults. A mode of the test kit (`moqui test --filters`) would sign in the users of a component as its data has them. All of mr-mantle takes
@@ -916,11 +916,27 @@ From [Order-Task-Screens](Order-Task-Screens.md), found in its reviews in Decemb
 - **Views.** `AssetIssuanceOriginFacilityAndOwnerDetail` gives an issuance once for each party that the owner owns; nothing uses it.
 - **Encrypted fields** of a record that is passed whole to a template or theme are opened there (`snapshot_json`, `json_of`), and
   `AgentToolCall.inverseJson` is stored in clear.
+- **What waits while a card gateway answers** (new). An organization that guards its postings (`postingGuardEnabled`, off by default) has its books
+  locked while a pack, an invoice or a capture by hand takes a card's money, so that the transaction which has the money is never the one that fails.
+  Whoever else posts for it waits until the gateway answers: another invoice, pack, check or card, a journal entry, stock received; after 60 seconds they
+  fail and try again. Without the guard only a few wait, as before. A trial that charged the card after the invoice was committed ended every one of these
+  waits (326 rounds at once without a fault, 194 of 201 payment features passed). Its cost: a capture locks the payment before the organization, against
+  the one order of locks, and a server that stops between the commit and the charge leaves an issued invoice with a card nobody charges, which the daily
+  job must take up. Who may charge is to be settled too. Estimate: 150 to 250 lines with specs, a batch of its own.
+- **Late charges and discounts** (new). A purchase's late charge is not billed by itself, and a late discount alone blocks a return until it is reversed.
+  A late charge under a line already credited in part is not credited. A supplier's returned piece worth less than the smallest coin cannot be settled
+  alone; with the next piece it can.
+- **A capture by hand on a cancelled order** charges a released card again without a word, for who may edit payments or the order, over REST or on a stale
+  page of Marble's. Refusing it once the order has ended is advised; the owner's choice.
+- **An order line written directly** (entity REST, a script), not by Mantle's services, can deadlock with a rule of its order. A shipment made while its
+  order is invoiced and packed at once may fail to pack; pressed again it goes.
+- **Two older cancel services**, `cancel#InvoiceAndPayments` and `cancel#PaymentAndInvoices`, are called by specs alone, now that a person's cancel goes
+  through `change#InvoiceState` and `cancel#PaymentWithInvoices`. They may go.
 - **The order page after a cancel** shows a released authorization until it is reloaded, as the release runs after the commit.
 
 ## One day for everyone on an order
 
-From [Order-Task-Screens](Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
+From [Order-Task-Screens](archive/Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
 user's own time zone, so users in different zones can see different days for one order, and an order can be late for one of them and not
 yet for another. The seller's day for everyone (the time zone of the selling organization, or of the facility it ships from) would be one
 day in every app, for the customer too. It has to change every order screen, list, form, alert and email together, with the days already

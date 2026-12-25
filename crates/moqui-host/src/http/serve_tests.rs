@@ -35,8 +35,8 @@ use crate::guard::Guard;
 use crate::http::ListenLimits;
 use crate::tls;
 
-/// The app the listener serves: `/` names the Host it read and whether the request came over TLS; `/ws` echoes
-/// WebSocket text.
+/// The app the listener serves: `/` names the Host it read and whether the request came over TLS; `/wait` never answers;
+/// `/ws` echoes WebSocket text.
 fn app() -> Router {
     Router::new()
         .route(
@@ -52,6 +52,7 @@ fn app() -> Router {
                 format!("host={host} tls={tls} uri={}", request.uri())
             }),
         )
+        .route("/wait", get(std::future::pending::<()>))
         .route(
             "/ws",
             any(|upgrade: WebSocketUpgrade| async move {
@@ -276,6 +277,12 @@ async fn a_refusal_closes_the_connection_with_a_goaway() {
 async fn an_idle_connection_is_closed_after_the_header_timeout() {
     let listener = listen("h2-idle", plain_app, true).await;
     let mut send = listener.h2().await;
+    send.ready().await.unwrap();
+    // a request its client gave up is not in flight
+    let given_up = send.send_request(get_request("https://localhost/wait"));
+    assert!(tokio::time::timeout(Duration::from_millis(100), given_up)
+        .await
+        .is_err());
     send.ready().await.unwrap();
     let response = send.send_request(get_request("https://localhost/")).await.unwrap();
     assert_eq!(response.status(), 200);

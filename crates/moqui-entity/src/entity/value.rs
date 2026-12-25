@@ -1417,7 +1417,10 @@ impl EntityFacade {
         let untouched = before.is_some_and(BTreeMap::is_empty) && !has_defaults && rules.is_empty();
         // Decided before missing fields are filled from the current row: its stamp is not the caller's version.
         let no_version = guarded && !untouched && values.get(STAMP).is_none_or(Value::is_null);
-        let reads_row = !untouched && (reads_row || load_feed::feed_wants_old(self, entity_name));
+        let reads_row = !untouched
+            && (reads_row
+                || load_feed::feed_wants_old(self, entity_name)
+                || (crate::hooks::get().judges_update)(entity_name));
         // The fields the caller set, for the ECA rules ([`EntityValue::is_field_given`]): each one set since a
         // value was read, else each one it holds; not a default, nor a stored field the update fills in below.
         let given: Option<BTreeSet<Arc<str>>> = (!rules.is_empty()).then(|| match set {
@@ -2044,7 +2047,13 @@ impl EntityFacade {
         } else {
             operation
         };
-        let _artifact = EntityArtifact::push(self, entity_name, operation, sub_type)?;
+        let changes = match &stored {
+            Some(row) if operation == "update" && (crate::hooks::get().judges_update)(entity_name) => {
+                field_changes(row, &plain, modified)
+            }
+            _ => Vec::new(),
+        };
+        let _artifact = EntityArtifact::push_changes(self, entity_name, operation, sub_type, &changes)?;
         let tx = self.transactions_for(entity_name)?;
         if tx.lock_track_enabled() {
             if let Ok(keys) = self.with_entity(entity_name, |entity, _, _| pk_values(entity, &plain)) {
@@ -2771,6 +2780,17 @@ impl EntityArtifact {
         operation: &str,
         sub_type: &str,
     ) -> Result<Self, Error> {
+        Self::push_changes(facade, entity_name, operation, sub_type, &[])
+    }
+
+    /// [`Self::push`] of an update that makes `changes`.
+    fn push_changes(
+        facade: &EntityFacade,
+        entity_name: &str,
+        operation: &str,
+        sub_type: &str,
+        changes: &[crate::hooks::FieldChange<'_>],
+    ) -> Result<Self, Error> {
         if !crate::hooks::entered() {
             return Ok(Self { pushed: false });
         }
@@ -2784,6 +2804,7 @@ impl EntityArtifact {
             action,
             requires_authz,
             rust_only_sub_type().unwrap_or(sub_type),
+            changes,
         );
         match outcome {
             Some(Ok(())) => Ok(Self { pushed: true }),
@@ -2945,6 +2966,21 @@ fn update_reads_row(entity: &EntityDefinition, json: bool) -> bool {
                     .as_deref()
                     .is_some_and(|flag| matches!(flag, "true" | "update"))
         })
+}
+
+/// What an update of the row `stored` with `plain` changes, but its stamp: of the fields in `modified` when it is given,
+/// as [`EntityFacade::update_columns`] writes them.
+fn field_changes<'a>(
+    stored: &'a FieldMap,
+    plain: &'a FieldMap,
+    modified: Option<&BTreeSet<Arc<str>>>,
+) -> Vec<crate::hooks::FieldChange<'a>> {
+    plain
+        .iter()
+        .filter(|(name, _)| &***name != STAMP && modified.is_none_or(|modified| modified.contains(*name)))
+        .map(|(name, value)| (&**name, stored.get(name).unwrap_or(&Value::Null), value))
+        .filter(|(_, old, value)| !same_field_value(old, value))
+        .collect()
 }
 
 /// The fields of `plain`, an update's values converted to their types, that changed from what a value read from the

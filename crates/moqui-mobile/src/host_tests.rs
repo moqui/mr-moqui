@@ -248,3 +248,90 @@ fn the_start_path_is_matched_as_the_shell_opens_it() {
     assert!(!is_start("/qapps/appsfeed", Some("/appsfeed")));
     assert!(!is_start("/qapps/feed", None));
 }
+
+/// A link to an attachment starts a navigation, but no page of the server's comes: the page it left is the page again,
+/// its links and (the shell's) commands with it.
+#[test]
+fn a_navigation_that_was_a_download_leaves_the_page_as_it_was() {
+    let shell = url("http://moqui-shell.localhost/");
+    let file = url("http://moqui-app.localhost/apps/x/attachment?id=1");
+    let page = PageState::default();
+    page.started(&shell);
+    let nonce = page.shell_loaded(&shell).unwrap();
+    page.bind_app("a", None);
+    page.navigating(Some(&file));
+    // the file's own request is the bound account's, and the shell has no commands meanwhile
+    assert_eq!(page.account(Some("a")).as_deref(), Some("a"));
+    assert!(!page.is_shell(Some(&shell), Some(&nonce)));
+    page.stayed();
+    assert_eq!(page.from().as_deref(), Some("http://moqui-shell.localhost"));
+    assert!(page.is_shell(Some(&shell), Some(&nonce)));
+
+    // two links before either answers, then the first's answer
+    page.navigating(Some(&file));
+    page.navigating(Some(&file));
+    page.stayed();
+    assert!(page.is_shell(Some(&shell), Some(&nonce)));
+    // the second's answer, or a frame's download with no navigation, changes nothing
+    page.stayed();
+    assert!(page.is_shell(Some(&shell), Some(&nonce)));
+
+    // a server's page began meanwhile: the shell is not brought back
+    page.navigating(Some(&file));
+    page.started(&file);
+    page.stayed();
+    assert!(!page.is_shell(Some(&shell), Some(&nonce)));
+
+    // the host shows the shell (a switch of account) while a page's download is on its way: that goes on
+    page.navigating(Some(&file));
+    page.navigating(Some(&shell));
+    page.host_shows_shell();
+    page.stayed();
+    assert_eq!(goes(&shell, page.from().as_deref(), true), Goes::Here);
+}
+
+/// The activity made again (a renderer gone) with a server's page shown: its new WebView loads the shell.
+#[test]
+fn a_new_webview_goes_to_the_shell_from_a_servers_page() {
+    let (shell, file) = (
+        url("http://moqui-shell.localhost/"),
+        url("http://moqui-app.localhost/qapps/x"),
+    );
+    let page = PageState::default();
+    page.bind_app("a1", None);
+    page.started(&file);
+    assert_eq!(goes(&shell, page.from().as_deref(), true), Goes::Nowhere);
+    page.webview_made();
+    assert_eq!(goes(&shell, page.from().as_deref(), true), Goes::Here);
+    assert_eq!(
+        page.account(Some("a1")),
+        None,
+        "the page before has no account's requests"
+    );
+    // with a navigation of the page's under way too, and only until the shell's load begins
+    page.started(&file);
+    page.navigating(Some(&file));
+    page.webview_made();
+    page.stayed();
+    assert_eq!(goes(&shell, page.from().as_deref(), true), Goes::Here);
+    page.started(&shell);
+    assert!(page.shell_loaded(&shell).is_some());
+    page.started(&file);
+    assert_eq!(goes(&shell, page.from().as_deref(), true), Goes::Nowhere);
+}
+
+/// The page the host opens is known by its address, once: its request has no `Referer`, as another origin's frame's has.
+#[test]
+fn a_page_the_host_opens_is_told_from_one_a_frame_goes_to() {
+    let page = PageState::default();
+    page.host_opens(&url("http://moqui-app.localhost/apps/x.csv?a=1#top"));
+    assert!(!page.take_opened("http://moqui-app.localhost/apps/other.csv"));
+    assert!(page.take_opened("http://moqui-app.localhost/apps/x.csv?a=1"));
+    assert!(!page.take_opened("http://moqui-app.localhost/apps/x.csv?a=1"), "once");
+    page.host_opens(&url("http://moqui-app.localhost/apps/x.csv"));
+    page.started(&url("http://moqui-app.localhost/qapps/x"));
+    assert!(
+        !page.take_opened("http://moqui-app.localhost/apps/x.csv"),
+        "another page came"
+    );
+}

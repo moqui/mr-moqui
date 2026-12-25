@@ -347,7 +347,11 @@ along with this software (see the LICENSE.md file). If not, see
                 const out = ec.service.sync().name('org.moqui.resource.ResourceServices.get#RichTextImage')
                     .parameter('imageId', String(imageId || '')).disableAuthz().call()
                 if (ec.message.hasError() || !out || !out.location) ec.web.sendJsonError(404, 'No image')
-                else ec.web.sendResourceResponse(out.location, true)
+                else {
+                    // the id is the capability (service/images.rs): a reader needs no right on the file's own records
+                    const was = ec.artifactExecution.disableAuthz()
+                    try { ec.web.sendResourceResponse(out.location, true) } finally { if (!was) ec.artifactExecution.enableAuthz() }
+                }
             }
             ]]></script></actions>
         <default-response type="none"/>

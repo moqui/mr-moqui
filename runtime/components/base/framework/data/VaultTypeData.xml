@@ -92,6 +92,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a member's client filled or copied an item of a vault others share (plans/archive/Autofill-Tools.md §3.4) -->
     <moqui.basic.Enumeration enumId="VeItemFill" enumTypeId="VaultEventType" description="Item filled into a site" sequenceNum="34"/>
     <moqui.basic.Enumeration enumId="VeItemCopy" enumTypeId="VaultEventType" description="Item value copied" sequenceNum="35"/>
+    <moqui.basic.Enumeration enumId="VeMemberLeft" enumTypeId="VaultEventType" description="Member left" sequenceNum="36"/>
+    <!-- a member's closed account, and its opening after that, as the vault's managers were told of them -->
+    <moqui.basic.Enumeration enumId="VeAccountClosed" enumTypeId="VaultEventType" description="Member's account closed" sequenceNum="37"/>
+    <moqui.basic.Enumeration enumId="VeAccountOpened" enumTypeId="VaultEventType" description="Member's account open again" sequenceNum="38"/>
 
     <moqui.basic.StatusType statusTypeId="VaultRecoverySession" description="Vault recovery"/>
     <moqui.basic.StatusItem statusId="VrsOpen" statusTypeId="VaultRecoverySession" description="Open" sequenceNum="1"/>
@@ -99,6 +103,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.StatusItem statusId="VrsCancelled" statusTypeId="VaultRecoverySession" description="Cancelled" sequenceNum="3"/>
     <!-- a recovery's start and end, to every member of the vault (§3.10) -->
     <moqui.security.user.NotificationTopic topic="VaultRecovery" inboxEnumId="NinNotifications" description="A vault you are a member of is being recovered"
+            typeString="warning" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>
+
+    <!-- a member who left, or whose account was closed, to the vault's managers -->
+    <moqui.security.user.NotificationTopic topic="VaultMember" inboxEnumId="NinNotifications" description="A member of a vault you manage left it, or their account was closed"
             typeString="warning" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>
 
     <moqui.basic.StatusType statusTypeId="VaultPersonalKey" description="Vault personal key"/>

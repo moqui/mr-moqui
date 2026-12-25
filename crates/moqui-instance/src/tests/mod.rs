@@ -378,7 +378,7 @@ impl Vault {
         let sealed = self
             .maker
             .op(
-                json!({ "op": "item_seal", "vault_id": self.vault_id, "item_id": item_id, "key_version": 1,
+                json!({ "op": "item_seal", "revision": 1, "vault_id": self.vault_id, "item_id": item_id, "key_version": 1,
                         "label": label, "body": body.to_string() }),
             )
             .unwrap();

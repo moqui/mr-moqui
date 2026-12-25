@@ -403,6 +403,7 @@ fn many_slow_files_of_a_message_do_not_stop_an_imap_sync() {
     for count in ["1", "2"] {
         let report = short_session(&facade, &account);
         assert!(report.folder_errors[0].contains("could not be checked for malware"));
+        assert_eq!((report.waiting_messages, report.skipped_messages), (1, 0));
         assert!(by_message_id(&facade, &account, "<slow@example.org>").is_none());
         assert!(by_message_id(&facade, &account, "<plain@example.com>").is_some());
         assert_eq!(fail_counts(&facade, &account)["EfkInbox"], count);
@@ -430,7 +431,9 @@ fn many_slow_messages_do_not_stop_an_imap_sync() {
     imap.add("INBOX", &plain("<plain@example.com>"), &[]);
     imap.add("Archive", &good("<archived@example.org>"), &[]);
     let account = imap_account(imap.port, "app-password");
-    assert_eq!(short_session(&facade, &account).new_count, 1);
+    let report = short_session(&facade, &account);
+    assert_eq!(report.new_count, 1);
+    assert_eq!((report.waiting_messages, report.skipped_messages), (8, 0));
     assert!(by_message_id(&facade, &account, "<plain@example.com>").is_some());
     let counts = fail_counts(&facade, &account);
     assert_eq!((&*counts["EfkInbox"], &*counts["EfkArchive"]), ("1", ""));

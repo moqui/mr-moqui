@@ -68,6 +68,21 @@ pub(super) fn make_user(facade: &EntityFacade, user_id: &str) {
     });
 }
 
+/// Closes the account of `user`, or opens it again.
+pub(super) fn set_closed(facade: &EntityFacade, user: &str, closed: bool) {
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string(user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("disabled", Value::string(if closed { "Y" } else { "N" }));
+        row.update(facade).unwrap();
+    });
+}
+
 /// A sign-in that is not strong: an internal login.
 pub(super) fn login(user_id: &str) {
     sys(|| moqui_core::user::internal_login_user(user_id).unwrap());
@@ -242,7 +257,7 @@ pub(super) fn add_item(client: &mut Client, vault_id: &str, key_version: u64, bo
     let item_id = new_id("item");
     let sealed = client
         .op(
-            json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": key_version,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": key_version,
                     "body": body.to_string() }),
         )
         .unwrap();

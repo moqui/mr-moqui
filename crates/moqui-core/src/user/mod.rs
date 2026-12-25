@@ -65,7 +65,7 @@ pub(crate) use filter::{
     apply_view_filters, document_unheld_entity, note_entity_read, outside_write, permitted_unfiltered, write_filter,
 };
 pub(crate) use login::client_ip;
-pub(crate) use login::end_replaced_keys;
+pub(crate) use login::end_device_key;
 pub(crate) use login::login_user_local;
 pub(crate) use login::make_access_token;
 #[cfg(test)]
@@ -101,7 +101,6 @@ pub use login::{make_presenter_key, sign_in_presenter_key, PRESENTER_KEY_SCOPE};
 pub(crate) use login::{note_tool_opened, tool_opened, OPENED_SHELL, OPENED_SQL};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
-pub(crate) use login::{revoke_key_app_passwords, stop_key_location_shares};
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};
 pub use policy::{log_sign_in_settings, password_acceptable};
@@ -118,7 +117,7 @@ pub use session::{
     bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
     end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
     invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark, presenter_mark_of,
-    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name,
+    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name, session_key,
     set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone, try_current_log_actor,
     verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, with_session_in_use, HttpLogIdentity,
     SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,

@@ -394,16 +394,11 @@ along with this software (see the LICENSE.md file). If not, see
             } else if (storage === 'gitDb' || storage === 'gitLocal') {
                 ec.service.sync().name('org.moqui.git.GitServices.init#GitRepository').parameter('repositoryId', repositoryId).call()
             } else if (storage === 'mirror') {
-                // the first fetch in its own transaction: a failure (no network, sim mode) is recorded on the repository and
-                // reported, and the drive stays; the job fetches it again
-                ec.message.pushErrors()
-                ec.service.sync().name('org.moqui.git.GitServices.fetch#GitRepository').parameter('repositoryId', repositoryId)
-                        .requireNewTransaction(true).call()
-                const fetchError = ec.message.hasError() ? ec.message.errorsString : null
-                ec.message.clearErrors()
-                ec.message.popErrors()
-                if (fetchError) ec.message.addMessage(`The first fetch of ${remoteUrl} failed: ${fetchError}`, 'warning')
-                else ec.service.sync().name('org.moqui.resource.FileServices.index#MirrorDrives').parameter('repositoryId', repositoryId).disableAuthz().call()
+                // the first fetch once the drive is committed, as a fetch has its own transactions, which do not see the
+                // repository before; one that fails is a warning, and the drive stays (its SECA indexes the drive). As the
+                // system: the caller's right to add a mirror is checked above
+                ec.artifactExecution.runAsSystem(() => ec.service.special().name('org.moqui.git.GitServices.fetch#NewMirror')
+                        .parameters({repositoryId, remoteUrl}).runOnCommit())
             }
         ]]></script></actions>
     </service>
@@ -2966,7 +2961,8 @@ along with this software (see the LICENSE.md file). If not, see
             (drive-export), the previews of get#Preview (runtime://tmp/preview, made again when next asked for), the
             extracted text of extract#DriveFileText (runtime://tmp/file-text, extracted again when next indexed), the private
             files of ec.resource.writePrivateFile a job left when it never ran (runtime://tmp/private, SEC-DAT-96), the files of
-            videos a stopped server was making (runtime://tmp/videos, VideoServices) and any
+            videos a stopped server was making (runtime://tmp/videos, VideoServices), the samples a stopped ML helper or
+            server left between them (runtime://tmp/ml-helper) and any
             other runtime://tmp/drive-* folder an application keeps copies in, with the folders they leave empty. A file
             that cannot be removed is logged and the others go on. The clean_DriveTempFiles_hourly ServiceJob runs it.</description>
         <in-parameters><parameter name="maxAgeHours" type="Integer" default="24"/></in-parameters>
@@ -3001,7 +2997,7 @@ along with this software (see the LICENSE.md file). If not, see
                 return false
             }
             for (const folder of tmp.getDirectoryEntries()) {
-                if (!folder.directory || !(['preview', 'file-text', 'private', 'videos'].includes(String(folder.fileName)) || String(folder.fileName).startsWith('drive-'))) continue
+                if (!folder.directory || !(['preview', 'file-text', 'private', 'videos', 'ml-helper'].includes(String(folder.fileName)) || String(folder.fileName).startsWith('drive-'))) continue
                 try { sweep(folder, 0) }
                 catch (e) { ec.logger.warn(`Drive temporary folder ${folder.location} not cleaned: ${e}`) }
             }

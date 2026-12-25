@@ -23,7 +23,7 @@ use moqui_lib::object::Value;
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
 use super::kept::{keep_answer, kept_answer};
-use super::{eval_condition, write_condition, write_value};
+use super::{known, write_condition, write_value};
 use crate::entity::RustOnlyEntityHits;
 
 /// Whether a row of these fields meets `condition`, reading the records it names where the condition asks for one.
@@ -32,26 +32,31 @@ use crate::entity::RustOnlyEntityHits;
 ///
 /// Such a read failed.
 pub(crate) fn meets(facade: &EntityFacade, condition: &Condition, fields: &FieldMap) -> Result<bool, Error> {
+    Ok(told(facade, condition, fields)? == Some(true))
+}
+
+/// [`meets`] as SQL tells it, `None` for neither ([`super::known`]).
+fn told(facade: &EntityFacade, condition: &Condition, fields: &FieldMap) -> Result<Option<bool>, Error> {
+    // the first part that settles it is the last one read
+    let parts = |list: &[Condition], settles: bool| -> Result<Option<bool>, Error> {
+        let mut all = Some(!settles);
+        for child in list {
+            match told(facade, child, fields)? {
+                Some(matched) if matched == settles => return Ok(Some(settles)),
+                None => all = None,
+                Some(_) => {}
+            }
+        }
+        Ok(all)
+    };
     match condition {
-        Condition::Exists(exists) => named_record_meets(facade, exists, fields),
-        Condition::And(list) => {
-            for child in list {
-                if !meets(facade, child, fields)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
+        Condition::Exists(exists) => named_record_meets(facade, exists, fields).map(Some),
+        Condition::And(list) => parts(list, false),
+        Condition::Or(list) => parts(list, true),
+        Condition::Not(inner) if !inner.exists_entities().is_empty() => {
+            Ok(told(facade, inner, fields)?.map(|matched| !matched))
         }
-        Condition::Or(list) => {
-            for child in list {
-                if meets(facade, child, fields)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        Condition::Not(inner) => Ok(!meets(facade, inner, fields)?),
-        other => Ok(eval_condition(other, fields)),
+        other => Ok(known(other, fields)),
     }
 }
 

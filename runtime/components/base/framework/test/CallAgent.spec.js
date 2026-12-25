@@ -154,3 +154,76 @@ feature("an agent leg does not keep a call open: the last person's leaving ends 
         afterEnd.repeated == true
     }
 })
+
+feature("a call link's meeting is its room's while the link's owner is in the room; it goes on without the room, its agent and its posts after they left", {
+    when() {
+        const chat = "org.moqui.chat.ChatServices."
+        const link = as(B, "create#CallLink", {name: "Room meeting", policy: "link", chatRoomId: room})
+        const opened = as(B, "open#CallLink", {callLinkId: link.callLinkId})
+        const id = opened.callSessionId
+        const joined = as(A, "join#Call", {callSessionId: id})
+        const agent = as(A, JOIN, {callSessionId: id, agentUserId: AGENT})
+        // a board of the room is on the stage, and one of the owner's own notes is open too
+        const ownNotes = as(B, "org.moqui.resource.WikiServices.ensure#UserNotesSpace", {userId: B}).wikiSpaceId
+        const ownBoard = as(B, "org.moqui.resource.WikiServices.create#WikiBoard", {wikiSpaceId: ownNotes, pageName: "Own board"}).wikiPageId
+        const board = as(A, "create#MeetingBoard", {callSessionId: id, pageName: "Room board"}).wikiPageId
+        const {generation} = as(A, "bind#Connection", {callSessionId: id, callLegId: joined.callLegId})
+        const staged = as(A, "org.moqui.call.StageServices.change#CallStage", {callSessionId: id, callLegId: joined.callLegId, generation,
+            action: "ask", kind: "board", wikiPageId: board})
+        sys(() => ec.entity.makeValue("moqui.call.CallBoard").setAll({callSessionId: id, wikiPageId: ownBoard, openedByUserId: B,
+            openedDate: ec.user.nowTimestamp, memberCanEdit: "Y", guestCanEdit: "Y"}).create())
+        const boardsOf = () => {
+            const grant = wikiPageId => !!as(B, "org.moqui.call.MeetingBoardServices.get#MeetingBoardGrant",
+                {wikiPageId, callSessionId: id, callLegId: opened.callLegId, userId: B}).canView
+            const session = sys(() => ec.entity.find("moqui.call.CallSession").condition("callSessionId", id).one())
+            return {room: grant(board), own: grant(ownBoard), stage: JSON.parse(session.stageStateJson || "{}").wikiPageId || null}
+        }
+        const boardsBefore = boardsOf()
+        const roomOf = callSessionId => sys(() => ec.entity.find("moqui.call.CallSession").condition("callSessionId", callSessionId).one()).chatRoomId
+        const before = roomOf(id)
+        const events = () => sys(() => ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: room, eventTypeEnumId: "CetCall"}).count())
+        const removed = as(A, chat + "remove#Member", {chatRoomId: room, userId: B})
+        // after the removal's commit, on a service worker
+        waitFor(() => !roomOf(id), 5000)
+        const after = {room: roomOf(id), legs: agentLegs(id).filter(leg => leg.statusId == "ClsAnswered").length,
+            boards: boardsOf(), b: as(B, "get#Call", {callSessionId: id}).call, a: as(A, "get#Call", {callSessionId: id}).call}
+        ec.user.logoutUser()
+        const guest = sys(() => call("org.moqui.call.CallServices.join#AsGuest", {token: link.token, displayName: "Visitor"}))
+        const eventsBefore = events()
+        as(B, "end#Call", {callSessionId: id})
+        const posted = events() - eventsBefore
+        const alone = as(B, "open#CallLink", {callLinkId: link.callLinkId})
+        const aloneRoom = roomOf(alone.callSessionId)
+        as(B, "end#Call", {callSessionId: alone.callSessionId})
+        as(A, chat + "add#Member", {chatRoomId: room, userId: B})
+        const back = as(B, "open#CallLink", {callLinkId: link.callLinkId})
+        const backRoom = roomOf(back.callSessionId)
+        as(B, "end#Call", {callSessionId: back.callSessionId})
+        // a guest starts the next one, its owner in the room and not in the call
+        ec.user.logoutUser()
+        const starter = sys(() => call("org.moqui.call.CallServices.join#AsGuest", {token: link.token, displayName: "Visitor"}))
+        const guestRoom = roomOf(starter.callSessionId)
+        as(B, "end#Call", {callSessionId: starter.callSessionId})
+        return {board, staged, boardsBefore, starter, guestRoom, opened, joined, agent, before, removed, after, guest, posted, alone, aloneRoom, back, backRoom}
+    },
+    then({board, staged, boardsBefore, starter, guestRoom, opened, joined, agent, before, removed, after, guest, posted, alone, aloneRoom, back, backRoom}) {
+        opened.errors == "" && joined.errors == "" && agent.errors == ""
+        before == room
+        staged.errors == "" && staged.reasonCode == null
+        boardsBefore.room == true && boardsBefore.own == true && boardsBefore.stage == board
+        removed.errors == ""
+        after.boards.room == false && after.boards.own == true && after.boards.stage == null
+        after.room == null
+        after.legs == 0
+        after.b.status == "active" && after.b.myLegStatus == "answered"
+        after.a.myLegStatus == "answered"
+        guest.admission == "admitted"
+        posted == 0
+        alone.errors == "" && alone.call.myLegStatus == "answered"
+        aloneRoom == null
+        back.errors == ""
+        backRoom == room
+        starter.admission == "admitted"
+        guestRoom == room
+    }
+})

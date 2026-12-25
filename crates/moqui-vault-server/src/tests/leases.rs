@@ -16,14 +16,21 @@
 //! facade, with clients that are the vault crate's own sessions. Two registries stand for two cluster members.
 
 use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use moqui_core::entity::EntityFacade;
+use moqui_core::transaction::TransactionAttribute;
+use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::{call, new_id, open_vault, setup, strong_login, sys, text, Client};
 use crate::lease::{self, Ask, LeaseRegistry};
+
+/// The field pass is the whole process's, and machine access is sealed under it: the test that rotates it holds this alone,
+/// and each other test that gives machine access and opens it holds it shared.
+static FIELD_PASS: RwLock<()> = RwLock::new(());
 
 /// The lease key's seed and the field pass, as a test's factory reads them (process properties of their environment names).
 fn keys() {
@@ -158,7 +165,7 @@ fn item(client: &mut Client, vault_id: &str, binding: &str, fields: &Json) -> St
     let body = json!({ "v": 1, "type": "login", "name": binding, "fields": fields });
     let sealed = client
         .op(
-            json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": 1, "label": label,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": 1, "label": label,
                     "body": body.to_string() }),
         )
         .unwrap();
@@ -312,6 +319,14 @@ fn an_approval_without_the_approve_role_or_a_recent_sign_in_is_refused() {
         .unwrap();
     let approval = approve_in_client(&mut fixture.approver, &got["lease"], &got["wrappedItemKeys"]).unwrap();
 
+    // the item keys go to who may approve only
+    assert_eq!(got["wrappedItemKeys"].as_object().unwrap().len(), 1);
+    let managers = fixture
+        .maker
+        .call("get#VaultLease", json!({ "leaseId": lease_id }))
+        .unwrap();
+    assert_eq!(managers["wrappedItemKeys"], json!({}));
+
     // the manager has no approve role: even with the approver's approval in hand, and a recent sign-in
     strong_login(&fixture.maker.user, 0);
     let by_manager = call(
@@ -429,6 +444,7 @@ fn a_lease_approved_through_one_member_runs_on_another() {
 /// not open.
 #[test]
 fn machine_access_opens_only_its_items_for_its_environment() {
+    let _pass = FIELD_PASS.write().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "machine");
@@ -547,10 +563,12 @@ fn sealed_key(facade: &EntityFacade, environment_id: &str) -> String {
     })
 }
 
-/// Machine access goes stale when its item is written with a new item key, and a lease under it is refused clearly;
-/// a grant whose lease is never approved ends, and its keys are not kept.
+/// Machine access goes stale when a member writes its item, which has a new item key then, and a lease under it is
+/// refused clearly; a lease open at the write goes on with the value it was approved for, until that value changed at its
+/// source; a grant whose lease is never approved ends, and its keys are not kept.
 #[test]
 fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() {
+    let _pass = FIELD_PASS.read().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "stale");
@@ -568,26 +586,53 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     let grant = crate::machine::ask_grant(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings).unwrap();
     approve(&mut fixture, &grant.lease_id).unwrap();
     crate::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
-    crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy").unwrap();
-    // the maker writes the item with a new item key
+    let open = crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy")
+        .unwrap();
+    // the maker writes the item with a new item key; a grant approved before that write seals nothing
+    super::login(&fixture.maker.user);
+    let late = crate::machine::ask_grant(&registry, &facade, "env-late", &fixture.vault_id, &bindings).unwrap();
+    approve(&mut fixture, &late.lease_id).unwrap();
     let label = json!({ "item_type": "login", "binding": PASSWORD, "name": PASSWORD });
     let body = json!({ "v": 1, "type": "login", "name": PASSWORD, "fields": { "password": "a-new-password-value" } });
-    let sealed = fixture
-        .maker
-        .op(
-            json!({ "op": "item_seal", "vault_id": fixture.vault_id, "item_id": fixture.password, "key_version": 1,
-                    "label": label, "body": body.to_string() }),
-        )
-        .unwrap();
-    assert_eq!(sealed["new_item_key"], json!(true));
-    fixture
-        .maker
-        .call(
-            "update#VaultItem",
-            json!({ "vaultItemId": fixture.password, "expectedRevision": 1, "keyVersion": 1, "newItemKey": true,
-                    "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }),
-        )
-        .unwrap();
+    let mut write = |revision: i64, rotated: bool| {
+        let row = fixture
+            .maker
+            .call("list#VaultItems", json!({ "vaultId": fixture.vault_id }))
+            .unwrap()["itemList"][0]
+            .clone();
+        let sealed = fixture
+            .maker
+            .op(
+                json!({ "op": "item_seal", "revision": revision + 1, "opened_revision": revision, "vault_id": fixture.vault_id,
+                        "item_id": fixture.password, "key_version": 1, "label": label, "body": body.to_string(),
+                        "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 1 }),
+            )
+            .unwrap();
+        // the server may have held the key it has, so a client never keeps it, and a write that does is refused
+        assert_eq!(sealed["new_item_key"], json!(true));
+        let mut update = json!({ "vaultItemId": fixture.password, "expectedRevision": revision, "keyVersion": 1,
+                                 "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"],
+                                 "rotated": rotated });
+        let refused = fixture.maker.call("update#VaultItem", update.clone()).unwrap_err();
+        assert!(refused.contains("new item key"), "{refused}");
+        update["newItemKey"] = json!(true);
+        let written = fixture.maker.call("update#VaultItem", update).unwrap();
+        // the writer is told whose machine access goes stale with it
+        assert_eq!(written["staleEnvironments"], json!(["env-stale1"]));
+    };
+    let leased = || registry.leased(&facade, &open.lease_id, PASSWORD, Some("password"));
+    write(1, false);
+    let refused =
+        crate::machine::complete_grant(&registry, &facade, &late.lease_id, Duration::from_secs(5)).unwrap_err();
+    assert!(refused.message().contains("was changed or deleted since"), "{refused}");
+    assert!(!super::all_text(&facade, "moqui.security.vault.VaultMachineAccess").contains(&"env-late".to_string()));
+    assert_eq!(leased().unwrap(), Value::string(SECRET));
+    assert!(super::all_text(&facade, "moqui.security.vault.VaultEvent")
+        .iter()
+        .any(|event| event.contains("its earlier revision 1,")));
+    write(2, true);
+    let refused = leased().unwrap_err();
+    assert!(refused.message().contains("ask again"), "{refused}");
     let stale = crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy")
         .unwrap_err();
     assert!(stale.message().contains("machineAccessStale"), "{stale}");
@@ -596,6 +641,204 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
         .call("list#VaultMachineAccess", json!({ "vaultId": fixture.vault_id }))
         .unwrap();
     assert!(!text(&listed["accessList"][0], "staleDate").is_empty());
+}
+
+/// A person has at most `vault@max-waiting-leases` leases waiting for an approval; one answered or revoked makes room.
+#[test]
+fn a_persons_waiting_leases_are_limited() {
+    let (ctx, facade) = super::setup_with(r#"<moqui-conf><vault max-waiting-leases="1"/></moqui-conf>"#);
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "waiting");
+    let registry = lease::registry(ctx.factory());
+    let first = ask(&registry, &facade, &fixture, &[PASSWORD]);
+    let bindings = [PASSWORD.to_string()];
+    let more = lease::Ask {
+        vault_id: &fixture.vault_id,
+        bindings: &bindings,
+        operation: "one more",
+        ..Default::default()
+    };
+    let over = registry.ask(&facade, &more).unwrap_err().to_string();
+    assert!(over.contains("wait for an approval"), "{over}");
+    approve(&mut fixture, &first).unwrap();
+    super::login(&fixture.maker.user);
+    ask(&registry, &facade, &fixture, &[PASSWORD]);
+}
+
+/// Deleting an item, or its vault, ends the leases that name it and deletes the machine access to it, and names the items
+/// whose keys the server held, to rotate at their source.
+#[test]
+fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "deleted");
+    let registry = lease::registry(ctx.factory());
+    let label = json!({ "item_type": "login", "binding": "AppInstance:deleted:other", "name": "other" });
+    let other = new_id("item");
+    let sealed = fixture
+        .maker
+        .op(
+            json!({ "op": "item_seal", "revision": 1, "vault_id": fixture.vault_id, "item_id": other, "key_version": 1,
+                    "label": label, "body": "{}" }),
+        )
+        .unwrap();
+    fixture
+        .maker
+        .call(
+            "create#VaultItem",
+            json!({ "vaultId": fixture.vault_id, "vaultItemId": other, "keyVersion": 1, "vaultItemTypeId": "login",
+                    "bindingKey": "AppInstance:deleted:other", "itemName": "other",
+                    "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }),
+        )
+        .unwrap();
+    super::login(&fixture.maker.user);
+    let bindings = [PASSWORD.to_string()];
+    let grant = crate::machine::ask_grant(&registry, &facade, "env-deleted", &fixture.vault_id, &bindings).unwrap();
+    approve(&mut fixture, &grant.lease_id).unwrap();
+    crate::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    let machine = crate::machine::machine_lease(
+        &registry,
+        &facade,
+        "env-deleted",
+        &fixture.vault_id,
+        &bindings,
+        "deploy",
+    )
+    .unwrap();
+    let waiting = ask(&registry, &facade, &fixture, &["AppInstance:deleted:other"]);
+
+    super::strong_login(&fixture.maker.user, 0);
+    // a deletion that is rolled back leaves the operation its lease
+    sys(|| {
+        let tx = facade.transactions_for("moqui.security.vault.VaultLease").unwrap();
+        let undone: Result<(), LibError> = tx.run(TransactionAttribute::ForceNew, None, || {
+            lease::tell_member(&facade, &machine.lease_id, "local", "revoked");
+            assert!(registry.holds(&machine.lease_id));
+            Err(LibError::new("undone"))
+        });
+        undone.unwrap_err();
+    });
+    assert!(registry.holds(&machine.lease_id));
+    let deleted = call("delete#VaultItem", json!({ "vaultItemId": fixture.password })).unwrap();
+    assert_eq!(deleted["rotateItems"][0]["bindingKey"], json!(PASSWORD));
+    assert!(!registry.holds(&machine.lease_id));
+    assert_eq!(status(&facade, &machine.lease_id), "VlsRevoked");
+    assert_eq!(status(&facade, &waiting), "VlsRequested");
+    let left = || super::all_text(&facade, "moqui.security.vault.VaultMachineAccess");
+    assert!(!left().contains(&fixture.vault_id));
+
+    // the other item's lease waits still, so the server never held its key: it names nothing to rotate
+    let gone = call("delete#Vault", json!({ "vaultId": fixture.vault_id })).unwrap();
+    assert_eq!(gone["rotateItems"].as_array().map_or(0, Vec::len), 0);
+    assert!(!registry.holds(&waiting));
+    assert!(!super::all_text(&facade, "moqui.security.vault.VaultLease").contains(&fixture.vault_id));
+    let kinds = super::all_text(&facade, "moqui.security.vault.VaultEvent");
+    assert!(kinds.contains(&machine.lease_id) && kinds.contains(&waiting));
+    // the lease rows are gone with the vault: its event names what they had opened, and not what only waited
+    assert!(kinds.contains(&format!("leases had opened: {PASSWORD}")), "{kinds:?}");
+}
+
+/// Who leaves an operational vault has their leases ended, and its event names the manager who has it now. People with
+/// closed accounts count neither as managers nor as one of the two people it keeps.
+#[test]
+fn leaving_an_operational_vault_ends_the_persons_leases() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "leaves");
+    let registry = LeaseRegistry::new("member-1");
+    let waiting = ask(&registry, &facade, &fixture, &[LOG_LEVEL]);
+    let open = ask(&registry, &facade, &fixture, &[PASSWORD]);
+    approve(&mut fixture, &open).unwrap();
+    registry.wait_open(&facade, &open, Duration::from_secs(1)).unwrap();
+    let leave = || {
+        strong_login(&fixture.maker.user, 0);
+        call("leave#Vault", json!({ "vaultId": fixture.vault_id }))
+    };
+    assert!(leave().unwrap_err().contains("the last who manages"));
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultMember")
+            .unwrap()
+            .eq("vaultId", Value::string(&fixture.vault_id))
+            .eq("userId", Value::string(&fixture.second.user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("roleEnumId", Value::string("VrManage"));
+        row.update(&facade).unwrap();
+    });
+    for user in [&fixture.approver.user, &fixture.revealer.user] {
+        super::set_closed(&facade, user, true);
+    }
+    let refused = leave().unwrap_err();
+    assert!(refused.contains("at least two members"), "{refused}");
+    super::set_closed(&facade, &fixture.approver.user, false);
+    super::set_closed(&facade, &fixture.second.user, true);
+    assert!(leave().unwrap_err().contains("the last who manages"));
+    super::set_closed(&facade, &fixture.second.user, false);
+    assert_eq!(status(&facade, &open), "VlsOpen");
+    leave().unwrap();
+    assert_eq!(
+        (status(&facade, &waiting), status(&facade, &open)),
+        ("VlsRevoked".to_string(), "VlsRevoked".to_string())
+    );
+    let events = super::all_text(&facade, "moqui.security.vault.VaultEvent");
+    let handed = format!("the vault is {}'s now", fixture.second.user);
+    assert!(events.contains(&handed), "{events:?}");
+}
+
+/// Where no manager's account is open, the holders of `VAULT_ADMIN` hear that a member's account closed.
+#[test]
+fn the_vault_admins_are_told_where_no_managers_account_is_open() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fixture = fixture(&facade, "admins");
+    let admin = Client::new(&facade, "admins-other");
+    create(
+        &facade,
+        "moqui.security.UserGroupMember",
+        json!({ "userGroupId": "VT_admins", "userId": admin.user, "fromDate": 0 }),
+    );
+    super::set_closed(&facade, &fixture.maker.user, true);
+    super::login(&admin.user);
+    let told = call("tell#VaultManagers", json!({ "userId": fixture.maker.user })).unwrap();
+    assert_eq!(told["vaultCount"], json!(1));
+    let titles = super::all_text(&facade, "moqui.security.user.NotificationMessage");
+    let title = titles
+        .iter()
+        .find(|title| title.contains("nobody with an open account"));
+    assert!(
+        title.is_some_and(|title| title.contains("the vault prod")),
+        "{titles:?}"
+    );
+    let told = super::all_text(&facade, "moqui.security.user.NotificationMessageUser");
+    assert!(told.contains(&admin.user), "{told:?}");
+    assert!(!told.contains(&fixture.maker.user), "{told:?}");
+
+    // of a personal vault nobody hears but its other managers
+    let mut alone = Client::new(&facade, "admins-alone");
+    super::shared_vault(&mut alone, &mut []);
+    super::set_closed(&facade, &alone.user, true);
+    super::login(&admin.user);
+    let told = call("tell#VaultManagers", json!({ "userId": alone.user })).unwrap();
+    assert_eq!(told["vaultCount"], json!(0));
+    let titles = super::all_text(&facade, "moqui.security.user.NotificationMessage");
+    assert!(!titles.iter().any(|title| title.contains("admins-alone")), "{titles:?}");
+}
+
+/// Names that do not fit one event's detail go on in the next, none cut off.
+#[test]
+fn an_events_names_go_on_in_as_many_events_as_they_need() {
+    let names: Vec<String> = (0..40).map(|at| format!("service/password-{at:02}")).collect();
+    let details = crate::events::naming("had: ", names.iter().cloned());
+    assert!(details.len() > 1);
+    assert!(details.iter().all(|detail| detail.chars().count() <= 250));
+    let named: Vec<&str> = details
+        .iter()
+        .flat_map(|detail| detail.strip_prefix("had: ").unwrap().split(", "))
+        .collect();
+    assert_eq!(named, names);
+    assert!(crate::events::naming("had: ", std::iter::empty()).is_empty());
 }
 
 /// The registry is named by the member's cluster id once the cluster starts, and the start ends only that member's
@@ -690,6 +933,66 @@ fn an_approver_does_not_approve_their_own_lease_and_a_demoted_approver_does_not_
     assert!(demoted.message().contains("approve role"), "{demoted}");
 }
 
+/// The approver's role is the one of the member list the managers signed: with a role in the member's row alone an approval
+/// is refused, and one written past the service opens nothing.
+#[test]
+fn an_approvers_role_is_the_one_the_signed_member_list_gives() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "listed");
+    let registry = LeaseRegistry::new("member-1");
+    let lease_id = ask(&registry, &facade, &fixture, &[PASSWORD]);
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultMember")
+            .unwrap()
+            .eq("vaultId", Value::string(&fixture.vault_id))
+            .eq("userId", Value::string(&fixture.revealer.user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("roleEnumId", Value::string("VrApprove"));
+        row.update(&facade).unwrap();
+    });
+    check_lease_key(&mut fixture.revealer);
+    open_vault(&mut fixture.revealer, &fixture.vault_id).unwrap();
+    let got = fixture
+        .revealer
+        .call("get#VaultLease", json!({ "leaseId": lease_id }))
+        .unwrap();
+    let approval = approve_in_client(&mut fixture.revealer, &got["lease"], &got["wrappedItemKeys"]).unwrap();
+    strong_login(&fixture.revealer.user, 0);
+    let told = call(
+        "approve#VaultLease",
+        json!({ "leaseId": lease_id, "approval": approval }),
+    )
+    .unwrap_err();
+    assert!(told.contains("signed member list"), "{told}");
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultLease")
+            .unwrap()
+            .eq("leaseId", Value::string(&lease_id))
+            .one()
+            .unwrap()
+            .unwrap();
+        for (name, given) in [
+            ("sealedItemKeys", approval["sealed"].to_string()),
+            ("approvedByUserId", fixture.revealer.user.clone()),
+            ("approverKeyId", fixture.revealer.key_id.clone()),
+            ("approvalSignature", super::text(&approval, "signature")),
+            ("statusId", "VlsOpen".to_string()),
+        ] {
+            row.set(name, Value::string(given));
+        }
+        row.update(&facade).unwrap();
+    });
+    let refused = registry
+        .wait_open(&facade, &lease_id, Duration::from_secs(1))
+        .unwrap_err();
+    assert!(refused.message().contains("signed member list"), "{refused}");
+}
+
 /// A lease's operation and an item's binding or name hold no control character, which could forge lines of an
 /// approver's prompt.
 #[test]
@@ -719,7 +1022,7 @@ fn control_characters_are_refused_in_operations_and_item_names() {
     let sealed = fixture
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fixture.vault_id, "item_id": item_id, "key_version": 1,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": fixture.vault_id, "item_id": item_id, "key_version": 1,
                     "label": label, "body": "{}" }),
         )
         .unwrap();
@@ -805,16 +1108,21 @@ fn a_removal_takes_in_a_deposited_item() {
                     "items": items, "operational": true, "deposit_wrapped_private": vault["depositWrappedPrivate"] }),
         )
         .unwrap();
-    fixture
-        .maker
-        .call(
-            "remove#VaultMember",
-            json!({ "vaultId": fixture.vault_id, "userId": fixture.revealer.user,
-                    "expectedRevision": vault["vault"]["revision"], "entry": rotated["entry"],
-                    "itemKeys": rotated["item_keys"], "memberWraps": rotated["member_wraps"],
-                    "deposit": rotated["deposit"]["deposit"], "depositWrappedPrivate": rotated["deposit"]["wrapped_private"] }),
-        )
-        .unwrap();
+    let removal = json!({ "vaultId": fixture.vault_id, "userId": fixture.revealer.user,
+                          "expectedRevision": vault["vault"]["revision"], "entry": rotated["entry"],
+                          "itemKeys": rotated["item_keys"], "memberWraps": rotated["member_wraps"],
+                          "deposit": rotated["deposit"]["deposit"],
+                          "depositWrappedPrivate": rotated["deposit"]["wrapped_private"] });
+    // people whose account is closed are none of the two it keeps
+    for user in [&fixture.approver.user, &fixture.second.user] {
+        super::set_closed(&facade, user, true);
+    }
+    let refused = fixture.maker.call("remove#VaultMember", removal.clone()).unwrap_err();
+    assert!(refused.contains("two members with an open account"), "{refused}");
+    for user in [&fixture.approver.user, &fixture.second.user] {
+        super::set_closed(&facade, user, false);
+    }
+    fixture.maker.call("remove#VaultMember", removal).unwrap();
     let after = fixture
         .maker
         .call("get#Vault", json!({ "vaultId": fixture.vault_id }))
@@ -1073,33 +1381,40 @@ fn the_server_refuses_a_deposit_key_with_no_managers_signature() {
         .unwrap();
     assert_eq!(row["itemKeyWrapEnumId"], json!("VwDeposit"));
     let label = json!({ "item_type": "login", "binding": "AppInstance:demo:redis", "name": "AppInstance:demo:redis" });
+    let lease_key = fixture.maker.call("get#VaultLeaseKey", json!({})).unwrap();
+    let check = fixture
+        .maker
+        .op(
+            json!({ "op": "key_check_make", "lease_key": lease_key["leaseKey"], "fingerprint": lease_key["fingerprint"],
+                    "checked_at": 1 }),
+        )
+        .unwrap();
     let adopted = fixture
         .maker
         .op(
             json!({ "op": "deposit_adopt", "vault_id": fixture.vault_id, "item_id": deposited, "key_version": 1,
                     "label": label, "deposit_wrapped_private": vault["depositWrappedPrivate"],
-                    "wrapped_item_key": row["wrappedItemKey"] }),
+                    "wrapped_item_key": row["wrappedItemKey"], "deposit_signature": row["depositSignature"],
+                    "revision": row["revision"], "body_hash": row["bodyHash"],
+                    "lease_key": lease_key["leaseKey"], "key_checks": [check] }),
         )
         .unwrap();
-    let body = sys(|| {
-        let item = facade
-            .find("moqui.security.vault.VaultItem")
-            .unwrap()
-            .eq("vaultItemId", Value::string(&deposited))
-            .one()
-            .unwrap()
-            .unwrap();
-        moqui_lib::object::to_plain_string(item.get("bodyCipher").unwrap())
-    });
+    assert_eq!(adopted["origin"], json!("proved"));
     fixture
         .maker
         .call(
-            "update#VaultItem",
+            "take#VaultDeposit",
             json!({ "vaultItemId": deposited, "expectedRevision": 1, "keyVersion": 1,
-                    "wrappedItemKey": adopted["wrapped_item_key"], "bodyCipher": body }),
+                    "wrappedItemKey": adopted["wrapped_item_key"], "origin": "otherKey" }),
         )
         .unwrap();
     let lease = registry.ask(&facade, &ask_redis).unwrap();
+    // who approves a lease of it is told what the member who took it in could not prove
+    let told = fixture
+        .maker
+        .call("get#VaultLease", json!({ "leaseId": lease.lease_id }))
+        .unwrap();
+    assert_eq!(told["unprovedItems"], json!({ deposited: "otherKey" }));
     approve(&mut fixture, &lease.lease_id).unwrap();
     registry
         .wait_open(&facade, &lease.lease_id, Duration::from_secs(5))
@@ -1248,6 +1563,7 @@ fn a_reveal_goes_only_to_the_reveal_role_and_is_an_event() {
 /// to is refused, naming what to give.
 #[test]
 fn the_machine_run_hook_opens_only_what_the_environment_holds_and_ends_its_lease() {
+    let _pass = FIELD_PASS.read().unwrap_or_else(PoisonError::into_inner);
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let mut fixture = fixture(&facade, "machinerun");

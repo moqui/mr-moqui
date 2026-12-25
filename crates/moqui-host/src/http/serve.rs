@@ -268,13 +268,10 @@ impl Activity {
         }
     }
 
-    pub(crate) fn started(&self) {
+    /// Count a request until what this gives is dropped: at its answer, or when its client gave it up.
+    pub(crate) fn started(self: &Arc<Self>) -> InFlight {
         self.in_flight.fetch_add(1, Ordering::SeqCst);
-    }
-
-    pub(crate) fn ended(&self) {
-        *lock(&self.last) = Instant::now();
-        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        InFlight(Arc::clone(self))
     }
 
     /// How long the connection has had no request in flight; zero while one is.
@@ -283,6 +280,17 @@ impl Activity {
             return Duration::ZERO;
         }
         lock(&self.last).elapsed()
+    }
+}
+
+/// A request in flight on a connection ([`Activity::started`]).
+#[must_use = "the request is counted while this lives"]
+pub(crate) struct InFlight(Arc<Activity>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        *lock(&self.0.last) = Instant::now();
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -430,13 +438,13 @@ where
     let service = {
         let activity = Arc::clone(&activity);
         hyper::service::service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| -> Answer {
-            activity.started();
+            let in_flight = activity.started();
             h2_request_form(&mut request);
             let answer = h2_answer(&web, request, remote, exporter.clone(), via, listener.clone());
-            let (activity, close) = (Arc::clone(&activity), close.clone());
+            let close = close.clone();
             Box::pin(async move {
                 let mut response = answer.await?;
-                activity.ended();
+                drop(in_flight);
                 // HTTP/2 has no Connection header: the connection is shut down with a GOAWAY instead
                 let closes = response
                     .headers()

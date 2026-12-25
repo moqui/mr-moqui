@@ -127,10 +127,10 @@ feature("a message's links are kept for its room's Links list: on send, replaced
         const forward = as(B, "send#Message", {chatRoomId: plain, body: "<p>also https://example.edu/more</p>", forwardOfChatRoomId: plain,
             forwardOfEventSeq: sent.eventSeq})
         const forwarded = linkRows(plain, forward.eventSeq)
-        as(A, "edit#Message", {chatRoomId: plain, eventSeq: sent.eventSeq, body: "<p>Now only https://example.com/guide</p>"})
+        const edited = as(A, "edit#Message", {chatRoomId: plain, eventSeq: sent.eventSeq, body: "<p>Now only https://example.com/guide</p>"})
         const onEdit = linkRows(plain, sent.eventSeq)
         const gone = as(A, "send#Message", {chatRoomId: plain, body: "<p>https://example.com/gone</p>"})
-        as(A, "redact#Message", {chatRoomId: plain, eventSeq: gone.eventSeq})
+        const redacted = as(A, "redact#Message", {chatRoomId: plain, eventSeq: gone.eventSeq})
         const onRedact = linkRows(plain, gone.eventSeq)
         const sealedSent = as(A, "send#Message", {chatRoomId: secret, encrypted: sealed("l1")})
         const onSealed = sys(() => ec.entity.find("moqui.chat.ChatEventLink").condition("chatRoomId", secret).count())
@@ -145,14 +145,16 @@ feature("a message's links are kept for its room's Links list: on send, replaced
         ec.user.logoutLocal()
         const cleaned = as(null, "clean#RoomRetention", {chatRoomId: kept})
         const afterRetention = linkRows(kept, old.eventSeq)
-        return {sent, onSend, listed, forwarded, onEdit, onRedact, sealedSent, onSealed, beforeRetention, cleaned, afterRetention}
+        return {sent, onSend, listed, forwarded, edited, onEdit, redacted, onRedact, sealedSent, onSealed, beforeRetention, cleaned, afterRetention}
     },
-    then({sent, onSend, listed, forwarded, onEdit, onRedact, sealedSent, onSealed, beforeRetention, cleaned, afterRetention}) {
+    then({sent, onSend, listed, forwarded, edited, onEdit, redacted, onRedact, sealedSent, onSealed, beforeRetention, cleaned, afterRetention}) {
         sent.errors == ""
         onSend.join(" ") == "https://example.com/guide http://example.org/page"
         listed.join(" ") == "https://one.example/ https://two.example/ https://three.example/ https://four.example/ https://example.com:8443/odd https://erp.example.com/qapps/Mail/Chat?chatRoomId=1"
         forwarded.join(" ") == "https://example.edu/more https://example.com/guide http://example.org/page"
+        edited.errors == ""
         onEdit.join(" ") == "https://example.com/guide"
+        redacted.errors == ""
         onRedact.length == 0
         sealedSent.errors == ""
         onSealed == 0

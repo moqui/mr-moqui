@@ -24,8 +24,9 @@
 //! permissions and Android account (`ContactsSync`, [`contacts_sync_ask`] and the rest, plans/archive/Comms-Messaging2.md §4)
 //! and the calling account of the phone's dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
 //! plans/archive/Chat-Mesh.md §4.7, CM10; `src/radio.rs`), and multicast held open for the LAN path's DNS-SD browse
-//! (`LanMulticast`, [`lan_multicast_hold`], §4.8).
+//! (`LanMulticast`, [`lan_multicast_hold`], §4.8). What the pages download goes to `Downloads` ([`PhoneDownloads`]).
 
+use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
@@ -35,6 +36,8 @@ use jni::refs::{Global, LoaderContext};
 use jni::strings::JNIStr;
 use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
 
+use crate::download::{Place, Started, Why};
+use crate::download_ask::Answer;
 use crate::keystore::Sealer;
 
 /// The JVM and the application context the native code handed over (`Native.init`).
@@ -1373,4 +1376,119 @@ pub(crate) fn mesh_keep_in_background(wanted: bool) {
     }) {
         log::warn!("Mesh radio: the background service was not told: {err}");
     }
+}
+
+/// The phone's Downloads (`Downloads.kt`), for src/download.rs.
+pub(crate) struct PhoneDownloads;
+
+impl Place for PhoneDownloads {
+    fn start(&self, name: &str, kind: &str) -> Result<Started, String> {
+        let answer = with_context(|env, app| {
+            let class = app_class(env, app, jni_str!("org.moqui.mobile.Downloads"))?;
+            let (name, kind) = (env.new_string(name)?, env.new_string(kind)?);
+            let started = env
+                .call_static_method(
+                    &class,
+                    jni_str!("start"),
+                    jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Object(app), JValue::Object(&name), JValue::Object(&kind)],
+                )?
+                .l()?;
+            env.cast_local::<jni::objects::JString>(started)?.try_to_string(env)
+        })?;
+        let (descriptor, id) = answer.split_once('\n').ok_or("no file was opened")?;
+        let descriptor: i32 = descriptor.parse().map_err(|_| "no file was opened".to_string())?;
+        // SAFETY: Downloads.start detached this descriptor for Rust, so it is open and no one else closes it.
+        let file = unsafe { std::fs::File::from_raw_fd(descriptor) };
+        Ok(Started {
+            out: Box::new(file),
+            id: id.to_string(),
+        })
+    }
+
+    fn done(&self, id: &str, name: &str, kind: &str) -> Result<(), String> {
+        with_context(|env, app| {
+            let class = app_class(env, app, jni_str!("org.moqui.mobile.Downloads"))?;
+            let (id, name, kind) = (env.new_string(id)?, env.new_string(name)?, env.new_string(kind)?);
+            env.call_static_method(
+                &class,
+                jni_str!("done"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+                &[
+                    JValue::Object(app),
+                    JValue::Object(&id),
+                    JValue::Object(&name),
+                    JValue::Object(&kind),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn failed(&self, id: Option<&str>, name: &str, why: Why) {
+        if let Err(err) = with_context(|env, app| {
+            let class = app_class(env, app, jni_str!("org.moqui.mobile.Downloads"))?;
+            let id = env.new_string(id.unwrap_or(""))?;
+            let (name, why) = (env.new_string(name)?, env.new_string(why.text())?);
+            env.call_static_method(
+                &class,
+                jni_str!("failed"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+                &[
+                    JValue::Object(app),
+                    JValue::Object(&id),
+                    JValue::Object(&name),
+                    JValue::Object(&why),
+                ],
+            )?;
+            Ok(())
+        }) {
+            log::error!("Downloads: a file not saved was not told: {err}");
+        }
+    }
+}
+
+/// Whether the person wants a file that a page saves with no tap of theirs (`DownloadQuestion.ask`): `name` of the
+/// type `kind`, from the server `server`, for the page numbered `page`. Waits for the answer, so never on the main thread.
+pub(crate) fn download_ask(name: &str, kind: &str, server: &str, page: u64) -> Result<Answer, String> {
+    let answer = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.DownloadQuestion"))?;
+        let (name, kind, server) = (env.new_string(name)?, env.new_string(kind)?, env.new_string(server)?);
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("ask"),
+                jni_sig!(
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;"
+                ),
+                &[
+                    JValue::Object(app),
+                    JValue::Object(&name),
+                    JValue::Object(&kind),
+                    JValue::Object(&server),
+                    JValue::Long(page.cast_signed()),
+                ],
+            )?
+            .l()?;
+        env.cast_local::<jni::objects::JString>(answer)?.try_to_string(env)
+    })?;
+    Ok(match answer.as_str() {
+        "yes" => Answer::Yes,
+        "no" => Answer::No,
+        _ => Answer::NotAsked,
+    })
+}
+
+/// The page numbered `page` is the one shown now: a question of the one before goes (`DownloadQuestion.page`).
+pub(crate) fn download_page(page: u64) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.DownloadQuestion"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("page"),
+            jni_sig!("(J)V"),
+            &[JValue::Long(page.cast_signed())],
+        )?;
+        Ok(())
+    })
 }

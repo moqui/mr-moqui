@@ -909,6 +909,8 @@ pub(super) struct SyncReport {
     pub(super) pushed_count: usize,
     pub(super) folder_count: usize,
     pub(super) skipped_messages: usize,
+    /// Messages with a file the malware scanner was not done with in the time there was: read again in the next session.
+    pub(super) waiting_messages: usize,
     pub(super) folder_errors: Vec<String>,
     /// A folder had more new mail than `email-client` `sync-batch`: the job syncs the account again at its next run, whatever
     /// its interval, until the backlog is in (a first sync of a large mailbox).
@@ -937,6 +939,7 @@ impl SyncReport {
         out.insert("pushedCount".into(), count(self.pushed_count));
         out.insert("folderCount".into(), count(self.folder_count));
         out.insert("skippedCount".into(), count(self.skipped_messages));
+        out.insert("waitingCount".into(), count(self.waiting_messages));
         out.insert(
             "folderErrorList".into(),
             Value::List(self.folder_errors.into_iter().map(Value::String).collect()),
@@ -2668,7 +2671,7 @@ fn sync_folder(
                     // one of this message alone, and the next ones are read
                     Err(NotYet::Outlasted(text)) => {
                         report.folder_errors.push(format!("{}: {text}", folder.path));
-                        report.skipped_messages += 1;
+                        report.waiting_messages += 1;
                         if failed.as_ref().is_none_or(|(lowest, _, _)| *uid < *lowest) {
                             // counted now: a session with many of them may not come to its end
                             let fields = store_failure_fields(*uid, tries, &text);
@@ -2679,7 +2682,7 @@ fn sync_folder(
                     }
                     Err(NotYet::NoTime(text)) => {
                         report.folder_errors.push(format!("{}: {text}", folder.path));
-                        report.skipped_messages += 1;
+                        report.waiting_messages += 1;
                         passed = Some(passed.map_or(*uid, |lowest| lowest.min(*uid)));
                         continue;
                     }
@@ -3566,7 +3569,7 @@ fn pop_sync(
             }
             Err(NotYet::Outlasted(text) | NotYet::NoTime(text)) => {
                 report.folder_errors.push(format!("INBOX: {text}"));
-                report.skipped_messages += 1;
+                report.waiting_messages += 1;
                 continue;
             }
         };

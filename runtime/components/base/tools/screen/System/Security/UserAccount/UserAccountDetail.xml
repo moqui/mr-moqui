@@ -56,7 +56,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.user.internalLoginUser(loginAsUsername)
             </script>
         </actions>
-        <default-response url="/"/>
+        <!-- another user's page: loaded, not shown in this one (url-type plain) -->
+        <default-response url="/" url-type="plain"/>
         <error-response url="."/>
     </transition>
 

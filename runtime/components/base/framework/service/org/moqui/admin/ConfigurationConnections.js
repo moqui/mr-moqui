@@ -1193,6 +1193,14 @@ const mailOAuthDefinition = {
     }
 }
 
+// Who changes and tests the printer's connection when the caller does not, as the component that says whose a printer is answers
+// (ownsConnection, as remoteOwned); when it cannot be asked nobody does here.
+function printerKept(networkPrinterId) {
+    const asked = providerConsumers("printer", networkPrinterId)
+    const keeper = asked.consumerList.find(row => row.ownsConnection === true)
+    if (keeper) return text(keeper.recordName) + ": " + text(keeper.use)
+    return asked.failed ? ec.l10n.localize("Whose printer this is could not be read, so it is not changed here") : null
+}
 const printerDefinition = {
     adapterKey: "printer",
     parts: {main: {entity: PRINTER, keyField: "networkPrinterId"}},
@@ -1226,7 +1234,7 @@ const printerDefinition = {
     readOnly: parts =>
         /[:\/]/.test(text(parts.main.serverHost))
             ? ec.l10n.localize("This printer's server names a scheme or a port of its own: an instance administrator changes it in Tools")
-            : null,
+            : printerKept(parts.main.networkPrinterId),
     incomplete: parts => (text(parts.main.serverHost) ? null : ec.l10n.localize("Give the print server")),
     // a fixed page through print#Document, sent also to a printer that waits for this test
     test: parts => {

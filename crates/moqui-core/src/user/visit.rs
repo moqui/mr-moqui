@@ -22,8 +22,8 @@ use crate::context::Error;
 pub fn record_visit() -> Result<(), Error> {
     let facade = entity_facade()?;
     let visitor_id = session::create_visitor(&facade)?;
-    let visit_id = session::create_visit(&facade, &visitor_id)?;
-    session::set_visit(&visit_id, &visitor_id);
+    let visit_id = session::create_visit(&facade, Some(&visitor_id))?;
+    session::set_visit(&visit_id, visitor_id.as_str());
     Ok(())
 }
 

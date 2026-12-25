@@ -525,6 +525,31 @@ feature("a factor that ends before the other administrators do is no administrat
     }
 })
 
+feature("two administrators who both leave on later dates keep a third: the last one's end is refused from when the other is gone", {
+    when() {
+        const now = Date.now(), day = 86400000
+        ec.artifactExecution.disableAuthz()
+        const account = {userId: adminId, terminateDate: new Date(now + 5 * day)}
+        make("moqui.security.UserGroupMember", {userGroupMemberId: "SPEC_ACC_LEAVES", userGroupId: "ADMIN", userId: adminId, fromDate: new Date(now - day)})
+        const ended = () => as("john.doe", () => invoke("org.moqui.admin.IdentityServices.check#AdministrationPath", {
+            proposed: {accounts: {EX_JOHN_DOE: {disabled: "Y"}, [adminId]: {currentPassword: "set"}}}}))
+        const stays = ended()
+        ec.artifactExecution.disableAuthz()
+        call("update#moqui.security.UserAccount", account)
+        const leaves = ended()
+        const other = as("john.doe", () => invoke("org.moqui.admin.IdentityServices.check#AdministrationPath", {proposed: {}}))
+        ec.artifactExecution.disableAuthz()
+        call("update#moqui.security.UserAccount", {userId: adminId, terminateDate: null})
+        find("moqui.security.UserGroupMember", {userGroupMemberId: "SPEC_ACC_LEAVES"}).deleteAll()
+        ec.artifactExecution.enableAuthz()
+        return {stays, leaves, other}
+    },
+    then({stays, leaves, other}) {
+        stays.allowed == true && other.allowed == true
+        leaves.allowed == false && leaves.reasonCode == "ADMINISTRATION_PATH" && leaves.reason.includes(" from 2")
+    }
+})
+
 feature("a membership change is seen at once by the session it changes", {
     when() {
         // the access administrator's own membership of a group of plain grants (SEC-ADM-06)

@@ -112,9 +112,15 @@ struct Shown {
     /// The nonce of the shell's current load, handed to its document once it loaded; none while it loads, after a
     /// navigation, and on any other origin.
     nonce: Option<String>,
+    /// The page a navigation under way leaves, its origin and nonce, until the next load begins: it is the page again
+    /// when the navigation was a download ([`PageState::stayed`]).
+    left: Option<(String, Option<String>)>,
     /// The host itself is showing the shell (its first load, a sign-out, the way back), until the shell's load begins:
     /// only then may a navigation with no page yet go to the shell's origin.
     host_shell: bool,
+    /// The server page the host itself opens (the shell's link to it among others), until its document is asked for:
+    /// that request has no `Referer`.
+    opened: Option<String>,
 }
 
 impl PageState {
@@ -123,16 +129,34 @@ impl PageState {
     /// the request of its document.
     pub(crate) fn navigating(&self, to: Option<&Url>) {
         let mut shown = moqui_lib::sync::lock(&self.shown);
-        shown.origin = None;
+        if let Some(origin) = shown.origin.take() {
+            shown.left = Some((origin, shown.nonce.take()));
+        }
         shown.to = to.map(|url| url.origin().ascii_serialization());
         shown.nonce = None;
+    }
+
+    /// The navigation under way to a server's page was a download, which the host took: no load begins, and the page it
+    /// left is the page still. Not while the host shows the shell, which goes on.
+    pub(crate) fn stayed(&self) {
+        let mut shown = moqui_lib::sync::lock(&self.shown);
+        if shown.host_shell || shown.to.as_deref() != Some(APP_ORIGIN) {
+            return;
+        }
+        if let Some((origin, nonce)) = shown.left.take() {
+            shown.origin = Some(origin);
+            shown.nonce = nonce;
+            shown.to = None;
+        }
     }
 
     /// A load of `url` began: its document is the page from now on, with no nonce yet.
     pub(crate) fn started(&self, url: &Url) {
         let mut shown = moqui_lib::sync::lock(&self.shown);
+        shown.left = None;
         // any load began: the host's own showing of the shell, if it was one, is over
         shown.host_shell = false;
+        shown.opened = None;
         shown.origin = Some(url.origin().ascii_serialization());
         shown.to = None;
         shown.nonce = None;
@@ -141,6 +165,33 @@ impl PageState {
     /// The host shows the shell (not a page): a navigation to the shell's origin is its own until the load begins.
     pub(crate) fn host_shows_shell(&self) {
         moqui_lib::sync::lock(&self.shown).host_shell = true;
+    }
+
+    /// A new WebView was made and loads the shell, as its first load is: the app's start, or the activity made again (a
+    /// renderer gone), whose page before, a server's perhaps, is no more.
+    pub(crate) fn webview_made(&self) {
+        let mut shown = moqui_lib::sync::lock(&self.shown);
+        shown.origin = None;
+        shown.nonce = None;
+        shown.left = None;
+        shown.opened = None;
+        shown.to = Some(SHELL_ORIGIN.to_string());
+        shown.host_shell = true;
+    }
+
+    /// The host opens the server page `url`.
+    fn host_opens(&self, url: &Url) {
+        let mut page = url.clone();
+        page.set_fragment(None);
+        moqui_lib::sync::lock(&self.shown).opened = Some(page.to_string());
+    }
+
+    /// Whether the document asked for at `url` is the one the host opens; once.
+    pub(crate) fn take_opened(&self, url: &str) -> bool {
+        moqui_lib::sync::lock(&self.shown)
+            .opened
+            .take_if(|opened| opened == url)
+            .is_some()
     }
 
     /// Where a navigation comes from, for [`goes`]: the origin shown; with none (a load under way), the shell's only
@@ -332,6 +383,8 @@ pub(crate) struct MobileHost {
     /// went ([`Self::navigate`]): a `joined` checked against a page that is going is told before the page's end, which
     /// then ends it, never after.
     pub(crate) calls: Mutex<()>,
+    /// The legs the shell's page has in its calls, left for it when its renderer goes ([`crate::native::leave_lost`]).
+    pub(crate) legs: Mutex<crate::calls::Legs>,
 }
 
 impl MobileHost {
@@ -348,6 +401,7 @@ impl MobileHost {
             answer: Mutex::new(None),
             dial: Mutex::new(None),
             calls: Mutex::new(()),
+            legs: Mutex::default(),
         }
     }
 
@@ -697,6 +751,14 @@ impl MobileHost {
         if let Some(core) = self.core() {
             core.sockets().close_for(MAIN);
         }
+        self.show(url);
+    }
+
+    /// The one webview goes to `url`.
+    fn show(&self, url: &Url) {
+        if url.origin().ascii_serialization() == APP_ORIGIN {
+            self.page.host_opens(url);
+        }
         match self.app.get_webview_window(MAIN) {
             Some(window) => {
                 if let Err(err) = window.navigate(url.clone()) {
@@ -722,6 +784,8 @@ impl MobileHost {
         if let Some(to) = navigating {
             self.page.navigating(Some(to));
         }
+        moqui_lib::sync::lock(&self.legs).page_gone();
+        crate::download::page_gone();
         #[cfg(target_os = "android")]
         if let Err(err) = crate::android::calls_page_gone() {
             log::warn!("The native calls were not told the page went: {err}");
@@ -852,6 +916,9 @@ impl ClientHost for MobileHost {
 
     fn socket_event(&self, page: &str, id: u64, event: &Value) {
         if page == MAIN {
+            if let Some((leg, generation)) = event["text"].as_str().and_then(crate::calls::joined_frame) {
+                moqui_lib::sync::lock(&self.legs).bound(leg, generation);
+            }
             self.eval(&format!(
                 "window.__moquiSocketEvent && window.__moquiSocketEvent({id}, {event})"
             ));
@@ -911,7 +978,10 @@ impl ShellHost for MobileHost {
         if is_start(path, start.as_deref()) {
             self.navigate_fresh(&url);
         } else {
-            self.navigate(&url);
+            // the shell's page stays until the server's begins (`PageLoadEvent::Started` ends its calls and sockets),
+            // and for good when the path is a download's
+            self.page.navigating(Some(&url));
+            self.show(&url);
         }
         Ok(())
     }
@@ -1098,6 +1168,8 @@ impl ShellHost for MobileHost {
     }
 
     fn cancel_package_downloads(&self, account: &str) {
+        // and what its pages were downloading
+        crate::download::account_removed(account);
         #[cfg(target_os = "android")]
         if let Err(err) = crate::android::package_worker_cancel(None, account) {
             log::warn!("The account's offline map workers were not cancelled: {err}");

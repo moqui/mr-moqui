@@ -66,6 +66,9 @@ pub struct StatementArtifact {
     pub artifact: Option<String>,
 }
 
+/// A field an update changes: its name, what the row holds and what the update sets.
+pub type FieldChange<'a> = (&'a str, &'a Value, &'a Value);
+
 /// The user's entity filters a write is held to ([`EntityHooks::write_filter`]).
 #[derive(Clone, Debug)]
 pub struct WriteFilters {
@@ -154,8 +157,11 @@ pub struct EntityHooks {
     // authorization
     pub authz_disabled: fn() -> bool,
     pub disable_authz: fn() -> Option<Guard>,
-    /// Push an `AT_ENTITY` frame (name, action, whether it needs an allow, hit sub type); `None` with no context.
-    pub push_entity: fn(&str, &str, bool, &str) -> Option<Result<(), Error>>,
+    /// Push an `AT_ENTITY` frame (name, action, whether it needs an allow, hit sub type, and what an update changes where
+    /// [`Self::judges_update`] asks for it); `None` with no context.
+    pub push_entity: fn(&str, &str, bool, &str, &[FieldChange<'_>]) -> Option<Result<(), Error>>,
+    /// Whether [`Self::push_entity`] goes by what an update of the entity changes now, so the update reads its row.
+    pub judges_update: fn(&str) -> bool,
     /// Whether an `AT_ENTITY` frame (name, action, whether it needs an allow) would be allowed, and by a record whose
     /// filters hold no write of the entity, without pushing it or counting a hit: a write that needs no row read to
     /// decide it. `None` with no context.
@@ -261,7 +267,8 @@ impl EntityHooks {
         note_no_search_params: || {},
         authz_disabled: || false,
         disable_authz: || None,
-        push_entity: |_, _, _, _| None,
+        push_entity: |_, _, _, _, _| None,
+        judges_update: |_| false,
         entity_permitted: |_, _, _| None,
         pop_artifact: || {},
         set_hit_detail: |_| {},

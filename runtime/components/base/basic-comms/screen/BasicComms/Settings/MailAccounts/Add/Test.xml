@@ -53,6 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         const L = (text) => text.length > 255 ? text : ec.l10n.localize(text)
         hasAccount = false
         testRan = false
+        testError = null
         gatewayDelivery = false
         stepRows = []
         folderRows = []

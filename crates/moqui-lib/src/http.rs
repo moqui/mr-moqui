@@ -593,14 +593,7 @@ impl RestClient {
     ///
     /// Returns an error when the URL or a header is not valid or the request fails before the response headers.
     pub fn open(&self, request: OpenRequest) -> Result<OpenResponse, Error> {
-        let parsed = reqwest::Url::parse(&request.url)
-            .map_err(|err| Error::new(format!("invalid URL {}", redacted(&request.url))).with_source(err))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(Error::new(format!(
-                "URL {} must be http or https",
-                redacted(&request.url)
-            )));
-        }
+        self.check_url(&request.url)?;
         for (name, value) in &request.headers {
             check_header(name, value)?;
         }
@@ -643,14 +636,7 @@ impl RestClient {
     ///
     /// As [`Self::open`], and when `abort` was set before the response headers.
     pub fn open_abortable(&self, request: OpenRequest, abort: &Abort) -> Result<OpenResponse, Error> {
-        let parsed = reqwest::Url::parse(&request.url)
-            .map_err(|err| Error::new(format!("invalid URL {}", redacted(&request.url))).with_source(err))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(Error::new(format!(
-                "URL {} must be http or https",
-                redacted(&request.url)
-            )));
-        }
+        self.check_url(&request.url)?;
         for (name, value) in &request.headers {
             check_header(name, value)?;
         }
@@ -719,14 +705,7 @@ impl RestClient {
         if request.body.is_some() {
             return Err(Error::new("an upload takes its body from the reader, not the request"));
         }
-        let parsed = reqwest::Url::parse(&request.url)
-            .map_err(|_| Error::new(format!("URL {} is not valid", redacted(&request.url))))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(Error::new(format!(
-                "URL {} must be http or https",
-                redacted(&request.url)
-            )));
-        }
+        self.check_url(&request.url)?;
         for (name, value) in &request.headers {
             check_header(name, value)?;
         }
@@ -760,6 +739,23 @@ impl RestClient {
             length: response.content_length(),
             reader: held(response, slot),
         })
+    }
+
+    /// The URL a request may go to, whichever way it is sent: http or https, and https alone on an
+    /// [`https_only`](Self::https_only) client.
+    fn check_url(&self, url: &str) -> Result<(), Error> {
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|err| Error::new(format!("invalid URL {}", redacted(url))).with_source(err))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(Error::new(format!("URL {} must be http or https", redacted(url))));
+        }
+        if self.https_only && parsed.scheme() != "https" {
+            return Err(Error::new(format!(
+                "URL {} is not https, and this client sends over https only",
+                redacted(url)
+            )));
+        }
+        Ok(())
     }
 
     /// What a request passes before anything is connected for it: the limits on its size, then a place among the requests
@@ -896,17 +892,7 @@ impl Call<'_> {
     }
 
     fn into_prepared(self) -> Result<PreparedRequest, Error> {
-        let parsed = reqwest::Url::parse(&self.url)
-            .map_err(|err| Error::new(format!("invalid URL {}", redacted(&self.url))).with_source(err))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(Error::new(format!("URL {} must be http or https", redacted(&self.url))));
-        }
-        if self.client.https_only && parsed.scheme() != "https" {
-            return Err(Error::new(format!(
-                "URL {} is not https, and this client sends over https only",
-                redacted(&self.url)
-            )));
-        }
+        self.client.check_url(&self.url)?;
         for (name, value) in &self.headers {
             check_header(name, value)?;
         }

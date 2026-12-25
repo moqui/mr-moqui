@@ -493,15 +493,8 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         if user == caller {
             continue;
         }
-        // its jobs, triggers and chat replies act as that account, so naming another is Login as (SEC-TLS-109)
-        if !moqui_core::user::has_permission("ADMIN_LOGIN_AS").unwrap_or(false) {
-            problems.push(format!(
-                "{field}: an agent that acts as another account than yours needs ADMIN_LOGIN_AS"
-            ));
-            continue;
-        }
-        if let Some(reason) = moqui_core::user::held_beyond(&user)? {
-            problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
+        if let Some(problem) = act_as_problem(&user)? {
+            problems.push(format!("{field}: {problem}"));
         }
     }
     // a presenter profile (plans/archive/Assist-Presenter.md §2.1, D22): a chat user to join the call as, and a run-as
@@ -589,6 +582,18 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         ("agentId".to_string(), Value::string(agent_id)),
         ("created".to_string(), Value::Bool(created)),
     ]))
+}
+
+/// Why the current user may not have an agent act as `user`, another account than theirs; `None` when they may. Its jobs,
+/// triggers and chat replies act as that account, so naming it is Login as: `ADMIN_LOGIN_AS`, and an account holding
+/// nothing the user lacks (SEC-TLS-109).
+pub(crate) fn act_as_problem(user: &str) -> Result<Option<String>, Error> {
+    if !moqui_core::user::has_permission("ADMIN_LOGIN_AS").unwrap_or(false) {
+        return Ok(Some(
+            "an agent that acts as another account than yours needs ADMIN_LOGIN_AS".to_string(),
+        ));
+    }
+    Ok(moqui_core::user::held_beyond(user)?.map(|reason| format!("the agent may not act as {user}: {reason}")))
 }
 
 #[cfg(test)]

@@ -35,6 +35,18 @@ fn redirect(location: &str) -> Response<Vec<u8>> {
         .unwrap()
 }
 
+fn hooks(main_frame: bool) -> MobileHooks {
+    MobileHooks {
+        asker: crate::download::Asker {
+            main_frame,
+            own: false,
+            url: String::new(),
+            account: None,
+            began: crate::download_ask::gate().began(std::time::Instant::now()),
+        },
+    }
+}
+
 #[test]
 fn a_documents_redirect_is_a_page_that_goes_there_and_another_is_refused() {
     let page = redirect_page(true, redirect("/qapps/AppList?a=1&b=\"2\""));
@@ -175,11 +187,11 @@ fn only_the_main_frames_document_and_the_pages_own_marked_fetches_are_same_origi
     );
     assert_eq!(page_site(&headers(&[("origin", "null")]), APP_ORIGIN), "cross-site");
     assert_eq!(
-        MobileHooks.fetch_site(&headers(&[(MAIN_FRAME_HEADER, "1")]), APP_ORIGIN),
+        hooks(true).fetch_site(&headers(&[(MAIN_FRAME_HEADER, "1")]), APP_ORIGIN),
         Some("same-origin")
     );
     assert_eq!(
-        MobileHooks.fetch_site(&HeaderMap::new(), APP_ORIGIN),
+        hooks(false).fetch_site(&HeaderMap::new(), APP_ORIGIN),
         Some("cross-site")
     );
 }

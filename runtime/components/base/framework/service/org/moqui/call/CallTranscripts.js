@@ -189,6 +189,9 @@ function clock(millis) {
 /** One line of text, as a turn or a list item has it. */
 const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim()
 
+/** A name as one line of the document's Markdown: shown as it is written, with none of its characters a mark. */
+const nameText = (text) => oneLine(text).replace(/[\\`*_[\]<>#|~!&]/g, '\\$&')
+
 /** The summary's sections: the summary, the decisions and the action items. */
 function summaryLines(summary) {
   const lines = [`## ${ec.l10n.localize('Summary')}`, '', oneLine(summary.summary) || '-', '', `## ${ec.l10n.localize('Decisions')}`, '']
@@ -205,18 +208,18 @@ function summaryLines(summary) {
  * fileName}; turns: [{offsetMs, speaker, text}] in order.
  */
 function documentOf(source, turns, summary) {
-  const lines = [`# ${source.title}`, '']
-  if (source.fileName) lines.push(`- ${ec.l10n.localize('File')}: ${source.fileName}`)
-  else lines.push(`- ${ec.l10n.localize('Call')}: ${source.callName}`)
-  if (source.room) lines.push(`- ${ec.l10n.localize('Room')}: ${source.room}`)
+  const lines = [`# ${nameText(source.title)}`, '']
+  if (source.fileName) lines.push(`- ${ec.l10n.localize('File')}: ${nameText(source.fileName)}`)
+  else lines.push(`- ${ec.l10n.localize('Call')}: ${nameText(source.callName)}`)
+  if (source.room) lines.push(`- ${ec.l10n.localize('Room')}: ${nameText(source.room)}`)
   if (source.startedMs) lines.push(`- ${ec.l10n.localize('Date')}: ${ec.l10n.format(new Date(source.startedMs), 'yyyy-MM-dd HH:mm')}`)
   lines.push(`- ${ec.l10n.localize('Duration')}: ${lengthText(source.durationMs)}`)
-  if (source.people?.length) lines.push(`- ${ec.l10n.localize('People')}: ${source.people.join(', ')}`)
+  if (source.people?.length) lines.push(`- ${ec.l10n.localize('People')}: ${source.people.map(nameText).join(', ')}`)
   lines.push('')
   if (summary) lines.push(...summaryLines(summary))
   lines.push(`## ${ec.l10n.localize('Transcript')}`, '')
   if (!turns.length) lines.push(ec.l10n.localize('Nothing was said, or nothing was transcribed.'), '')
-  for (const turn of turns) lines.push(`${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`, '')
+  for (const turn of turns) lines.push(`${clock(turn.offsetMs)} ${nameText(turn.speaker)}: ${oneLine(turn.text)}`, '')
   return lines.join('\n')
 }
 

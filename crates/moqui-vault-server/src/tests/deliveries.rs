@@ -100,3 +100,45 @@ fn a_delivery_goes_only_to_its_recipient() {
     assert_eq!(kinds.len(), 2, "{kinds:?}");
     assert!(kinds.contains(&"VeDeliverySent".to_string()) && kinds.contains(&"VeDeliveryFiled".to_string()));
 }
+
+/// A sender has at most `vault@max-unfiled-deliveries` values waiting with one recipient; one filed makes room for
+/// another, and its sealed value is deleted.
+#[test]
+fn a_senders_unfiled_deliveries_to_one_person_are_limited() {
+    let (ctx, facade) = super::setup_with(r#"<moqui-conf><vault max-unfiled-deliveries="1"/></moqui-conf>"#);
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let bob = Client::new(&facade, "bob");
+    let carol = Client::new(&facade, "carol");
+    alice.check("bob");
+    alice.check("carol");
+    let send = |alice: &mut Client, to: &Client| {
+        let id = new_id("dlv");
+        let checks = alice.checks();
+        let delivery = alice
+            .op(
+                json!({ "op": "delivery_send", "delivery_id": id, "to_user_id": to.user, "to_key_id": to.key_id,
+                        "to_public": to.public, "purpose": "item", "value": "{}", "key_checks": checks }),
+            )
+            .unwrap();
+        alice
+            .call("send#VaultDelivery", json!({ "delivery": delivery }))
+            .map(|_| id)
+    };
+    let first = send(&mut alice, &bob).unwrap();
+    let over = send(&mut alice, &bob).unwrap_err();
+    assert!(over.contains("ask them to file"), "{over}");
+    send(&mut alice, &carol).unwrap();
+    bob.call("file#VaultDelivery", json!({ "deliveryId": first })).unwrap();
+    let kept = sys(|| {
+        facade
+            .find("moqui.security.vault.VaultDelivery")
+            .unwrap()
+            .eq("vaultDeliveryId", Value::string(&first))
+            .one()
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(super::super::common::field(&kept, "sealedValue"), "");
+    send(&mut alice, &bob).unwrap();
+}

@@ -477,7 +477,8 @@ impl Managed for ServerManaged {
     fn put_secret(&self, name: &str, value: &str, force: bool) -> Result<(), String> {
         let keeper = self.keeper_or_err()?;
         let facade = self.factory().and_then(|factory| factory.entity());
-        moqui_core::seal::secrets::operator_put(&keeper, facade.as_ref(), name, value, force)
+        // a warning is in the log
+        let _warning = moqui_core::seal::secrets::operator_put(&keeper, facade.as_ref(), name, value, force)
             .map_err(|err| err.to_string())?;
         tracing::info!(
             "Manager link: the secret {} was put",

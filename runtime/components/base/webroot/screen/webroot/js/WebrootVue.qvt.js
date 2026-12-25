@@ -3633,9 +3633,9 @@
                 root.fetch(target, init).then((response) => {
                     arrived = true;
                     root_.loading--;
-                    root_.getCsrfToken(response);
                     const disposition = response.headers.get("Content-Disposition");
                     if (response.ok && disposition && (disposition.indexOf("attachment") !== -1 || disposition.indexOf("inline") !== -1)) {
+                        root_.getCsrfToken(response);
                         return response.blob().then((blob) => {
                             const match = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
                             const filename = disposition.indexOf("attachment") !== -1 && match && match[1] ? match[1].replace(/['"]/g, "") : "";
@@ -3652,6 +3652,7 @@
                         if (moqui.isJsonAnswer(response.headers)) {
                             try { json = JSON.parse(text); } catch (err) { json = undefined; }
                         }
+                        root_.getCsrfToken(response, json);
                         if (!response.ok) throw { status: response.status, statusText: response.statusText, text, json,
                             reauth: response.headers.get("X-Moqui-Reauth") === "required" };
                         const answer = json !== undefined ? json : text;
@@ -5365,13 +5366,79 @@
     // strict security unless the config says otherwise; one call at a time, as initialize is global.
     let mermaidQueue = Promise.resolve();
     const mermaidSources = new WeakMap();
+    // Drawing a diagram asks nothing of another host. Its pictures go by m-markdown's rule (moqui.markdown.remote, localLinks):
+    // source() leaves another host's out of the text, html() out of each label as Mermaid cleans it. CSS may name only a part
+    // of the drawing, url(#id): a diagram whose text names anything else (loads) is not drawn, nor one where Mermaid read a
+    // picture of another host after all (refused).
+    const mermaidLocal = {
+        // the text, and what is left of it as each reader after it has taken its escapes out: YAML and JSON, HTML with Mermaid's
+        // #name; and its own marks for that, and CSS; twice, as one may be in another
+        readings(text) {
+            const code = (all, hex) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff));
+            const area = root.document.createElement("textarea");
+            const steps = [
+                (one) => one.replace(/\\\r?\n[ \t]*/g, "").replace(/\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8}))/gi, (all, x, u, long) => code(all, x || u || long)).replace(/\\([\\/"])/g, "$1"),
+                (one) => {
+                    area.innerHTML = mermaidLocal.marks(one).replace(/&?#(\w+);/g, (all, name) => (/^(\d|x[0-9a-f]+$)/i.test(name) ? "&#" : "&") + name + ";").replace(/</g, "&lt;");
+                    return area.value;
+                },
+                (one) => one.replace(/\\([0-9a-f]{1,6})\s?/gi, code).replace(/\\(.)/g, "$1")
+            ];
+            const out = [String(text)];
+            steps.concat(steps).forEach((step) => out.push(step(out[out.length - 1])));
+            return out;
+        },
+        marks: (text) => text.replace(/\uFB02\u00B0\u00B0/g, "&#").replace(/\uFB02\u00B0/g, "&").replace(/\u00B6\u00DF/g, ";"),
+        loads(text) {
+            // url(#id) and an empty url() are left out, and the other names with only words after them, as in "image(s)"
+            const named = (css) => /\b(?:url|src|image|image-set|cross-fade)\(|@import/i
+                .test(css.replace(/\burl\(\s*(["']?)(?:#[^"'()\s\\]*)?\1\s*\)|\b(?:src|image|image-set|cross-fade)\([\w ,]*\)/gi, " "));
+            // Mermaid drops a directive wherever it is, and the last ; of a style's line: what was apart is then one word
+            return mermaidLocal.readings(text).some((css) => named(css) || named(css.replace(/;/g, "")) || /\S[^\r\n]*%%\{/.test(css));
+        },
+        source(text) {
+            const remote = moqui.markdown.remote;
+            return text
+                // a node's picture: a@{ img: "address", label: "words" } is a node with its words
+                .replace(/@\{(?:"[^"]*"|[^"}])*\}/g, (data) => data.replace(/([{,\n]\s*(["']?)img\2\s*:\s*)("[^"\n]*"|'[^'\n]*'|[^\s,}"']+)/g,
+                    (all, key, quote, value) => (remote(value.replace(/^["']|["']$/g, "")) ? key + '""' : all)))
+                // a participant's: properties a: {"icon": "address"}; an @name is a symbol of the page
+                .replace(/^\s*properties\b.*$/gim, (line) => line.replace(/("icon"\s*:\s*)"([^"]*)"/g,
+                    (all, key, value) => (!value.trim().startsWith("@") && remote(value) ? key + '""' : all)));
+        },
+        html(html) {
+            const text = mermaidLocal.marks(String(html));
+            if (!text.includes("<")) return html;
+            const body = new root.DOMParser().parseFromString(text, "text/html").body;
+            const was = body.innerHTML;
+            moqui.markdown.localLinks(body);
+            body.querySelectorAll("image, use, feImage, input").forEach((el) => ["href", "xlink:href", "src"].forEach((name) => {
+                if (moqui.markdown.remote(el.getAttribute(name))) el.removeAttribute(name);
+            }));
+            body.querySelectorAll("*").forEach((el) => ["style", "fill", "stroke", "filter", "mask", "clip-path", "cursor", "marker-start", "marker-mid", "marker-end"].forEach((name) => {
+                if (mermaidLocal.loads(el.getAttribute(name) || "")) el.removeAttribute(name);
+            }));
+            return body.innerHTML === was ? html : body.innerHTML;
+        },
+        async refused(text) {
+            if (mermaidLocal.loads(text)) return true;
+            const db = (await root.mermaid.mermaidAPI.getDiagramFromText(text)).db;
+            const all = (name) => (db && db[name] ? Array.from(db[name]().values()) : []);
+            const remote = (address) => mermaidLocal.readings(address || "").some(moqui.markdown.remote);
+            return all("getVertices").some((node) => node && remote(node.img)) ||
+                all("getActors").some((actor) => actor && actor.properties && !String(actor.properties.icon || "").trim().startsWith("@") && remote(actor.properties.icon));
+        },
+        // Mermaid cleans each label's HTML with DOMPurify, which hands it to this policy first; the text cannot change it (secure)
+        config: { secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges", "dompurifyConfig"],
+            dompurifyConfig: { FORBID_TAGS: ["style"], TRUSTED_TYPES_POLICY: { createHTML: (html) => mermaidLocal.html(html), createScriptURL: (url) => url } } }
+    };
     moqui.mermaid = {
         load() { return moqui.loadScript("/libs/mermaid/mermaid.min.js", null, () => !!root.mermaid); },
         run(nodes, config, redraw) {
             if (redraw) nodes.forEach((node) => {
                 if (!mermaidSources.has(node)) mermaidSources.set(node, node.textContent);
             });
-            const next = mermaidQueue.then(() => moqui.mermaid.load()).then(() => {
+            const next = mermaidQueue.then(() => moqui.mermaid.load()).then(async () => {
                 // Reset inside the queue: a theme change must not replace a diagram another run is still drawing.
                 if (redraw) nodes = nodes.filter((node) => {
                     if (!node.isConnected) return false;
@@ -5381,7 +5448,12 @@
                     return true;
                 });
                 if (!nodes.length) return;
-                root.mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: "strict" }, config));
+                root.mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: "strict" }, config, mermaidLocal.config));
+                for (const node of nodes.filter((one) => !one.getAttribute("data-processed"))) {
+                    const text = mermaidLocal.source(node.textContent.trim());
+                    if (await mermaidLocal.refused(text)) throw new Error("The diagram loads something of another host");
+                    if (text !== node.textContent) node.textContent = text;
+                }
                 return root.mermaid.run({ nodes });
             });
             mermaidQueue = next.catch(() => {});
@@ -10141,17 +10213,60 @@
         },
         // the classes the renderer writes; a code block's language and highlighting names stay too
         ownClasses: ["m-md-mermaid", "m-md-table", "q-table__container", "q-table--flat", "q-table--bordered", "q-table--dense", "q-table"],
+        // whether showing this address would ask another host for it; one that is no address is taken for one that would
+        remote(address) {
+            const text = String(address || "").trim();
+            if (!text) return false;
+            try {
+                const url = new URL(text, root.location.href);
+                return !/^(data|blob):$/.test(url.protocol) && url.origin !== root.location.origin;
+            } catch (err) { return true; }
+        },
+        // what a cleaned fragment would load from another host, before it is in the page: an img, video or audio of one becomes
+        // a link to it, [its words] in brackets, or those words alone inside a link; its other addresses are left out
+        localLinks(fragment) {
+            const remote = moqui.markdown.remote;
+            Array.from(fragment.querySelectorAll("[srcset], [poster], [background]")).forEach((el) => {
+                if (String(el.getAttribute("srcset") || "").split(/[\s,]+/).some(remote)) el.removeAttribute("srcset");
+                ["poster", "background"].forEach((name) => { if (remote(el.getAttribute(name))) el.removeAttribute(name); });
+            });
+            Array.from(fragment.querySelectorAll("source[src], track[src]")).forEach((el) => {
+                const media = el.closest("video, audio");
+                if (!remote(el.getAttribute("src"))) return;
+                if (media && !media.getAttribute("src")) media.setAttribute("src", el.getAttribute("src"));
+                el.remove();
+            });
+            Array.from(fragment.querySelectorAll("img, video, audio")).forEach((el) => {
+                const src = el.getAttribute("src");
+                if (!remote(src)) return;
+                const kind = el.tagName.toLowerCase();
+                const word = kind === "img" ? "image" : kind;
+                const words = "[" + (el.getAttribute("alt") || el.getAttribute("title") || (moqui.l10n ? moqui.l10n.localize(word) : word)) + "]";
+                const href = moqui.followableLink(src);
+                const link = el.ownerDocument.createElement(href && !el.closest("a") ? "a" : "span");
+                link.textContent = words;
+                if (link.tagName.toLowerCase() === "a") {
+                    link.setAttribute("href", href);
+                    link.setAttribute("target", "_blank");
+                    link.setAttribute("rel", "noopener noreferrer");
+                }
+                el.replaceWith(link);
+            });
+        },
         // the HTML cleaned: no script, style, form or frame, no event attribute; a link's target and rel and its data-md-
         // attributes stay. The text's own HTML has no say in how the page looks or is wired: of its classes only those above
         // (and options.linkClasses) stay, and an id, as of <a id="part">, gets the headings' prefix (options.headingPrefix), so
         // a #part link finds it and it is never an id of the page. A name, as of <a name="part">, becomes such an id: a name too
-        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3).
+        // would stand for a variable or an element of the page (OWASP ASVS 3.2.3). Reading the text asks nothing of another
+        // host: an image, a video or a sound of one is a link to it (localLinks), and there is no SVG or MathML of the text's
+        // own. An image of this site's own paths, or in the text itself (data:), is shown.
         sanitize(purify, html, options) {
             const opts = options || {};
             const prefix = opts.headingPrefix || "md-";
             const own = new Set(moqui.markdown.ownClasses.concat("text-negative", opts.linkClasses || []));
             const fragment = purify.sanitize(html, { ADD_ATTR: ["target", "data-md-link", "data-md-anchor"], ALLOW_DATA_ATTR: false,
-                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "dialog", "svg", "math"], FORBID_ATTR: ["style"], RETURN_DOM_FRAGMENT: true });
+            moqui.markdown.localLinks(fragment);
             Array.from(fragment.querySelectorAll("[class], [id], [name]")).forEach((el) => {
                 const classes = (el.getAttribute("class") || "").split(/\s+/).filter((name) => own.has(name) || /^(lang|language|hljs)(-|$)/.test(name));
                 if (classes.length) el.setAttribute("class", classes.join(" "));
@@ -12951,7 +13066,7 @@
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
                 // the sign-out under way (signOutNow)
                 signingOut: null,
-                notificationClient: null, sessionTokenBc: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
+                notificationClient: null, sessionTokenBc: null, ofUserBefore: false, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
                 // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
                 leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
                 // the m-screen-context registrations, oldest first; formsVersion changes as the forms of the screens come and go
@@ -13877,19 +13992,40 @@
                 const color = moqui.getQuasarColor(type);
                 return color === "positive" ? "check_circle" : color === "negative" ? "error" : color === "warning" ? "warning" : "info";
             },
-            // the session token changes with a new session, after login
-            getCsrfToken(response) {
+            // the session token changes with a new session, after login; one whose answer goes to another page may be another
+            // user's (Login as), so the page that loads tells the other tabs
+            getCsrfToken(response, answer) {
                 const token = response && response.headers && response.headers.get ? response.headers.get("X-CSRF-Token") : null;
-                if (token && token.length && token !== this.moquiSessionToken) this.setSessionToken(token, true);
+                if (token && token !== this.moquiSessionToken) this.setSessionToken(token, !(answer && answer.redirectUrl));
             },
             setSessionToken(token, share) {
+                if (this.ofUserBefore) return;
                 this.moquiSessionToken = token;
                 moqui.sessionToken = token;
-                if (share && this.sessionTokenBc) this.sessionTokenBc.postMessage(token);
+                if (share) this.shareSessionToken();
+            },
+            // the token with whose session it is, to the browser's other tabs
+            shareSessionToken() {
+                if (this.sessionTokenBc && this.userId) this.sessionTokenBc.postMessage({ token: this.moquiSessionToken, userId: this.userId });
             },
             receiveBcCsrfToken(event) {
-                const token = event.data;
-                if (token && token.length && this.moquiSessionToken !== token) this.setSessionToken(token, false);
+                const { token, userId } = event.data || {};
+                if (!token || !userId) return;
+                if (this.userId && this.userId !== userId) this.leaveToUser();
+                else if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
+            },
+            // Another user has signed in in this browser: this page has no session token from now on, so the server refuses what it
+            // would write. It says so at its top edge, what is behind to be read and copied, and loads as the user of now: by
+            // itself, but not with a form changed or a call on or held.
+            leaveToUser() {
+                if (this.ofUserBefore) return;
+                this.setSessionToken("", false);
+                this.ofUserBefore = true;
+                this.$q.dialog({ title: locText("Another user has signed in"), position: "top", seamless: true, persistent: true, noFocus: true,
+                    message: locText("Another user has signed in in this browser. This page is of the user before and saves nothing more: copy what you need, then load it again."),
+                    ok: { label: this.labels.reloadPage || locText("Reload Page"), color: "primary", unelevated: true, noCaps: true } }).onOk(() => moqui.reloadPage());
+                const calls = (moqui.call && moqui.call.state) || {};
+                if (!calls.current && !calls.held && !(moqui.watch && moqui.watch.editing())) moqui.reloadPage();
             },
             // a session that expired or that the server ended (a 401): the walk of [ and ] is dropped, as a sign-out drops it
             reLoginCheckShow() {
@@ -13898,6 +14034,7 @@
                 this.reLoginShowDialog();
             },
             reLoginShowDialog() {
+                if (this.ofUserBefore) return;
                 // no MFA data, that would skip the login with the password
                 this.reLoginMfaData = null;
                 this.reLoginOtp = null;
@@ -14304,7 +14441,7 @@
             moqui.sessionToken = this.moquiSessionToken;
             moqui.pageTraceId = config.pageTraceId || "";
             moqui.appRootPath = this.appRootPath;
-            moqui.onSessionToken = (token) => { if (token !== this.moquiSessionToken) this.setSessionToken(token, true); };
+            moqui.onSessionToken = (token, answer) => { if (token !== this.moquiSessionToken) this.setSessionToken(token, !(answer && answer.redirectUrl)); };
             this.$q.dark.set(config.darkMode === "auto" ? "auto" : !!config.darkMode);
             moqui.applyDensity(config.density);
             moqui.applyAppearanceAll();
@@ -14317,10 +14454,11 @@
                 // before the first request, which says the tab it is of
                 if (moqui.watch) moqui.watch.begin(config);
             }
-            // the session token is shared between the tabs and windows of the site
+            // the session token and its user are shared between the tabs and windows of the site, from a page's load on
             if (root.BroadcastChannel) {
                 this.sessionTokenBc = new root.BroadcastChannel(moqui.scopedKey("SessionToken"));
                 this.sessionTokenBc.onmessage = this.receiveBcCsrfToken;
+                this.shareSessionToken();
             }
             this.addPluginsWait(this.navPlugins, config.navPlugins, 0);
             this.addPluginsWait(this.accountPlugins, config.accountPlugins, 0);

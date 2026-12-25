@@ -59,6 +59,15 @@ pub fn wrap(root: &RootKey, conf: &SealConf) -> Result<Wrapped, Error> {
     })
 }
 
+/// How many shares the method's metadata asks for.
+pub(crate) fn threshold(metadata: &Map<String, Value>) -> Result<usize, Error> {
+    metadata
+        .get("threshold")
+        .and_then(Value::as_u64)
+        .and_then(|threshold| usize::try_from(threshold).ok())
+        .ok_or_else(|| Error::new("seal.json's shamir method has no threshold"))
+}
+
 /// The salt and share hashes of the method's metadata.
 pub(crate) fn hashes(metadata: &Map<String, Value>) -> Result<(String, Vec<String>), Error> {
     let salt = metadata

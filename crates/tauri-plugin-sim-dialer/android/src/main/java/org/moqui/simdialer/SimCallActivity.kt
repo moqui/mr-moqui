@@ -76,7 +76,11 @@ class SimCallActivity : Activity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.action == ACTION_ANSWER) SimCallStore.answer()
+        if (intent != null && intent.action == ACTION_ANSWER) {
+            // once, and for the call it names alone: the screen keeps its intent, and is made again with it
+            intent.action = Intent.ACTION_MAIN
+            SimCallStore.answer(intent.getStringExtra(SimCallActionReceiver.EXTRA_CALL))
+        }
         render()
     }
 
@@ -196,7 +200,7 @@ class SimCallActivity : Activity() {
         column.addView(LinearLayout(this), LinearLayout.LayoutParams(1, 0, 1f))
         if (controls.pickSim) column.addView(sims(call))
         else if (keypad && controls.keypad) column.addView(keys(call)) else column.addView(grid(controls))
-        column.addView(actions(controls))
+        column.addView(actions(controls, SimCallStore.id(call)))
         setContentView(column)
     }
 
@@ -312,8 +316,8 @@ class SimCallActivity : Activity() {
         return panel
     }
 
-    /** The ring's Decline, Reply and Answer, or the call's End. */
-    private fun actions(controls: SimCallRules.Controls): View {
+    /** The ring's Decline, Reply and Answer (of the call shown, [id]), or the call's End. */
+    private fun actions(controls: SimCallRules.Controls, id: String?): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -322,25 +326,25 @@ class SimCallActivity : Activity() {
         val red = Color.rgb(211, 47, 47)
         val green = Color.rgb(46, 125, 50)
         fun add(view: View) = row.addView(view, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(8), 0, dp(8), 0) })
-        if (controls.decline) add(button(getString(R.string.simdialer_decline), red) { SimCallStore.decline(null) })
-        if (controls.reply) add(button(getString(R.string.simdialer_reply), Color.rgb(44, 54, 70)) { reply() })
-        if (controls.answer) add(button(getString(R.string.simdialer_answer), green) { SimCallStore.answer() })
+        if (controls.decline) add(button(getString(R.string.simdialer_decline), red) { SimCallStore.decline(id, null) })
+        if (controls.reply) add(button(getString(R.string.simdialer_reply), Color.rgb(44, 54, 70)) { reply(id) })
+        if (controls.answer) add(button(getString(R.string.simdialer_answer), green) { SimCallStore.answer(id) })
         if (controls.end) add(button(getString(R.string.simdialer_end), red) { SimCallStore.end() })
         return row
     }
 
-    /** Reply with a text: one of the ready messages, or the person's own; Telecom sends it through the SMS app. */
-    private fun reply() {
+    /** Reply to the call [id] with a text: one of the ready messages, or the person's own; Telecom sends it through the SMS app. */
+    private fun reply(id: String?) {
         val ready = listOf(R.string.simdialer_reply_later, R.string.simdialer_reply_back, R.string.simdialer_reply_whats_up).map { getString(it) }
         val items = (ready + getString(R.string.simdialer_reply_own)).toTypedArray()
         ObscuredTouches.show(
             AlertDialog.Builder(this)
                 .setTitle(R.string.simdialer_reply)
-                .setItems(items) { _, at -> if (at < ready.size) SimCallStore.decline(ready[at]) else replyOwn() }
+                .setItems(items) { _, at -> if (at < ready.size) SimCallStore.decline(id, ready[at]) else replyOwn(id) }
         )
     }
 
-    private fun replyOwn() {
+    private fun replyOwn(id: String?) {
         val field = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         ObscuredTouches.show(
             AlertDialog.Builder(this)
@@ -348,7 +352,7 @@ class SimCallActivity : Activity() {
                 .setView(field)
                 .setPositiveButton(R.string.simdialer_send) { _, _ ->
                     val message = field.text.toString().trim()
-                    if (message.isNotEmpty()) SimCallStore.decline(message)
+                    if (message.isNotEmpty()) SimCallStore.decline(id, message)
                 }
                 .setNegativeButton(R.string.simdialer_cancel, null)
         )
@@ -401,21 +405,22 @@ class SimCallActivity : Activity() {
         private const val TAG = "moqui-phone"
         const val ACTION_ANSWER = "org.moqui.simdialer.ANSWER"
 
-        /** The call screen, answering the ringing call when [answer]. */
-        fun intent(context: Context, answer: Boolean): Intent = Intent(context, SimCallActivity::class.java)
-            .setAction(if (answer) ACTION_ANSWER else Intent.ACTION_MAIN)
+        /** The call screen, answering the call [answer] ([SimCallStore.id]) if it rings; null: only shown. */
+        fun intent(context: Context, answer: String?): Intent = Intent(context, SimCallActivity::class.java)
+            .setAction(if (answer != null) ACTION_ANSWER else Intent.ACTION_MAIN)
+            .putExtra(SimCallActionReceiver.EXTRA_CALL, answer)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** The shell's call bar (Rust's `sim_dial` with `{open: "callScreen"}`): the screen, when there is a call. */
         @JvmStatic
         fun show(context: Context) {
-            if (SimCallStore.calls.isNotEmpty()) open(context.applicationContext, false)
+            if (SimCallStore.calls.isNotEmpty()) open(context.applicationContext)
         }
 
         /** Open the call screen. */
-        fun open(context: Context, answer: Boolean) {
+        fun open(context: Context) {
             try {
-                context.startActivity(intent(context, answer))
+                context.startActivity(intent(context, null))
             } catch (err: Exception) {
                 Log.w(TAG, "The call screen did not open: ${err.message}")
             }

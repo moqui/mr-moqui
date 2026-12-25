@@ -2274,6 +2274,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pushedCount" type="Integer"/>
             <parameter name="folderCount" type="Integer"/>
             <parameter name="skippedCount" type="Integer"><description>Messages that did not parse or could not be stored</description></parameter>
+            <parameter name="waitingCount" type="Integer"><description>Messages with a file the malware scanner was not done
+                with in time, which the next sync reads again (docs/interfaces/Mail-Inbound.md, The malware scan)</description></parameter>
             <parameter name="folderErrorList" type="List"/>
         </out-parameters>
     </service>
@@ -4821,7 +4823,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .orderBy('-messageDate').limit(limit > 0 ? limit : 2000).list()).map((row) => row.emailMessageId)
             } else {
                 if (!authzOff) { ec.message.addError(ec.l10n.localize('Run the rules over a folder (emailFolderId)')); return }
-                ids = Array.from(emailMessageIdList || []).filter((id) => id)
+                ids = Array.from(new Set(emailMessageIdList || [])).filter((id) => id)
             }
             if (!accountId || !ids.length) return
             const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', accountId).one()
@@ -4928,10 +4930,13 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             const pushes = {flags: {}, move: new Set(), labels: new Set(), keywords: new Set()}
+            // the messages the rules change, written once every app's action has run: that has a transaction of its own, whose rows
+            // name the message, and on MySQL it would wait for a message this one has written
+            const changed = new Map()
             const flag = (message, field) => {
                 if (message[field] === 'Y') return
                 message.set(field, 'Y')
-                message.update()
+                changed.set(message.emailMessageId, message)
                 ;(pushes.flags[field] ||= new Set()).add(message.emailMessageId)
             }
             const moveTo = (message, folder) => {
@@ -4939,7 +4944,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (message.emailFolderId === folder.emailFolderId) return
                 message.set('emailFolderId', folder.emailFolderId)
                 message.set('archivedDate', folder.folderKindEnumId === 'EfkArchive' ? (message.archivedDate || now) : null)
-                message.update()
+                changed.set(message.emailMessageId, message)
                 pushes.move.add(message.emailMessageId)
             }
             const label = (message, value) => {
@@ -5120,6 +5125,18 @@ along with this software (see the LICENSE.md file). If not, see
                     snippet: message.snippet ?? null, emailRuleIdList: hitRules.filter((ruleId) => ruleId != null)})
             }
             if (dryRun) return
+            for (const [id, message] of changed) {
+                ec.message.pushErrors()
+                try {
+                    message.update()
+                } catch (err) {
+                    ec.logger.log('error', `What the rules of account ${accountId} changed of message ${id} was not kept: ${err.message || err}`)
+                    ruleErrorList.push(`${message.subject || id}: ${err.message || err}`)
+                    for (const set of [...Object.values(pushes.flags), pushes.move]) set.delete(id)
+                }
+                ec.message.clearErrors()
+                ec.message.popErrors()
+            }
             // the counts apart from the rules (EmailRuleUse), each under a lock of its rule's row, so two runs at once
             // count both (plans/archive/Data-Model-Review.md, fault T7)
             for (const ruleId of Object.keys(matched)) {

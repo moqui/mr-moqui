@@ -27,7 +27,8 @@ along with this software (see the LICENSE.md file). If not, see
             <q-item><q-item-section><q-item-label caption>{{t('Operation')}}</q-item-label><q-item-label>{{data.lease.operation}}</q-item-label></q-item-section></q-item>
             <q-item v-for="item in data.lease.items" :key="item.item_id">
                 <q-item-section avatar><q-icon name="sym_o_key"></q-icon></q-item-section>
-                <q-item-section><q-item-label>{{item.name}}</q-item-label><q-item-label caption>{{item.binding}} · {{item.item_type}}</q-item-label></q-item-section>
+                <q-item-section><q-item-label>{{item.name}}</q-item-label><q-item-label caption>{{item.binding}} · {{item.item_type}}</q-item-label>
+                    <q-item-label v-if="(data.unprovedItems || {})[item.item_id]" caption class="text-warning">{{unprovedText(data.unprovedItems[item.item_id])}}</q-item-label></q-item-section>
             </q-item>
             <q-item><q-item-section><q-item-label caption>{{t('Runs on')}}</q-item-label><q-item-label>{{data.lease.cluster_member}} · {{untilText}}</q-item-label></q-item-section></q-item>
         </q-list>
@@ -75,6 +76,13 @@ module.exports = {
     },
     methods: {
         t,
+        /** What the member who took a deposited item in could not prove of who made it. */
+        unprovedText(origin) {
+            const why = origin === 'refuted' ? t('This server\'s lease key did not sign it.')
+                : origin === 'otherKey' ? t('This server\'s lease key was another than the one checked.')
+                : t('This server\'s lease key was not checked then.');
+            return t('Taken in without proof that this server deposited it: check the value at its source before you approve.') + ' ' + why;
+        },
         url(name) { return this.base + '/' + name; },
         post(name, params) {
             return moqui.request(this.url(name), { method: 'POST', params }).then((result) => {

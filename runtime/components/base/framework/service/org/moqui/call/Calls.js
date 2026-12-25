@@ -1173,7 +1173,7 @@ function start(p) {
     invitees = Array.from(new Set(asked.map((id) => String(id || '').trim()).filter((id) => id && id !== me)))
     if (!invitees.length) return refuse('noCallee', 'Choose someone to call')
     const known = Array.from(find('moqui.security.UserAccount').condition('userId', 'in', invitees)
-      .selectField('userId').selectField('disabled').list()).filter((a) => a.disabled !== 'Y').map((a) => a.userId)
+      .selectField('userId').selectField('username').list()).filter((a) => ec.user.accountOpen(a.username)).map((a) => a.userId)
     if (known.length !== invitees.length) return refuse('noCallee', 'Choose someone to call')
     // an app's call-target providers may keep the people called to the user's own (the same answer as for no such user)
     if (refusedTargets(invitees).length) return refuse('noCallee', 'Choose someone to call')
@@ -1492,6 +1492,10 @@ function leave(p) {
   if (!leg) {
     if (p.callLegId) return refuse('notFound', 'Call not found')
     return { call: view(session, me), repeated: true }
+  }
+  // left for a page that was lost, by the generation of its connection: a page that joined the leg since stays in the call
+  if (p.generation && find(CONNECTION).condition('callLegId', leg.callLegId).condition('generation', '>', Number(p.generation)).count() > 0) {
+    return { call: view(session, me), reasonCode: 'cameBack' }
   }
   return leaveLeg(session, leg, 'CerHangup', me)
 }
@@ -2225,18 +2229,53 @@ function checkToken(p) {
   }
 }
 
-/** The meeting of a link: the one going, else a new one (its owner is not in it until they open it). */
+/** Whether the link's owner may post in the link's room now: a meeting of theirs is the room's (its events, Assist's answers) only then. */
+function linkRoomOpen(link) {
+  if (!link.chatRoomId) return false
+  const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
+    .parameters({ chatRoomId: link.chatRoomId, userId: link.ownerUserId }).disableAuthz().call()
+  return !!access?.canPost
+}
+
+/**
+ * A meeting going on is the room's no more: Assist and the presenter, who are in it as the room's members, leave it, and
+ * nothing of it is posted there. The people in it stay; an open board the link's owner may read no more closes, for all.
+ */
+function detachRoom(callSessionId) {
+  for (const leg of rows(LEG, { callSessionId, statusId: 'ClsAnswered' })) {
+    if (isAgentLeg(leg)) leaveAgent({ callLegId: leg.callLegId })
+    else if (isBrowserLeg(leg)) leaveBrowser({ callLegId: leg.callLegId })
+  }
+  const session = lockSession(callSessionId)
+  if (!session || session.statusId === 'CssEnded' || !session.chatRoomId) return session
+  session.set('chatRoomId', null)
+  const stageChanged = stageRules.closeUnreadable(session, linkOwner(session))
+  const published = bump(session)
+  session.update()
+  if (stageChanged && !published) publishStage(session)
+  pushState(session, 'left')
+  return session
+}
+
+/**
+ * The meeting of a link: the one going, else a new one (its owner is not in it until they open it). It is the link's room's
+ * while the owner may post there.
+ */
 function linkSession(link) {
   const going = Array.from(find(SESSION).condition('callLinkId', link.callLinkId).condition('statusId', '!=', 'CssEnded')
     .orderBy('-startedDate').limit(1).list())[0]
-  if (going) return lockSession(going.callSessionId)
+  if (going) {
+    let session = lockSession(going.callSessionId)
+    if (session?.chatRoomId && !linkRoomOpen(link)) session = detachRoom(session.callSessionId)
+    if (session && session.statusId !== 'CssEnded') return session
+  }
   const nodes = liveMediaNodes().filter((n) => n.draining !== 'Y')
   if (!nodes.length) return null
   const now = ec.user.nowTimestamp
   const session = ec.entity.makeValue(SESSION)
   session.setSequencedIdPrimary()
   session.setFields({
-    shareModeEnumId:link.shareModeEnumId || 'CsmAnyone', chatRoomId: link.chatRoomId || null, callLinkId: link.callLinkId, kindEnumId: 'CskMeeting', statusId: 'CssActive', revision: 1,
+    shareModeEnumId:link.shareModeEnumId || 'CsmAnyone', chatRoomId: linkRoomOpen(link) ? link.chatRoomId : null, callLinkId: link.callLinkId, kindEnumId: 'CskMeeting', statusId: 'CssActive', revision: 1,
     directionEnumId: 'CdrInternal', video: link.video !== 'N' ? 'Y' : 'N', startedByUserId: link.ownerUserId, startedDate: now,
     answeredDate: now, mediaNodeId: nodes[0].instanceId, mediaGeneration: 1,
     encryptionMode: link.e2eeRequired === 'Y' || roomRequiresE2ee(link.chatRoomId) ? E2EE_MEDIA : PLAIN_MEDIA,
@@ -2438,16 +2477,21 @@ function takeOut(session, participant, reason, fields) {
 
 /**
  * A user is no longer a member of a room, taken out or gone by themselves (ChatServices.remove#Member, once it committed):
- * out of the room's calls that go on, as from its messages and boards, but for a meeting of their own call link. Back in the
- * room they may join again (canSee, join), unless the call's host had removed them.
+ * out of the room's calls that go on, as from its messages and boards. A meeting of their own call link goes on with them,
+ * and is the room's no more (detachRoom). Back in the room they may join again (canSee, join), unless the call's host had
+ * removed them.
  */
 function leaveRoom(p) {
   if (!p.chatRoomId || !p.userId || roomMember(p.chatRoomId, p.userId)) return {}
   for (const { callSessionId } of rows(SESSION, { chatRoomId: p.chatRoomId }).filter((s) => s.statusId !== 'CssEnded')) {
     const session = lockSession(callSessionId)
     if (!session || session.statusId === 'CssEnded' || ['CskDirect', 'CskPhone'].includes(session.kindEnumId)) continue
+    if (linkOwner(session) === p.userId) {
+      detachRoom(callSessionId)
+      continue
+    }
     const participant = participantOf(callSessionId, p.userId)
-    if (!participant || participant.admissionStatusId === 'CasRevoked' || linkOwner(session) === p.userId) continue
+    if (!participant || participant.admissionStatusId === 'CasRevoked') continue
     takeOut(session, participant, p.removed ? 'CerRemoved' : 'CerHangup', { leftRoomDate: ec.user.nowTimestamp })
   }
   return {}
@@ -3389,6 +3433,8 @@ const operations = {
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
   joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
+  // who sees a call, for the scripts of the call's other parts (CallRecordings.js): the session's row and the user
+  canSee: (p) => ({ canSee: canSee(p.session, p.userId) }),
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, revokeUserLinks, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

@@ -27,6 +27,34 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters><parameter name="headCommitId"/></out-parameters>
     </service>
+    <service verb="fetch" noun="NewMirror" allow-remote="false" transaction="ignore">
+        <description>The first fetch of a mirror just made (FileServices.create#Drive, WikiServices.create#WikiSpace), which
+            each runs once its rows are committed (runOnCommit), as fetch#GitRepository has transactions of its own. A
+            fetch that fails (no network, sim mode) is recorded on the repository and is a warning for the person who made
+            the mirror, which stays: the fetch job fetches it again. With rootPageLocation (a wiki space's), a mirror
+            fetched with no file there is a warning too.</description>
+        <in-parameters>
+            <parameter name="repositoryId" required="true"/>
+            <parameter name="remoteUrl"/>
+            <parameter name="rootPageLocation"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            ec.message.pushErrors()
+            let fetchError = null
+            try {
+                ec.service.sync().name('org.moqui.git.GitServices.fetch#GitRepository').parameter('repositoryId', repositoryId).call()
+                if (ec.message.hasError()) fetchError = ec.message.errorsString
+            } catch (e) {
+                fetchError = String(e.message || e)
+            } finally {
+                ec.message.clearErrors()
+                ec.message.popErrors()
+            }
+            if (fetchError) ec.message.addMessage(`The first fetch of ${remoteUrl || repositoryId} failed: ${fetchError}`, 'warning')
+            else if (rootPageLocation && !ec.resource.getLocationReference(rootPageLocation).exists)
+                ec.message.addMessage(`The mirror has no root page at ${rootPageLocation} yet; it is read from the repository after a fetch`, 'warning')
+        ]]></script></actions>
+    </service>
     <service verb="fetch" noun="AllGitRepositories" type="rust" location="moqui_git::service::fetch_all_repositories"
             transaction="ignore">
         <description>Fetch every remote kind repository whose fetchIntervalMinutes has passed since its lastFetchDate
@@ -185,10 +213,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="import" noun="GitRepository" type="rust" location="moqui_git::service::import_repository"
-            transaction-timeout="1800">
-        <description>Copy a branch, with all of its history, into a db kind repository, replacing its branch. A long
-            history is written in the one transaction, so it has delete#GitRepository's half hour, not the default
-            deadline.</description>
+            transaction="ignore">
+        <description>Copy a branch, with all of its history, into a db kind repository, replacing its branch. The fetch
+            and the malware scan of a source on another server take as long as they take, so call it with no transaction
+            in place; what they brought is then written in one of its own, which has delete#GitRepository's half hour, as
+            a history may be long. In a transaction of the caller's all of it has what is left of that one's time.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a

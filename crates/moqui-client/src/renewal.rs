@@ -17,8 +17,10 @@
 //! takes a new one (`/qapps/renewClientDevice`), and its pages' sockets open again with it. The server ends the old key
 //! a few minutes later, so requests already sent with it still pass.
 //!
-//! One account that fails (its server down, or older than `clientApi` 2) is logged and the others go on; its key is
-//! tried again on the next pass, and a key that runs out sends the user to the sign-in as a revoked one does.
+//! One account that fails (its server down, or older than `clientApi` 2) is logged and the others go on. The keys are then
+//! looked at again each minute for ten minutes, as long as the old key signs in where the server had renewed it and its
+//! answer was lost, and after that on the next pass, which has its ten minutes again: a server that is always away takes
+//! them from no other account. A key that runs out sends the user to the sign-in as a revoked one does.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +30,10 @@ use crate::app::{Client, ClientHost};
 /// How often the keys are looked at.
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
+/// How soon after a renewal that failed, and how many times: the minutes a replaced key still signs in.
+const AGAIN: Duration = Duration::from_secs(60);
+const TRIES: u32 = 10;
+
 /// Look at the keys now and every few hours, on a thread of its own (reqwest's blocking client), until the client is
 /// shut down.
 pub fn start(client: &Arc<Client>, host: &Arc<dyn ClientHost>) {
@@ -35,10 +41,17 @@ pub fn start(client: &Arc<Client>, host: &Arc<dyn ClientHost>) {
     let host = Arc::clone(host);
     let started = std::thread::Builder::new()
         .name("client-renewal".to_string())
-        .spawn(move || loop {
-            renew_due(&client, host.as_ref());
-            if client.wait_stopped(EVERY) {
-                return;
+        .spawn(move || {
+            let mut failed = 0;
+            loop {
+                failed = if renew_due(&client, host.as_ref()) {
+                    0
+                } else {
+                    failed + 1
+                };
+                if client.wait_stopped(next_look(failed)) {
+                    return;
+                }
             }
         });
     if let Err(err) = started {
@@ -46,8 +59,19 @@ pub fn start(client: &Arc<Client>, host: &Arc<dyn ClientHost>) {
     }
 }
 
-/// Renew each account's key that is due.
-fn renew_due(client: &Client, host: &dyn ClientHost) {
+/// When the keys are looked at again after `failed` looks in a row in which a renewal failed: [`TRIES`] more after the
+/// first, then the next pass, whose first look counts as the first again.
+fn next_look(failed: u32) -> Duration {
+    if failed.is_multiple_of(TRIES + 1) {
+        EVERY
+    } else {
+        AGAIN
+    }
+}
+
+/// Renew each account's key that is due; whether none failed.
+fn renew_due(client: &Client, host: &dyn ClientHost) -> bool {
+    let mut all = true;
     let accounts = moqui_lib::sync::lock(&client.accounts).list().to_vec();
     for account in accounts {
         let Some(key) = client.keys.get(&account.id) else {
@@ -63,9 +87,13 @@ fn renew_due(client: &Client, host: &dyn ClientHost) {
                 );
             }
             Ok(false) => {}
-            Err(err) => tracing::warn!("The device key of {} was not renewed: {err}", account.id),
+            Err(err) => {
+                tracing::warn!("The device key of {} was not renewed: {err}", account.id);
+                all = false;
+            }
         }
     }
+    all
 }
 
 /// Renew one key if it is due; whether it was.
@@ -92,4 +120,19 @@ fn renew_one(client: &Client, server: &str, id: &str, key: &str) -> Result<bool,
         return Err(format!("the new key was not kept: {err}"));
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renewal_that_failed_is_tried_each_minute_for_ten_minutes_of_each_pass() {
+        assert_eq!(next_look(0), EVERY);
+        assert_eq!([1, 2, 10].map(next_look), [AGAIN; 3]);
+        assert_eq!(next_look(11), EVERY);
+        // the next pass has its ten minutes too, whatever failed before it
+        assert_eq!([12, 21].map(next_look), [AGAIN; 2]);
+        assert_eq!(next_look(22), EVERY);
+    }
 }

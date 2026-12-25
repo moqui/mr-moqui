@@ -67,6 +67,94 @@ fn a_write_may_match_unless_the_condition_surely_excludes_it() {
     );
 }
 
+/// A find for a field in none of an empty list finds every row, one whose field is empty too; an empty field is in no
+/// other list and out of none, and a null among the values leaves open what is not in it. Neither is it like a pattern or
+/// unlike it, the same as another empty field, or in a range, and a range with one open bound holds nothing. The database,
+/// a cached row's check and the eviction check say the same.
+#[test]
+fn an_empty_field_and_a_null_value_in_a_list_are_as_the_database_has_them() {
+    let facade = testing::open();
+    for (id, kind) in [("NI1", Value::string("A")), ("NI2", Value::Null)] {
+        let mut value = facade.make_value("moqui.basic.Enumeration").unwrap();
+        value.set("enumId", Value::string(id));
+        value.set("enumTypeId", kind);
+        value.create(&facade).unwrap();
+    }
+    let a = || Value::string("A");
+    let b = || Value::string("B");
+    let not_in = |values| Condition::not_in("enumTypeId", values);
+    let is_in = |values| Condition::is_in("enumTypeId", values);
+    // two fields that are empty in both rows
+    let same_empty = || Condition::compare_fields("parentEnumId", CompareOp::Equals, "relatedEnumId");
+    for (condition, found) in [
+        (not_in(vec![]), [true, true]),
+        (not_in(vec![b()]), [true, false]),
+        (not_in(vec![b(), Value::Null]), [false, false]),
+        (is_in(vec![a(), Value::Null]), [true, false]),
+        (is_in(vec![b(), Value::Null]), [false, false]),
+        (Condition::negate(is_in(vec![b()])), [true, false]),
+        (Condition::negate(is_in(vec![b(), Value::Null])), [false, false]),
+        (Condition::negate(not_in(vec![a()])), [true, false]),
+        (Condition::negate(Condition::equals("enumTypeId", b())), [true, false]),
+        (
+            Condition::negate(Condition::and(vec![
+                Condition::equals("enumTypeId", b()),
+                Condition::is_not_null("enumId"),
+            ])),
+            [true, false],
+        ),
+        (
+            Condition::negate(Condition::and(vec![
+                Condition::equals("enumTypeId", b()),
+                Condition::is_null("enumId"),
+            ])),
+            [true, true],
+        ),
+        (Condition::not_like("enumTypeId", Value::string("B%")), [true, false]),
+        (same_empty(), [false, false]),
+        (Condition::negate(same_empty()), [false, false]),
+        (Condition::between("enumTypeId", a(), Value::Null), [false, false]),
+        (
+            Condition::negate(Condition::between("enumTypeId", b(), Value::Null)),
+            [true, false],
+        ),
+        (
+            Condition::or(vec![
+                Condition::equals("enumTypeId", b()),
+                Condition::is_not_null("enumId"),
+            ]),
+            [true, true],
+        ),
+        (
+            Condition::negate(Condition::or(vec![
+                Condition::equals("enumTypeId", b()),
+                Condition::is_null("enumId"),
+            ])),
+            [true, false],
+        ),
+        (
+            Condition::negate(Condition::ignore_case(Condition::equals("enumTypeId", b()))),
+            [true, false],
+        ),
+    ] {
+        for (id, found) in ["NI1", "NI2"].into_iter().zip(found) {
+            let find = || {
+                facade
+                    .find("moqui.basic.Enumeration")
+                    .unwrap()
+                    .eq("enumId", Value::string(id))
+            };
+            let row = find().one().unwrap().unwrap();
+            let fields = row.fields();
+            let count = find().condition(condition.clone()).count().unwrap();
+            assert_eq!(count, i64::from(found), "{id} {condition:?}");
+            assert_eq!(eval_condition(&condition, fields), found, "{id} {condition:?}");
+            // it may find a row more, never one less
+            assert!(judge(&condition, fields) != Some(false) || !found, "{id} {condition:?}");
+        }
+    }
+}
+
 /// Java's `EntityCache.clearCacheForValue`: a write evicts the cached finds it may change (one holding the row, or
 /// one whose condition may match it), keeps the others, and clears the finds of a view of the entity.
 #[test]
@@ -546,6 +634,53 @@ fn a_remote_invalidation_and_a_whole_clear_refuse_an_earlier_find() {
     assert!(!super::after_find(&facade, &lookup, &fence, &rows).unwrap());
 }
 
+/// A write in a frame of an entity with no cached find of its own, and a whole clear of it, drop the finds of a view it
+/// is a member of: one another thread cached between the write and the commit, and one read before and stored after.
+#[test]
+fn a_views_find_goes_with_a_member_that_has_no_cached_find() {
+    const VIEW: &str = "moqui.security.ArtifactAuthzCheckView";
+    const MEMBER: &str = "moqui.security.ArtifactGroupMember";
+    let facade = testing::open();
+    let lookup = FindLookup {
+        entity_name: VIEW.to_string(),
+        use_cache: Some(true),
+        condition: Some(Condition::equals("userGroupId", Value::string("VIEWED"))),
+        ..type_lookup("")
+    };
+    let read = |facade: &EntityFacade| {
+        let find = facade.find(VIEW).unwrap().eq("userGroupId", Value::string("VIEWED"));
+        find.use_cache(true).list().unwrap()
+    };
+    // asked on a thread of its own: the finds of the writer's frame pass the cache by
+    let cached = || {
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| super::before_find(&facade, &lookup).unwrap().is_some());
+            asked.join().unwrap()
+        })
+    };
+    let tx = facade.transactions_for(MEMBER).unwrap();
+    assert!(tx.begin(None).unwrap());
+    let mut row = facade.make_value(MEMBER).unwrap();
+    for (name, value) in [
+        ("artifactGroupId", "VIEWED"),
+        ("artifactName", "viewed"),
+        ("artifactTypeEnumId", "AT_SERVICE"),
+    ] {
+        row.set(name, Value::string(value));
+    }
+    row.create(&facade).unwrap();
+    let reader = facade.clone();
+    std::thread::spawn(move || read(&reader)).join().unwrap();
+    assert!(cached(), "another thread's find during the frame is kept");
+    tx.commit().unwrap();
+    assert!(!cached(), "the commit drops it");
+    let fence = super::store_fence(&facade, &lookup).unwrap();
+    let rows = read(&facade);
+    super::clear_one_cache(&facade, MEMBER, None).unwrap();
+    assert!(!cached(), "so does a cluster member's notice without a key");
+    assert!(!super::after_find(&facade, &lookup, &fence, &rows).unwrap());
+}
+
 /// HL-023: a find of a replica (`use_clone` with a clone group open) is not stored where a find of the primary would
 /// read it.
 #[test]
@@ -906,8 +1041,12 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentTrigger",
         "moqui.agent.AgentTriggerAndState",
         "moqui.agent.AgentTriggerEvent",
+        // written by the agent's own tool and the keeper of the watches, never by a write that a preview runs
+        "moqui.agent.AgentWatch",
         "moqui.agent.AgentTriggerState",
         "moqui.agent.AgentUserWithhold",
+        // a watch that a preview asks for stays the sim's, and is not made
+        "moqui.agent.AgentWatch",
         "moqui.agent.BrowserWorker",
         "moqui.llm.LlmApiClient",
         "moqui.llm.LlmApiClientAgent",

@@ -409,7 +409,10 @@ pub(crate) fn end(facade: &EntityFacade, watch_id: &str, why: EndReason) -> Resu
         row.update(facade)?;
         Ok(true)
     })?;
-    facade.watches().stand_down(watch_id);
+    // what a preview ends goes on: its row is as it was once the preview is undone
+    if !facade.sim_active() {
+        facade.watches().stand_down(watch_id);
+    }
     Ok(ended.unwrap_or(false))
 }
 

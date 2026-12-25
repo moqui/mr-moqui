@@ -578,8 +578,8 @@ where
         let flight = request
             .extensions()
             .get::<Caller>()
-            .and_then(|caller| caller.activity.clone())
-            .map(InFlight::new);
+            .and_then(|caller| caller.activity.as_ref())
+            .map(crate::http::Activity::started);
         let answer = self.inner.call(request);
         Box::pin(async move {
             let response = answer.await?;
@@ -591,26 +591,10 @@ where
     }
 }
 
-/// A call in flight, counted until dropped.
-struct InFlight(Arc<crate::http::Activity>);
-
-impl InFlight {
-    fn new(activity: Arc<crate::http::Activity>) -> Self {
-        activity.started();
-        Self(activity)
-    }
-}
-
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        self.0.ended();
-    }
-}
-
 /// An answer's body, holding its call in flight until it ends.
 struct Tracked {
     body: tonic::body::Body,
-    _flight: InFlight,
+    _flight: crate::http::InFlight,
 }
 
 impl hyper::body::Body for Tracked {

@@ -357,6 +357,8 @@ const INDEX_BUILDS: usize = 2;
 const INDEX_WAIT_LIST: Duration = Duration::from_secs(5);
 const INDEX_WAIT_CHANGE: Duration = Duration::from_secs(20);
 const INDEX_WAIT_HISTORY: Duration = Duration::from_secs(120);
+/// The time of an import's transaction, which writes a whole history: `delete#GitRepository`'s.
+const IMPORT_TIME: Duration = Duration::from_secs(1800);
 
 /// How a repository is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1708,7 +1710,8 @@ impl GitProvider {
 
     /// Copy a repository's branch into a `db` repository: from `source` (a `git://` repository id, a bare or
     /// non-bare repository directory, or a URL fetched into a scratch directory under `runtime/tmp`), else from the
-    /// repository's `remoteUrl`. The branch is replaced. (new head, objects copied).
+    /// repository's `remoteUrl`. The branch is replaced, in one transaction, begun after the network and the malware scan
+    /// when the caller has none. (new head, objects copied).
     pub fn import(&self, repository_id: &str, source: Option<&str>) -> Result<(String, usize), Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Db {
@@ -1807,7 +1810,27 @@ impl GitProvider {
         if scratch.is_some() {
             self.scan_import(repository_id, from.as_ref(), &branch, &source)?;
         }
-        self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing)
+        let mut copied = None;
+        let ran = self.entity()?.transactions_for(GIT_REPOSITORY)?.run(
+            moqui_core::transaction::TransactionAttribute::UseOrBegin,
+            Some(IMPORT_TIME),
+            || {
+                // the refusal keeps its kind, which the transaction's error has no place for
+                let done = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing);
+                let ended = done
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(|err| moqui_lib::error::Error::new(err.message()));
+                copied = Some(done);
+                ended
+            },
+        );
+        match (copied, ran) {
+            (Some(Err(err)), _) => Err(err),
+            (_, Err(err)) => Err(err.into()),
+            (Some(done), Ok(())) => done,
+            (None, Ok(())) => Err(Error::new(format!("the import into {repository_id} did not run"))),
+        }
     }
 
     /// The malware scan of what an import fetched, before the repository has it.

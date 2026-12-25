@@ -185,7 +185,8 @@ The files of one message have a time limit together too: 3 minutes in a sync, at
 `poll#EmailServer` (a fifth of the sync's lock and of the poll's transaction). A message past it is treated as one with such a
 file, and in the third session the files not scanned by then have the text without a scan. Once half of the session (7.5
 minutes, 5 in the poll) went by in scans, the messages with a file still to scan wait for the next session, not counted, and
-the others are taken.
+the others are taken. `sync#EmailAccount` gives the messages left for the next session as `waitingCount`, apart from the
+`skippedCount` of those that could not be read or stored.
 
 A message taken with the text for a file that was not scanned stays on its POP3 server, though the server is set to delete
 what is read: only there is the file. The sync does not read it again. `poll#EmailServer`, which keeps no list of what it read,

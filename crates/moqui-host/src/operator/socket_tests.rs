@@ -37,6 +37,11 @@ fn only_a_socket_of_roots_in_a_directory_of_roots_grants_its_group() {
 fn the_server_replaces_only_a_dead_socket_of_its_own() {
     let dir = scratch("bind");
     let path = dir.join("op.sock");
+    // a runtime with no `db` yet gets one that is this user's alone
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    drop(bind_own(&dir.join("db/operator.sock")).unwrap());
+    assert_eq!(mode(&dir.join("db")), 0o700);
     std::fs::write(&path, "not a socket").unwrap();
     assert!(bind_own(&path).unwrap_err().to_string().contains("not a socket"));
     std::fs::remove_file(&path).unwrap();
@@ -45,8 +50,7 @@ fn the_server_replaces_only_a_dead_socket_of_its_own() {
     drop(live);
     // left by a process that ended: replaced
     let again = bind_own(&path).unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(mode(&path), 0o600);
     drop(again);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -26,7 +26,7 @@
 //! it lines go to stderr only.
 //!
 //! With `logging@client-address` false, as a public demo has it, no line keeps an IP address, wherever it goes
-//! ([`without_addresses`]).
+//! ([`without_addresses`]), and neither does the trace of a request ([`addresses_hidden`]).
 //!
 //! Events enter the factory-scoped OpenTelemetry logger; a bounded early-boot queue is
 //! drained when search attaches. Exporter instrumentation is suppressed to prevent recursion.
@@ -112,7 +112,7 @@ fn export_telemetry_log(telemetry: &moqui_core::telemetry::Telemetry, entry: &Do
 }
 /// Lines logged before [`attach_files`] and the sinks after it.
 static FILES: Mutex<FileState> = Mutex::new(FileState::Pending(Vec::new()));
-/// `logging@client-address` is false: [`write_entry`] takes the addresses out of each line. Set as the conf is known, before
+/// `logging@client-address` is false: [`write_entry`] takes the addresses out of each line, and `http.rs` out of a trace. Set as the conf is known, before
 /// a listener opens.
 static HIDE_ADDRESSES: AtomicBool = AtomicBool::new(false);
 /// Lines held for the files before they attach. A failed boot never attaches, so this is capped.
@@ -546,20 +546,22 @@ pub fn attach_files(
     runtime_dir: &Path,
     factory: Option<&moqui_core::context::ExecutionContextFactory>,
 ) -> Option<PathBuf> {
-    if let Some(factory) = factory {
-        let hide = factory.conf_setting("logging", "client-address") == "false";
-        HIDE_ADDRESSES.store(hide, Ordering::Relaxed);
-    }
+    attach_files_by(runtime_dir, |name| {
+        factory
+            .map(|factory| factory.conf_setting("logging", name))
+            .unwrap_or_default()
+    })
+}
+
+/// [`attach_files`] with the `logging` element's attributes as `setting` reads them, for a process that merged the conf
+/// and boots no factory.
+pub(crate) fn attach_files_by(runtime_dir: &Path, setting: impl Fn(&str) -> String) -> Option<PathBuf> {
+    HIDE_ADDRESSES.store(setting("client-address") == "false", Ordering::Relaxed);
     let mut state = lock(&FILES);
     let FileState::Pending(pending) = &mut *state else {
         return None;
     };
     let pending = std::mem::take(pending);
-    let setting = |name: &str| {
-        factory
-            .map(|factory| factory.conf_setting("logging", name))
-            .unwrap_or_default()
-    };
     let configured_dir = setting("dir");
     let dir = file_dir(runtime_dir, &configured_dir);
     let max_mb = setting("max-size-mb")
@@ -821,13 +823,18 @@ impl Fields {
     }
 }
 
-/// What stands in a line for an address that is not kept, as in a demo's visits.
+/// Whether `logging@client-address` is false: the trace of a request keeps no address then either.
+pub(crate) fn addresses_hidden() -> bool {
+    HIDE_ADDRESSES.load(Ordering::Relaxed)
+}
+
+/// What stands in a line for an address that is not kept, as in a demo's refused uses.
 const HIDDEN: &str = "hidden";
 
 /// `text` with "hidden" for each IP address in it, with or without a port, but those of this machine (loopback) and of
 /// every interface (`0.0.0.0`, `::`), which are no client's. A line's writer need not know of the setting, and a line that
 /// names another machine's address, not a client's, loses it too.
-fn without_addresses(text: &str) -> Cow<'_, str> {
+pub(crate) fn without_addresses(text: &str) -> Cow<'_, str> {
     let part = |ch: char| ch.is_ascii_hexdigit() || matches!(ch, '.' | ':');
     let word = |ch: char| ch.is_alphanumeric() || ch == '_';
     let mut out = String::new();

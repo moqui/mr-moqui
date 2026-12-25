@@ -545,9 +545,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Deprecated and ignored: ArtifactHitBin is gone, and artifact metrics
                     are minute documents rolled up to hours and days (see telemetry).</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="visit-enabled" type="boolean" default="true"/>
-            <xs:attribute name="visit-ip-info-on-login" type="boolean" default="true"/>
-            <xs:attribute name="visitor-enabled" type="boolean" default="true"/>
+            <xs:attribute name="visit-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>false keeps no moqui.server.Visit: a session has a key of its own in its place, by which it is listed while it lives and ended, with no device or address, and no notice of a sign-in from a new device is sent.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="visit-ip-info-on-login" type="boolean" default="true"><xs:annotation><xs:documentation>A sign-in calls org.moqui.impl.ServerServices.get#VisitClientIpData for its visit, on a service worker, when the visit has an address and no place. The framework's own service asks nobody; a component's of the same name may.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="visitor-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>false makes no moqui.server.Visitor and no moqui.visitor cookie, and reads none that a browser sends.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stats-skip-condition" type="xs:string">
                 <xs:annotation><xs:documentation>Not read; deprecated, and a warning is logged at startup when it is
                     set. Configure artifact telemetry with telemetry/artifact.</xs:documentation></xs:annotation>
@@ -2991,9 +2991,9 @@ along with this software (see the LICENSE.md file). If not, see
                 the runtime; empty for db/operator.sock. A development setup, not a protection boundary. Read from the
                 conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shares" type="non-neg-int-expandable" default="5"><xs:annotation><xs:documentation>The
-                recovery shares made at init, and the shamir method's.</xs:documentation></xs:annotation></xs:attribute>
+                recovery shares made at init, and the shamir method's. Read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threshold" type="non-neg-int-expandable" default="3"><xs:annotation><xs:documentation>How
-                many shares recover the root key: at least 2, at most shares.</xs:documentation></xs:annotation></xs:attribute>
+                many shares recover the root key: at least 2, at most shares. Read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="systemd-creds-command" type="xs:string"><xs:annotation><xs:documentation>The
                 tpm method's program, an absolute path; empty for /usr/bin/systemd-creds or /bin/systemd-creds. Read from
                 the conf files only.</xs:documentation></xs:annotation></xs:attribute>
@@ -3946,7 +3946,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-size-mb" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>A file rolls over to moqui.yyyy-MM-dd.N.log (UTC) at this size or when the day changes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-files" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>Only this many of the newest rolled files of each kind are kept.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="request-log" type="boolean" default="false"><xs:annotation><xs:documentation>true logs one info line per HTTP request (target moqui_host::request_log): method, path redacted as the request span's, status, milliseconds, user, client address and route; no query and no headers. For tracing a client's failing calls. Read once.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, for a server whose log is to have none of its clients', such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, and in the spans of a request trace, for a server that is to keep none of its clients' there, such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -4384,6 +4384,32 @@ along with this software (see the LICENSE.md file). If not, see
                 The longest a desktop or mobile app may remember a user's open personal key (plans/archive/Vault-Instances.md
                 §3.5, V5), in hours, at most 24; 0 offers no device memory. A device asks for its time and gets the
                 shorter. Read at each remember#VaultDeviceMemory.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-vaults" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                personal vaults one user owns; 0 is no limit. An operational vault counts for nobody. Read at each
+                create#Vault.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-items" type="xs:string" default="5000"><xs:annotation><xs:documentation>The most items
+                in the personal vaults one user owns, whoever wrote them; 0 is no limit. Read at each write of an
+                item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-revisions" type="xs:string" default="50"><xs:annotation><xs:documentation>The most
+                earlier revisions kept of an item of any vault, the oldest deleted first, but none replaced within
+                keep-revision-days: up to four times as many are kept then, and a further write is refused; 0 is no limit.
+                Read at each write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="keep-revision-days" type="xs:string" default="30"><xs:annotation><xs:documentation>The
+                days an earlier revision of an item stays after it was replaced, before max-revisions or max-megabytes
+                deletes it, so that nobody who may write writes it away at once; 0 keeps none for its age. Read at each
+                write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-megabytes" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                megabytes of sealed items and their earlier revisions in the personal vaults one user owns; 0 is no limit.
+                Above it a new item is refused, and a new revision of one when the item's own oldest revisions (past
+                keep-revision-days) do not make room; the first write of an item after a member was removed is not. What is
+                stored stays readable and removable. Read at each write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-unfiled-deliveries" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most deliveries of one sender that wait unfiled with one recipient; 0 is no limit. Read at each
+                send#VaultDelivery.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-waiting-leases" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most leases one user asked for that wait for an approval at once, in all vaults, a deploy's and a
+                rotation's too; 0 is no limit. A lease of machine access waits for nobody and is not counted. Read at each
+                lease asked for.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-names" type="xs:string" default="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys">
                 <xs:annotation><xs:documentation>The screen names, comma-separated, of the vault screens: a request whose
                 path resolves to one (not an extra-path name) gets screen-policy, and the /qapps shell loads a vault screen
@@ -4416,7 +4442,7 @@ along with this software (see the LICENSE.md file). If not, see
                 within 15 minutes, for that instance only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="key-store" type="xs:string" default="file"><xs:annotation><xs:documentation>Where the
                 link key is kept: file (runtime/db/manage_link_key, mode 0600) or systemd-creds (a credential bound to
-                the host's TPM2). It works while the server is sealed, so it is not under the root
+                the host's TPM2 and its Secure Boot state). It works while the server is sealed, so it is not under the root
                 key.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="bootstrap-wait-seconds" type="xs:string" default="120"><xs:annotation>
                 <xs:documentation>How long a managed instance's first start, once unsealed, waits for its bootstrap

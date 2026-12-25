@@ -173,6 +173,34 @@ feature(
     }
 )
 
+feature("an administrator's disable of a SIM bridge holds for its phone and for a new install of its user, not for a phone they have already", {
+    when() {
+        const renewed = deviceKey("Sim spec phone stopped")
+        const set = fields => sys(() => ec.entity.find(BRIDGE).condition("chatBridgeId", bridgeId).updateAll(fields))
+        const checkIn = installId => post("simBridge", {installId, phoneName: "Pixel 9", lines: "[]"}, renewed.key).json
+        const fresh = installId()
+        const own = post("simBridge", {installId: install, sync: "false"}, renewed.key).json
+        const turnedOff = installId()
+        const byOwner = checkIn(turnedOff)
+        set({statusId: "CbsDisabled", lastError: "Disabled by an administrator"})
+        const same = checkIn(install)
+        const made = checkIn(fresh)
+        const existing = checkIn(secondInstall)
+        const count = sys(() => ec.entity.find(BRIDGE).condition("deviceInstallId", fresh).count())
+        set({statusId: "CbsConnected", lastError: null})
+        const after = checkIn(install)
+        return {own, byOwner, same, made, existing, count, after}
+    },
+    then({own, byOwner, same, made, existing, count, after}) {
+        own.chatBridgeId == bridgeId
+        byOwner.created == true
+        same.reasonCode == "syncOff"
+        made.reasonCode == "syncOff" && count == 0
+        existing.reasonCode == null && existing.chatBridgeId != null
+        after.chatBridgeId == bridgeId
+    }
+})
+
 feature(
     "simIn: only the phone of the install, only the design's fields, its rooms, an old text at its own time, the owner's echo, no repeat",
     {

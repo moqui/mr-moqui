@@ -14,12 +14,12 @@
 > The reading of the anonymous surface (pass P1, the release gate) was done on December 22 and 23, in four waves: fifteen
 > readers by component, nine by an attacker's route, and two for the 95 entries that a first or second reading had only
 > sampled. Each of the 590 entries was read whole or traced in both readings. The High, Medium
-> and Low findings are fixed; 22 Info are open. The final pin and the check of every entry come just before the release.
+> and Low findings are fixed; 16 Info are open. The final pin and the check of every entry come just before the release.
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 112 Medium findings listed from it are fixed, and 55 Low ones are fixed or accepted, each with its row;
-> 171 Low and 122 Info are open.
+> 15 High and 114 Medium findings listed from it are fixed, and 146 Low ones are fixed or accepted, each with its row;
+> 85 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,15 +757,15 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 171, by area ([below](#open-low-findings)), and about 150 smaller points from the
+- **The open Low findings**: 85, by area ([below](#open-low-findings)), and about 37 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
   one ([Gaps](#gaps)).
-- **Left by the owner's decision, 2026-12-23**: the 22 Info findings of the anonymous surface, and the two Medium
+- **Left by the owner's decision, 2026-12-23**: the open Info findings of the anonymous surface, and the two Medium
   findings of round 1 that are fixed in part, SEC-DAT-82 and SEC-CLI-81
   ([Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)).
-- **The open findings of the anonymous surface**: 22 Info. What the readers found wrong in the maps is corrected, and
+- **The open findings of the anonymous surface**: 16 Info. What the readers found wrong in the maps is corrected, and
   the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
 - **Decided by the owner, 2026-12-23:** with pipelines off, the managers of a repository still see its past runs, and
   nobody else does; a commit's `.diff` past its limit is refused with an error, never cut short; 120 delivery steps and a
@@ -824,7 +824,7 @@ services run. Beyond these, no test covers the following, and a person looks at 
 As of 2026-12-24; filled at the close with a table of both reviews together.
 
 **The scripted runs and the anonymous surface.** The 16 from the scripted runs and
-SEC-COM-225 are fixed; of the rest the Medium, the Low and 3 Info are fixed, and 22 Info are open. The hardening
+SEC-COM-225 are fixed; of the rest the Medium, the Low and 9 Info are fixed, and 16 Info are open. The hardening
 listed under the table of findings has no numbers and is not counted.
 
 | Area | Critical | High | Medium | Low | Info | All |
@@ -855,28 +855,28 @@ is added later, and the counts with it.
 
 | Area | High | Medium | Low, fixed or accepted | Low, open | Info, open | All |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ADM | | 5 | 1 | 5 | 3 | 14 |
-| AI | | 6 | 6 | 19 | 19 | 50 |
-| BAP | 3 | 7 | 3 | 20 | 5 | 38 |
-| BOS | 2 | 23 | 4 | 18 | 10 | 57 |
-| CLI | | 4 | | 23 | 18 | 45 |
+| ADM | | 5 | 4 | 3 | 3 | 15 |
+| AI | | 6 | 8 | 18 | 19 | 51 |
+| BAP | 3 | 8 | 26 | | 5 | 42 |
+| BOS | 2 | 24 | 27 | | 10 | 63 |
+| CLI | | 4 | 2 | 21 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
-| COM | | 16 | 9 | 14 | 10 | 49 |
-| DAT | | 5 | 6 | 20 | 17 | 48 |
-| DEV | 1 | 4 | 2 | 10 | 11 | 28 |
+| COM | | 16 | 17 | 5 | 10 | 48 |
+| DAT | | 5 | 25 | 1 | 17 | 48 |
+| DEV | 1 | 4 | 3 | 9 | 11 | 28 |
 | FIL | 1 | 6 | 1 | 9 | 4 | 21 |
-| GIT | | 7 | 5 | 3 | 2 | 17 |
+| GIT | | 7 | 7 | 1 | 2 | 17 |
 | MAIL | | 1 | 1 | | | 2 |
-| MAR | 2 | 1 | 2 | 5 | 3 | 13 |
+| MAR | 2 | 1 | 2 | | 3 | 8 |
 | OUT | | 2 | | 4 | 4 | 10 |
 | PSA | | 1 | | | | 1 |
-| PSF | | 3 | | 3 | | 6 |
-| PSS | | 1 | | 1 | | 2 |
+| PSF | | 3 | 4 | | | 7 |
+| PSS | | 1 | | | | 1 |
 | SCR | 1 | 4 | 2 | 1 | 2 | 10 |
-| SUP | 1 | 2 | 1 | 2 | 1 | 7 |
-| TLS | 2 | 11 | 7 | 7 | 8 | 35 |
-| WEB | 1 | 1 | 3 | | 2 | 7 |
-| **All** | **15** | **112** | **55** | **171** | **122** | **475** |
+| SUP | 1 | 2 | 3 | | 1 | 7 |
+| TLS | 2 | 11 | 8 | 6 | 8 | 35 |
+| WEB | 1 | 1 | 4 | | 2 | 8 |
+| **All** | **15** | **114** | **146** | **85** | **122** | **482** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -906,6 +906,9 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-ADM-204 | framework `chat/Mesh.js`; `mr-mantle` `party/Identity.js` | A mesh radio linked to an account outlived the account's other credentials, and was linked with no recent sign-in | Medium | confirmed, fixed 2026-12-23: the ways that end an account's credentials end its radios, and the link code asks for a recent sign-in (P3a-9, U4-9) |
 | SEC-ADM-205 | `moqui-core/src/service/system_sync/entity_sync.rs` | An entity sync can carry changes to accounts' sign-in fields | Medium | confirmed, fixed 2026-12-23: refused unless `entity-facade@sync-account-identity` is on, for a replica that must have them (N7-1) |
 | SEC-ADM-206 | framework `admin/Identity.js` `revoke#AccountAccess` | Ending an account's access left some of its machine credentials | Low | confirmed, fixed 2026-12-23: it ends every kind the account has, goes on past one that fails, and says what ended (P3c-3) |
+| SEC-ADM-207 | `moqui-core/src/user/login.rs`, `service/user_keys.rs` | Ending a device by a key that a renewal had just replaced left its newer key signed in | Low | confirmed, fixed 2026-12-24: a renewal locks the device's keys and is one transaction, and ending any key of a device ends all of them (P3a-3) |
+| SEC-ADM-208 | `moqui-core/src/service/user_keys.rs` | A key that a device made for one service outlived the device, and nobody was told | Low | confirmed, fixed 2026-12-24: the key says which device made it, and signing the device out names the keys that still work and offers to end them (P3a-4) |
+| SEC-ADM-209 | `moqui-core/src/service/mesh_admin.rs` | A command over a mesh radio could change some rows that no generic tool may write | Low | confirmed, fixed 2026-12-24: it is refused as there, but for an update that only ends an invitation, a link, a share or a grant (R-2j-5) |
 | SEC-AI-201 | framework `admin/Identity.js`, `moqui-llm/src/mcp/oauth/` | Ending an account's access leaves its MCP OAuth grants alive, and their refresh tokens go on making access tokens | Medium | confirmed, fixed 2026-12-22: every way an account's keys are ended revokes the grants too (F4-1, S3-1) |
 | SEC-AI-202 | `moqui-llm/src/mcp/oauth/clients.rs` `clean_name` | A registered client's name can carry bidirectional and invisible characters onto the consent page | Low | reported, fixed 2026-12-23: visible characters only, set apart from the text around it (F4-2, S3-5) |
 | SEC-AI-203 | `moqui-llm/src/mcp/resources/wiki.rs` | A wiki page read by its old address after a move skips the rule that keeps a room's pages from agents | Low | reported, fixed 2026-12-23: the rule is asked of the space the page is in now. No test covers a moved page (F4-3) |
@@ -931,6 +934,8 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-AI-220 | `moqui-ml-api/src/request.rs` | The size of a prompt leaves out part of a call's arguments | Low | confirmed, fixed 2026-12-23: arguments count as they are rendered (N16b-2) |
 | SEC-AI-221 | our Candle fork, quantized and attention kernels; `moqui-ml/src/ops/` | Two GPU kernels rely on a model file's shapes without checking them | Low | confirmed, fixed 2026-12-23: shapes that do not agree are refused when the model loads, and in the kernels (N23-1, N23-2) |
 | SEC-AI-222 | `moqui-ml/src/device.rs` | After a GPU fault every later session of the helper fails | Low | confirmed, fixed 2026-12-23: the helper sees that its device is lost and starts again (N23-3) |
+| SEC-AI-223 | `moqui-llm/src/trigger.rs` | A trigger could run any agent as an account that some other agent already named | Low | confirmed, fixed 2026-12-24: an account that is not the trigger's own agent's asks what naming it on an agent asks (G9-4) |
+| SEC-AI-224 | `moqui-core/src/screen/agent_tools.rs` | A page's agent tool could show a value of the request where a service's answer belongs | Low | confirmed, fixed 2026-12-24: it runs the page's actions as the page does (R-6h-F1) |
 | SEC-BAP-201 | `mr-mantle` `order/OrderServices.xml`, `OrderNotes.js` | An approved order's lines, customer or supplier could change while the order stayed approved | High | confirmed, fixed 2026-12-23: a change waits for the approval of its revision (T2-3, T2b-1) |
 | SEC-BAP-202 | `mr-mantle` `work/Production.js`, `ProductionSubcontracts.js` | A work order could name another organization's order as its demand, and then showed it | High | confirmed, fixed 2026-12-23: a run's demand belongs to the run's organization, and the page asks the same (T3c-1, B2c-1) |
 | SEC-BAP-203 | `mr-mantle` `marketing/MarketingAutomations.js`; `moqui-llm/src/run/` | Work done in another user's name could leave the caller's own session, or an agent's step, with that user's rights | High | confirmed, fixed 2026-12-23: it runs in a scope of that user's own, and what was there before comes back whatever happens (T4b-1, G8a-2) |
@@ -944,6 +949,30 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BAP-211 | `mr-boss` `customerservice/Customers.js` | Customer Service showed a customer's tax registration numbers whole to every agent | Low | confirmed, fixed 2026-12-23: its last four characters show (R1c-6) |
 | SEC-BAP-212 | `mr-boss` `shared/RecordFilesServices.xml`; `mr-mantle` `order/OrderFiles.js` | An order's issued documents were kept like any other file, so a person could replace one | Low | confirmed, fixed 2026-12-23: the files that Mantle's services issue are not added, replaced or removed by a person, and one that is not as it was stored is left out (N19-1) |
 | SEC-BAP-213 | `mr-mantle` `request/Channels.js` | A support channel's route could name the forum of another organization's site | Low | confirmed, fixed 2026-12-24: a new route takes a site of the queue's own organization; one that names another keeps it (B2d-7) |
+| SEC-BAP-214 | `mr-mantle` `request/RequestScope.js`; `mr-boss`, `mr-marble` request lists | The cases of a restricted support queue could be found by the organization's other users once the queue had ended | Medium | confirmed, fixed 2026-12-24: a case left in a restricted queue that has ended is its assignee's alone wherever requests are found; those of an open queue are worked by the organization's case managers |
+| SEC-BAP-215 | `mr-mantle` `request/CaseNotes.js`, `record/RecordNotes.js`, `data/InventoryAndWorkDocuments.xml` | A case's internal note could be read or searched from a task, an order or a facility that it was also filed on, and until the next change of a request that had just become a case | Low | confirmed, fixed 2026-12-24: the notes and the search document of each such record leave it out, and the request is indexed again when it becomes a case. An existing search index is built again (Upgrading) |
+| SEC-BAP-216 | `mr-boss` `comms/InboxServices.xml` `unlink#ThreadRecord` | The Inbox took a colleague's message off a record for anyone who could see the record | Low | confirmed, fixed 2026-12-24: it asks for the sender or the right to change the record, as Chatter does (T4-13) |
+| SEC-BAP-217 | `mr-mantle` `product/StoreAdmin.js` | A store could be bound to any open wiki space, whose pages the store then writes | Low | confirmed, fixed 2026-12-24: who binds the space administers it (B2d-5) |
+| SEC-BAP-218 | `mr-mantle` `order/OrderServices.xml` `add#OrderPartParty` | An order's editor could add or take away the roles that decide who sees and approves it | Low | confirmed, fixed 2026-12-24: the representative and team roles of a sale ask for the sales team's rights and follow the quote's own rules (T2b-4) |
+| SEC-BAP-219 | `mr-mantle` `order/SalesApprovals.js`, `OrderServices.xml` | A product could go on a sale at no price with nobody asked | Low | confirmed, fixed 2026-12-24: an order rule covers the line or a sales approver enters it; a line with no price is asked about when the order is placed or approved (T2b-3) |
+| SEC-BAP-220 | `mr-mantle` `order/ReturnPolicies.js` | A return of several orders was judged by the policy dates of one of them | Low | confirmed, fixed 2026-12-24: each line is judged by its own order (T2b-5) |
+| SEC-BAP-221 | `mr-mantle` `order/OrderServices.xml` `update#OrderHeader` | An order's editor could change who entered it, which the approval rules read | Low | confirmed, fixed 2026-12-24: a person's call takes only the fields that an editor may change (T2-4) |
+| SEC-BAP-222 | `mr-mantle` `order/ReturnServices.xml` `create#ReturnFromOrder` | A return could name another organization's warehouse | Low | confirmed, fixed 2026-12-24: the warehouse is one of the seller's, as on the return's own page (T2b-7) |
+| SEC-BAP-223 | `mr-mantle` `work/ProductionQuantities.js` | A loss with a free reason, or in several parts, passed the limit above which a supervisor approves | Low | confirmed, fixed 2026-12-24: a free reason has the organization's limit, and the losses of a line count together (T3c-5) |
+| SEC-BAP-224 | `mr-mantle` `request/Warranty.js` `linkWork`, `updateWork` | A repair could be placed at another organization's facility, and go on after its claim was refused | Low | confirmed, fixed 2026-12-24: the facility is the organization's, and starting or finishing asks the claim's present decision (T3c-7) |
+| SEC-BAP-225 | `mr-mantle` `work/ProductionQuantities.js` `store#ProductionOutput` | An output line named a product of another organization by its id | Low | confirmed, fixed 2026-12-24: it takes the products that the user may see (T3c-8) |
+| SEC-BAP-226 | `mr-mantle` `request/Warranty.js` | The date that a warranty claim is judged by could be changed with the request | Low | confirmed, fixed 2026-12-24: it changes with a reason, never to the future, and the claim is decided again (T3c-9) |
+| SEC-BAP-227 | `mr-mantle` `work/WorkAccess.js` `requireRunCreate` | By REST a production run could be put under another organization's work | Low | confirmed, fixed 2026-12-24: the work above it is asked as the run itself is (W1-2b) |
+| SEC-BAP-228 | `mr-mantle` `order/ReturnHeaders.js` | A charge that is on two returns could be credited in full on each | Low | confirmed, fixed 2026-12-24: a return takes no more than was billed, less what other returns take (R-1h-3) |
+| SEC-BAP-229 | `mr-mantle` `request/Knowledge.js`, `Channels.js`; `mr-boss` feedback and clock reports | Text and times of a restricted queue's case reached people outside its team by an article draft, a template, a feedback list and a report | Low | confirmed, fixed 2026-12-24: each asks the queue's rule (T3b-15) |
+| SEC-BAP-230 | `mr-mantle` `forum/ForumIntegration.js` | A forum topic could be made a case in another organization's queue | Low | confirmed, fixed 2026-12-24: it takes a queue of the site's organization, or of one the moderator works for (T5-5) |
+| SEC-BAP-231 | `mr-mantle` `marketing/MarketingAutomations.js` | Enrolling and simulating told whether a person of another organization may be mailed | Low | confirmed, fixed 2026-12-24: both take the organization's own audience (T4b-4) |
+| SEC-BAP-232 | `mr-mantle` `party/PurchaseAgreements.js` | An agreement named a party or product of another organization by its id | Low | confirmed, fixed 2026-12-24: signers, products and risk owners are those that its editor may choose (T4b-7) |
+| SEC-BAP-233 | `mr-mantle` `public/ThemeAuthoring.js` `importTheme` | A theme designer's import could write source that needs the theme developer's right | Low | confirmed, fixed 2026-12-24: a package with source of its own asks that right; a release's export does not (B2d-3) |
+| SEC-BAP-234 | `mr-mantle` `product/Labels.js`, `facility/Printing.js`; framework `admin/ConfigurationConnections.js` | Labels could be printed on another organization's printer | Low | confirmed, fixed 2026-12-24: a printer may belong to one organization, and lists, prints and its connection ask whose it is (T2c-3) |
+| SEC-BAP-235 | `mr-mantle` `party/PurchaseAgreements.js` | The text and signers of an approved agreement could change with no new approval | Low | confirmed, fixed 2026-12-24: a change ends the approval, and both texts are on the audit log (T4b-3) |
+| SEC-BAP-236 | `mr-mantle` `marketing/MarketingDispatch.js`, `MarketingAutomations.js`; suppliers and agreements | Who wrote a part of a record could approve or release it when another had saved it last | Low | confirmed, fixed 2026-12-24: everyone who wrote it since its last approval is an author (T4b-5) |
+| SEC-BAP-237 | `mr-mantle` `party/PurchaseAgreements.js` | An agreement with an item that has no limit was approved as one of no value | Low | confirmed, fixed 2026-12-24: it takes the steps of the highest band (T4b-6) |
 | SEC-BOS-201 | `mr-mantle` `work/TimesheetServices.xml`, `TimeServices.xml` | A project's manager got the whole week of any person they put on the project | High | confirmed, fixed 2026-12-23: they approve the week of a person who works for the project's organization, for their own, or for none; of others they have the project's own entries, and who may be put on a project has a rule (T3-1) |
 | SEC-BOS-202 | `mr-boss` `commons/ContactServices.xml` `get#ContactRecord` | The contact record showed employees' private contact and personal data to BOSS users outside People | High | confirmed, fixed 2026-12-23: these fields follow People's own rule, on the pages, in exports and for a stored id (R3-1) |
 | SEC-BOS-203 | `mr-mantle` `account/InvoiceServices.xml` | Who changed a bill's lines through the older pages was not known to its approval, and could approve it | Medium | confirmed, fixed 2026-12-23: who edits a draft is its contributor on every way, so another person approves it (T1-4) |
@@ -973,12 +1002,38 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BOS-227 | `mr-mantle` `account/PaymentRuns.js`; `mr-boss` `data/BossAccountingSetupData.xml` | One person could make, deliver and reconcile a single outgoing payment of any amount | Low | confirmed, fixed 2026-12-23: above an amount the organization sets, another person approves it. No amount is set by default, and who raises or removes the amount holds `ACCOUNTING_SELF_APPROVAL`, also when preferences are copied. Each payment is judged alone, also several to one payee in a day (N21-2) |
 | SEC-BOS-228 | `mr-mantle` `ledger/AccountingSetup.js` `clone#Preferences` | A copy of accounting preferences took the self-approval setting along without asking its permission | Low | confirmed, fixed 2026-12-23: it stays off in the copy unless its maker holds `ACCOUNTING_SELF_APPROVAL`, and the preview says so (T1b-4) |
 | SEC-BOS-229 | `mr-mantle` `humanres/Employment.js` | A hire from an offer does not ask whether the applicant works for another organization | Low | confirmed, accepted: refusing it would stop ordinary hires (B1b-5) |
+| SEC-BOS-230 | `mr-mantle` `work/MaintenanceDispatch.js` | A maintenance team's default project could be another organization's, and its name was shown | Low | confirmed, fixed 2026-12-24: it is a project of the team's organization that the user may see (T3b-12) |
+| SEC-BOS-231 | `mr-mantle` `work/ResourceServices.xml` `update#Allocation` | An approver could widen their own allocation after another had approved it | Low | confirmed, fixed 2026-12-24: it is requested again, and another approver decides (T3c-4) |
+| SEC-BOS-232 | `mr-boss` `accounting/Collections.js` | The collection choices named a customer's open invoices, and payable schedules, to any Accounting role | Low | confirmed, fixed 2026-12-24: receivables and payables are each for who works with them (B1c-4) |
+| SEC-BOS-233 | `mr-boss` `purchasing/Bills.js` | The text of a match exception gave prices that the page withholds | Low | confirmed, fixed 2026-12-24: without the right to amounts only the exception's name shows (R1c-5) |
+| SEC-BOS-234 | `mr-boss` `projects/ProjectServices.xml` | A project's manager without the money right saw and changed its client budget, and saw its profit | Low | confirmed, fixed 2026-12-24: decided by the owner, a project's money is for those who manage money, on every page, in REST and in exports (R1-7) |
+| SEC-BOS-235 | `mr-mantle` `humanres/Recruiting.js` | A recruiter who entered an email address learned the name of a person of another organization | Low | confirmed, fixed 2026-12-24: the form finds the people the employer knows, and else makes a new applicant (T3b-4) |
+| SEC-BOS-236 | `mr-mantle` `humanres/PayrollResults.js` | A payslip told its reader of an adjustment to a line that it leaves out | Low | confirmed, fixed 2026-12-24: it goes with its line (T3b-5) |
+| SEC-BOS-237 | `mr-mantle` `humanres/Checklists.js` | Who may open one task of a checklist read the names of the others | Low | confirmed, fixed 2026-12-24: it names the tasks that its reader may open (T3b-10) |
+| SEC-BOS-238 | `mr-mantle` `humanres/Lookups.js`, `request/SupportCases.js` | An administrator of one organization changed the lists that all organizations share | Low | confirmed, fixed 2026-12-24: an administrator of all of them does, decided by the owner (T3b-11) |
+| SEC-BOS-239 | `mr-mantle` `party/Identity.js` | The access of a person who starts at another organization in some days could be changed by one organization's administrator | Low | confirmed, fixed 2026-12-24: a later start counts, too (R-1m-F2) |
+| SEC-BOS-240 | `mr-mantle` `party/Lifecycle.js` `workAddress` | A hire's invitation went to an address that someone else may have entered | Low | confirmed, fixed 2026-12-24: HR confirms the address with the hire (R-1m-F6) |
+| SEC-BOS-241 | `mr-mantle` `party/Lifecycle.js` | The end of a fixed term left the person's account open | Low | confirmed, fixed 2026-12-24: HR and the operators are told some days before, and the account closes at the end; one that not everybody may close, and one seen late, waits for an operator (R-8h-a) |
+| SEC-BOS-242 | `mr-mantle` `humanres/Employees.js`, `party/DuplicateServices` | HR of a former employer saw a person's present work contact | Low | confirmed, fixed 2026-12-24: it shows to those who work with the person now (W3-4b) |
+| SEC-BOS-243 | `mr-mantle` `party/Invitations.js`, `party/Lifecycle.js` | An invitation to a new hire stayed good after the employment ended | Medium | confirmed, fixed 2026-12-24: the end of the employment ends it, and accepting it asks for the employment |
+| SEC-BOS-244 | `mr-mantle` `other/Budgets.js` | An editor could raise an approved budget by a revision | Low | confirmed, fixed 2026-12-24: a raise of the approved total waits for another person's approval, amounts within it move freely, decided by the owner (T1b-7) |
+| SEC-BOS-245 | `mr-mantle` `request/PurchaseRequests.js` | A buyer could change a submitted purchase request and approve it | Low | confirmed, fixed 2026-12-24: who changes it is one of its authors (B1b-2) |
+| SEC-BOS-246 | `mr-mantle` `humanres/Recruiting.js`, offers | A recruiter could handle their own application and offer | Low | confirmed, fixed 2026-12-24: another recruiter does (B1b-10) |
+| SEC-BOS-247 | `mr-mantle` `humanres/Organization.js`, `Employment.js` | An HR editor could choose their own manager, who approves for them | Low | confirmed, fixed 2026-12-24: another HR editor does, at a hire too (T3b-8) |
+| SEC-BOS-248 | `mr-mantle` `work/RateAccess.js`; `mr-boss` `BillingServices.xml` | A payroll editor could end their own pay rate and set that of their own time | Low | confirmed, fixed 2026-12-24: another payroll editor does (T3b-2) |
+| SEC-BOS-249 | `mr-mantle` `ledger/AccountingSetup.js` | A posting default took an account of another organization | Low | confirmed, fixed 2026-12-24: it takes one of the organization's chain or of the standard chart (T1b-3) |
+| SEC-BOS-250 | `mr-mantle` `ledger/Currencies.js` | A rate from a pasted file stood as the provider's own | Low | confirmed, fixed 2026-12-24: it names who pasted it, and the provider's own replaces it until one is accepted (T1b-5) |
+| SEC-BOS-251 | `mr-mantle` `account/RecurringInvoices.js` | A recurring schedule could be turned to the other side with that side's permission alone | Low | confirmed, fixed 2026-12-24: a schedule keeps its side and its party (R1b-5) |
+| SEC-BOS-252 | `mr-mantle` `account/PaymentRuns.js` | An approved payment run could pay into an account that was changed or ended after the approval | Low | confirmed, fixed 2026-12-24: it is proposed again, the bank file takes only the accounts approved, and the run names the suppliers whose account changed (W2-2) |
+| SEC-BOS-253 | `mr-boss` `accounting/Tax.js` | The tax statement page opened a wage statement of the same organization by its id for finance staff with no payroll right | Low | confirmed, fixed 2026-12-24: it opens sales tax and 1099 statements only, as its list; found in the work on the open points |
 | SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
 | SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, fixed 2026-12-23: control characters and direction overrides are shown escaped (F15-5) |
 | SEC-CLI-203 | webroot `js/WebrootVue.qvt.js` | HTML in a text shown as markdown kept enough of its own styling to cover other parts of the page, and the editor's preview was less strict | Medium | confirmed, fixed 2026-12-23: only the renderer's own classes stay, and the preview goes by the same rule (G6a-1, G6a-3) |
 | SEC-CLI-204 | `moqui-desktop/src/browser/fill.rs` | The desktop app checked a field and then typed into whatever had the focus | Medium | confirmed, fixed 2026-12-23: the script that finds the field fills it. To be checked by a person in the real app (U6-1, X2-3) |
 | SEC-CLI-205 | `moqui-client-tauri/src/vault.rs` | The apps did not tell well enough which page is the vault's own | Medium | confirmed, fixed 2026-12-23: only the window's main page counts, by a mark that no page can set. To be checked by a person on a phone (U8-1) |
 | SEC-CLI-206 | `moqui-mobile` `MoquiAutofillService.kt`; `moqui-mobile/src/autofill.rs` | The phone's autofill took one site for the whole screen | Medium | confirmed, fixed 2026-12-23: it fills and saves the fields of one site, that of the field in focus. To be checked by a person on a phone (U8-2, X3-1) |
+| SEC-CLI-207 | `tauri-plugin-sim-dialer`: `SimCallActivity.kt`, `SimInCallService.kt` | A press of Answer for one carrier call could answer a later one | Low | confirmed, fixed 2026-12-24: Answer, Decline and Reply name their call and act once. To be checked by a person on a phone (U7-1) |
+| SEC-CLI-208 | `webroot/js/WebrootVue.qvt.js` | Reading a Markdown text loaded the images it named from other hosts | Low | confirmed, fixed 2026-12-25: they are links, and a diagram draws none and names nothing outside itself in its CSS (G6a-2) |
 | SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
 | SEC-CLU-202 | `moqui-host/src/lan/mod.rs` | Any TLS client can ask for the link key's certificate, which names the product | Info | reported, open (F10-7) |
 | SEC-CLU-203 | `moqui-host/src/manage_link/accept.rs`, `edge_link/accept.rs` | A pairing or check connection may send messages of the link's full size (4 and 16 MiB), decoded before the call is refused. The manager's is on the default HTTPS port. Round 1 rated this class Low (SEC-TLS-17, SEC-AI-88); Medium here, as it needs no credential | Medium | confirmed in code, fixed 2026-12-22: 64 KiB a message until the caller is known (F15-1) |
@@ -1048,6 +1103,14 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-COM-251 | our fork of stun-proto; `turn-server-proto` | The limit on what the TURN server keeps for unknown addresses does not hold for those that have signed in | Low | confirmed, fixed 2026-12-23: theirs expire too (N24-5) |
 | SEC-COM-252 | `moqui-host/src/command/chat.rs` | The chat command that shows records does not see that a view renames an encrypted field | Low | confirmed, fixed 2026-12-23: it goes by the field itself (N11b-6) |
 | SEC-COM-253 | `moqui-channels/src/mesh/inbound.rs`, `moqui-mesh`; the GPL helper | A message of a radio that runs Meshtastic, heard again later, counted as a new one | Medium | confirmed, fixed 2026-12-24: a message is known by its sender's key and its own packet's id, not by when it was heard, and unlocking the admin commands on such a network asks for a code or a command key (U4-1, X2-2) |
+| SEC-COM-254 | framework `call/Calls.js` | A call link kept its room after its maker had left it, for Assist's answers and the call's posts there | Low | confirmed, fixed 2026-12-25: while its owner is out of the room a link's meeting is not the room's, and the room's boards in it close (G6c-1, P3b-3) |
+| SEC-COM-255 | framework `call/Voicemail.js` | A voicemail box opened by its PIN, and took messages, after its owner's account had ended | Low | confirmed, fixed 2026-12-25: the box, calls, queues and transfers ask whether the account is open; a short password lock changes nothing (P3b-4) |
+| SEC-COM-256 | framework `call/CallRecordings.js` | A member of a number's room could see that a colleague's phone call was recorded | Low | confirmed, fixed 2026-12-25: a recording shows by the call's own rule (G6b-2) |
+| SEC-COM-257 | framework `chat/ChatServices.xml` | Search found messages of a room that was public once | Low | confirmed, fixed 2026-12-25: it takes the rooms that are public now (G6b-3) |
+| SEC-COM-258 | basic-comms `ComposeServices.xml` | The mail window's recipient search named accounts that chat hides from the user | Low | confirmed, fixed 2026-12-25: it offers those the user may reach (G6c-3) |
+| SEC-COM-259 | framework `chat/ChatBridgeServices.xml` | A bridged room's link could have any scheme | Low | confirmed, fixed 2026-12-25: it is an http or https address, and a page follows no other (G6a-4) |
+| SEC-COM-260 | framework `maps/LocationShares.js` | Positions a phone kept while offline reached people added to the share since they were taken | Low | confirmed, fixed 2026-12-25: a share is read by when a position was taken, too (G5a-3) |
+| SEC-COM-261 | framework `maps/LocationShares.js` | A batch of positions made as many trail rows as it held | Low | confirmed, fixed 2026-12-25: points go on a trail no closer than half of `min-interval-seconds` (G5a-4) |
 | SEC-DAT-201 | `moqui-vault-server/src/personal.rs` | Any signed-in user can test usernames and get their user ids | Low | reported, fixed 2026-12-23: an account with no key is answered as one that does not exist, and look-ups by username are counted, 30 a minute; who has a key can still be asked, by the owner's decision (F15-6) |
 | SEC-DAT-202 | `moqui-core/src/seal/keyring.rs`, `bootstrap.rs` | A new root key keeps the data keys that the old one wrapped | Medium | confirmed, fixed 2026-12-23: a new root key brings new ones, and the rows move to them once every live cluster member has it (K1a-1) |
 | SEC-DAT-203 | `moqui-core/src/seal/mod.rs` | A running server takes a changed seal file from disk without checking that the seal's own key signed it | Medium | confirmed, fixed 2026-12-23: the file's authentication code is checked first, and `dev` is refused on a production instance (K1a-2) |
@@ -1060,6 +1123,25 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-DAT-210 | framework `entity/TerminalEntities.xml` | The generic data tools can set the system account of a person's terminal, past the service's checks | Low | confirmed, fixed 2026-12-23: refused, by the same mark (N7-5) |
 | SEC-DAT-211 | framework `entity/Security.eecas.xml` | Two kinds of stored script have no rule that asks for `DATABASE_ADMIN` | Low | confirmed, fixed 2026-12-23: both have it (N18a-2) |
 | SEC-DAT-212 | `moqui-core/src/seal/mod.rs` | An older form of the seal's file is still opened when the recovery shares are given | Low | confirmed, accepted: it is how an older instance is recovered, and the documents say so (K1a-5) |
+| SEC-DAT-213 | `moqui-core/src/seal/methods/tpm.rs` | A TPM seal opened on its machine whatever system was started there | Low | confirmed, fixed 2026-12-24: a new one is bound to PCR 7 (Secure Boot), and one that states no such binding is refused; the packaged unit on a new systemd is open in Remaining-Work (K1a-3) |
+| SEC-DAT-214 | `moqui-core/src/seal/secrets.rs` | An earlier row of a stored secret, put back in the database, was used again | Low | confirmed, fixed 2026-12-24: `seal.json` keeps each one's newest generation and refuses an earlier; after a restore an operator lists and accepts them (K1a-6) |
+| SEC-DAT-215 | `moqui-core/src/seal/mod.rs` | The number of share holders could be lowered from the server's own `.env` file | Low | confirmed, fixed 2026-12-24: it comes from the conf files, or the environment that started the server (K1a-7) |
+| SEC-DAT-216 | `moqui-host/src/lib.rs`, `parent_seal.rs` | The commands that handle the root key were readable by other processes of the server's user | Low | confirmed, fixed 2026-12-24: they have the server's own limits from their start: no dump, no core file (K1a-8) |
+| SEC-DAT-217 | `moqui-core/src/seal/methods/tpm.rs` | `systemd-creds` was started with the server's environment | Low | confirmed, fixed 2026-12-24: it gets the few variables it needs (K1a-9) |
+| SEC-DAT-218 | `moqui-host/src/operator/commands.rs` | Exports of the recovery bundle and refused commands left no record, and the others did not name the operator | Low | confirmed, fixed 2026-12-24: each command is recorded with the user that ran it, however it ends (K1c-3) |
+| SEC-DAT-219 | `moqui-host/src/operator/client.rs` | An export into a file that was there kept that file's mode | Low | confirmed, fixed 2026-12-24: it is written to a new file of the operator's own and moved there (K1c-4) |
+| SEC-DAT-220 | `moqui-vault/src/keyversion.rs` | A check of a person's key counted for any user id a member list gave that key | Low | confirmed, fixed 2026-12-25: the user id, the key's id and the key are compared, and a replaced key anchors no later entry (K1b-3) |
+| SEC-DAT-221 | `moqui-vault/src/vault.rs`, `moqui-client/src/vault` | An older copy of an item was taken under any revision number | Low | confirmed, fixed 2026-12-25: the revision is in what is sealed, and the page, the apps and the command remember the newest they opened and say when an older one comes (K1b-4) |
+| SEC-DAT-222 | `moqui-vault/src/vault.rs`, `moqui-git/src/ops.rs` | A value the server deposits in an operational vault named no sender | Low | confirmed, fixed 2026-12-25: the server signs its revision and its body, and a member's client says what is proved before it takes one in (K1b-6) |
+| SEC-DAT-223 | `moqui-vault/src/ops.rs` | A changed item could be sealed under an item key the server had held | Low | confirmed, fixed 2026-12-25: a key the server made or opened is used for no later write (K1b-5) |
+| SEC-DAT-224 | `moqui-vault/src/managed.rs` | A share holder had only the manager's word for which link key is the instance's | Low | confirmed, fixed 2026-12-25: its fingerprint is inside the sealed share, and the client refuses another (K1b-2) |
+| SEC-DAT-225 | `moqui-vault/src/fill/app.rs`, `moqui-mobile/src/autofill.rs` | On Android 8 a login saved for an https site was offered on its http page | Low | confirmed, fixed 2026-12-25: where the browser does not state the scheme the picker warns before a pick, and what is saved names no website (K1b-7) |
+| SEC-DAT-226 | `moqui-vault-server/src/recovery/sessions.rs` | A recovery's holder got the vault's key wrap at its start, and from an ended session | Low | confirmed, fixed 2026-12-25: it comes once enough shares are in, from an open session, after a recent sign-in (K2b-1) |
+| SEC-DAT-227 | `moqui-vault-server/src/limits.rs` | No limit on vaults, items, revisions, deliveries and waiting leases, and lists with every body | Low | confirmed, fixed 2026-12-25: the conf's `vault` element limits them, and a list gives at most 8 MB of bodies at once (K2b-2) |
+| SEC-DAT-228 | `moqui-vault-server/src/vaults.rs` | Deleting a vault left its leases and machine access | Low | confirmed, fixed 2026-12-25: they end with it, and the answer names what to change at its source (K2b-3) |
+| SEC-DAT-229 | `moqui-host/src/echo.rs`, `vault_cmd/` | Where a terminal could not hide what is typed, secrets were read with it shown | Low | confirmed, fixed 2026-12-25: they are hidden on Windows too, or not read (K2b-4) |
+| SEC-DAT-230 | `moqui-vault-server/src/recovery` | Any signed-in user could list the recovery keys with their holders | Low | confirmed, fixed 2026-12-25: holders are named to them, the key's maker and `VAULT_RECOVERY`; others get those of their vaults, or the unused ones they may choose, without the holders (K1c-6) |
+| SEC-DAT-231 | `moqui-vault-server/src/recovery/sessions.rs` | A recovery cancelled or run out after its shares came left the key as not used | Low | confirmed, fixed 2026-12-25: shares count across a holder's sessions, and the key is marked used, its owners told to replace it (P3a-10) |
 | SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)); live since 2026-12-22, when the demo went from rc2 to the latest code |
 | SEC-DEV-202 | `components/dev/demo/test/Demo.spec.js` | The spec that checks what the demo's ADMIN keeps reads four base components, not the add-ons, which give it 177 permissions and 37 grants | Medium | fixed: each is listed, and a new one fails the spec |
 | SEC-DEV-203 | `moqui-host/src/devtools_cmd.rs`; `moqui-core/src/context/factory.rs` | Commands that only read another project did more of its start than reading | High | confirmed, fixed 2026-12-23: they start it for its files only (N9-1) |
@@ -1069,6 +1151,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-DEV-207 | `moqui-core/src/context/factory.rs`; `moqui-lib/src/env.rs` | Reading another project's files took over some of that project's settings into the running server | Medium | confirmed, fixed 2026-12-23: the server's own settings, locale and time zone stay (N9-2) |
 | SEC-DEV-208 | `moqui-devkit/src/index/` | Making the artifact index asked servers for the addresses that files name | Low | confirmed, fixed 2026-12-23: an address is taken as written (N9-3) |
 | SEC-DEV-209 | `moqui-devkit/src/index/mod.rs` | The index's walk followed links out of the component | Low | confirmed, fixed 2026-12-23: links to folders are not followed, and one to a file only inside the component (N9-4) |
+| SEC-DEV-210 | `dev-aide/service/org/moqui/devaide/Boards.js` | A board's image was written for a login by an API key | Low | confirmed, fixed 2026-12-25: it is written once its directory may be (G2c-2) |
 | SEC-FIL-201 | `moqui-host/src/termws.rs` | `/termws` sets no message size, so the library's 64 MiB stands for a signed-in user | Low | fixed: 1 MiB, and the browser sends a long paste in pieces |
 | SEC-FIL-202 | framework `FileServices.xml` `list#` and `download#PublicShare` | A folder link's `path` may hold a `#`, which `get#DriveAccess` refuses: earlier versions of its files can be read, and the walk for a zip counts files but not folders | Medium | confirmed, fixed 2026-12-22: one path check for users and links, and a walk that counts folders, 32 deep at most (F3-2) |
 | SEC-FIL-203 | `FileServices.xml` `check#PublicShareToken`; `call/Calls.js` | File links and call links go on working after the account that made them is disabled. Whether a leaver's file links should end is the owner's to say | Low | reported, fixed 2026-12-23: call links end with their maker's account; file links stay, and an administrator lists and ends them (the owner's choice) (F3-3) |
@@ -1099,6 +1182,8 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-GIT-214 | `moqui-git/src/ci/runner/` | A job may keep its runner busy after its time is over | Low | confirmed, fixed 2026-12-23: a step past its time ends, whoever holds its output (N13-8) |
 | SEC-GIT-215 | `moqui-git/src/ci/trust.rs` | The repository of a drive or a wiki space runs pipelines that nobody turned on | Low | confirmed, fixed 2026-12-23: it runs none until they are turned on (N13-9) |
 | SEC-GIT-216 | `mr-mantle` `work/GitServices.xml` `find#TaskReferences` | A commit that names a task is listed on that task, whatever its project | Low | confirmed, accepted: it is how commits are linked, and the guide to Git hosting says so (T3-11) |
+| SEC-GIT-217 | `mr-mantle` `work/GitServices.xml` `resolve#ReviewThread` | A review thread of a Smithy merge request was settled from Projects by a weaker rule than Smithy's | Low | confirmed, fixed 2026-12-24: Smithy's own rule decides (R2-3) |
+| SEC-GIT-218 | `mr-mantle` `work/GitIssues.js` | A repository linked to several projects listed, and took, tasks of those the caller may not see | Low | confirmed, fixed 2026-12-24: only the projects that the caller may view are read, and only one they may update takes a task (R3-4) |
 | SEC-MAIL-201 | `moqui-mail/src/auth.rs` `verify_with` | A message the authentication library cannot read is accepted with no SPF, DKIM or DMARC decision, and the mailbox still reads its From. Needs the mail listener in internet mode | Medium | confirmed in code, fixed 2026-12-22: such a message is refused in internet mode (F13-1) |
 | SEC-MAIL-202 | `moqui-host/src/smtp.rs` | One list serves as the trusted proxies and the allowed clients, so with internet mode and PROXY on and the list empty any peer states its own address | Medium | confirmed in code, fixed 2026-12-22: `smtp-server@proxy-addresses` names the proxies, and with none named the listener does not start (F13-2) |
 | SEC-MAIL-203 | `moqui-mail/src/store.rs` `find_thread` | Finding a message's thread makes a query for each id in References, with no limit. Reached by mail through a gateway or a synced mailbox too | Medium | confirmed in code, fixed 2026-12-22: one query for the nearest 20 (F13-3) |
@@ -1124,10 +1209,10 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-PFS-202 | mr-mantle `forum/Forum.js` `bounce`, `messageIds` | A delivery report's whole text goes through a backtracking pattern before its sender is checked. Needs mail-in lists, off by default | Medium | confirmed in code, fixed 2026-12-22: only a mail system's report is read, and a bounded part of it (F6-2, S7-4) |
 | SEC-PFS-203 | mr-mantle `forum/Forum.js` `findTopics` | A title word that matches nothing evaluates up to 1,000 topics for one anonymous GET | Low | reported, fixed 2026-12-23: a page for a visitor ends with a cursor after 200 topics, and a batch's titles are read in one query (F6-3) |
 | SEC-PFS-204 | mr-mantle `forum/Forum.js` `findTags` | The tag list gives the ids of categories the reader cannot discover | Low | reported, fixed 2026-12-23: only the categories the reader may discover (F6-4, S7-6) |
-| SEC-PFS-205 | mr-mantle `forum/ForumLists.js` `hold` | One outside domain can use up a list's day of held mail | Info | reported, open (F6-5) |
+| SEC-PFS-205 | mr-mantle `forum/ForumLists.js` `hold` | One outside domain can use up a list's day of held mail | Info | reported, fixed 2026-12-24: one sender's domain takes at most half of the day (F6-5) |
 | SEC-PFS-206 | mr-mantle `smithy/Smithy.js` `getCommit` | A public commit's checks show the user id and login name of who set them, which is the email address for a public account | Medium | confirmed in code, fixed 2026-12-22: the checks say nothing of the account (F7-1, S9-1) |
 | SEC-PFS-207 | mr-mantle `smithy/SmithyIssues.js` | The title of a merge request held for moderation, or refused, shows on the public issue it names | Low | reported, fixed 2026-12-23: only requests the reader may see (F7-3, S9-5) |
-| SEC-PFS-208 | mr-mantle `smithy/SmithyAgreements.js` | A group's agreement setting tells how many repositories it has, private ones included; two other lists count or name what the reader may not see | Info | reported, open (F7-4, S9-8) |
+| SEC-PFS-208 | mr-mantle `smithy/SmithyAgreements.js` | A group's agreement setting tells how many repositories it has, private ones included; two other lists count or name what the reader may not see | Info | reported, fixed 2026-12-24: the counts and labels are those that the reader may see (F7-4, S9-8) |
 | SEC-PFS-209 | mr-mantle `forum/Forum.js` `processInbound` | A member's signed message to someone else, sent on to a list, is posted as theirs: the list is taken from the delivery, and To and Cc are not compared with it. Needs mail-in lists, off by default | Medium | confirmed in code, fixed 2026-12-22: held for a moderator unless To or Cc names the list, by `mantle@forum-inbound-addressed-only` (S7-1) |
 | SEC-PFS-210 | mr-mantle `forum/ForumCore.js` | A post with no author counts as an anonymous visitor's own. Whether such posts exist is not known | Low | reported, fixed 2026-12-23: a visitor is the author of nothing (S7-3) |
 | SEC-PFS-211 | mr-mantle `forum/Forum.js` `getProfile` | A suspended or expired member still reads profiles shown to members only | Low | reported, fixed 2026-12-23: members by a standing membership (S7-5) |
@@ -1150,12 +1235,16 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-PSF-205 | `mr-mantle` `smithy/SmithyCore.js`, `forum/Forum.js` | A member whom a site's staff suspended or removed kept their roles in Smithy | Medium | confirmed, fixed 2026-12-23: staff's decision counts in Smithy too: pages, REST, git and mail (T5-1) |
 | SEC-PSF-206 | `mr-mantle` `forum/Forum.js` `leaveSite` | A suspended member who left the site could join it again | Medium | confirmed, fixed 2026-12-23: leaving keeps the staff's decision (T5b-2) |
 | SEC-PSF-207 | `mr-mantle` `smithy/SmithyAgreements.js` | The agreement panel named the account behind a commit's email address | Medium | confirmed, fixed 2026-12-23: it shows the commit's own author name and what is missing (T5-4) |
+| SEC-PSF-208 | `mr-mantle` `forum/ForumModeration.js` | A group's Owner could show a post again that the site's staff had removed, or close a report on their own | Low | confirmed, fixed 2026-12-24: staff's removal stands, and nobody decides about their own post (T5-3) |
+| SEC-PSF-209 | `mr-mantle` `smithy/SmithyManage.js` | Adding a member showed the name behind a hidden profile | Low | confirmed, fixed 2026-12-24: such a member shows by handle alone (T5-6) |
+| SEC-PSF-210 | `mr-mantle` `entity/forum/ForumViews.xml` | A client's account counted as one of the organization's own people | Low | confirmed, fixed 2026-12-24: a holder of `EXTERNAL_USER` does not, and confirms their address by mail (T5b-3) |
+| SEC-PSF-211 | `mr-mantle` `party/ExternalAccess.js`, `forum/Forum.js` | Someone taken off a site could go on opening its customer or supplier pages | Low | confirmed, fixed 2026-12-24: the end of a membership ends that access; a suspension does not, and the page says so, decided by the owner (W3-4c) |
 | SEC-PSS-201 | mr-mantle `product/ShopCatalog.js` `findProducts`, `getSitemap` | The product list searches by text without the shop search limit | Low | reported, fixed 2026-12-23: a list with a query counts as a search, and the sitemap is kept a minute (F5-1, S6-5) |
 | SEC-PSS-202 | mr-mantle `order/ShopCheckout.js` | Guest checkout calls the carrier and tax services with only the cart lookup limit | Low | reported, fixed 2026-12-23: the steps that ask a carrier or the tax service count against `mantle@shop-delivery-calls`, 120 in ten minutes (F5-2, S6-6) |
-| SEC-PSS-203 | mr-mantle `product/ShopCatalog.js` `getCategory` | A category outside the browse tree can be read by its id | Info | reported, open (F5-3) |
+| SEC-PSS-203 | mr-mantle `product/ShopCatalog.js` `getCategory` | A category outside the browse tree can be read by its id | Info | reported, fixed 2026-12-24: a category with no public product in or below it is not available (F5-3) |
 | SEC-PSS-204 | mr-mantle `order/ShopCheckout.js` `requireCartWrite` | Checkout steps read the checkout's status without a lock, so one can land after the submit and change the shopper's own order. Whether a later step refuses it is not settled | Low | confirmed, fixed 2026-12-23: each step holds the order's lock. Two calls at once were not tested (S6-1) |
-| SEC-PSS-205 | mr-mantle `order/ShopCart.js` | Attaching a guest cart at sign-in does not ask whether its payment is in progress | Info | reported, open (S6-7) |
-| SEC-PSS-206 | mr-mantle `order/ShopCheckout.js` | The count of free guest orders takes a tagged address as a new one | Info | reported, open (S6-8) |
+| SEC-PSS-205 | mr-mantle `order/ShopCart.js` | Attaching a guest cart at sign-in does not ask whether its payment is in progress | Info | reported, fixed 2026-12-24: it asks, and answers that a checkout is in progress (S6-7) |
+| SEC-PSS-206 | mr-mantle `order/ShopCheckout.js` | The count of free guest orders takes a tagged address as a new one | Info | reported, fixed 2026-12-24: the orders of one visitor are counted too (S6-8) |
 | SEC-PSS-207 | `mr-mantle` `party/ExternalAccess.js` | Staff could not end an outside contact's access to a customer's or supplier's portal pages | Medium | confirmed, fixed 2026-12-23: End access is on the customer's, the supplier's and the contact's page, and access ends with the relationship (T5b-1, P3b-1) |
 | SEC-SCR-201 | `moqui-core/src/script/oxide/convert.rs` | An array's claimed `length` sizes an allocation, so a script can ask for all the memory in one line | Low | fixed |
 | SEC-SCR-202 | `moqui-lib/src/barcode.rs` | The text under a barcode was compiled as part of the label's page | High | confirmed, fixed 2026-12-23: it is encoded so that it stays text (B2b-3) |
@@ -1172,6 +1261,8 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-SUP-205 | `scripts/moq/release.sh` | A release's archives could take in components and files that its readiness check does not look at | Medium | confirmed, fixed 2026-12-23: one that is not listed stops the release and is named (N17-1) |
 | SEC-SUP-206 | `scripts/moq/archive.sh` | An archive made without data could still hold some of the instance's data | Medium | confirmed, fixed 2026-12-23: hosted repositories and terminal recordings are left out too (N17-3) |
 | SEC-SUP-207 | `moqui-release/src/advisories.rs`; `SECURITY.md` | The GPL helper's crates are in no advisory check | Low | confirmed, fixed 2026-12-23: they are checked with the others, and `SECURITY.md` says that FFmpeg and its codecs are in no check (N17-4) |
+| SEC-SUP-208 | `podman/entrypoint.sh` | The container's start changed the owner of whatever a name in the data volume pointed to | Low | confirmed, fixed 2026-12-24: it follows no link, and a file it cannot use stops the start with a message (G4b-2) |
+| SEC-SUP-209 | `systemd/moqui-browser-worker.service` | The browser worker's unit named a runtime folder that the packages do not have, so the server's files stayed readable to it | Low | confirmed, fixed 2026-12-24: the unit sees the program alone, with the limits of the server's own unit. To be checked on a Linux host (U5-5) |
 | SEC-TLS-201 | `moqui-core/src/telemetry/received.rs`, `ingest.rs` | The stores of received metrics are capped by a count of series for all senders, not by size, and record before the queue accepts, so one ingest key can grow memory and shut others' new series out | Medium | confirmed in code, fixed 2026-12-22: bounded in bytes too, shared by the senders, and only what the queue took is counted (F10-1) |
 | SEC-TLS-202 | `moqui-host/src/http/serve.rs` `h2_answer` | A gRPC telemetry call on the HTTPS listener has no time limit while it holds a shared permit | Low | reported, fixed 2026-12-23: a call waits as long as on the gRPC listener's own port (F10-5) |
 | SEC-TLS-203 | `moqui-host/src/http.rs` `status_allowed` | Behind a proxy on the same machine, `/health` and `/metrics` answer everyone until `client-ip-header` is set | Low | reported, fixed 2026-12-23: a request a local proxy passed on without a believed header is answered 404, on `/status` too (SEC-WEB-224) (F10-6) |
@@ -1196,6 +1287,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-TLS-222 | `moqui-host/src/http.rs` | Which requests are traced may follow a value that an anonymous caller sends | Low | confirmed, fixed 2026-12-23: it goes by a key that no caller knows (N6-3) |
 | SEC-TLS-223 | `moqui-collab/src/board.rs` | On a board, a changed value under a key that the board has already was not checked as a new one is | Low | confirmed, fixed 2026-12-24: each element that an update adds or changes is checked (found in the review of a fix) |
 | SEC-TLS-224 | `tools/screen/Tools/Database/SpeedTest.xml` | The database speed test ran when its page was opened, with any number of calls | Low | confirmed, fixed 2026-12-23: it runs on its button alone, for a bounded number of calls (Zc-4) |
+| SEC-TLS-225 | `moqui-tools/src/sql.rs` | Explain Analyze did not ask all that a run of the same statement asks | Low | confirmed, fixed 2026-12-24: a read has the refusals of a read-only run, a change is refused over a mesh, and a refusal is on the audit log (G7a-3) |
 | SEC-WEB-201 | `moqui-host/src/guard.rs` | A production server reached directly has no limit for each client, on sign-ins or requests, and nothing says so: three proofs failed on `MoquiDemoConf.xml` | Medium | fixed: a warning at start, an item under Needs attention, on in `MoquiDemoConf.xml` (decision 18) |
 | SEC-WEB-202 | `moqui-core/src/web/address.rs` | With `client-ip-header` set and no `trusted-proxies`, any caller names itself loopback, which no limit counts | Low | fixed: a peer elsewhere cannot name a loopback address |
 | SEC-WEB-205 | `moqui-host/src/guard.rs` `client_of`, `http.rs` `forwarded` | The guard reads the first line of the client address header and the handlers join them all. Holds if the proxy adds a line of its own | Medium | confirmed, fixed 2026-12-22: every reader takes the header's lines as one list (F1-1, S1-3) |
@@ -1203,7 +1295,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-WEB-207 | `moqui-host/src/http/serve.rs` `h2_answer` | A gRPC call on the HTTPS listener passes no web protection check | Low | confirmed, fixed 2026-12-23: a call passes the checks of any request first (F1-3, S1-4) |
 | SEC-WEB-208 | webroot `ProxyServlet.js` | The search and dashboard proxies pass on this server's own key and session token names | Low | reported, fixed 2026-12-23: the server's own names are taken out of the headers, the query and the Referer (F1-5) |
 | SEC-WEB-209 | `moqui-core/src/screen/static_files.rs` | On Windows a trailing dot or space may pass the blocked file types | Low | not confirmed (needs Windows); fixed 2026-12-23: a name that ends in a dot or a space is refused on every platform (F1-6) |
-| SEC-WEB-210 | `moqui-host/src/http/serve.rs` | An HTTP/2 stream its client resets leaves the connection counted as busy | Info | reported, open (F1-4) |
+| SEC-WEB-210 | `moqui-host/src/http/serve.rs` | An HTTP/2 stream its client resets leaves the connection counted as busy | Info | reported, fixed 2026-12-24: the stream is counted out however it ends (F1-4) |
 | SEC-WEB-211 | `moqui-core/src/user/login.rs` `old_password_ok` | A password change does not check the account's `ipAllowed` | Low | reported, fixed 2026-12-23: asked as at a sign-in (F2-2) |
 | SEC-WEB-212 | `moqui-core/src/screen/mod.rs` `authenticate` | Sign-in names are taken from a link's query, so a link can sign a visitor in to the sender's account | Low | reported, fixed 2026-12-23: from the request's body only (F2-3) |
 | SEC-WEB-213 | framework `UserServices.xml` `update#Password` | A mailed reset password and a second-factor code sign in without the password being changed | Low | reported, fixed 2026-12-23: one marker of what the session proved; a reset password leads to a password change only (F2-4, S2-3) |
@@ -1221,6 +1313,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-WEB-227 | `moqui-core/src/user/login.rs` | While a right password still waited for its second factor, the session it was sent in could count as the person's | Low | confirmed, fixed 2026-12-23: nobody new is signed in until the second factor is given, and another user of the session is signed out (N1-3) |
 | SEC-WEB-228 | `moqui-core/src/user/session.rs` | On several servers, the end of a user's sessions could miss one that another server had not written yet, and an ended one could be written back | Low | confirmed, fixed 2026-12-23: the other servers are told whose sessions end, and an ended session is not written again (N1-4, N1-5) |
 | SEC-WEB-229 | `moqui-core/src/web/status.rs` | Where `status-ips` names a proxy, the status pages answered whoever came through it | Low | confirmed, fixed 2026-12-23: a request with a forwarding header is never taken as the proxy's own (N1-6) |
+| SEC-WEB-230 | `moqui-core/src/user/password.rs`, `login.rs` | After the password hash's cost was raised, the time of a refusal told whether an account with an older hash exists | Low | confirmed, fixed 2026-12-24: the difference is spent too (R-3l-F3) |
 
 Improved the same day, with no numbers: the Login, second factor and error screens (sign-in goes by the service's own
 answer, and what a page is given is encoded), and scheduled screens, which render with their user's own access. Their
@@ -1261,31 +1354,25 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-171 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 150 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+85 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 37 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
 | --- | --- | ---: |
-| ADM | Accounts and the administrator's tools | 5 |
-| AI | Agents, models and the model helper | 19 |
-| BAP | Orders, products, marketing and customer service | 20 |
-| BOS | People, projects, purchasing and accounting | 18 |
-| CLI | The browser pages, the desktop app and the phone app | 23 |
+| ADM | Accounts and the administrator's tools | 3 |
+| AI | Agents, models and the model helper | 18 |
+| CLI | The browser pages, the desktop app and the phone app | 21 |
 | CLU | Managed instances and links between servers | 7 |
-| COM | Chat, calls, location sharing and mesh radios | 14 |
-| DAT | The seal, vaults and stored credentials | 20 |
-| DEV | Dev AIDE and components | 10 |
+| COM | Chat, calls, location sharing and mesh radios | 5 |
+| DAT | The seal, vaults and stored credentials | 1 |
+| DEV | Dev AIDE and components | 9 |
 | FIL | Files, shares and the terminal | 9 |
-| GIT | Hosted repositories | 3 |
-| MAR | Marble's screens | 5 |
+| GIT | Hosted repositories | 1 |
 | OUT | Media and the browser worker | 4 |
-| PSF | The forum and Smithy | 3 |
-| PSS | Stores and the messages to customers | 1 |
 | SCR | Reading data files | 1 |
-| SUP | The container image and the units | 2 |
-| TLS | Maps, workbooks, co-editing and the data tools | 7 |
-| **All** | | **171** |
+| TLS | Maps, workbooks, co-editing and the data tools | 6 |
+| **All** | | **85** |
 
 ### Info findings of December 23
 

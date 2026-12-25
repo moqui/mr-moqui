@@ -135,7 +135,7 @@ spec({
         for (const [n, id, userId] of [[1, "TARGET", targetId], [2, "SELF", selfId], [3, "OTHER", sealedId]])
             make("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_" + id, userId, networkEnumId: "MnMeshCore",
                 externalKey: "f1a2b" + n + "0".repeat(58),
-                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp})
+                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp, commandKey: "spec"})
         // what the target made: an ingest key, a room's invite link and a call link; and what it set that others use
         make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST", userId: targetId, source: "spec",
             createdDate: ec.user.nowTimestamp, revoked: "N"})
@@ -283,6 +283,51 @@ feature("an identity operator reads another user's sessions and ends one, a view
     }
 })
 
+// With server-stats@visit-enabled false a session has a key of its own in its visit's place (user/session.rs): it names no
+// device, and is listed and ended by the same rules, the PASS delegation issued in it too.
+feature("where the server keeps no visits a live session is still listed, and ended by who may", {
+    when() {
+        const keyed = {target: "session:" + "a1".repeat(16), other: "session:" + "b2".repeat(16)}
+        for (const [name, userId] of [["target", targetId], ["other", sealedId]]) {
+            make("moqui.server.HttpSession", {sessionId: "SPEC_SES_KEYED_" + name, userId, visitId: keyed[name],
+                sessionToken: "secret-" + name, attributes: JSON.stringify({moquiSignedInAt: 1700000000000})})
+            make("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_SES_DELEGATED_" + name, userId, visitId: keyed[name]})
+        }
+        const kept = () => one("moqui.server.HttpSession", {sessionId: "SPEC_SES_KEYED_target"}) != null
+        const row = found => found.sessionList.find(session => session.sessionKey == keyed.target)
+        const viewer = as("spec.sessions.viewer", () => ({
+            found: row(invoke(S + "find#Sessions", {userId: targetId})),
+            revoked: invoke(S + "revoke#Sessions", {sessionKeyList: [keyed.target]})
+        }))
+        const refusedKept = kept()
+        const target = as("spec.sessions.target", () => ({
+            foreign: invoke(S + "revoke#Sessions", {sessionKeyList: [keyed.other]}),
+            ended: invoke(S + "revoke#Sessions", {sessionKeyList: [keyed.target]}),
+            left: row(invoke(S + "find#Sessions"))
+        }))
+        const delegated = name => one("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_SES_DELEGATED_" + name})
+        const ended = {own: delegated("target").revokedDate, other: delegated("other").revokedDate}
+        const otherKept = one("moqui.server.HttpSession", {sessionId: "SPEC_SES_KEYED_other"}) != null
+        for (const name of ["target", "other"]) {
+            ec.entity.find("moqui.security.public.DelegatedSession").condition({delegatedSessionId: "SPEC_SES_DELEGATED_" + name}).disableAuthz().deleteAll()
+            ec.entity.find("moqui.server.HttpSession").condition({sessionId: "SPEC_SES_KEYED_" + name}).disableAuthz().deleteAll()
+        }
+        return {viewer, refusedKept, target, ended, otherKept, keptAfter: kept()}
+    },
+    then({viewer, refusedKept, target, ended, otherKept, keptAfter}) {
+        viewer.found.state == "active" && viewer.found.userId == targetId && !viewer.found.current
+        viewer.found.clientSummary == "Device not recorded" && viewer.found.clientAddress == ""
+        viewer.found.startedDate == 1700000000000
+        viewer.revoked.refusedCount == 1 && viewer.revoked.sessionCount == 0
+        refusedKept
+        target.foreign.refusedCount == 1 && target.foreign.sessionCount == 0
+        otherKept && ended.other == null
+        target.ended.sessionCount == 1 && target.ended.refusedCount == 0
+        target.left == null && !keptAfter
+        ended.own != null
+    }
+})
+
 feature("revoke#AccountAccess ends another user's sessions, keys, app passwords, SSH keys and triggers at once", {
     when() {
         const refused = as("spec.sessions.viewer", () => invoke(S + "revoke#AccountAccess", {userId: targetId}))
@@ -328,6 +373,7 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y"
         // its radio is unlinked, another account's is not, and what it made ends
         revoked.revokedCounts.meshRadios == 1 && one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).thruDate != null
+        one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).commandKey == null
         one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_OTHER"}).thruDate == null
         revoked.revokedCounts.ingestKeys == 1 && one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}).revoked == "Y"
         revoked.revokedCounts.callLinks == 1 && one("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}).revokedDate != null
@@ -341,6 +387,29 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}).statusId == "CbsNotConnected"
         // the operator's own sessions are untouched
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_4"}) != null
+    }
+})
+
+feature("ending one device's key ends its other keys and names the keys for one service made on it", {
+    when() {
+        const key = fields => make("moqui.security.UserLoginKey", Object.assign({userId: targetId, scope: "account",
+            deviceName: "Spec laptop", fromDate: ec.user.nowTimestamp, thruDate: new Date(Date.now() + 3600000)}, fields))
+        key({loginKey: "SPEC_SES_DEVICE_OLD", description: "renewed:SPEC_SES_DEVICE_NEW"})
+        key({loginKey: "SPEC_SES_DEVICE_NEW"})
+        key({loginKey: "SPEC_SES_DEVICE_GIT", scope: "git", deviceName: "Spec build host", madeByLoginKey: "SPEC_SES_DEVICE_NEW"})
+        return as(operator, () => {
+            confirm()
+            return invoke(S + "revoke#AccountAccess",
+                {userId: targetId, credentialKind: "deviceKey", credentialId: "SPEC_SES_DEVICE_OLD"})
+        })
+    },
+    then({error, revokedCounts, leftList}) {
+        const inDate = loginKey => Number(one("moqui.security.UserLoginKey", {loginKey}).thruDate) > Date.now()
+        error == ""
+        revokedCounts.deviceKey == 2
+        !inDate("SPEC_SES_DEVICE_OLD") && !inDate("SPEC_SES_DEVICE_NEW")
+        inDate("SPEC_SES_DEVICE_GIT")
+        leftList.length == 1 && leftList[0].kind == "scopedKey" && leftList[0].name == "Spec build host" && leftList[0].where == "git"
     }
 })
 

@@ -3277,7 +3277,8 @@ surface but MCP; a worker's run has none of them.
   agent's `runAsUserId`), `batchSeconds`, `maxBatchEvents` (50), `maxRunsPerHour`, `maxRunsPerDay`, `maxConcurrent`,
   `failureLimit` (3), `approvalHold`, `paused`; `maxRunsPerHour` is 60 and `maxConcurrent` 2 when empty, so a loop the
   guard does not see stays bounded. A trigger runs as an agent's service user (an AgentDefinition's run-as or chat user)
-  or as the admin who stores it, never as another person. The trigger row is locked from the limit check to the run
+  or as the admin who stores it, never as another person; the service user of another agent than the trigger's own needs
+  `ADMIN_LOGIN_AS` and an account holding nothing the admin lacks, as naming it on an agent does. The trigger row is locked from the limit check to the run
   tagged with it, so concurrent firings keep the limits. A run is on the job surface; its `triggerId` and `triggerRef` (the cause
   and the events) are on the `AgentRun`.
 - **Firing.** A cron trigger's `ServiceJob` `agent_trigger_<triggerId>` calls `fire#AgentTrigger`. A document trigger's

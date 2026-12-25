@@ -503,29 +503,44 @@ fn the_apps_memory_of_a_vault_is_the_modules_not_the_pages() {
         json!(2)
     );
 
-    // an item's revision lower than one seen is told, and never lowers the one kept
+    // the highest revision of an item opened is kept, as its body holds it, and an older body is refused, whatever
+    // the row says; a list's older rows are told
+    let call = |op: &str, args: Value| again.call_at(ACCOUNT, PAGE, op, args, T0);
+    call("vault_key_new", json!({ "vault_id": "v", "key_version": 1 })).unwrap();
+    let sealed = |revision: u64| {
+        let args = json!({ "vault_id": "v", "item_id": "i1", "key_version": 1, "revision": revision,
+                          "opened_revision": revision - 1, "body": "{}" });
+        call("item_seal", args).unwrap()
+    };
+    let open = |revision: Value, sealed: &Value| {
+        json!({ "vault_id": "v", "item_id": "i1", "key_version": 1, "row_revision": revision,
+                "wrapped_item_key": sealed["wrapped_item_key"], "sealed_body": sealed["sealed_body"] })
+    };
+    let (second, third) = (sealed(2), sealed(3));
+    assert!(call("item_open", open(json!(2), &second)).is_ok());
+    // a deposit taken in: its row is one ahead of its body
+    assert!(call("item_open", open(json!(4), &third)).is_ok());
     let list = |revision: u64| json!({ "vault_id": "v", "items": [{ "item_id": "i1", "revision": revision }] });
-    assert_eq!(
-        again.call_at(ACCOUNT, PAGE, "revisions_seen", list(3), T0).unwrap()["older"],
-        json!([])
-    );
-    assert_eq!(
-        again.call_at(ACCOUNT, PAGE, "revisions_seen", list(2), T0).unwrap()["older"],
-        json!(["i1"])
-    );
-    assert_eq!(
-        again.call_at(ACCOUNT, PAGE, "revisions_seen", list(2), T0).unwrap()["older"],
-        json!(["i1"])
-    );
-    assert_eq!(
-        again.call_at(ACCOUNT, PAGE, "revisions_seen", list(4), T0).unwrap()["older"],
-        json!([])
-    );
-    // item_open of an older revision is refused by the app, before the module opens anything
-    let older = json!({ "vault_id": "v", "item_id": "i1", "revision": 3, "key_version": 1,
-                        "wrapped_item_key": "00", "sealed_body": "00" });
-    let refused = again.call_at(ACCOUNT, PAGE, "item_open", older, T0).unwrap_err();
-    assert!(refused.contains("older revision"), "{refused}");
+    assert_eq!(call("revisions_seen", list(3)).unwrap()["older"], json!([]));
+    assert_eq!(call("revisions_seen", list(2)).unwrap()["older"], json!(["i1"]));
+    for named in [json!(2), json!(5), Value::Null] {
+        let refused = call("item_open", open(named, &second)).unwrap_err();
+        assert_eq!(
+            refused,
+            format!("refused: {} {}", moqui_vault::ops::OLDER_ITEM, super::SEEN_AGAIN)
+        );
+    }
+    // an earlier version of the history opens as one, and changes nothing kept
+    let mut earlier = open(Value::Null, &second);
+    earlier["current"] = json!(false);
+    assert!(call("item_open", earlier).is_ok());
+    assert!(call("item_open", open(json!(4), &third)).is_ok());
+    assert!(call("item_open", open(json!(2), &second)).is_err());
+    // the account taken off the device and added again starts anew
+    again.removed(ACCOUNT);
+    make_key(&again);
+    call("vault_key_new", json!({ "vault_id": "v", "key_version": 1 })).unwrap();
+    assert!(call("item_open", open(json!(2), &sealed(2))).is_ok());
 }
 
 #[test]

@@ -996,7 +996,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
     // service call read
-    let _frames = push_request_values(job, &info)?;
+    let _frames = push_request_values(job.parameters, &info, info.transition(Some(job.method)))?;
 
     // the records this request reads, for the tab it is of (watch.rs); a render within it is not what the tab shows
     let own = || crate::watch::link_request() && job.request.header(crate::watch::TAB_HEADER).is_some();
@@ -2752,19 +2752,22 @@ fn set_all_parameters(info: &ScreenUrlInfo, transition: &TransitionDef) -> Resul
 /// The request's values in the context: those of a name that a screen on the path or the transition declares as a
 /// `parameter` are the screens', any other is the request's own until something sets it
 /// ([`script::RequestFrames`]).
-fn push_request_values(job: &Job<'_>, info: &ScreenUrlInfo) -> Result<script::RequestFrames, Error> {
+pub(super) fn push_request_values(
+    parameters: &BTreeMap<String, Value>,
+    info: &ScreenUrlInfo,
+    transition: Option<&TransitionDef>,
+) -> Result<script::RequestFrames, Error> {
     let mut sent = moqui_lib::object::ValueMap::default();
-    for (name, value) in job.parameters {
+    for (name, value) in parameters {
         sent.insert(name.clone(), value.clone());
     }
     for (name, value) in &info.inline_parameters {
-        if !job.parameters.contains_key(name) {
+        if !parameters.contains_key(name) {
             sent.insert(name.clone(), Value::string(value));
         }
     }
     let mut declared = moqui_lib::object::ValueMap::default();
     if !sent.is_empty() {
-        let transition = info.transition(Some(job.method));
         let parameters = info
             .path_defs
             .iter()

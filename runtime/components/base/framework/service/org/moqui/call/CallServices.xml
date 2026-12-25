@@ -153,6 +153,9 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId"/>
+            <parameter name="generation" type="Integer"><description>The connection (bind#Connection) of the page the leg is left
+                for, when an app leaves for a page it lost: the leg is not left (reasonCode cameBack) once a later connection
+                was made, as a leave may come after the person is back in the call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="call" type="Map"/>
@@ -591,8 +594,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="leave" noun="RoomCalls" authenticate="anonymous-all" allow-remote="false">
         <description>Internal: a user no longer in a room is out of its group calls and meetings that go on: their legs close and
-            they may join again only as a member of the room again. Not from a direct or phone call, nor a meeting of their own call
-            link. Registered by ChatServices.remove#Member to run once the removal has committed.</description>
+            they may join again only as a member of the room again. Not from a direct or phone call. A meeting of their own call
+            link goes on with them and is the room's no more: Assist and the presenter leave it, and nothing of it is posted
+            there. Registered by ChatServices.remove#Member to run once the removal has committed.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="userId" required="true"/>

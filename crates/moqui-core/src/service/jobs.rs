@@ -1019,20 +1019,28 @@ pub(crate) fn secret_parameter_name(name: &str) -> bool {
 /// kept in the database in clear, in `ServiceJobRun.parameters` or a queued job's parameter rows. An empty one is let
 /// through.
 fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Result<(), Error> {
-    for (name, value) in parameters {
-        let empty = match value {
-            Value::Null => true,
-            Value::String(text) => text.is_empty(),
-            _ => false,
-        };
-        if !empty && secret_parameter_name(name) {
-            return Err(Error::new(format!(
-                "{what}: the parameter {name} holds a secret, which is never stored in a queued or scheduled call \
-                 (plans/archive/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
-            )));
-        }
+    match secret_named(parameters) {
+        Some(name) => Err(Error::new(format!(
+            "{what}: the parameter {name} holds a secret, which is never stored in a queued or scheduled call \
+             (plans/archive/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
+        ))),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// The first of `parameters` that gives a value under a secret's name ([`secret_parameter_name`]).
+pub(super) fn secret_named(parameters: &BTreeMap<String, Value>) -> Option<&str> {
+    parameters
+        .iter()
+        .find(|(name, value)| {
+            let empty = match value {
+                Value::Null => true,
+                Value::String(text) => text.is_empty(),
+                _ => false,
+            };
+            !empty && secret_parameter_name(name)
+        })
+        .map(|(name, _)| name.as_str())
 }
 
 /// Store a call the pool queue had no room for, or did not run before it stopped, as a queued job with its caller.
@@ -1045,6 +1053,7 @@ pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &Queu
     refuse_secret_named(&what, &call.parameters)?;
     if let Some(results) = call.rules.as_ref().and_then(|rules| rules.results.as_ref()) {
         crate::vault_hooks::refuse_leased(&what, results).map_err(Error::from)?;
+        refuse_secret_named(&what, results)?;
     }
     let facade = factory
         .entity()

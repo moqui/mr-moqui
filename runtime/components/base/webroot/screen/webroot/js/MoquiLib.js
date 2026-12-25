@@ -965,7 +965,7 @@
                 const result = { ok: response.ok, status: response.status, statusText: response.statusText, headers: response.headers, text, json, response };
                 moqui.noteAnswer(response.status, response.headers);
                 const token = response.headers.get("X-CSRF-Token");
-                if (token && moqui.onSessionToken) moqui.onSessionToken(token);
+                if (token && moqui.onSessionToken) moqui.onSessionToken(token, json);
                 // the user preferences the request set (percent-encoded JSON), which the page applies (moqui.applyPreference)
                 const preferences = response.headers.get("X-Moqui-Preferences");
                 if (preferences && moqui.onPreferences) {

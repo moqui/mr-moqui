@@ -11,6 +11,8 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   (`commands.rs`), the page bridge (`bridge.js`), the lifecycle (`lib.rs`), and the incoming call on a locked phone
   (`calls.rs`, `native.rs` and the Kotlin `CallManager`, `CallConnectionService`, `CallService`,
   `IncomingCallActivity`, `Native`, `Push`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-incoming-call-mt2)),
+  what the pages download (`download.rs` and the Kotlin `Downloads`;
+  [Mobile-Client](../../docs/ui/Mobile-Client.md#downloads)),
   the outbox sent in the background (`native.rs` and the Kotlin `FlushWorker`, WorkManager), and the phone's dialer and
   contacts through the app (`dial.rs` and the Kotlin `DialAccount`, `PhoneBook`;
   [Mobile-Client](../../docs/ui/Mobile-Client.md#the-phones-dialer-and-contacts)), and the native screen share in a

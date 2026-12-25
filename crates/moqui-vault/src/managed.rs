@@ -24,7 +24,9 @@
 //! - **The unsealed proof** ([`proof_parts`]): the instance signs one link's instance id, link key, generation and the
 //!   manager's challenge with a key derived from its root key, which a holder of the link key alone does not have.
 //! - **Recovery shares**: each share goes to one holder as a delivery signed with the link key ([`ShareValue`] is what
-//!   it carries); the holder confirms it with their signing key ([`confirm_share`]). A sealed instance makes a key for
+//!   it carries, the instance's own link key fingerprint among it, sealed to the holder, so that a manager which puts
+//!   another key in the instance's place is told apart); the holder confirms it with their signing key
+//!   ([`confirm_share`]). A sealed instance makes a key for
 //!   one unseal and signs it with its link key ([`UnsealKey`]); a holder seals their share to it ([`seal_share`]), and
 //!   the manager relays only that ciphertext.
 
@@ -315,12 +317,13 @@ pub fn open_share(unseal: &SecretKey, instance_id: &str, sealed: &[u8]) -> Resul
     Ok(Zeroizing::new(text.to_string()))
 }
 
-/// What a recovery share's delivery carries: the instance, its share set, the share's index of how many, the
-/// threshold, and the share.
+/// What a recovery share's delivery carries: the instance, the fingerprint of the link key it signed the delivery with,
+/// its share set, the share's index of how many, the threshold, and the share.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ShareValue {
     pub instance_id: String,
     pub instance_name: String,
+    pub link_fingerprint: String,
     pub set_id: String,
     pub index: u32,
     pub of: u32,
@@ -332,6 +335,7 @@ impl std::fmt::Debug for ShareValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShareValue")
             .field("instance_id", &self.instance_id)
+            .field("link_fingerprint", &self.link_fingerprint)
             .field("set_id", &self.set_id)
             .field("index", &self.index)
             .field("of", &self.of)
@@ -345,7 +349,8 @@ impl ShareValue {
     pub fn to_text(&self) -> Zeroizing<String> {
         Zeroizing::new(
             json!({
-                "instance": self.instance_id, "instanceName": self.instance_name, "setId": self.set_id,
+                "instance": self.instance_id, "instanceName": self.instance_name,
+                "linkKeyFingerprint": self.link_fingerprint, "setId": self.set_id,
                 "index": self.index, "of": self.of, "threshold": self.threshold, "share": self.share.as_str(),
             })
             .to_string(),
@@ -368,14 +373,24 @@ impl ShareValue {
         let number = |name: &str| value[name].as_u64().and_then(|n| u32::try_from(n).ok());
         match (
             field("instance"),
+            field("linkKeyFingerprint"),
             field("setId"),
             number("index"),
             number("of"),
             number("threshold"),
             share,
         ) {
-            (Some(instance_id), Some(set_id), Some(index), Some(of), Some(threshold), Some(share)) => Ok(Self {
+            (
+                Some(instance_id),
+                Some(link_fingerprint),
+                Some(set_id),
+                Some(index),
+                Some(of),
+                Some(threshold),
+                Some(share),
+            ) => Ok(Self {
                 instance_id,
+                link_fingerprint,
                 instance_name: field("instanceName").unwrap_or_default(),
                 set_id,
                 index,
@@ -385,6 +400,21 @@ impl ShareValue {
             }),
             _ => Err(Error::Format("not a recovery share's value")),
         }
+    }
+
+    /// The holder's check that `link`, the key the delivery was signed with and the manager names as the instance's, is
+    /// the one the instance named in the sealed value. The manager relays both and is not trusted for either.
+    ///
+    /// # Errors
+    ///
+    /// Another key.
+    pub fn check_link(&self, link: &VerifyingKey) -> Result<(), Error> {
+        if !link_fingerprint(link.as_bytes()).eq_ignore_ascii_case(&self.link_fingerprint) {
+            return Err(Error::Refused(
+                "the manager names another link key than the instance does in its share: ask whoever runs the instance",
+            ));
+        }
+        Ok(())
     }
 
     /// The name a holder files it under: "Recovery share 2 of 5, prod-1".
@@ -399,13 +429,26 @@ impl ShareValue {
     }
 }
 
-fn confirm_parts(instance_id: &str, set_id: &str, index: u32, share: &str) -> [Vec<u8>; 4] {
+/// What a confirmation signs. The link key fingerprint in it is the one the holder filed with the share, so the instance
+/// knows that they hold its own key.
+fn confirm_parts(share: &ConfirmedShare<'_>) -> [Vec<u8>; 5] {
     [
-        instance_id.as_bytes().to_vec(),
-        set_id.as_bytes().to_vec(),
-        index.to_be_bytes().to_vec(),
-        share_digest(share).to_vec(),
+        share.instance_id.as_bytes().to_vec(),
+        share.link_fingerprint.to_ascii_lowercase().into_bytes(),
+        share.set_id.as_bytes().to_vec(),
+        share.index.to_be_bytes().to_vec(),
+        share.digest.to_vec(),
     ]
+}
+
+/// The share a confirmation is of, as the instance kept it.
+#[derive(Clone, Copy, Debug)]
+pub struct ConfirmedShare<'a> {
+    pub instance_id: &'a str,
+    pub link_fingerprint: &'a str,
+    pub set_id: &'a str,
+    pub index: u32,
+    pub digest: &'a [u8; 32],
 }
 
 /// SHA-256 of a share's text: what the instance keeps of a share it sent, to check its confirmation.
@@ -422,7 +465,13 @@ pub fn share_digest(share: &str) -> [u8; 32] {
 /// A holder's confirmation that they filed `value`, by their signing key.
 #[must_use]
 pub fn confirm_share(key: &SigningKey, value: &ShareValue) -> [u8; SIGNATURE_LEN] {
-    let parts = confirm_parts(&value.instance_id, &value.set_id, value.index, &value.share);
+    let parts = confirm_parts(&ConfirmedShare {
+        instance_id: &value.instance_id,
+        link_fingerprint: &value.link_fingerprint,
+        set_id: &value.set_id,
+        index: value.index,
+        digest: &share_digest(&value.share),
+    });
     key.sign(Statement::ShareConfirm, &crate::names::refs(&parts))
 }
 
@@ -431,20 +480,8 @@ pub fn confirm_share(key: &SigningKey, value: &ShareValue) -> [u8; SIGNATURE_LEN
 /// # Errors
 ///
 /// A wrong signature, or one for another share.
-pub fn verify_confirmation(
-    holder: &VerifyingKey,
-    instance_id: &str,
-    set_id: &str,
-    index: u32,
-    digest: &[u8; 32],
-    signature: &[u8],
-) -> Result<(), Error> {
-    let parts = [
-        instance_id.as_bytes().to_vec(),
-        set_id.as_bytes().to_vec(),
-        index.to_be_bytes().to_vec(),
-        digest.to_vec(),
-    ];
+pub fn verify_confirmation(holder: &VerifyingKey, share: &ConfirmedShare<'_>, signature: &[u8]) -> Result<(), Error> {
+    let parts = confirm_parts(share);
     holder.verify(Statement::ShareConfirm, &crate::names::refs(&parts), signature)
 }
 

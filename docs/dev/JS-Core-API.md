@@ -107,7 +107,7 @@ name, so read such a name with `context.get("size")`.
 | `popContext()` | Brings back the stack `pushContext()` set aside; returns the stack |
 | `getRootMap()` | The entries of the root map (also `ec.contextRoot`) |
 | `addRootMap(map)` | Adds a map below every other as the root map |
-| `clear()` | Empties the top map |
+| `clear()` | Empties the top map. In a screen's actions that is what they have set and the values of the declared `<parameter>`s; the request's other values are in the map below and stay |
 | `sharedMap`, `getSharedMap()` | One map for the execution context, whatever the stack holds, shared by every service call in it. A value is copied in and out, so change an object in it by assigning its key again |
 | `toString()` | `ContextStack[name, name, ...]` |
 
@@ -157,10 +157,11 @@ the user services call.
 | `withheldArtifactGroupIds()` | The artifact groups the session's user turned off for agents in Assist settings, when this session is narrowed so (an agent's run), as a list in id order; empty outside a narrowing. The framework leaves their allow and always-allow records out of the user's checks (a deny stays), so code that reads `ArtifactAuthz` records itself leaves the same ones out |
 | `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, in a group only the holders of a permission assign (its `CapabilityBundle`'s `delegablePermissionId`) that the user neither holds nor is in the group for, or holds through a current group a sealed permission the user lacks; a member of `ADMIN` passes the second), or null when they may |
 | `getUserGroupIdSet(userId)` | The group ids of the current user, or of the user given, as a list (so it works as the value of an `in` condition) |
-| `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one |
+| `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one, and where `server-stats@visit-enabled` is `false` |
+| `sessionKey` | What names the session in `find#Sessions` and in what is kept for it alone: its `visitId`, or a key of its own where the server keeps no visits. For no field with a foreign key to a Visit; null outside a session |
 | `getVisitUserId()` | The user of the visit, which a later login in the same visit does not change |
-| `visitorId` | The visitor id of the session, or null |
-| `endVisit(visitId)` | Ends another session of the signed-in user; how many web sessions ended. An error for the current visit or another user's |
+| `visitorId` | The visitor id of the session, or null (always for a new session with `server-stats@visitor-enabled` `false`) |
+| `endVisit(visitId)` | By a visit's id or a session's key, ends another session of the signed-in user; how many web sessions ended. An error for the current visit or another user's |
 | `getClientIp()` | The request's client address; empty outside a request |
 | `loginUser(username, password)` | Whether the user is logged in. A failure adds its message to `ec.message` and returns false; false with no message when a second factor is still needed |
 | `internalLoginUser(username, secondFactorVerified)` | Logs the user in without a password; a failure is a message and false. A job's login borrows the account: it leaves `UserAccount.hasLoggedOut` as it is (a person's sign-in, a second factor's code, clears it). A user who was narrowed in this context (an access token's scope, what they turned off for agents) is as narrow again; any other is whole. `secondFactorVerified` true, from a screen that has just verified the second factor's code of a sign-in whose password this session checked, makes it a strong sign-in (the vault's wrapped key needs one); with no such sign-in waiting any more it signs nobody in |
@@ -1542,7 +1543,7 @@ Members Moqui Java does not have.
 |---|---|
 | `ec` | `search`, `llm` |
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
-| `ec.user` | `agentAtWork`, `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `preAuthenticated`, `keepPasswordProof`, `checkCountedCode`, `checkCountedRecoveryCode`, `operatorUid`, `openFactorEnrolment`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `passwordRefused`, `secondFactorRequired`, `signInFactors`, `printedCodeHashes`, `matchSingleUseCode`, `codeAttempt`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
+| `ec.user` | `sessionKey`, `agentAtWork`, `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `preAuthenticated`, `keepPasswordProof`, `checkCountedCode`, `checkCountedRecoveryCode`, `operatorUid`, `openFactorEnrolment`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `passwordRefused`, `secondFactorRequired`, `signInFactors`, `printedCodeHashes`, `matchSingleUseCode`, `codeAttempt`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |

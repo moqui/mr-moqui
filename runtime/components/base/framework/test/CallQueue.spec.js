@@ -344,6 +344,38 @@ feature("an agent who declines an offer ends it: the call waits on and the next 
     }
 })
 
+feature("an agent in the short lock of a password gets the queue's calls; one past their account's end date is not rung", {
+    when() {
+        endAll()
+        sys(() => ec.entity.find(AGENT).condition("callQueueId", queueId).updateAll({wrapUpUntilDate: null}))
+        for (const userId of [A1, A2]) as(userId, "set#QueueAgentStatus", {status: "in"})
+        upsert("moqui.call.CallQueue", {callQueueId: queueId}, {strategyEnumId: "CqsAllAtOnce"})
+        const account = (userId, fields) => upsert("moqui.security.UserAccount", {userId}, fields)
+        const rung = () => {
+            const call = receive()
+            const out = offeredTo(call.callSessionId)
+            hangUp(call)
+            endAll()
+            return out.join(",")
+        }
+        const both = rung()
+        account(A1, {disabled: "Y", disabledDateTime: new Date()})
+        account(A2, {terminateDate: new Date(Date.now() - 86400000)})
+        const open = rung()
+        const added = [A1, A2].map(userId => as(ADMIN, "store#CallQueueAgent", {callQueueId: queueId, userId}).reasonCode)
+        account(A1, {disabled: "N", disabledDateTime: null})
+        account(A2, {terminateDate: null})
+        upsert("moqui.call.CallQueue", {callQueueId: queueId}, {strategyEnumId: "CqsLongestIdle"})
+        return {both, open, added}
+    },
+    then({both, open, added}) {
+        both == A1 + "," + A2
+        open == A1
+        added[0] == null
+        added[1] == "notFound"
+    }
+})
+
 feature("round robin offers the agent after the one offered last, kept in the queue's state and not on the queue", {
     when() {
         endAll()

@@ -330,9 +330,23 @@ feature("the PIN: short and weak ones refused, a wrong one refused over the phon
         const noBox = engine("check#VoicemailPin", {boxNumber: "5550179999", pin: "471935", fromNumber: CALLER})
         const noPin = engine("check#VoicemailPin", {boxNumber: NUMBER_B.slice(2), pin: "471935", fromNumber: CALLER})
         const wrongByNumber = engine("check#VoicemailPin", {boxNumber: NUMBER_A.slice(2), pin: "471936", fromNumber: CALLER})
-        return {weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}
+        // the account's end: past its date the box opens no more, in a password's short lock it does
+        const accountOfA = fields => sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", A).one()
+            account.setFields(fields, true, null, null)
+            account.update()
+        })
+        const pinOfA = () => engine("check#VoicemailPin", {voicemailBoxId: boxA, pin: "471935", fromNumber: CALLER})
+        const now = Number(ec.user.nowTimestamp)
+        accountOfA({terminateDate: new Date(now - 86400000)})
+        const ended = pinOfA()
+        const endedCall = receive(NUMBER_A)
+        accountOfA({terminateDate: null, disabled: "Y", disabledDateTime: new Date(now)})
+        const locked = pinOfA()
+        accountOfA({disabled: "N", disabledDateTime: null})
+        return {ended, endedCall, locked, weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}
     },
-    then({weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}) {
+    then({ended, endedCall, locked, weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}) {
         weak.reasonCode == "weakPin"
         // six digits at least by default (voicemail@pin-min-digits); a deployment may allow four
         short.reasonCode == "badPin"
@@ -349,6 +363,10 @@ feature("the PIN: short and weak ones refused, a wrong one refused over the phon
         right.accepted == true
         right.voicemailBoxId == boxA
         right.messageList.some(m => m.voicemailId == first)
+        ended.accepted == false
+        JSON.stringify(ended) == JSON.stringify(wrong)
+        endedCall.reasonCode == "notFound"
+        locked.accepted == true
         byNumber.accepted == true
         noBox.accepted == false
         noPin.accepted == false

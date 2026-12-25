@@ -1283,6 +1283,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType, location:(rootPageLocation || null)}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="readOnlyStorage" from="false"/>
+            <set field="newMirror" from="false"/>
             <if condition="repositoryKind">
                 <service-call name="org.moqui.resource.WikiServices.make#WikiSpaceStorage" out-map="storageOut"
                         in-map="{wikiSpaceId:wikiSpaceId, description:description, repositoryKind:repositoryKind, repositoryId:repositoryId,
@@ -1292,6 +1293,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="rootPageDirectory" from="storageOut.rootPageDirectory"/>
                 <set field="repositoryId" from="storageOut.repositoryId"/>
                 <set field="readOnlyStorage" from="repositoryKind == 'remote'"/>
+                <set field="newMirror" from="storageOut.newMirror"/>
             </if>
             <if condition="!rootPageLocation">
                 <set field="rootPageLocation" from="rootPageDirectory.replace(/\/+$/, '') + '/' + wikiSpaceId + '.' + wikiType"/></if>
@@ -1299,9 +1301,15 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- create the record -->
             <service-call name="create#moqui.resource.wiki.WikiSpace" in-map="context" out-map="context"/>
 
+            <!-- a mirror made here has its first fetch once the space is committed, as a fetch has its own transactions, which do
+                not see the repository before; one that fails is a warning, and the space stays. As the system: the caller's
+                right to add a mirror is checked in make#WikiSpaceStorage -->
+            <if condition="newMirror"><script>ec.artifactExecution.runAsSystem(() => ec.service.special()
+                .name('org.moqui.git.GitServices.fetch#NewMirror').parameters({repositoryId, remoteUrl, rootPageLocation}).runOnCommit())</script></if>
+
             <!-- create a root page if no file exists at the given location (a mirror is read only: its pages are the remote's) -->
-            <set field="rootPageReference" from="ec.resource.getLocationReference(rootPageLocation)"/>
-            <if condition="!rootPageReference.exists">
+            <set field="rootPageReference" from="newMirror ? null : ec.resource.getLocationReference(rootPageLocation)"/>
+            <if condition="rootPageReference != null &amp;&amp; !rootPageReference.exists">
                 <if condition="readOnlyStorage"><then>
                     <message type="warning">The mirror has no root page at ${rootPageLocation} yet; it is read from the repository after a fetch</message>
                 </then><else>
@@ -1329,9 +1337,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="make" noun="WikiSpaceStorage" allow-remote="false">
         <description>The git repository of a version-controlled space (design Wiki git storage): a GitRepository row of
             repositoryKind db (objects in the database), local (a bare repository on disk) or remote (a read-only mirror of
-            remoteUrl, fetched on its interval; administrators only), made ready by GitServices.init#GitRepository (the
-            first fetch of a mirror, whose failure is a warning: the job fetches it again). The space's pages go under
-            git://repositoryId.</description>
+            remoteUrl, fetched on its interval; administrators only). A db or local one is made ready by
+            GitServices.init#GitRepository; a mirror (newMirror) by its first fetch, which the caller runs once its rows are
+            committed (GitServices.fetch#NewMirror). The space's pages go under git://repositoryId.</description>
         <in-parameters>
             <parameter name="wikiSpaceId" required="true"/>
             <parameter name="description"/>
@@ -1347,6 +1355,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="repositoryId"/>
             <parameter name="rootPageDirectory"/>
+            <parameter name="newMirror" type="Boolean"><description>True when a mirror was made, which is not fetched yet</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const KINDS = ['db', 'local', 'remote']
@@ -1386,19 +1395,8 @@ along with this software (see the LICENSE.md file). If not, see
                 true, null, null)
             repo.create()
             rootPageDirectory = `git://${repositoryId}`
-            if (!remote) {
-                ec.service.sync().name('org.moqui.git.GitServices.init#GitRepository').parameter('repositoryId', repositoryId).call()
-                return
-            }
-            // the first fetch in its own transaction: a failure (no network, sim mode) is recorded on the repository and
-            // reported, and the space stays; the fetch job fetches it again
-            ec.message.pushErrors()
-            ec.service.sync().name('org.moqui.git.GitServices.fetch#GitRepository').parameter('repositoryId', repositoryId)
-                    .requireNewTransaction(true).call()
-            const fetchError = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.message.popErrors()
-            if (fetchError) ec.message.addMessage(`The first fetch of ${remoteUrl} failed: ${fetchError}`, 'warning')
+            newMirror = remote
+            if (!remote) ec.service.sync().name('org.moqui.git.GitServices.init#GitRepository').parameter('repositoryId', repositoryId).call()
         ]]></script></actions>
     </service>
     <service verb="ensure" noun="UserNotesSpace">

@@ -196,7 +196,12 @@ the mark, whatever a script does with authorization:
   passwords and codes, SSH keys, password history, device credentials and the apps' and an edge node's pairing codes,
   delegated sessions, SSO hand-offs, MCP and XMPP tokens, a mailbox's OAuth tokens, a SIP device's verifier, chat
   devices and keys, API clients and MCP OAuth grants); links and shares that let someone in (guest shares, chat
-  invite links, call links) and the chat bridges; who holds what (groups, members, group permissions, permissions, capability bundles, artifact
+  invite links, call links, an application's invitations of staff and outside contacts, a terminal session's, a
+  calendar's and a contact book's shares, an edge node's and a managed instance's pairing, the leave for an outside
+  pipeline run), but for an update that only ends an invitation, a link, a share or a grant (its end set or put sooner,
+  or it is revoked; what deletes such a row or makes one is refused whole: deleting a calendar or a contact book that has
+  shares, handing over one that is managed by a share, making a shared contact book or an organization's calendar, and
+  merging two parties when the merged one has a contact grant to move), and the chat bridges; who holds what (groups, members, group permissions, permissions, capability bundles, artifact
   groups, grants and filters, entity filters, the terminal's OS accounts, the sign-in providers and their role maps);
   the keyring and sealed values, a vault's members, machine access and keys; work that runs later (service jobs, their
   parameters and users, the outbox, a scheduled chat message); and what holds code (a wiki space, the database
@@ -269,7 +274,7 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
   and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
 - **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
-  taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works.
+  taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works. A session that is open stays open.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
   try doubles from 30 seconds to an hour for that address, and each tenth in a row tells the user and the administrators
   (`MeshAdminFailures`). A right code starts the count again. `unlock` with no code and no mark is refused, not counted;

@@ -210,7 +210,7 @@ touched.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Web sessions, with browser notices and PASS sign-ins | Yes, this one too | Yes | Yes, but the one that asks | Yes, at the next request | Yes, but the one that changes it | - | Yes, when it takes effect now and they work for no other organization here |
 | SSH connections signed in by the password | Yes | Yes | Yes, the caller's too | Yes | Yes | - | As the web sessions |
-| Login and device keys, access tokens, scoped keys, MCP connections | Yes | Yes | Yes | Refused | When chosen; always when mailed or by an administrator | That device's key, with its notices and location shares | - |
+| Login and device keys, access tokens, scoped keys, MCP connections | Yes | Yes | Yes | Refused | When chosen; always when mailed or by an administrator | That device's keys, those its renewals replaced or gave it too, with its notices and location shares; keys for one service made on it go on and are named | - |
 | App passwords, with XMPP tokens | Yes | Yes | Yes | Refused | As the keys | Those made for the device | - |
 | Linked radios | Yes | Yes | Yes | Refused | As the keys | The command key its app made | - |
 | SSH keys; SIP phones | - | Yes | Yes | Refused | - | - | - |
@@ -251,7 +251,7 @@ Who runs each, and what to do besides:
   runtime's files. With no option it ends the sessions, the sign-ins on PASS sites, the open replacements of a lost
   second factor and what was handed out: file, chat and call links, codes, invitations, links to one record, the other links and the tokens of outside agents. `--keys` adds login and device keys, SSH keys, ingest keys and CI tokens;
   `--apps` app passwords and XMPP tokens; `--phones` phones, radios and shared devices; `--agents` and `--jobs` pause
-  those. `--dry-run` counts and changes nothing. `--reason` is required and is kept with the run. It prints what it
+  those. `--dry-run` counts and changes no record. `--reason` is required and is kept with the run. It prints what it
   leaves, with the option for each kind that was not asked for. A kind that fails is named, the others go on, and the command ends with exit status 1.
 - **An account closed.** Admin's Disable first ends the sessions, keys, app passwords, SSH keys, phones, radios, shared
   devices, PASS sign-ins and agents, then closes the account; opening it again brings none of them back. An end date

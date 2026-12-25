@@ -165,6 +165,99 @@ fn a_decline_is_told_only_when_the_server_declined_it() {
     );
 }
 
+/// The page's renderer went: each leg it had, held ones too, is left once, on its own account's server and by its id
+/// (never the user's leg on another device).
+#[test]
+fn the_legs_of_a_page_that_went_are_left_once() {
+    let account = || Some("a".to_string());
+    let mut legs = Legs::default();
+    assert!(!legs.renderer_gone(), "in no call");
+    legs.said("7", "joined", Some("L1"), account());
+    legs.said("7", "held", None, account());
+    legs.said("7", "video", None, account());
+    legs.said("8", "joined", Some("L2"), account());
+    // joined again, a rejoin: its newer leg
+    legs.said("8", "joined", Some("L3"), account());
+    legs.said("9", "joined", Some("L4"), account());
+    legs.said("9", "left", None, account());
+    legs.said("10", "joined", Some("not an id"), account());
+    legs.said("11", "joined", None, account());
+    assert!(legs.renderer_gone());
+    // the new page's start forgets nothing of these
+    legs.page_gone();
+    let lost = legs.take_lost();
+    let ids: Vec<(&str, &str)> = lost.iter().map(|leg| (leg.call.as_str(), leg.leg.as_str())).collect();
+    assert_eq!(ids, [("7", "L1"), ("8", "L3")]);
+    assert!(!legs.renderer_gone(), "once");
+    assert!(legs.take_lost().is_empty());
+
+    let left = fake(vec![("a", Ok((200, json!({"reasonCode": null}))))]);
+    assert_eq!(leave(&asked("a"), &lost[0], &left), Declined::Told);
+    assert_eq!(
+        left.posted.borrow()[0],
+        (
+            "a".to_string(),
+            "key-a /apps/BasicComms/Calls/leaveCall".to_string(),
+            "callSessionId=7&callLegId=L1".to_string()
+        )
+    );
+
+    legs.all_left();
+
+    // a page that goes to another document leaves its own
+    legs.said("7", "joined", Some("L1"), account());
+    legs.page_gone();
+    assert!(!legs.renderer_gone());
+}
+
+/// The person comes back to a call whose leave is slow: the join waits for it, one not sent yet is not sent, and one the
+/// server gets late names the connection of the page that went, not the one made since.
+#[test]
+fn a_leave_does_not_end_a_call_the_person_came_back_to() {
+    let mut legs = Legs::default();
+    legs.said("7", "joined", Some("L1"), Some("a".to_string()));
+    legs.said("8", "joined", Some("L2"), Some("a".to_string()));
+    for (frame, bound) in [
+        (r#"{"rtc":"joined","callLegId":"L1","generation":1}"#, true),
+        (r#"{"rtc":"joined","callLegId":"L1","generation":3,"sdp":"v=0"}"#, true),
+        (
+            r#"{"rtc":"publish","source":"joined","callLegId":"L1","generation":9}"#,
+            false,
+        ),
+        (r#"{"action":"joined","callSessionId":"7"}"#, false),
+    ] {
+        let read = joined_frame(frame);
+        assert_eq!(read.is_some(), bound, "{frame}");
+        if let Some((leg, generation)) = read {
+            legs.bound(leg, generation);
+        }
+    }
+    assert!(legs.renderer_gone());
+    assert!(!legs.comes_back("8"), "not sent yet: no more");
+    let lost = legs.take_lost();
+    assert_eq!(lost.len(), 1);
+    assert!(legs.comes_back("7"), "on its way");
+    assert!(legs.comes_back(""), "a join that does not say which");
+    assert!(!legs.comes_back("9"), "another call");
+    let left = fake(vec![("a", Ok((200, json!({"reasonCode": "cameBack"}))))]);
+    assert_eq!(
+        leave(&asked("a"), &lost[0], &left),
+        Declined::Refused("cameBack".to_string())
+    );
+    assert_eq!(
+        left.posted.borrow()[0].2,
+        "callSessionId=7&callLegId=L1&generation=3".to_string()
+    );
+    legs.all_left();
+    assert!(!legs.comes_back("7"));
+
+    let form = b"moquiSessionToken=x&callSessionId=7";
+    assert_eq!(joins("/apps/BasicComms/Calls/joinCall", form).as_deref(), Some("7"));
+    assert_eq!(joins("/apps/Comms/Calls/moveCall?a=b", b"").as_deref(), Some(""));
+    assert_eq!(joins("/apps/BasicComms/Calls/leaveCall", form), None);
+    assert_eq!(joins("/apps/BasicComms/joinCall", form), None);
+}
+
 /// Real account ids (`moqui_client::account::account_id`): a host with dots, a `-` and a hex digest.
 const A: &str = "chat.example.com-0123456789ab";
 const B: &str = "chat.example.org-ba9876543210";
