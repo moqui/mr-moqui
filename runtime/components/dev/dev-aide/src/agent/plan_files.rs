@@ -14,7 +14,8 @@
 //! The files Plan may write (docs/ai/Assist.md, Modes): a Markdown file in `plan/` or `plans/` of a project of the
 //! instance's own work, a site component, one developed here, or the top of a repository developed here (the
 //! framework's). `propose_edit` takes nothing else in Plan. Such a file is written with no card, recorded with the
-//! decision channel `mode`, when it is new or as Plan wrote it earlier in the conversation; any other asks first.
+//! decision channel `mode`, when it is new or as Plan wrote it earlier in the conversation; any other asks first, and so does
+//! one whose name decides something wherever it is, such as an `AGENTS.md` ([`steers`]).
 //!
 //! The plans of Plan are for work at hand and mostly pass, so by default they have a folder of their own: `plans/assist/`
 //! of the project the plan is about when it has a `plans/` folder, else `plan/assist/` ([`default_folder`]). A plan
@@ -25,6 +26,7 @@ use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_llm::approval::auto;
 use moqui_llm::approval::mode::{self, PlanAllows};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -93,6 +95,12 @@ fn is_plan_file(context: &Context, file: &NamedFile<'_>) -> bool {
     straight && is_plan_of(file.root, &file.relative)
 }
 
+/// Whether the file `shown` has a name that decides something wherever it is, such as the instructions that an agent reads
+/// from a folder ([`auto::security_file`]): the user is asked for one.
+fn steers(shown: &str) -> bool {
+    auto::security_file(shown).is_some()
+}
+
 /// Whether `text` is what Plan wrote to the file `shown` in this conversation, one of `written`
 /// ([`mode::files_written`]).
 fn is_own(written: &[Json], shown: &str, text: &str) -> bool {
@@ -132,9 +140,11 @@ pub(super) fn allowed(
         )));
     }
     let own = prepared.iter().all(|file| {
-        file.current
-            .as_deref()
-            .is_none_or(|now| is_own(&written, &file.named.shown, now))
+        !steers(&file.named.shown)
+            && file
+                .current
+                .as_deref()
+                .is_none_or(|now| is_own(&written, &file.named.shown, now))
     });
     Ok(if own {
         PlanAllows::OwnPlanFile
@@ -302,7 +312,7 @@ impl PlanKeeper for PlanFolder {
                             ),
                         ));
                     }
-                    if is_plan_file(&context, &file) {
+                    if is_plan_file(&context, &file) && !steers(&file.shown) {
                         match Self::write(ctx, &context, &file, &sha256(now.as_bytes()), text) {
                             Ok(kept) => return Ok(Some(kept)),
                             Err(why) => tracing::warn!("the plan {} could not be written again: {why}", file.shown),
@@ -322,6 +332,9 @@ impl PlanKeeper for PlanFolder {
                 };
                 // a link with nothing at its end is there too
                 if std::fs::symlink_metadata(&file.path).is_ok() || std::fs::symlink_metadata(&path).is_ok() {
+                    continue;
+                }
+                if steers(&file.shown) {
                     continue;
                 }
                 if !is_plan_file(&context, &file) || context.may_write(file.root, &file.relative).is_err() {
@@ -397,7 +410,7 @@ pub(super) fn written_text(written: &[Json]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_folder, is_in_assist, is_plan, is_plan_of, name_of, projects_of};
+    use super::{default_folder, is_in_assist, is_plan, is_plan_of, name_of, projects_of, steers};
     use crate::roots::{Root, RootComponent, RootKind};
 
     fn root(developed: bool) -> Root {
@@ -462,6 +475,17 @@ mod tests {
             "/r/docs/assist/Orders.md",
         ] {
             assert!(!is_in_assist(kept), "{kept}");
+        }
+    }
+
+    /// A plan by a name that agents read as instructions is asked for; any other name is a plan's.
+    #[test]
+    fn a_name_that_steers_agents_is_asked_for() {
+        for asked in ["base:plans/AGENTS.md", "component://my-site/plan/assist/Claude.md"] {
+            assert!(steers(asked), "{asked}");
+        }
+        for plan in ["base:plans/Agents-Plan.md", "component://my-site/plan/assist/Orders.md"] {
+            assert!(!steers(plan), "{plan}");
         }
     }
 

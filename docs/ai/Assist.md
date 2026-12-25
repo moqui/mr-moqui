@@ -268,7 +268,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   (`dev-aide/src/agent/plan_files.rs`; no link on the way, no other folder). A name with no folder goes in the default
   folder below. A new file, or one that is as Plan wrote it earlier in
   the conversation, is written with no card: its approval row is Executed with the decision channel `mode` and its
-  `targetName` is the file, which is what a client shows as a step that opens it. Any other file asks first, and one
+  `targetName` is the file, which is what a client shows as a step that opens it. Any other file asks first, one named as a
+  file that steers agents too (`AGENTS.md`, `CLAUDE.md`), wherever it is, and one
   whose change the user approved stays theirs: each later change of it asks, and Plan does not delete it.
 - **What the user does is never refused**: approving a card that already waited when Plan was turned on, and a button of a
   canvas. Going to a looser mode approves no card that waits.

@@ -508,7 +508,8 @@ fn slashed(path: &str) -> String {
 
 /// What the file `path` is, when it is one of [`FILES`], or the folder of some: by its name, and by where a link on the way
 /// leads.
-pub(crate) fn security_file(path: &str) -> Option<&'static str> {
+#[must_use]
+pub fn security_file(path: &str) -> Option<&'static str> {
     named_so(path).or_else(|| real(path).and_then(|real| named_so(&real)))
 }
 
