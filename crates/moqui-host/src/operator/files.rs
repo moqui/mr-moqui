@@ -18,13 +18,15 @@
 //! ([`super::commands::run`]), and `end-links` and `secret-accept` work on the runtime's database
 //! ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
 //! of the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the
-//! files are not touched: that server holds the seal, and `--socket` reaches it.
+//! files are not touched: that server holds the seal, and `--socket` reaches it. What a command changes or gives out is
+//! recorded in the runtime's log files, as a server records it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moqui_core::seal::Keeper;
 use moqui_lib::error::Error;
+use moqui_lib::node::MNode;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -41,6 +43,10 @@ pub(crate) struct Files {
     keeper: Arc<Keeper>,
     runtime: PathBuf,
     framework: PathBuf,
+    /// The merged conf, for its `logging` settings.
+    conf: MNode,
+    /// Whether this process writes the runtime's log files ([`Self::log`]): the command line's, not a test's.
+    logs: bool,
 }
 
 impl Files {
@@ -52,7 +58,9 @@ impl Files {
     /// client does not send to by itself.
     pub(crate) fn open() -> Result<Self, Error> {
         let (runtime, framework) = crate::runtime_framework_dirs();
-        Self::open_in(runtime, &framework)
+        let mut files = Self::open_in(runtime, &framework)?;
+        files.logs = true;
+        Ok(files)
     }
 
     /// [`Self::open`] for the runtime `runtime` with its framework at `framework`.
@@ -84,7 +92,33 @@ impl Files {
             keeper,
             runtime,
             framework: framework.to_path_buf(),
+            conf: gate.conf,
+            logs: false,
         })
+    }
+
+    /// Write the log of a command that changes something to the runtime's log files, so its record is there with the
+    /// server's; not as a user who does not own the runtime, whose files the server could not write after. The terminal
+    /// shows the errors, and all of it where the command boots the runtime (`all`).
+    fn log(&self, all: bool) {
+        if !self.logs {
+            return;
+        }
+        if all {
+            crate::logging::install();
+        } else {
+            crate::logging::install_with_console(Some(tracing::Level::ERROR));
+        }
+        if self.check_owner().is_ok() {
+            crate::logging::attach_files_by(&self.runtime, |name| {
+                moqui_core::context::conf_env::conf_attribute(&self.conf, &format!("logging@{name}"))
+            });
+        } else {
+            tracing::error!(
+                "This command is not recorded in the log files of {}, which another user owns: keep note of it",
+                self.runtime.display()
+            );
+        }
     }
 
     /// The seal file worked on.
@@ -109,12 +143,14 @@ impl Files {
         if command == "secret-accept" {
             let name = request["name"].as_str().unwrap_or_default().trim().to_string();
             self.check_owner()?;
+            self.log(true);
             // a server that does not start for a secret its restored database holds from before is helped here
             return super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
                 let keeper = factory
                     .seal_keeper()
                     .ok_or_else(|| Error::new("this runtime has no seal: it keeps no secret"))?;
-                super::commands::accept(&keeper, factory.entity(), &name).map_err(|err| Error::new(err.message()))
+                super::commands::accept_stopped(&keeper, factory.entity(), &name, uid)
+                    .map_err(|err| Error::new(err.message()))
             });
         }
         let refused = if !ON_FILES.contains(&command.as_str()) || request["take_shares"] == Value::Bool(true) {
@@ -137,6 +173,9 @@ impl Files {
         super::client::scrub(&mut request);
         if let Some(refused) = refused {
             return Err(refused);
+        }
+        if command != "status" {
+            self.log(false);
         }
         let mut answer = super::commands::run(&self.keeper, Access::All, uid, &line);
         if answer["ok"] == Value::Bool(true) {

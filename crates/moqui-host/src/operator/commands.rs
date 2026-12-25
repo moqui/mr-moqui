@@ -141,7 +141,87 @@ impl Request {
     }
 }
 
-/// Run one request line for a peer with `access` whose user id is `uid` (on the audit log of a listener change).
+/// A command that changes the seal, the keys or the stored secrets, or gives them out, as its record names it: with
+/// what it acts on, never a value.
+struct Acted {
+    what: String,
+    /// The entity and the key its audit row is of; the seal's own are the keyring's `seal`.
+    entity: &'static str,
+    subject: String,
+}
+
+impl Acted {
+    /// None for a command that changes nothing here, or keeps a record of its own (`rotate`, `retire`, `listener`,
+    /// `end-links`, `factor-recovery`).
+    fn of(request: &Request) -> Option<Self> {
+        let given = |text: &Option<String>| -> String {
+            text.as_deref().unwrap_or_default().trim().chars().take(200).collect()
+        };
+        let of_seal = |what: String| Self {
+            what,
+            entity: moqui_core::seal::keyring::ENTITY,
+            subject: "seal".to_string(),
+        };
+        let named = |command: &str, entity: &'static str| Self {
+            what: format!("{command} {}", given(&request.name)),
+            entity,
+            subject: given(&request.name),
+        };
+        let method = || match given(&request.method).as_str() {
+            "" => String::new(),
+            method => format!(" --method {method}"),
+        };
+        let forced = if request.force { " --force" } else { "" };
+        Some(match request.command.as_str() {
+            "init" if request.take_shares => of_seal("init --take-shares".to_string()),
+            "init" if request.bundle.is_some() => of_seal("init --from".to_string()),
+            "init" => of_seal(format!("init{}", method())),
+            "unseal" if request.recovery => of_seal("unseal --recovery".to_string()),
+            command @ ("unseal" | "seal" | "export-seal") => of_seal(command.to_string()),
+            "rekey" => of_seal(format!("rekey{}", method())),
+            "rotate-root" => of_seal(format!("rotate-root{forced}")),
+            command @ ("secret-put" | "secret-rm" | "secret-accept") => Self {
+                subject: secrets::canonical(&given(&request.name)),
+                ..named(&command.replace('-', " "), secrets::ENTITY)
+            },
+            "keyring-reset" => named("keyring-reset", moqui_core::seal::keyring::ENTITY),
+            "ssh-host-key" if !matches!(given(&request.name).as_str(), "" | "status") => Self {
+                subject: SSH_HOST_KEY.to_string(),
+                ..named("ssh-host-key", secrets::ENTITY)
+            },
+            _ => return None,
+        })
+    }
+
+    /// Record how it ended, for the peer `uid`: a line of the audit log, and a row of the audit table with `facade`,
+    /// where the database is open. Why it failed is in the operator's answer alone.
+    fn record(&self, facade: Option<&moqui_core::entity::EntityFacade>, uid: u32, outcome: &str) {
+        tracing::warn!(
+            target: moqui_core::live_settings::AUDIT,
+            "Operator command {:?} by uid {uid}: {outcome}",
+            self.what
+        );
+        if let Some(facade) = facade {
+            let summary = format!("{}: {outcome}, by moqui operator (uid {uid})", self.what);
+            moqui_core::service::keys::audit_operator(facade, self.entity, &self.subject, &summary);
+        }
+    }
+
+    /// How the command that gave `answer` ended.
+    fn outcome(answer: &Result<Value, Error>) -> String {
+        match answer {
+            Err(_) => "failed".to_string(),
+            Ok(answer) if answer["removed"] == Value::Bool(false) => "done, there was none".to_string(),
+            Ok(answer) => match answer["failed"].as_array().map_or(0, Vec::len) {
+                0 => "done".to_string(),
+                failed => format!("done, but for {failed}"),
+            },
+        }
+    }
+}
+
+/// Run one request line for a peer with `access` whose user id is `uid`, which the record of a command that changes
+/// something names ([`Acted`], the audit log of a listener change).
 pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Value {
     let request = match Request::parse(line) {
         Ok(request) => request,
@@ -155,9 +235,24 @@ pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Valu
         if request.command == "listener" {
             audit_refused(&request, uid, "statusOnly");
         }
+        if let Some(acted) = Acted::of(&request) {
+            acted.record(database(keeper).as_ref(), uid, "refused, this user may run only status");
+        }
         return refusal("refused: this user may run only status (root or the operator group may run the others)");
     }
-    match command(keeper, uid, request) {
+    let acted = Acted::of(&request);
+    let sealing = request.command == "seal";
+    if let Some(acted) = acted.as_ref().filter(|_| sealing) {
+        // it closes the database, so its row is written before
+        acted.record(database(keeper).as_ref(), uid, "asked");
+    }
+    let answer = command(keeper, uid, request);
+    if let Some(acted) = acted {
+        // a server that is not up yet, and a seal with no server, have the log alone
+        let facade = if sealing { None } else { database(keeper) };
+        acted.record(facade.as_ref(), uid, &Acted::outcome(&answer));
+    }
+    match answer {
         Ok(answer) => answer,
         Err(err) => refusal(&err.to_string()),
     }
@@ -205,7 +300,6 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
-            tracing::info!("Operator: the seal was made ({method})");
             Ok(json!({
                 "ok": true,
                 "recovery_shares": texts(&issued.recovery_shares),
@@ -305,7 +399,6 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| Error::new("secret put needs a value"))?;
             secrets::operator_put(keeper, database(keeper).as_ref(), &name, &value, request.force)?;
-            tracing::info!("Operator: the secret {name} was put");
             Ok(json!({"ok": true, "name": secrets::canonical(&name)}))
         }
         "secret-list" => {
@@ -315,9 +408,6 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         "secret-rm" => {
             let name = secret_name(request.name)?;
             let removed = secrets::operator_remove(keeper, database(keeper).as_ref(), &name)?;
-            if removed {
-                tracing::info!("Operator: the secret {name} was removed");
-            }
             Ok(json!({"ok": true, "removed": removed}))
         }
         "secret-accept" => {
@@ -724,12 +814,25 @@ fn settled(keeper: &Keeper) -> Option<String> {
     answer
 }
 
-/// `secret-accept`: the stored secrets a restored database holds from before are taken, `name`'s or `all`.
-pub(super) fn accept(
+/// [`accept`] on the database `facade` of a server that is stopped, recorded for the user `uid` as [`run`] does.
+pub(super) fn accept_stopped(
     keeper: &Keeper,
     facade: Option<moqui_core::entity::EntityFacade>,
     name: &str,
+    uid: u32,
 ) -> Result<Value, Error> {
+    let answer = secret_name(Some(name.to_string())).and_then(|name| accept(keeper, facade.clone(), &name));
+    Acted {
+        what: format!("secret accept {name}"),
+        entity: secrets::ENTITY,
+        subject: secrets::canonical(name),
+    }
+    .record(facade.as_ref(), uid, &Acted::outcome(&answer));
+    answer
+}
+
+/// `secret-accept`: the stored secrets a restored database holds from before are taken, `name`'s or `all`.
+fn accept(keeper: &Keeper, facade: Option<moqui_core::entity::EntityFacade>, name: &str) -> Result<Value, Error> {
     let facade = facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))?;
     let (taken, failed) = secrets::operator_accept(keeper, &facade, name)?;
     Ok(json!({"ok": true, "accepted": taken, "failed": failed}))

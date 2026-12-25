@@ -99,6 +99,44 @@ fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
     (result, lines)
 }
 
+/// Each command that changes the seal or a secret, or gives them out, is on the audit log with the peer's uid and how
+/// it ended, and with no passphrase, share or value; one that reads is not.
+#[test]
+fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let (keeper, dir) = keeper("recorded");
+    let ((), lines) = audited(|| {
+        let ran = |uid: u32, request: serde_json::Value| run(&keeper, Access::All, uid, &request.to_string());
+        let made = ran(
+            7,
+            json!({"command": "init", "method": "passphrase", "passphrase": "the first passphrase"}),
+        );
+        assert_eq!(made["ok"], true, "{made}");
+        ran(0, json!({"command": "status"}));
+        ran(0, json!({"command": "export-seal"}));
+        ran(8, json!({"command": "seal"}));
+        ran(8, json!({"command": "unseal", "passphrase": "another passphrase"}));
+        ran(
+            8,
+            json!({"command": "secret-put", "name": "ops-token\nx", "value": "the token's value"}),
+        );
+        run(&keeper, Access::Status, 9, r#"{"command":"export-seal"}"#);
+    });
+    assert_eq!(
+        lines,
+        [
+            r#"Operator command "init --method passphrase" by uid 7: done"#,
+            r#"Operator command "export-seal" by uid 0: done"#,
+            r#"Operator command "seal" by uid 8: asked"#,
+            r#"Operator command "seal" by uid 8: done"#,
+            r#"Operator command "unseal" by uid 8: failed"#,
+            r#"Operator command "secret put ops-token\nx" by uid 8: failed"#,
+            r#"Operator command "export-seal" by uid 9: refused, this user may run only status"#,
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `listeners` and `listener` are the operator's (root and the operator group), and act on the server this runtime
 /// runs once it serves; a refused `listener` is on the audit log with the peer's uid. A request missing its listener is
 /// refused as invalid before the server is asked for.

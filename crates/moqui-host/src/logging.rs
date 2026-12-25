@@ -546,20 +546,22 @@ pub fn attach_files(
     runtime_dir: &Path,
     factory: Option<&moqui_core::context::ExecutionContextFactory>,
 ) -> Option<PathBuf> {
-    if let Some(factory) = factory {
-        let hide = factory.conf_setting("logging", "client-address") == "false";
-        HIDE_ADDRESSES.store(hide, Ordering::Relaxed);
-    }
+    attach_files_by(runtime_dir, |name| {
+        factory
+            .map(|factory| factory.conf_setting("logging", name))
+            .unwrap_or_default()
+    })
+}
+
+/// [`attach_files`] with the `logging` element's attributes as `setting` reads them, for a process that merged the conf
+/// and boots no factory.
+pub(crate) fn attach_files_by(runtime_dir: &Path, setting: impl Fn(&str) -> String) -> Option<PathBuf> {
+    HIDE_ADDRESSES.store(setting("client-address") == "false", Ordering::Relaxed);
     let mut state = lock(&FILES);
     let FileState::Pending(pending) = &mut *state else {
         return None;
     };
     let pending = std::mem::take(pending);
-    let setting = |name: &str| {
-        factory
-            .map(|factory| factory.conf_setting("logging", name))
-            .unwrap_or_default()
-    };
     let configured_dir = setting("dir");
     let dir = file_dir(runtime_dir, &configured_dir);
     let max_mb = setting("max-size-mb")

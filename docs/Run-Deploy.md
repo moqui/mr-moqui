@@ -1951,6 +1951,12 @@ server, may do no more than `status`, and the socket's file mode keeps it from c
 `moqui operator` reaches `/run/moqui-operator/moqui.sock` (always, when run as root), or `runtime/db/operator.sock` for
 another user when that one is not there, or `--socket PATH`; it reads no conf for it.
 
+**What is recorded.** Each command that changes the seal, a key or a stored secret, or gives one out (`init` with
+`--from` and `--take-shares`, `unseal`, `seal`, `rekey`, `rotate-root`, `export-seal`, `secret put`, `rm` and `accept`,
+`keyring-reset`, `ssh-host-key next` and `switch`), is a line of the audit log (`moqui.monitor.audit`) with the user id
+of who ran it and how it ended, never a value; while the server serves it is a row of `EntityAuditLog` too, as a key
+rotation is. With no server running the line goes to the runtime's log files, unless the runtime is another user's.
+
 **With no server running**, `moqui operator` works on the files of the runtime in the working directory itself: the
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on

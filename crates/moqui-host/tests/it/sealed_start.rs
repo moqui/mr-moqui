@@ -186,7 +186,74 @@ fn a_dev_instance_makes_its_seal_and_seal_closes_the_listeners_until_unseal() {
     assert_eq!(answer["status"]["state"], "unsealed");
     let server = starting.join().unwrap().unwrap();
     assert!(serves(http));
+    accepted_with_the_server_stopped(&seeded, &socket, server);
+}
+
+/// A stored secret as a restored database holds it from before is used once `moqui operator secret accept` has run on
+/// the stopped server's database.
+fn accepted_with_the_server_stopped(seeded: &Seeded, socket: &Path, server: moqui_host::Server) {
+    let put = |value: &str| json!({"command": "secret-put", "name": "ops-stopped-token", "value": value});
+    call(socket, put("the first value")).unwrap();
+    {
+        let facade = moqui_core::context::ExecutionContextFactory::running()
+            .unwrap()
+            .entity()
+            .unwrap();
+        let row = || {
+            let found = facade.find("moqui.security.SecretValue").unwrap();
+            let name = moqui_lib::object::Value::string("ops-stopped-token");
+            found.eq("secretName", name).one().unwrap().unwrap()
+        };
+        let backup = row();
+        call(socket, put("the second value")).unwrap();
+        let mut restored = row();
+        for name in ["generation", "sealedValue"] {
+            restored.set(name, backup.get(name).unwrap().clone());
+        }
+        restored.update(&facade).unwrap();
+    }
     drop(server);
+    // this process answers on its socket as long as it runs, and a stopped server's does not
+    std::fs::remove_file(socket).unwrap();
+    // the database is where a server that is started by hand has it
+    let embedded = seeded.runtime.join("db/embedded");
+    let _ = std::fs::remove_dir_all(&embedded);
+    std::os::unix::fs::symlink(&seeded.cluster_dir, &embedded).unwrap();
+    std::env::set_var("MOQUI_RUNTIME", &seeded.runtime);
+    std::env::set_var("MOQUI_FRAMEWORK", framework_dir());
+    let accept = || moqui_host::dispatch(["operator", "--files", "secret", "accept", "ops-stopped-token"]);
+    accept().unwrap();
+    // it waits no more
+    assert!(accept().is_err());
+}
+
+/// With no server running, a command that gives the seal out is recorded in the runtime's log files.
+#[test]
+fn a_command_on_the_files_is_recorded_in_the_runtimes_log() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let dir = socket_dir("files-log");
+    let runtime = dir.0.join("runtime");
+    std::fs::create_dir_all(runtime.join("db")).unwrap();
+    let conf = r#"<moqui-conf><instance purpose="test"/></moqui-conf>"#;
+    std::fs::write(runtime.join("MoquiConf.xml"), conf).unwrap();
+    let seal = moqui_core::seal::file::path_in(&runtime);
+    moqui_core::seal::Keeper::open(&seal, moqui_core::seal::SealConf::with_purpose("dev"))
+        .unwrap()
+        .start(moqui_core::seal::Mode::Operator)
+        .unwrap();
+    std::env::set_var("MOQUI_RUNTIME", &runtime);
+    std::env::set_var("MOQUI_FRAMEWORK", framework_dir());
+    let bundle = dir.0.join("bundle.json");
+    moqui_host::dispatch(["operator", "--files", "export-seal", bundle.to_str().unwrap()]).unwrap();
+    assert!(bundle.exists());
+    let log = std::fs::read_to_string(runtime.join("log/moqui.log")).unwrap();
+    let uid = rustix::process::getuid().as_raw();
+    assert!(
+        log.contains(&format!(r#"Operator command "export-seal" by uid {uid}: done"#)),
+        "{log}"
+    );
 }
 
 /// Wait up to 10 s for `done`.
