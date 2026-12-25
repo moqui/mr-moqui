@@ -128,7 +128,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
     sign_in(&mut remote, &user)?;
     let mut client = VaultClient::default();
     match words.as_slice() {
-        ["key", "init"] => key_init(&mut remote, &mut client),
+        ["key", "init"] => key_init(&mut remote, &mut client, &user),
         ["key", "show"] => {
             let key = remote.get("/personalKey", &[])?;
             if key["hasKey"] != json!(true) {
@@ -264,15 +264,16 @@ fn new_id(prefix: &str) -> String {
     format!("{prefix}-{}", moqui_vault::text::hex(&bytes))
 }
 
-/// `key init`: the personal key made here, its public halves and wraps set up on the server.
-fn key_init(remote: &mut Remote, client: &mut VaultClient) -> Result<(), Error> {
+/// `key init`: the personal key made here, its public halves and wraps set up on the server. The passphrase keeps the
+/// rule of the vault page's.
+fn key_init(remote: &mut Remote, client: &mut VaultClient, user: &str) -> Result<(), Error> {
     let key = remote.get("/personalKey", &[])?;
     if key["hasKey"] == json!(true) {
         return Err(Error::new("You have a personal vault key already"));
     }
     let passphrase = ask("New key passphrase (at least 12 characters, not your password)", true)?;
-    if passphrase.chars().count() < 12 {
-        return Err(Error::new("A key passphrase is at least 12 characters"));
+    if let Some(problem) = moqui_vault::personal::passphrase_problem(&passphrase, user) {
+        return Err(Error::new(format!("Not a strong key passphrase: {problem}")));
     }
     if *ask("The key passphrase again", true)? != *passphrase {
         return Err(Error::new("The two passphrases differ"));

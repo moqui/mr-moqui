@@ -116,3 +116,26 @@ fn public_keys_round_trip_as_64_bytes() {
     let shown = format!("{:?}", PersonalKey::generate(&mut rng));
     assert!(shown.contains("redacted"), "{shown}");
 }
+
+/// A new passphrase is refused for its length, few different characters, a common word, the user's name or one kind of
+/// character below 16 (Commons › Vault's page refuses the same ones).
+#[test]
+fn a_weak_passphrase_is_named_and_a_long_one_passes() {
+    let problem = |passphrase: &str| super::passphrase_problem(passphrase, "Ana.Example").unwrap_or_default();
+    for (passphrase, says) in [
+        ("Short-1", "12 characters"),
+        ("abababababab", "more different"),
+        ("My-Password-2099", "common"),
+        ("for ana.example only", "username"),
+        ("onlysmallones", "16 or more"),
+    ] {
+        assert!(
+            problem(passphrase).contains(says),
+            "{passphrase}: {}",
+            problem(passphrase)
+        );
+    }
+    for passphrase in ["four words of a poem", "Tr4in-to-Bern", "восемь слов стиха"] {
+        assert_eq!(problem(passphrase), "", "{passphrase}");
+    }
+}

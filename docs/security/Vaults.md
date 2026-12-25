@@ -384,7 +384,7 @@ are read as they come.
 
 | Command | What it does |
 |---|---|
-| `key init` | Makes your personal key here (the passphrase twice) and prints its recovery code and fingerprint |
+| `key init` | Makes your personal key here (the passphrase twice, under the same rule as in Commons › Vault: 12 characters or more, no common word, and a mix of kinds below 16) and prints its recovery code and fingerprint |
 | `key show` | Your key's fingerprint |
 | `key check <username>` | Shows a user's fingerprint to compare with them; on yes, stores your signed check |
 | `list` | Your vaults |
