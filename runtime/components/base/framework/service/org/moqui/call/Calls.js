@@ -3389,6 +3389,8 @@ const operations = {
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
   joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
+  // who sees a call, for the scripts of the call's other parts (CallRecordings.js): the session's row and the user
+  canSee: (p) => ({ canSee: canSee(p.session, p.userId) }),
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, revokeUserLinks, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),
