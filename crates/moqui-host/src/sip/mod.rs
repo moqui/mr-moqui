@@ -1991,17 +1991,22 @@ impl Engine {
         self.routing.begin_call();
         tokio::spawn(async move {
             // E12: whose call it is, by the number called on an all-in-one node, else by the trunk
-            let owner = if links {
+            let (owner, alone) = if links {
                 let _place = places.to_ask().await;
                 if call.reply.is_closed() {
                     let _ = commands.send(Command::IncomingGone);
                     return;
                 }
-                owners::number_route(&factory, &to, by_trunk, dedicated).await
+                let owner = owners::number_route(&factory, &to, by_trunk, dedicated).await;
+                let alone = owner.node().is_some()
+                    && owners::pairing_domains(&factory)
+                        .await
+                        .is_some_and(|paired| paired.len() == 1);
+                (owner, alone)
             } else {
-                by_trunk
+                (by_trunk, false)
             };
-            let _place = places.of(&owner).await;
+            let _place = places.of(&owner, alone).await;
             // a caller who hung up, or was refused, while the call waited: nobody is asked or rung
             if call.reply.is_closed() {
                 let _ = commands.send(Command::IncomingGone);
@@ -2482,7 +2487,7 @@ impl Engine {
         if emergency && !trunk.emergency {
             return refuse(self, "the trunk does not take emergency calls");
         }
-        if !emergency && self.max_concurrent > 0 && self.legs.len() + self.routing.dials() >= self.max_concurrent {
+        if !emergency && self.routing.is_full(self.legs.len(), self.max_concurrent) {
             return refuse(self, "tooManyCalls");
         }
         let from = text(body, "fromNumber");

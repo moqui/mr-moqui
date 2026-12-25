@@ -46,8 +46,8 @@ const CONTROLS: usize = 256;
 
 /// The places of the trunks' calls whose route is asked at once ([`moqui_core::comms::work_at_once`]); the others wait,
 /// as long as their callers do. A paired node's calls are asked down its link, and one that answers slowly holds each
-/// place longer: the calls of one node have at most half of them, and those of all paired nodes leave one to the
-/// server's own.
+/// place longer: the calls of all paired nodes leave one to the server's own, and those of one node have at most half of
+/// them while there are others.
 pub(super) struct Places {
     all: Arc<Semaphore>,
     paired: Arc<Semaphore>,
@@ -79,17 +79,19 @@ impl Places {
         }
     }
 
-    /// A place for a call of `owner`, once there is one: its node's share first, so a call that waits for that holds
-    /// nothing others wait for.
-    pub(super) async fn of(&self, owner: &Owner) -> Placed {
+    /// A place for a call of `owner`, once there is one: its node's share first, unless that node is `alone` paired, so a
+    /// call that waits for that holds nothing others wait for.
+    pub(super) async fn of(&self, owner: &Owner, alone: bool) -> Placed {
         let mut permits = Vec::with_capacity(3);
         if let Some(node) = owner.node() {
-            let node = Arc::clone(
-                lock(&self.nodes)
-                    .entry(node.to_string())
-                    .or_insert_with(|| Arc::new(Semaphore::new(self.of_node))),
-            );
-            permits.extend(permit(&node).await);
+            if !alone {
+                let node = Arc::clone(
+                    lock(&self.nodes)
+                        .entry(node.to_string())
+                        .or_insert_with(|| Arc::new(Semaphore::new(self.of_node))),
+                );
+                permits.extend(permit(&node).await);
+            }
             permits.extend(permit(&self.paired).await);
         }
         permits.extend(permit(&self.all).await);
@@ -172,6 +174,11 @@ impl Routing {
     /// The outbound Jingle calls on their way.
     pub(super) fn dials(&self) -> usize {
         self.dials.len()
+    }
+
+    /// Whether the calls with a leg (`legs`) and those being dialed are `most` or more; 0 is no limit.
+    pub(super) fn is_full(&self, legs: usize, most: usize) -> bool {
+        most > 0 && legs + self.dials() >= most
     }
 
     /// The call of session `key` is being routed, its peer on `domain`; false when as many as may are already.

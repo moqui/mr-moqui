@@ -20,11 +20,15 @@ use std::task::{Context, Poll, Waker};
 
 use moqui_core::edge::owner::Owner;
 
-use super::{Placed, Places};
+use super::{Placed, Places, Routing};
 
 /// The place of `owner`'s next call, when it need not wait.
 fn at_once(places: &Places, owner: &Owner) -> Option<Placed> {
-    match pin!(places.of(owner)).poll(&mut Context::from_waker(Waker::noop())) {
+    at_once_of(places, owner, false)
+}
+
+fn at_once_of(places: &Places, owner: &Owner, alone: bool) -> Option<Placed> {
+    match pin!(places.of(owner, alone)).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(placed) => Some(placed),
         Poll::Pending => None,
     }
@@ -48,6 +52,25 @@ fn one_paired_node_holds_half_the_places_and_all_of_them_leave_one() {
     // a call that ends gives its place to the next, of the same node too
     held.remove(0);
     assert!(at_once(&places, &slow).is_some());
+}
+
+#[test]
+fn the_only_paired_node_leaves_one_place() {
+    let places = Places::new(4);
+    let node = Owner::paired("node-a");
+    let held: Vec<Placed> = (0..4).filter_map(|_| at_once_of(&places, &node, true)).collect();
+    assert_eq!(held.len(), 3);
+    assert!(at_once(&places, &Owner::Own).is_some());
+}
+
+#[test]
+fn the_calls_being_dialed_count_for_the_limit() {
+    let mut routing = Routing::default();
+    assert!(!routing.is_full(1, 2));
+    routing.begin_dial("leg-1");
+    assert!(routing.is_full(1, 2) && !routing.is_full(5, 0));
+    routing.end_dial("leg-1");
+    assert!(!routing.is_full(1, 2));
 }
 
 #[test]
