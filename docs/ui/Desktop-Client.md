@@ -751,7 +751,10 @@ page cannot pin a key.
 - **Ending a key.** After a copy of a server's `edge@link-key` may have got out, replace the key
   ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)) and restart the server, each node with a key of its own
   that is concerned. The next client config each app gets over the public name lists the new pin and no longer the old
-  one, which ends the old key for it; an app that does not come online ends it by itself 30 days after its last one.
+  one, which ends the old key for it: an app left open asks for it once a day and when its connection comes back after a
+  break. An app that does not come online ends the key by itself 30 days after its last one. In a cluster, a member's
+  key stays listed for a while after the member went (ten of the cluster's liveness windows after it was last heard), so
+  the old key of a member that was replaced goes from the list, and from the apps, only after that.
   For a single lost device sign the device out instead: its own key is what the server takes.
 - **The order.** A request and a socket go to the configured address first. On a failure to connect (no answer, a
   name that does not resolve, a TLS failure; not an HTTP error) the app scans the local addresses: the remembered ones,

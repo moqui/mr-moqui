@@ -236,7 +236,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-card-section class="q-pt-none text-body2 m-muted">{{t('When the server cannot be reached by its name, the app tries it on the local network. Add its addresses here for a network that does not find it by itself, such as another building or a site link. The app connects only to the server whose key it learned over its name.')}}</q-card-section>
             <q-card-section class="q-pt-none q-gutter-sm">
                 <q-input v-model="lanBox.entered" type="textarea" autogrow dense outlined class="m-shell-lan-entered" :label="t('Addresses, one a line (host:port or host)')"></q-input>
-                <div v-if="lanStatus && !lanStatus.pinned" class="text-caption text-warning m-shell-lan-unpinned">{{t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')}}</div>
+                <div v-if="lanStatus && !lanStatus.pinned" class="text-caption text-warning m-shell-lan-unpinned">{{t('Not used now: the app learns the server\'s key the next time it reaches it by its name.')}}</div>
             </q-card-section>
             <q-list v-if="lanStatus && (lanStatus.announced.length || lanStatus.remembered.length)" dense class="m-shell-lan-known">
                 <q-item v-if="lanStatus.announced.length"><q-item-section><q-item-label caption>{{t('Announced by the server')}}</q-item-label>{{lanStatus.announced.join(', ')}}</q-item-section></q-item>
@@ -542,6 +542,7 @@ const unsentItems = (found) => {
 module.exports = {
     name: 'DesktopShell',
     props: { state: Object, config: Object, shellData: Object, offline: Boolean, chatPath: String, commsPath: String },
+    emits: ['reconnected'],
     provide() {
         // the screen shown, as m-qapps-root provides it: the comms screen's path and query, else the bundled ChatPanel's (its
         // path is the server's, so its requests go to the comms app's Chat transitions)
@@ -561,7 +562,7 @@ module.exports = {
             // as m-qapps-root: what the client's components read of their $root
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
             userId: this.config.userId, username: this.config.username,
-            notificationClient: null, socketState: null,
+            notificationClient: null, socketState: null, socketDropped: false,
             apps: Array.isArray(data.apps) ? data.apps : [],
             shellCounts: moqui.isPlainObject(data.counts) ? data.counts : {},
             chatPanel: moqui.bundledComponent(this.chatPath),
@@ -1002,7 +1003,11 @@ module.exports = {
         // screen shown reads again itself). With a start screen there is no panel to read again: the server's start page
         // held back opens instead (startOnline), the one way it opens once the server answers.
         socketState(state) {
+            if (state === 'closed') this.socketDropped = true;
             if (state !== 'open') return;
+            // the server may have other settings since (shell.js asks for them again)
+            if (this.socketDropped) this.$emit('reconnected');
+            this.socketDropped = false;
             if (this.startPath) this.startOnline();
             else if (this.offline && !this.view) location.reload();
         },

@@ -1269,6 +1269,7 @@ const unsentItems = (found) => {
 module.exports = {
     name: 'DesktopShell',
     props: { state: Object, config: Object, shellData: Object, offline: Boolean, chatPath: String, commsPath: String },
+    emits: ['reconnected'],
     provide() {
         // the screen shown, as m-qapps-root provides it: the comms screen's path and query, else the bundled ChatPanel's (its
         // path is the server's, so its requests go to the comms app's Chat transitions)
@@ -1288,7 +1289,7 @@ module.exports = {
             // as m-qapps-root: what the client's components read of their $root
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
             userId: this.config.userId, username: this.config.username,
-            notificationClient: null, socketState: null,
+            notificationClient: null, socketState: null, socketDropped: false,
             apps: Array.isArray(data.apps) ? data.apps : [],
             shellCounts: moqui.isPlainObject(data.counts) ? data.counts : {},
             chatPanel: moqui.bundledComponent(this.chatPath),
@@ -1729,7 +1730,11 @@ module.exports = {
         // screen shown reads again itself). With a start screen there is no panel to read again: the server's start page
         // held back opens instead (startOnline), the one way it opens once the server answers.
         socketState(state) {
+            if (state === 'closed') this.socketDropped = true;
             if (state !== 'open') return;
+            // the server may have other settings since (shell.js asks for them again)
+            if (this.socketDropped) this.$emit('reconnected');
+            this.socketDropped = false;
             if (this.startPath) this.startOnline();
             else if (this.offline && !this.view) location.reload();
         },
@@ -3916,7 +3921,7 @@ module.exports = {
                                     ? (_openBlock(), _createElementBlock("div", {
                                         key: 0,
                                         class: "text-caption text-warning m-shell-lan-unpinned"
-                                      }, _toDisplayString(_ctx.t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')), 1))
+                                      }, _toDisplayString(_ctx.t('Not used now: the app learns the server\'s key the next time it reaches it by its name.')), 1))
                                     : _createCommentVNode("", true)
                                 ]),
                                 _: 1

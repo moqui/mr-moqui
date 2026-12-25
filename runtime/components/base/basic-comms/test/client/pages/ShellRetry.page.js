@@ -103,6 +103,26 @@ test("a server that does not answer (502) with settings kept: the shell opens of
     assert.equal(rootShown(), root, "the same shell: the open screen is not lost");
 });
 
+test("a shell left open asks for the settings again, as its socket opens after a break and each day", async () => {
+    server.down = 0;
+    window.moquiShellSettingsAgeMs = 400;
+    try {
+        await start();
+        const root = await until(rootShown, "the shell");
+        server.asks = 0;
+        root.socketState = "open";
+        await Vue.nextTick();
+        assert.equal(server.asks, 0, "the socket's first opening");
+        root.socketState = "closed";
+        await Vue.nextTick();
+        root.socketState = "open";
+        await Vue.nextTick();
+        assert.equal(server.asks, 1, "after a break");
+        await until(() => server.asks >= 2, "asked by its age", 3000);
+        assert.equal(rootShown(), root, "the same shell");
+    } finally { delete window.moquiShellSettingsAgeMs; }
+});
+
 test("the server refuses the key (401 or 403): the sign-in, with why", async () => {
     for (const status of [401, 403]) {
         server.down = status;

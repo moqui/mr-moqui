@@ -191,10 +191,26 @@
         });
     };
 
+    // The server's settings asked for again while a shell stays open: once a day, and as its socket opens after a break.
+    // The host reads from the answer what the server says of itself now (the keys it shows on the local network); the open
+    // shell goes on with the settings it has, and the next start uses these. A failure is left to the next time.
+    const SETTINGS_AGE_MS = Number(window.moquiShellSettingsAgeMs) || 24 * 3600000;
+    let settingsAsked = 0;
+    const askSettings = () => {
+        const mine = attempt;
+        settingsAsked = Date.now();
+        fetchJson("/qapps/clientConfig").then((answer) => {
+            if (mine === attempt && moqui.isPlainObject(answer.json) && !answer.offline) keep(CONFIG_KEY, answer.json);
+        });
+    };
+    // by the clock, looked at often: a timer of a day would wait out the time the computer or the phone sleeps
+    setInterval(() => { if (rootVm && Date.now() - settingsAsked >= SETTINGS_AGE_MS) askSettings(); }, Math.min(SETTINGS_AGE_MS, 15 * 60000));
+
     // The account's shell: the server's settings and apps, else the kept ones (offline) while the shell asks again; a cold
     // start with nothing kept waits on Connecting. tries: the retries so far.
     const openAccount = (state, tries) => {
         const mine = ++attempt;
+        settingsAsked = Date.now();
         return Promise.all([fetchJson("/qapps/clientConfig"), fetchJson("/shellData")]).then(([configAnswer, shellAnswer]) => {
             if (mine !== attempt) return null;
             let config = configAnswer.json;
@@ -266,7 +282,8 @@
                     shellData,
                     offline,
                     chatPath: commsApp(config) + "/Panel/Chat",
-                    commsPath: commsApp(config)
+                    commsPath: commsApp(config),
+                    onReconnected: askSettings
                 }, config);
                 // a link the host kept for the shell (opened while it signed in or loaded), else the start screen
                 takeOpen(true);
