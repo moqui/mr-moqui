@@ -395,10 +395,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="process" noun="PendingInbound" allow-remote="false" transaction="ignore">
         <description>Internal: work the batches that wait (CbiWaiting) and those stored but never worked a minute after they
-            came (CbiReceived: the server stopped while working them), oldest first, each on its own (one that fails is logged);
+            came (CbiReceived: the server stopped while working them), these first, each oldest first and on its own (one that
+            fails is logged);
             a disabled bridge's wait until it is enabled, and one that waits for its files is left to their threads.
             The delivery worker calls it each round and at start; process#Inbound after it mapped something. At most 200 a
-            call, shared out among the bridges that have some. chatBridgeId keeps one bridge's; waitingOnly leaves out the
+            call, shared out among the bridges that have some, what one does not need among the others. chatBridgeId keeps one bridge's; waitingOnly leaves out the
             batches never worked.</description>
         <in-parameters>
             <parameter name="chatBridgeId"/>
@@ -425,12 +426,32 @@ along with this software (see the LICENSE.md file). If not, see
             // a disabled bridge takes no input: its batches wait until it is enabled again
             const disabled = new Set(Array.from(ec.entity.find('moqui.chat.ChatBridge').condition('statusId', 'CbsDisabled').selectField('chatBridgeId')
                     .list()).map((bridge) => bridge.chatBridgeId))
-            // each bridge has its part, so what waits on one leaves the others' theirs
+            // each bridge has its part, so what waits on one leaves the others' theirs, and what some leave of it goes to the rest
+            const shareOut = (ids, total, take) => {
+                const parts = {}
+                let open = ids, left = total
+                while (open.length && left > 0) {
+                    const more = Math.max(Math.floor(left / open.length), 1)
+                    const full = []
+                    for (const id of open) {
+                        const had = parts[id] ? parts[id].length : 0
+                        parts[id] = take(id, had + more)
+                        left -= parts[id].length - had
+                        if (parts[id].length === had + more) full.push(id)
+                    }
+                    open = full
+                }
+                for (const id of ids) parts[id] = parts[id] || []
+                return parts
+            }
             const bridgeIds = (chatBridgeId ? [chatBridgeId] : Array.from(pending().selectField('chatBridgeId').distinct(true).list())
                 .map((row) => row.chatBridgeId)).filter((id) => !disabled.has(id))
-            const part = Math.max(Math.floor(200 / Math.max(bridgeIds.length, 1)), 1)
-            const rows = bridgeIds.flatMap((id) => Array.from(pending().condition('chatBridgeId', id).selectField('chatBridgeId')
-                .selectField('transactionId').orderBy('receivedDate').limit(part).list()))
+            // those never worked before those that wait (CbiReceived, CbiWaiting)
+            const oldest = (id, limit) => Array.from(pending().condition('chatBridgeId', id).selectField('chatBridgeId')
+                .selectField('transactionId').selectField('statusId').selectField('receivedDate').orderBy('statusId').orderBy('receivedDate')
+                .limit(limit).list())
+            const parts = shareOut(bridgeIds, 200, oldest)
+            const rows = bridgeIds.flatMap((id) => parts[id])
             for (const row of rows) {
                 if (excludeTransactionId && row.chatBridgeId === chatBridgeId && row.transactionId === excludeTransactionId) continue
                 ec.message.pushErrors()

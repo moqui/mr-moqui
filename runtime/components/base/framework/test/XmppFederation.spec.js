@@ -457,6 +457,36 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
     }
 })
 
+feature("of a bridge's waiting batches those never worked come first, and it has what the other bridges leave of theirs", {
+    when() {
+        const rows = (chatBridgeId) => sys(() => Array.from(ec.entity.find("moqui.chat.ChatBridgeInbound").condition({chatBridgeId}).list()))
+        const bridges = ["FED_SPEC_MANY", "FED_SPEC_FEW"]
+        const clean = () => sys(() => {
+            ec.entity.find("moqui.chat.ChatBridgeInbound").condition("chatBridgeId", "in", bridges).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", "in", bridges).deleteAll()
+        })
+        clean()
+        const batch = (chatBridgeId, transactionId, statusId, minutesAgo) => ec.entity.makeValue("moqui.chat.ChatBridgeInbound").setAll({chatBridgeId,
+            transactionId, statusId, receivedDate: new Date(Date.now() - minutesAgo * 60000), itemCount: 1, waitingCount: 1, batchJson: '[]'}).create()
+        sys(() => {
+            for (const chatBridgeId of bridges) ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId, name: chatBridgeId, typeEnumId: "CbtSms",
+                adapterName: "sms-spec-missing", statusId: "CbsNotConnected"}).create()
+            for (let i = 0; i < 205; i++) batch(bridges[0], "w" + i, "CbiWaiting", 60)
+            batch(bridges[0], "new", "CbiReceived", 2)
+            batch(bridges[1], "w", "CbiWaiting", 60)
+            ec.service.sync().name("org.moqui.chat.ChatBridgeServices.process#PendingInbound").call()
+        })
+        const done = bridges.map((chatBridgeId) => rows(chatBridgeId).filter((row) => row.statusId == "CbiDone").map((row) => row.transactionId))
+        clean()
+        return {done}
+    },
+    then({done}) {
+        done[0].includes("new")
+        done[0].length > 150 && done[0].length < 200
+        done[1] == ["w"]
+    }
+})
+
 feature("someone on another server is an outside member of a room from joining; taken out they get nothing more and come back once a moderator invites them", {
     when() {
         const made = sys(() => {
