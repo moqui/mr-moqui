@@ -187,7 +187,7 @@ fn preview_of(text: &str, lines: &[String], cap: usize, artifact: &str) -> Strin
     let mut kept: Vec<String> = Vec::new();
     let mut used = 0;
     for line in lines {
-        let size = line.chars().count() + 1;
+        let size = marks::size(line) + 1;
         if used + size > budget {
             if kept.is_empty() {
                 kept.push(format::cut(line, budget.saturating_sub(20)));
@@ -344,7 +344,7 @@ pub fn read_lines(lines: &[String], artifact: &str, page: &Page<'_>) -> String {
     let header = lines.iter().take(3).find(|line| line.contains(" | "));
     if let Some(header) = header {
         let starts = matches.get(page.offset).copied();
-        let size = header.chars().count() + 1;
+        let size = marks::size(header) + 1;
         // a header that would crowd out the rows is left out
         if starts.is_some_and(|at| at > 0 && lines[at] != *header) && size <= left / 4 {
             left -= size;
@@ -357,7 +357,7 @@ pub fn read_lines(lines: &[String], artifact: &str, page: &Page<'_>) -> String {
             Some(_) => format!("{at}: {}", lines[at]),
             None => lines[at].clone(),
         };
-        let size = line.chars().count() + 1;
+        let size = marks::size(&line) + 1;
         if size > left {
             if shown == 0 {
                 // a budget too small for one line: some of it, rather than the same page again and again

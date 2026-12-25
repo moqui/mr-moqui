@@ -54,6 +54,12 @@ pub fn closed(mut body: String) -> String {
     body
 }
 
+/// The characters of `line` but for its markers: lines of one part that follow each other share theirs, and
+/// [`Marked::within`] takes what the markers written again come to.
+pub fn size(line: &str) -> usize {
+    line.chars().filter(|ch| !(CLOSE..=LAST).contains(ch)).count()
+}
+
 fn is_opening(ch: char) -> bool {
     (OPEN..=LAST).contains(&ch)
 }

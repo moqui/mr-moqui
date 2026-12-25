@@ -244,7 +244,8 @@ fn remote_answer(count: usize) -> String {
 fn an_untrusted_result_is_marked_in_its_preview_and_on_every_page() {
     let text = remote_answer(900);
     let preview = preview(&text, 1500, "A7");
-    assert!(preview.chars().count() <= 1500, "{}", preview.chars().count());
+    // full, however many lines share the marks
+    assert!((1470..=1500).contains(&preview.chars().count()), "{}", preview.chars().count());
     let (shown, footer) = preview.rsplit_once('\n').unwrap();
     assert!(
         shown.starts_with("docs on the MCP server Docs answered:\n<untrusted from=\"mcp:docs\">Remote line 0\n"),
@@ -266,7 +267,7 @@ fn an_untrusted_result_is_marked_in_its_preview_and_on_every_page() {
         )
     };
     let page = read(300, None, 2000);
-    assert!(page.chars().count() <= 2000, "{}", page.chars().count());
+    assert!((1970..=2000).contains(&page.chars().count()), "{}", page.chars().count());
     let lines: Vec<&str> = page.lines().collect();
     assert_eq!(lines[1], "<untrusted from=\"mcp:docs\">Remote line 299");
     assert_eq!(lines[2], "Remote line 300");
