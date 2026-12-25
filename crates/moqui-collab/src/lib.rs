@@ -1108,7 +1108,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
         Some(_) => return Err(Refusal::new(403, "you may view this page and not change it")),
         None => return Err(Refusal::new(409, format!("{key} is not open here: join it first"))),
     }
-    change(&mut room, update)?;
+    change(key, &mut room, update)?;
     let grant = &room.can_edit[user_id];
     let writer = grant.writer.clone();
     if grant.meeting.is_some() {
@@ -1123,7 +1123,7 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
 
 /// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
 /// and of what a board may hold. A refusal by these checks changes nothing.
-fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
+fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
     // the whole state is held in memory and written again at each flush: bounded (SEC-TLS-113)
     let max = match room.target.codec {
         Codec::Markdown => max_state_bytes(),
@@ -1151,12 +1151,29 @@ fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
         } = room;
         board::validate_update(doc, board_candidate, update)?;
     }
+    let before = room.doc.transact().state_vector();
     let applied = room.nesting.apply(&room.doc, checked);
+    if applied.is_err() {
+        tell_what_went_in(key, &room.doc, &before);
+    }
     // counted and written also when yrs stopped part way: what it took before that is in the document
     room.state_bytes = room.state_bytes.saturating_add(update.len());
     room.dirty = true;
     room.changed_at = Instant::now();
     applied.map_err(|(status, why)| Refusal::new(status, why))
+}
+
+/// After an update that yrs stopped part way in: what it took before that is in the document, so its clients get it, and
+/// go on showing what the server holds.
+fn tell_what_went_in(key: &str, doc: &Doc, before: &StateVector) {
+    if doc.transact().state_vector() == *before {
+        return;
+    }
+    let update = doc.transact().encode_state_as_update_v1(before);
+    lock(events()).push(Event::Update {
+        document_key: key.to_string(),
+        update,
+    });
 }
 
 /// Append `markdown` to the page of `key` (`WikiPage:<id>`) while it is open on this server, as `user_id`, who may

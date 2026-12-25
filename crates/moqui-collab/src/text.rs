@@ -464,14 +464,18 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refus
         nested: crate::nesting::Nested::None,
     };
     let mut nesting = crate::nesting::Nesting::default();
-    nesting
-        .check(&room.doc, shape, update)
-        .and_then(|checked| nesting.apply(&room.doc, checked))
-        .map_err(|(status, why)| Refusal::new(status, why))?;
+    let refused = |(status, why)| Refusal::new(status, why);
+    let checked = nesting.check(&room.doc, shape, update).map_err(refused)?;
+    let before = room.doc.transact().state_vector();
+    let applied = nesting.apply(&room.doc, checked);
+    if applied.is_err() {
+        super::tell_what_went_in(key, &room.doc, &before);
+    }
+    // counted also when yrs stopped part way: what it took before that is in the document
     let size = update.len();
     room.state_bytes = room.state_bytes.saturating_add(size);
     TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
-    Ok(())
+    applied.map_err(refused)
 }
 
 /// An update another server applied: into this server's room, when it has the file open.

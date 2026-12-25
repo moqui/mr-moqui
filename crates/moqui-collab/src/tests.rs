@@ -307,6 +307,30 @@ fn updates_for(key: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// What went into a document is told to its room's clients as one update, which gives another copy the same content;
+/// nothing is told when nothing went in.
+#[test]
+fn what_went_into_a_document_is_told_to_its_clients() {
+    let _serial = serial();
+    let _ = super::take_events();
+    let (doc, copy) = (Doc::new(), Doc::new());
+    let start = type_paragraph(&doc, "First.");
+    copy.transact_mut()
+        .apply_update(Update::decode_v1(&start).unwrap())
+        .unwrap();
+    let before = doc.transact().state_vector();
+    super::tell_what_went_in("WikiPage:told", &doc, &before);
+    assert!(updates_for("WikiPage:told").is_empty());
+    type_paragraph(&doc, "Second.");
+    super::tell_what_went_in("WikiPage:told", &doc, &before);
+    let told = updates_for("WikiPage:told");
+    assert_eq!(told.len(), 1);
+    copy.transact_mut()
+        .apply_update(Update::decode_v1(&told[0]).unwrap())
+        .unwrap();
+    assert_eq!(copy.transact().state_vector(), doc.transact().state_vector());
+}
+
 /// HL-018: an update relayed from another server that has the document open is lost, and that server stored it. The
 /// next tick merges the stored state into the room here and gives its clients what they lack, once; a version saved
 /// here before any tick has another lost edit too.
