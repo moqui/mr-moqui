@@ -1520,7 +1520,8 @@ would post one is refused (a canvas does not post secrets; a password form is a 
   session with its token (`Decider::from_request`; a header login and a session one made are 403), only with the
   activation and an unused nonce of the click (403 without), and only when the user ∩ the agent may run its transition.
   Without `confirm` it runs nothing and answers the held write, `{"ok": false, "confirm": {"method", "path", "transition",
-  "parameters", "argsHash"}}`, which the drawer shows; with `confirm` equal to that `argsHash` (and a new click's nonce)
+  "parameters", "argsHash", "hidden"}}`, which the drawer shows (its path, names and values with a mark for each character
+  that draws nothing or reorders the text, as on an approval card, and `hidden` `{"count", "names"}` of them or null); with `confirm` equal to that `argsHash` (and a new click's nonce)
   it runs it (SEC-AI-02). `{"ok", "data" (the transition's JSON answer),
   "error", "approvalId", "statement", "channel": "canvas"}`; a Mutation the program does not have, or a request the
   gate does not hold (it does not write, the user may not run it), is 200 with `ok` false and the `error`.

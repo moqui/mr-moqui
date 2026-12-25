@@ -33,9 +33,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_lib::object::Value;
+use moqui_lib::visible::Hidden;
 use serde_json::{json, Map, Value as Json};
 
-use crate::approval::{ChangeRow, TargetKind};
+use crate::approval::{hidden_json, marked, ChangeRow, TargetKind};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::screen::{make_render, RenderOptions, RenderOrigin, TransitionGate};
 
@@ -108,6 +109,17 @@ impl HeldMutation {
                 ..ChangeRow::default()
             })
             .collect()
+    }
+
+    /// What the page asks the user to confirm before a click runs it: the write as it is shown, each character that
+    /// draws nothing or reorders the text marked in its path, names and values, as on an approval card, and `hidden`, how
+    /// many there are. The write itself and its hash stay over the values as they are.
+    pub fn confirm(&self) -> Json {
+        let mut hidden = Hidden::default();
+        let (path, parameters) = (json!(self.path), json!(self.parameters));
+        let (path, parameters) = (marked(&path, &mut hidden), marked(&parameters, &mut hidden));
+        json!({"statement": self.statement, "method": self.method, "path": path, "transition": self.held["transition"],
+            "parameters": parameters, "argsHash": self.args_hash(), "hidden": hidden_json(&hidden)})
     }
 
     /// One line for the card and the model.
