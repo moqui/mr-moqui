@@ -710,7 +710,13 @@ fn count_out(doc: &str, member: &Member) {
     if member.follows {
         moqui_collab::follows(doc, false);
     }
-    moqui_collab::leave_as(doc, Some(&member.actor_key()));
+    // the room of a co-edited file is asked for the leave itself, which waits for an update in it: not on a socket's thread
+    let (doc, actor) = (doc.to_string(), member.actor_key());
+    if moqui_collab::text::is_key(&doc) && tokio::runtime::Handle::try_current().is_ok() {
+        tokio::task::spawn_blocking(move || moqui_collab::leave_as(&doc, Some(&actor)));
+    } else {
+        moqui_collab::leave_as(&doc, Some(&actor));
+    }
 }
 
 fn gone_frame(doc: &str, peer: &Json) -> Json {

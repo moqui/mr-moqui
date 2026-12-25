@@ -466,11 +466,7 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refus
     let mut nesting = crate::nesting::Nesting::default();
     let refused = |(status, why)| Refusal::new(status, why);
     let checked = nesting.check(&room.doc, shape, update).map_err(refused)?;
-    let before = room.doc.transact().state_vector();
-    let applied = nesting.apply(&room.doc, checked);
-    if applied.is_err() {
-        super::tell_what_went_in(key, &room.doc, &before);
-    }
+    let (applied, _) = super::apply_and_tell(key, &room.doc, || nesting.apply(&room.doc, checked));
     // counted also when yrs stopped part way: what it took before that is in the document
     let size = update.len();
     room.state_bytes = room.state_bytes.saturating_add(size);

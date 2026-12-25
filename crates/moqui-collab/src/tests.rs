@@ -22,7 +22,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use yrs::types::xml::{XmlElementPrelim, XmlFragment, XmlTextPrelim};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
@@ -307,28 +307,70 @@ fn updates_for(key: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// What went into a document is told to its room's clients as one update, which gives another copy the same content;
-/// nothing is told when nothing went in.
+/// yrs may take a part of an update and stop at what does not fit. The update is refused, and the part is the room's: its
+/// clients are told, and its writer is among those whose changes the next version has.
 #[test]
-fn what_went_into_a_document_is_told_to_its_clients() {
+fn the_part_of_a_refused_update_that_went_in_is_told_and_its_writers() {
     let _serial = serial();
-    let _ = super::take_events();
-    let (doc, copy) = (Doc::new(), Doc::new());
-    let start = type_paragraph(&doc, "First.");
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "dora");
+    login("dora");
+    let space = [
+        ("wikiSpaceId", Value::string("PART")),
+        ("description", Value::string("Part")),
+    ];
+    call("org.moqui.resource.WikiServices.create#WikiSpace", &space);
+    let page = call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        &[
+            ("wikiSpaceId", Value::string("PART")),
+            ("pageName", Value::string("Plan")),
+            ("pageText", Value::string("First.\n\nLast.\n")),
+        ],
+    );
+    let key = format!("WikiPage:{}", to_plain_string(page.get("wikiPageId").unwrap()));
+    let joined = super::join(&key, "dora", &[]).unwrap();
+    let copy = Doc::with_client_id(77);
     copy.transact_mut()
-        .apply_update(Update::decode_v1(&start).unwrap())
+        .apply_update(Update::decode_v1(&joined.update).unwrap())
         .unwrap();
-    let before = doc.transact().state_vector();
-    super::tell_what_went_in("WikiPage:told", &doc, &before);
-    assert!(updates_for("WikiPage:told").is_empty());
-    type_paragraph(&doc, "Second.");
-    super::tell_what_went_in("WikiPage:told", &doc, &before);
-    let told = updates_for("WikiPage:told");
-    assert_eq!(told.len(), 1);
-    copy.transact_mut()
+    let state = copy.transact().state_vector();
+    let fragment = copy.get_or_insert_xml_fragment(super::markdown::FRAGMENT);
+    let write = |at: u32, words: &str| {
+        let mut txn = copy.transact_mut();
+        let paragraph = fragment.insert(&mut txn, at, XmlElementPrelim::empty("paragraph"));
+        paragraph.push_back(&mut txn, XmlTextPrelim::new(words));
+    };
+    // a paragraph, its text and the 14 characters are 0, 1 and 2 to 15; the next paragraph's are 16, 17 and 18 on
+    write(0, "Written first.");
+    let end = fragment.len(&copy.transact());
+    write(end, "Written last.");
+    let mut update = copy.transact().encode_state_as_update_v1(&state);
+    // the last characters are put under one of the first's, which holds nothing
+    let within = |clock: u8| [0, 77, clock];
+    let at = update.windows(3).position(|part| part == within(17)).unwrap();
+    update[at..at + 3].copy_from_slice(&within(5));
+    let _ = super::take_events();
+
+    let refused = super::apply(&key, "dora", &update).unwrap_err();
+    assert_eq!(refused.code, 400, "{}", refused.message);
+    let told = updates_for(&key);
+    assert_eq!(told.len(), 1, "{}", refused.message);
+    let room = super::room_of(&key).unwrap();
+    assert!(super::lock(&room).unsaved.contains("dora"));
+    // one who had the document before shows with what was told what one who joins now does
+    let held = |doc: &Doc| {
+        doc.get_or_insert_xml_fragment(super::markdown::FRAGMENT)
+            .get_string(&doc.transact())
+    };
+    let before = client(&joined);
+    before
+        .transact_mut()
         .apply_update(Update::decode_v1(&told[0]).unwrap())
         .unwrap();
-    assert_eq!(copy.transact().state_vector(), doc.transact().state_vector());
+    assert!(held(&before).contains("Written first."), "{}", held(&before));
+    assert_eq!(held(&before), held(&client(&super::join(&key, "dora", &[]).unwrap())));
 }
 
 /// HL-018: an update relayed from another server that has the document open is lost, and that server stored it. The
@@ -1002,6 +1044,21 @@ fn a_meeting_grant_is_answered_in_memory_and_asked_again_when_the_call_changes()
     let document = client(&joined);
     assert!(super::meeting_allows(&key, &actor, false));
     assert!(super::meeting_allows(&key, &actor, true));
+    // answered, and a member's leave taken, while the room is held over an update
+    let room = super::room_of(&key).unwrap();
+    let held = super::lock(&room);
+    let (tell, told) = std::sync::mpsc::channel();
+    let (doc, who) = (key.clone(), actor.clone());
+    std::thread::spawn(move || {
+        let allows = super::meeting_allows(&doc, &who, true);
+        super::follows(&doc, true);
+        super::follows(&doc, false);
+        super::leave_as(&doc, Some("nobody"));
+        let _ = tell.send(allows);
+    });
+    assert_eq!(told.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+    super::lock(&held.present).members += 1;
+    drop(held);
     assert!(
         !super::meeting_allows(&key, "\0meeting/OTHER/LEG1", false),
         "no grant, no frames"
