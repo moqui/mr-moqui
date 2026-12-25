@@ -184,7 +184,7 @@ pub enum RowKey {
 }
 
 /// A row that was passed over: its line in the file (from 1), the field at fault (empty for the row as a whole), why,
-/// the row's text (at most [`MAX_ROW_TEXT`] bytes) and, where it could be read, what the row was about.
+/// the row's text (each at most [`MAX_ROW_TEXT`] bytes) and, where it could be read, what the row was about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowError {
     pub line: u64,
@@ -201,7 +201,7 @@ impl RowError {
         Self {
             line,
             field: field.to_string(),
-            message: message.into(),
+            message: truncated(&message.into(), MAX_ROW_TEXT).to_string(),
             text: truncated(text, MAX_ROW_TEXT).to_string(),
             key: None,
         }
