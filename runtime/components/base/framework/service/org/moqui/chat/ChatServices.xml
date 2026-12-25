@@ -1209,7 +1209,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: the actors of chatActorIdList as the screens show them: actorMap chatActorId to {chatActorId,
             userId, name, external, network (the bridge type's code), networkName, chatBridgeId}. A local actor's name is its
             user's; an external actor's its display name, else its id on the network. With chatRoomId, a text member of that
-            room (plans/archive/Comms-Messaging.md §18.3 phase 18) is named as the room named them, with textMember and phoneNumber.
+            room (plans/archive/Comms-Messaging.md §18.3 phase 18) is named as the room named them, with textMember and phoneNumber,
+            and the other of a user's conversation with someone on another XMPP server as that user named their contact.
             The caller has checked access.</description>
         <in-parameters><parameter name="chatActorIdList" type="List" required="true"/><parameter name="chatRoomId"/></in-parameters>
         <out-parameters><parameter name="actorMap" type="Map"/></out-parameters>
@@ -1261,6 +1262,14 @@ along with this software (see the LICENSE.md file). If not, see
                     actor.textMember = true
                     if (row.memberName) actor.name = row.memberName
                 }
+            }
+            // a user's conversation with someone on another XMPP server: the user's own name for them (XmppFederation.js)
+            const remote = chatRoomId ? actors.filter((row) => externals[row.chatExternalUserId]?.chatBridgeId === 'XMPP_FEDERATION') : []
+            if (remote.length) {
+                const named = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js')
+                        .execute('conversationNames', {chatRoomIdList: [chatRoomId]}).nameMap[chatRoomId]
+                if (named) for (const row of remote)
+                    if (externals[row.chatExternalUserId].externalUserId === named.remoteJid) actorMap[row.chatActorId].name = named.name
             }
         ]]></script></actions>
     </service>
@@ -1598,6 +1607,9 @@ along with this software (see the LICENSE.md file). If not, see
             const externalLast = rooms.filter((row) => !row.lastMessageUserId && row.lastMessageActorId).map((row) => row.lastMessageActorId)
             const actorNames = externalLast.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalLast).call()?.actorMap || {} : {}
+            const remoteRooms = rooms.filter((row) => !row.lastMessageUserId && actorNames[row.lastMessageActorId]?.chatBridgeId === 'XMPP_FEDERATION')
+            const conversationNames = remoteRooms.length ? ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js')
+                    .execute('conversationNames', {chatRoomIdList: remoteRooms.map((row) => row.chatRoomId)}).nameMap : {}
             const bridgeMap = rooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomBridges')
                     .parameter('chatRoomIdList', rooms.map((row) => row.chatRoomId)).call()?.bridgeMap || {} : {}
             // the unread messages and the mentions of every room the user is in, in one query each
@@ -1639,7 +1651,7 @@ along with this software (see the LICENSE.md file). If not, see
                     lastReadEventSeq: lastRead, unreadCount: unreadCount, mentionCount: mentionCount,
                     lastMessage: row.lastMessageSeq != null && !pastDue.has(row.chatRoomId + ':' + Number(row.lastMessageSeq)) ? {eventSeq: Number(row.lastMessageSeq), senderUserId: row.lastMessageUserId ?? null,
                         senderName: row.lastMessageUserId ? names[row.lastMessageUserId] || row.lastMessageUserId
-                            : (actorNames[row.lastMessageActorId]?.name ?? null),
+                            : (conversationNames[row.chatRoomId]?.name ?? actorNames[row.lastMessageActorId]?.name ?? null),
                         sentDate: toMillis(row.lastMessageDate), snippet: hidden.has(row.lastMessageUserId) ? null : row.lastMessageSnippet ?? null, redacted: row.encrypted !== 'Y' && row.lastMessageSnippet == null, encrypted: row.encrypted === 'Y', hidden: hidden.has(row.lastMessageUserId) || null} : null,
                     encrypted: row.encrypted === 'Y', filtered: filtered,
                     messageTimerSeconds: row.messageTimerSeconds != null ? Number(row.messageTimerSeconds) : null,
@@ -5126,6 +5138,9 @@ along with this software (see the LICENSE.md file). If not, see
             const externalIds = Array.from(new Set(kept.filter((row) => !row.actorUserId && row.chatActorId).map((row) => row.chatActorId)))
             const actors = externalIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalIds).call()?.actorMap || {} : {}
+            const remoteRows = kept.filter((row) => !row.actorUserId && actors[row.chatActorId]?.chatBridgeId === 'XMPP_FEDERATION')
+            const conversationNames = remoteRows.length ? ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js')
+                    .execute('conversationNames', {chatRoomIdList: Array.from(new Set(remoteRows.map((row) => row.chatRoomId)))}).nameMap : {}
             for (const row of kept) {
                 const room = readable[row.chatRoomId]
                 const sealed = !!room.encrypted
@@ -5137,7 +5152,8 @@ along with this software (see the LICENSE.md file). If not, see
                 items.push({chatUserActivityId: row.chatUserActivityId, kind: CODES[row.activityKindEnumId] || null, chatRoomId: row.chatRoomId, roomName: room.roomName ?? null,
                     roomTypeEnumId: room.roomTypeEnumId ?? null, eventSeq: Number(row.eventSeq), messageEventSeq: messageSeq,
                     threadRootEventSeq: summary.threadRootEventSeq ?? null, actorUserId: row.actorUserId ?? null,
-                    actorName: row.actorUserId ? names[row.actorUserId] || row.actorUserId : (actors[row.chatActorId]?.name ?? null),
+                    actorName: row.actorUserId ? names[row.actorUserId] || row.actorUserId
+                        : (conversationNames[row.chatRoomId]?.name ?? actors[row.chatActorId]?.name ?? null),
                     snippet: withheld ? null : summary.snippet ?? null, reactionKey: reaction && !withheld ? reaction.content.key ?? null : null,
                     date: toMillis(row.activityDate), encrypted: sealed,
                     encryptedContent: sealed ? summary.encrypted ?? null : null, encryptedEventSeq: sealed ? summary.encryptedEventSeq ?? null : null,
