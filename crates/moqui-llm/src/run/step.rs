@@ -453,21 +453,22 @@ impl OpenInput {
     }
 }
 
-/// Whether `run`, as a step loaded it, was not narrowed and now is (a message or an answer from a narrowed context marked
-/// it meanwhile, [`super::narrow::mark_queued`]), with such input open: the step must not fold it in un-narrowed.
+/// Whether `run` is narrowed further than the step loaded it (a message or an answer from a narrowed context marked it
+/// meanwhile, [`super::narrow::narrow_by_input`]), with such input open: the step must not fold it in un-narrowed.
 ///
 /// # Errors
 ///
 /// Returns an error when the run cannot be read.
 pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[OpenInput]) -> Result<bool, Error> {
-    if run.narrow_user_id.is_some()
-        || !inputs
-            .iter()
-            .any(|input| matches!(input.kind.as_str(), "message" | "answer"))
+    if !inputs
+        .iter()
+        .any(|input| matches!(input.kind.as_str(), "message" | "answer"))
     {
         return Ok(false);
     }
-    Ok(load_run(facade, &run.run_id)?.is_some_and(|now| now.narrow_user_id.is_some()))
+    Ok(load_run(facade, &run.run_id)?.is_some_and(|now| {
+        now.narrow_scope != run.narrow_scope || (run.narrow_user_id.is_none() && now.narrow_user_id.is_some())
+    }))
 }
 
 /// The run's input not taken yet, oldest first.

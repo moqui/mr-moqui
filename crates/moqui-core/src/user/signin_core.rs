@@ -384,12 +384,15 @@ pub fn sealed_permission_allowed(permission: &str) -> bool {
     narrow_allows(&super::session::narrow_scope().unwrap_or_default(), permission)
 }
 
-/// Whether a narrow credential of `scope` holds the sealed permission `permission` ([`NARROW_ALLOWED`]).
+/// Whether a narrow credential of `scope` holds the sealed permission `permission` ([`NARROW_ALLOWED`]). Several scopes,
+/// separated by commas (an agent run that took messages under more than one credential), hold what each of them does.
 #[must_use]
 pub fn narrow_allows(scope: &str, permission: &str) -> bool {
-    NARROW_ALLOWED
-        .iter()
-        .any(|(allowed, allowed_scope, _)| *allowed == permission && *allowed_scope == scope)
+    scope.split(',').all(|scope| {
+        NARROW_ALLOWED
+            .iter()
+            .any(|(allowed, allowed_scope, _)| *allowed == permission && *allowed_scope == scope)
+    })
 }
 
 fn text(row: &EntityValue, name: &str) -> String {

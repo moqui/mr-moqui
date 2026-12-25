@@ -176,7 +176,9 @@ its parallel reads, sims and previews, the screen session's renders and the page
 writes (each on a context of its own, logged in as the user with authorization on), async and queued service calls (the
 `AgentOrigin` carries it; a stored call whose `agentWithheld` does not read is refused and its job paused), and runs
 started or messages queued from such a run for the same user (`AgentRun.narrowUserId`). MCP, A2A, chat and job runs of
-their own are not narrowed, by design. A run keeps the settings
+their own are not narrowed, by design. A run started, or sent a message or an answer, under a narrow credential (an `ai`
+app password on A2A, a key made for one service) holds from then on only the sealed permissions of that credential's
+scope (`AgentRun.narrowScope`). A run keeps the settings
 and the limit it was started with. Work a service does as another user in a `runAsLogin` scope stays narrowed. A
 service that signs in as another user on the step's own context (`finish#PendingLabelRequests`, a map package's build)
 drops the narrowing for that work; the step then signs the run's user in again, narrowed as before, ahead of its next
