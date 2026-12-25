@@ -68,6 +68,25 @@ test("an item seals and opens in the worker, and a lock forgets every key", asyn
     );
 });
 
+test("two tabs of one user keep the highest revision either opened, and forget a vault together", async () => {
+    await needModule();
+    const tabs = [0, 1].map(() => new window.MoquiVaultClient({ idleMinutes: 0, userId: "tabs-user" }));
+    // what each tab's module answers of an open; only what the client keeps of it is of interest here
+    for (const tab of tabs) tab.call = async (op, args) => ({ revision: args.revision });
+    const open = (tab, itemId, revision) => tab.itemOpen({ vault_id: "v", item_id: itemId, revision });
+    const older = async (tab, rows) => (await tab.revisionsSeen({ vault_id: "v", items: rows.map(([item_id, revision]) => ({ item_id, revision })) })).older;
+    await open(tabs[0], "a", 1);
+    await open(tabs[1], "a", 5);
+    await open(tabs[0], "b", 2);
+    const loadedAnew = new window.MoquiVaultClient({ idleMinutes: 0, userId: "tabs-user" });
+    assert.deepEqual(await older(loadedAnew, [["a", 4], ["b", 1]]), ["a", "b"]);
+    await tabs[1].forgetSeen({ vault_id: "v" });
+    window.dispatchEvent(new StorageEvent("storage", { key: tabs[0].revisionsKey("v"), newValue: null }));
+    await open(tabs[0], "c", 1);
+    assert.deepEqual(await older(tabs[0], [["a", 1], ["b", 1]]), []);
+    window.localStorage.removeItem(tabs[0].revisionsKey("v"));
+});
+
 test("a vault key crosses from one worker to another only through a checked member list", async () => {
     await needModule();
     await vault.lock();

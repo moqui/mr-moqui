@@ -66,6 +66,7 @@
             // localStorage per user (options.userId) and vault, so a page loaded anew keeps it too (§3.12)
             this.revisions = new Map();
             this.userId = o.userId || "";
+            if (!this.native && this.userId && global.addEventListener) global.addEventListener("storage", (event) => this.storeChanged(event));
         }
 
         async fetchChecked(url, integrity) {
@@ -230,20 +231,32 @@
         /** Where a browser keeps the revisions of `vault`'s items it opened; null without a userId (this client only). */
         revisionsKey(vault) { return this.userId ? "moquiVault.revisions." + this.userId + "." + vault : null; }
 
-        /** The highest revision opened of each item of `vault` ({itemId: revision} as a Map), read from localStorage once. */
-        revisionsKept(vault) {
+        /**
+         * The highest revision opened of each item of `vault` ({itemId: revision} as a Map). localStorage is read the first time,
+         * and again (fresh) before a write: another tab may have opened a later one since, and the higher of the two stays.
+         */
+        revisionsKept(vault, fresh) {
             let seen = this.revisions.get(vault);
-            if (seen) return seen;
-            seen = new Map();
+            if (seen && !fresh) return seen;
+            if (!seen) this.revisions.set(vault, seen = new Map());
             try {
                 const key = this.revisionsKey(vault);
                 const kept = key && global.localStorage ? JSON.parse(global.localStorage.getItem(key) || "{}") : {};
-                for (const [itemId, revision] of Object.entries(kept || {})) seen.set(itemId, Number(revision) || 0);
+                for (const [itemId, revision] of Object.entries(kept || {})) {
+                    if ((Number(revision) || 0) > (seen.get(itemId) || 0)) seen.set(itemId, Number(revision));
+                }
             } catch (e) {
                 // a private window or a refused store keeps it for this client only
             }
-            this.revisions.set(vault, seen);
             return seen;
+        }
+
+        /** Another tab had a vault forgotten (forgetSeen), or the site's data was cleared: this one forgets it too. */
+        storeChanged(event) {
+            if (event.newValue != null) return;
+            for (const vault of Array.from(this.revisions.keys())) {
+                if (event.key == null || event.key === this.revisionsKey(vault)) this.revisions.delete(vault);
+            }
         }
 
         /**
@@ -260,7 +273,8 @@
             const kept = seen.get(args.item_id) || 0;
             if (out.revision < kept) return Object.assign(out, { older: true });
             if (out.revision > kept) {
-                seen.set(args.item_id, out.revision);
+                this.revisionsKept(vault, true);
+                if (out.revision > (seen.get(args.item_id) || 0)) seen.set(args.item_id, out.revision);
                 try {
                     const key = this.revisionsKey(vault);
                     if (key && global.localStorage) global.localStorage.setItem(key, JSON.stringify(Object.fromEntries(seen)));
