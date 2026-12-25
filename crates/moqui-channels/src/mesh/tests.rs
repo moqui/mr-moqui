@@ -769,6 +769,45 @@ fn a_prefix_two_contacts_share_is_refused() {
     assert!(bed.messages(&bed.room).is_empty(), "and nothing posted");
 }
 
+/// The bed's room mapped to a channel of its radio, until `thru`.
+fn channel_mapping(bed: &Bed, id: &str, channel: &str, thru: Option<i64>) {
+    let mut fields = vec![
+        ("chatRoomBridgeId", text(id)),
+        ("chatRoomId", text(&bed.room)),
+        ("chatBridgeId", text(BRIDGE)),
+        ("externalRoomId", text(channel)),
+        ("directionEnumId", text("CrbBoth")),
+        ("fromDate", Value::I64(now() - 60_000)),
+    ];
+    if let Some(thru) = thru {
+        fields.push(("thruDate", Value::I64(thru)));
+    }
+    row(&bed.facade, "moqui.chat.ChatRoomBridge", &fields);
+}
+
+#[test]
+fn a_channel_ended_while_the_server_was_down_is_cleared_and_another_s_left_alone() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    *bed.session.borrow_mut() = None;
+    bed.hq.set_channel(1, "#old", hashtag_secret("#old"));
+    bed.hq.set_channel(2, "#mine", hashtag_secret("#mine"));
+    channel_mapping(&bed, "MRB_OLD", "ch:#old", Some(now() - 1_000));
+    channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
+    bed.open();
+    let names = || {
+        let mut names: Vec<String> = (1..8).map(|slot| bed.hq.channel_name(slot)).collect();
+        names.sort();
+        names.retain(|name| !name.is_empty());
+        names
+    };
+    let until = Instant::now() + WAIT;
+    while names() != ["#mine", "#ops"] {
+        assert!(Instant::now() < until, "{:?}", names());
+        bed.step();
+    }
+}
+
 #[test]
 fn a_stranger_is_answered_once_a_day_when_the_radio_says_so_and_silence_otherwise() {
     let bed = bed();

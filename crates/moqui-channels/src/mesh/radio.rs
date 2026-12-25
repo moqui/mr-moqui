@@ -103,6 +103,9 @@ const ACK_KEEP: Duration = Duration::from_secs(120);
 const INBOX_MAX: usize = 1024;
 /// How often the battery, the last frame and the channels are written and checked.
 pub const REFRESH: Duration = Duration::from_secs(60);
+/// How long the radio's channels wait to be tried again when it did not take them all: at first, and at most.
+const CHANNELS_AGAIN: Duration = Duration::from_secs(120);
+const CHANNELS_AGAIN_MAX: Duration = Duration::from_secs(3600);
 /// How often the contacts the radio hears are read (a whole contact list is slow over serial).
 const HEARD_EVERY: Duration = Duration::from_secs(600);
 /// How often a test send an administrator asked for is looked for.
@@ -821,6 +824,10 @@ pub struct Session {
     seeded: bool,
     /// The channel mappings last set on the radio.
     channels: Option<Vec<String>>,
+    /// The channels the radio did not take whole: which were wanted, when they are tried again and the wait after that.
+    channels_again: Option<(Vec<String>, Instant, Duration)>,
+    /// The slots kept from before this session for channels no room has now were cleared.
+    ended_cleared: bool,
     connected: bool,
     /// The direct messages worked so far.
     pub directs: u64,
@@ -863,6 +870,8 @@ impl Session {
             digests: None,
             seeded: false,
             channels: None,
+            channels_again: None,
+            ended_cleared: false,
             connected: false,
             directs: 0,
             care: super::custody::Care::default(),
@@ -1043,6 +1052,7 @@ impl Session {
         }
         note_status(facade, &self.row.chat_bridge_id, true, None);
         self.channels = None;
+        self.channels_again = None;
         self.sync_channels(facade);
         self.keep_addresses();
         self.heard.read = None;
@@ -1086,15 +1096,23 @@ impl Session {
 
     /// The channels the bridge's rooms are mapped to (`ch:<name>`), set on the radio by its driver when they changed
     /// (MeshCore: `ch:Public` on slot 0, the others from 1, each keeping its slot while it is mapped, a `#name` channel's
-    /// secret from its name, another's from the bridge's configuration, a slot left over cleared).
+    /// secret from its name, another's from the bridge's configuration, a slot left over cleared). What the radio did not
+    /// take is tried again after a wait ([`CHANNELS_AGAIN`]), longer each time.
     pub fn sync_channels(&mut self, facade: &EntityFacade) {
-        let rows = match facade.find(MAPPING).and_then(|find| {
-            find.eq("chatBridgeId", Value::string(&self.row.chat_bridge_id))
-                .condition(Condition::is_null("thruDate"))
-                .condition(Condition::like("externalRoomId", Value::string("ch:%")))
-                .disable_authz()
-                .list()
-        }) {
+        let mapped = |ended: bool| {
+            facade.find(MAPPING).and_then(|find| {
+                let find = find
+                    .eq("chatBridgeId", Value::string(&self.row.chat_bridge_id))
+                    .condition(Condition::like("externalRoomId", Value::string("ch:%")));
+                let find = if ended {
+                    find.condition(Condition::IsNotNull("thruDate".into()))
+                } else {
+                    find.condition(Condition::is_null("thruDate"))
+                };
+                find.disable_authz().list()
+            })
+        };
+        let rows = match mapped(false) {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(
@@ -1114,14 +1132,47 @@ impl Session {
         if self.channels.as_ref() == Some(&wanted) || !self.radio.is_connected() {
             return;
         }
+        let wait = match &self.channels_again {
+            Some((of, at, _)) if *of == wanted && Instant::now() < *at => return,
+            Some((of, _, wait)) if *of == wanted => (*wait * 2).min(CHANNELS_AGAIN_MAX),
+            _ => CHANNELS_AGAIN,
+        };
+        // the channels ended while this session did not run: what the radio kept for one is cleared
+        let ended: Vec<String> = if self.ended_cleared {
+            Vec::new()
+        } else {
+            match mapped(true) {
+                Ok(rows) => {
+                    let mut ended: Vec<String> = rows
+                        .values()
+                        .iter()
+                        .filter_map(|row| text(row, "externalRoomId"))
+                        .filter(|room| !wanted.contains(room))
+                        .collect();
+                    ended.sort();
+                    ended.dedup();
+                    ended
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        "Mesh radio of bridge {}: its ended channels were not read: {error}",
+                        self.row.chat_bridge_id
+                    );
+                    Vec::new()
+                }
+            }
+        };
         // nothing goes on a channel meanwhile
         let _setting = write(&self.radio.setting);
         let before: HashMap<String, ChannelRef> = lock(&self.radio.slots).clone();
-        let slots = self.radio.core.sync_channels(&self.bridge, &wanted, &before);
+        let synced = self.radio.core.sync_channels(&self.bridge, &wanted, &before, &ended);
         // one with no slot may have an ended one's at the next look
-        let is_waiting = slots.len() < wanted.len() && before.keys().any(|room| !wanted.contains(room));
-        *lock(&self.radio.slots) = slots;
-        self.channels = (!is_waiting).then_some(wanted);
+        let is_waiting = synced.slots.len() < wanted.len() && before.keys().any(|room| !wanted.contains(room));
+        *lock(&self.radio.slots) = synced.slots;
+        self.ended_cleared |= synced.whole;
+        let is_done = synced.whole && !is_waiting;
+        self.channels_again = (!synced.whole && !is_waiting).then(|| (wanted.clone(), Instant::now() + wait, wait));
+        self.channels = is_done.then_some(wanted);
     }
 
     /// The battery and last frame, the channels when their mappings changed, and every ten minutes what the radio

@@ -32,7 +32,7 @@ use moqui_mesh::meshcore::{hashtag_secret, Command, Connection, Event, MeshCore,
 use moqui_mesh::{unhex, ChannelRef, ConnectOptions, MeshNetwork, NetworkId, NetworkTraits, NodeKey, RadioSettings};
 use serde_json::Value as Json;
 
-use super::{Driver, HeardPosition, RadioDriver};
+use super::{Driver, HeardPosition, RadioDriver, Synced};
 use crate::mesh::radio::{connector_of, RadioRow};
 
 /// The adapter's name.
@@ -110,21 +110,32 @@ fn lora_preset(core: &MeshCore) -> LoraPreset {
     }
 }
 
-/// The slots of the channels the radio has now but the public one's, by their secrets: what it kept while the server did
-/// not run, so what waits on the radio for a channel is still that channel's.
-fn slots_kept(core: &MeshCore, bridge_id: &str, max: u8) -> Vec<(u8, [u8; 16])> {
+/// A slot the radio has set: its number, the channel's name and secret.
+type Kept = (u8, String, [u8; 16]);
+
+/// The slots of the channels the radio has now but the public one's: what it kept while the server did not run, so what
+/// waits on the radio for a channel is still that channel's. False with them when a slot was not read.
+fn slots_kept(core: &MeshCore, bridge_id: &str, max: u8) -> (Vec<Kept>, bool) {
     let mut kept = Vec::new();
     for slot in 1..max {
         match core.request(Command::GetChannel(slot)) {
-            Ok(Reply::Frame(Event::ChannelInfo { secret, .. })) if secret != [0; 16] => kept.push((slot, secret)),
+            Ok(Reply::Frame(Event::ChannelInfo { name, secret, .. })) if secret != [0; 16] => {
+                kept.push((slot, name, secret));
+            }
             Ok(_) => {}
             Err(error) => {
                 tracing::debug!("Mesh radio of bridge {bridge_id}: slot {slot} was not read: {error}");
-                break;
+                return (kept, false);
             }
         }
     }
-    kept
+    (kept, true)
+}
+
+/// Whether the radio has `name` with `secret` on `slot` already, so it is not written again.
+fn is_set(core: &MeshCore, slot: u8, name: &str, secret: [u8; 16]) -> bool {
+    matches!(core.request(Command::GetChannel(slot)),
+        Ok(Reply::Frame(Event::ChannelInfo { name: on, secret: of, .. })) if on == name && of == secret)
 }
 
 /// The slot of each of `wanted` (a room with its channel's secret) from 1 within `max`: the one it has in `before`, else
@@ -168,13 +179,15 @@ fn slots_for<'a>(
 
 impl RadioDriver for MeshCore {
     /// `ch:Public` on slot 0, the others from 1 within the radio's slots, each on the slot it has while it is mapped
-    /// ([`slots_for`]); a slot set before and left over is cleared.
+    /// ([`slots_for`]); a slot set before and left over is cleared, and one the radio kept for a channel of `ended`. A
+    /// channel the radio has that was never this bridge's is left as it is.
     fn sync_channels(
         &self,
         bridge: &BridgeInfo,
         wanted: &[String],
         before: &HashMap<String, ChannelRef>,
-    ) -> HashMap<String, ChannelRef> {
+        ended: &[String],
+    ) -> Synced {
         let bridge_id = &bridge.chat_bridge_id;
         let max = self
             .connection()
@@ -184,24 +197,31 @@ impl RadioDriver for MeshCore {
             .unwrap_or(SLOTS_UNKNOWN)
             .max(1);
         let mut slots: HashMap<String, ChannelRef> = HashMap::new();
+        let mut whole = true;
         let is_public = |room: &str| room.trim_start_matches("ch:").eq_ignore_ascii_case("public");
         let mut channels: Vec<(&str, [u8; 16])> = Vec::new();
         for room in wanted {
             let name = room.trim_start_matches("ch:");
             match channel_secret(bridge, name) {
                 Some(secret) => channels.push((room.as_str(), secret)),
-                None => tracing::error!(
-                    "Mesh radio of bridge {bridge_id}: channel {name} has no secret (channels.{name} in the bridge's configuration, or a #name)"
-                ),
+                None => {
+                    whole = false;
+                    tracing::error!(
+                        "Mesh radio of bridge {bridge_id}: channel {name} has no secret (channels.{name} in the bridge's configuration, or a #name)"
+                    );
+                }
             }
         }
         let numbered: Vec<(&str, [u8; 16])> = channels.iter().copied().filter(|(room, _)| !is_public(room)).collect();
-        let kept = if before.is_empty() && !numbered.is_empty() {
-            slots_kept(self, bridge_id, max)
+        let kept = if (before.is_empty() && !numbered.is_empty()) || !ended.is_empty() {
+            let (kept, read) = slots_kept(self, bridge_id, max);
+            whole &= read;
+            kept
         } else {
             Vec::new()
         };
-        let numbers = slots_for(&numbered, before, &kept, max);
+        let held: Vec<(u8, [u8; 16])> = kept.iter().map(|(slot, _, secret)| (*slot, *secret)).collect();
+        let numbers = slots_for(&numbered, before, &held, max);
         for (room, secret) in channels {
             let name = room.trim_start_matches("ch:");
             let slot = if is_public(room) {
@@ -210,31 +230,57 @@ impl RadioDriver for MeshCore {
                 numbers.get(room).copied()
             };
             let Some(slot) = slot else {
+                whole = false;
                 tracing::warn!(
                     "Mesh radio of bridge {bridge_id}: no slot left for channel {name} ({max} on this radio)"
                 );
                 continue;
             };
-            match self.set_channel(slot, name, secret) {
+            let set = if is_set(self, slot, name, secret) {
+                Ok(())
+            } else {
+                self.set_channel(slot, name, secret)
+            };
+            match set {
                 Ok(()) => {
                     slots.insert(room.to_string(), ChannelRef::Slot(slot));
                 }
                 Err(error) => {
+                    whole = false;
                     tracing::error!(
                         "Mesh radio of bridge {bridge_id}: channel {name} was not set on slot {slot}: {error}"
                     )
                 }
             }
         }
-        for (room, channel) in before {
-            let ChannelRef::Slot(slot) = channel else { continue };
-            if *slot != 0 && !slots.values().any(|kept| kept == channel) {
-                if let Err(error) = self.set_channel(*slot, "", [0; 16]) {
-                    tracing::warn!("Mesh radio of bridge {bridge_id}: slot {slot} ({room}) was not cleared: {error}");
-                }
+        let mut over: Vec<(u8, &str)> = before
+            .iter()
+            .filter_map(|(room, channel)| match channel {
+                ChannelRef::Slot(slot) => Some((*slot, room.as_str())),
+                _ => None,
+            })
+            .collect();
+        for (slot, name, secret) in &kept {
+            let room = ended.iter().find(|room| {
+                let of = room.trim_start_matches("ch:");
+                of == name || channel_secret(bridge, of) == Some(*secret)
+            });
+            if let Some(room) = room.filter(|_| over.iter().all(|(at, _)| at != slot)) {
+                over.push((*slot, room.as_str()));
             }
         }
-        slots
+        // a slot a wanted channel should have (its set failed) is written at the next try, not cleared now
+        let is_wanted = |slot: u8| numbers.values().any(|at| *at == slot);
+        for (slot, room) in over {
+            if slot == 0 || is_wanted(slot) || slots.values().any(|at| *at == ChannelRef::Slot(slot)) {
+                continue;
+            }
+            if let Err(error) = self.set_channel(slot, "", [0; 16]) {
+                whole = false;
+                tracing::warn!("Mesh radio of bridge {bridge_id}: slot {slot} ({room}) was not cleared: {error}");
+            }
+        }
+        Synced { slots, whole }
     }
 
     fn public_channel(&self) -> Option<ChannelRef> {

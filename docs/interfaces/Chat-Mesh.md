@@ -59,7 +59,9 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   from its name: anyone who guesses the name reads it), `ch:Name` a private channel whose 16-byte secret is in the
   bridge's encrypted configuration, `{"channels": {"Name": "<32 hex digits>"}}`. The adapter sets them on the radio's
   slots at connect and when the mappings change; each channel keeps its slot while it is mapped, also over a restart, and
-  nothing is sent on a channel while they are set.
+  nothing is sent on a channel while they are set. One the radio did not take is tried again after two minutes, then
+  after longer waits up to an hour. A mapping that ended leaves its slot empty, also one that ended while the server was
+  down; a channel on the radio that was never this bridge's stays.
 - **In:** a channel's text is `name: text`, written by the sender's radio; the room gets the text from the name before
   the colon, an external person with no key behind it (`name:<name>`), shown as from the mesh and never verified.
 - **Out:** `Sender: text`. The radio puts its own name first (`HQ: Ann: running late`), so the limit counts it: 160
