@@ -187,9 +187,17 @@ pub struct SentShare {
 const KEPT_A_DAY: usize = 10;
 const DAY_MILLIS: i64 = 24 * 60 * 60_000;
 
-/// Keep a share set the instance sent (see the module doc). Refused whole: one past [`KEPT_A_DAY`], a link key that is not the one pinned, a
-/// delivery it did not sign, one to someone who is not a holder now or not to their active key, two to one holder, or
-/// a delivery id taken.
+/// What became of a share set ([`record_shares`]) that is right in itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recorded {
+    Kept,
+    /// Past [`KEPT_A_DAY`], and why: the same set is taken later, so the instance sends it again.
+    Later(String),
+}
+
+/// Keep a share set the instance sent (see the module doc), at most [`KEPT_A_DAY`] in a day. Refused whole: a link key
+/// that is not the one pinned, a delivery it did not sign, one to someone who is not a holder now or not to their active
+/// key, two to one holder, or a delivery id taken.
 pub fn record_shares(
     facade: &EntityFacade,
     instance_id: &str,
@@ -197,7 +205,7 @@ pub fn record_shares(
     set_id: &str,
     threshold: u32,
     shares: &[SentShare],
-) -> Result<(), LibError> {
+) -> Result<Recorded, LibError> {
     let _authz = authz_off();
     let mut row = instance(facade, instance_id)?;
     let link = managed::pinned_link_key(link_public, &field(&row, "linkKeyHash"))
@@ -219,7 +227,7 @@ pub fn record_shares(
         .map(|share| field(share, "setId"))
         .collect();
     if lately.len() >= KEPT_A_DAY {
-        return Err(fail(format!(
+        return Ok(Recorded::Later(format!(
             "AppInstance {instance_id} sent {KEPT_A_DAY} share sets in a day, and this manager takes no more: the last one \
              stands, and a new one is taken a day after the first of them"
         )));
@@ -310,7 +318,7 @@ pub fn record_shares(
         "Instances: AppInstance {instance_id} sent its recovery share set {set_id}: {} shares, {threshold} to unseal",
         shares.len()
     );
-    Ok(())
+    Ok(Recorded::Kept)
 }
 
 /// A holder's confirmation, as the instance checks it.

@@ -386,7 +386,9 @@ over the manager link, not by an attestation posted to its REST:
     `InstanceEnvironment` deploys (`repositoryId`, required), from that CI environment's `cloneUrl`, at a commit its
     pipeline passed; an image at the source repository and revision its `InstanceImage` records (`sourceRepositoryId`,
     `sourceRevision`, written by the pipeline that built it), never a commit a caller names. A major version of
-    Postgres, MySQL or OpenSearch is refused: that upgrade is the kind's own procedure.
+    Postgres, MySQL or OpenSearch is refused: that upgrade is the kind's own procedure. An image is deployed by its
+    name and tag as the row and the action show them, with no digest compared: what the registry has under that tag when
+    the host pulls it is what runs. An `imageName` with a digest (`name@sha256:...`) names the bytes.
   - **Approval.** What it opens of the vault (a host's client key, a registry login, a replaced container's secret
     files, a database's admin login for its backup) is leased, and approving the deploy is opening that lease, unless
     the environment has machine access; a deploy's lease is never approved by its requester. With an approver group,

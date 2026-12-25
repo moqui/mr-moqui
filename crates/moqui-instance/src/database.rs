@@ -190,6 +190,17 @@ fn postgres_tls() -> String {
     )
 }
 
+/// What a script says of a server that shows another certificate than the one on its row, or another name in it.
+const OTHER_CERTIFICATE: &str =
+    "moqui: the certificate of the database server does not match the one on its instance's \
+                                 row, or is not for its name: it is given no login";
+
+/// The shell lines that end a script at once when `$e`, what its client said, is of the server's certificate: waiting
+/// longer changes nothing.
+fn certificate_lines() -> String {
+    format!("case \"$e\" in *[Cc]ertificate*) echo \"{OTHER_CERTIFICATE}\"; exit 4;; esac")
+}
+
 /// The shell lines that wait for the server and define `q`, the admin's client, for a script.
 fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
     let host = plain_word(server.host, "server")?;
@@ -204,14 +215,17 @@ fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
              i=0\n\
              until pg_isready -q -h {host} -p {port} -U {admin}; do i=$((i+1)); \
              if [ $i -ge 120 ]; then echo 'moqui: the database server took no connection'; exit 4; fi; sleep 1; done\n\
-             q() {{ psql -h {host} -p {port} -U {admin} -d postgres -v ON_ERROR_STOP=1 -tAq \"$@\"; }}\n",
-            postgres_tls()
+             q() {{ psql -h {host} -p {port} -U {admin} -d postgres -v ON_ERROR_STOP=1 -tAq \"$@\"; }}\n\
+             e=$(q -c 'SELECT 1' 2>&1 >/dev/null) || {}\n",
+            postgres_tls(),
+            certificate_lines()
         ),
         "mysql" | "mysql8" => format!(
             "q() {{ mysql --defaults-extra-file=/run/secrets/admin.cnf -h {host} -P {port} -N \"$@\"; }}\n\
              i=0\n\
-             until q -e 'SELECT 1' >/dev/null 2>&1; do i=$((i+1)); \
-             if [ $i -ge 120 ]; then echo 'moqui: the database server took no connection'; exit 4; fi; sleep 1; done\n"
+             until e=$(q -e 'SELECT 1' 2>&1 >/dev/null); do i=$((i+1)); {}; \
+             if [ $i -ge 120 ]; then echo 'moqui: the database server took no connection'; exit 4; fi; sleep 1; done\n",
+            certificate_lines()
         ),
         other => return Err(fail(format!("No database kind {other}: postgres or mysql"))),
     })
@@ -220,16 +234,21 @@ fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
 /// A one-shot's secret file: its name and what is in it.
 type SecretFile = (String, Zeroizing<Vec<u8>>);
 
+/// Refused for a server with no certificate on its instance's row: a client cannot tell it from another on its network.
+pub(crate) fn check_certificate(server: &str, certificate: &str) -> Result<(), LibError> {
+    if !certificate.trim().is_empty() {
+        return Ok(());
+    }
+    Err(fail(format!(
+        "The database server {server} has no TLS certificate on its instance's row, so a client cannot tell it from another \
+         on its network and is given no login: provision a server with its tls secret (reasonCode noCertificate)"
+    )))
+}
+
 /// The files a client signs in with: the login's (`.pgpass` for Postgres, an option file for MySQL) and the server's
 /// certificate, which it trusts alone. Refused for a server with no certificate.
 fn login_files(server: Server, login: &AdminLogin) -> Result<Vec<SecretFile>, LibError> {
-    if server.certificate.trim().is_empty() {
-        return Err(fail(format!(
-            "The database server {} has no TLS certificate on its instance's row, so a client cannot tell it from another \
-             on its network and is given no login: provision a server with its tls secret (reasonCode noCertificate)",
-            server.host
-        )));
-    }
+    check_certificate(server.host, server.certificate)?;
     let ca_file = crate::kinds::DATABASE_CA_FILE;
     let own = if server.conf_name == "postgres" {
         let line = Zeroizing::new(format!(
@@ -546,7 +565,7 @@ fn apply_direct(direct: &Direct, statements: &str) -> Result<(), LibError> {
 }
 
 /// The one-shot that signs in to the server as `login` (to `database` on Postgres, `postgres` when none) and does
-/// nothing else: exit 0 when the server takes it, 5 when it refuses it. A rotation's check of the new value at its
+/// nothing else: exit 0 when the server takes it, 5 when it refuses it, 4 when its certificate is another. A rotation's check of the new value at its
 /// source.
 pub fn one_shot_login(server: Server, login: &AdminLogin, database: Option<&str>) -> Result<OneShot, LibError> {
     let host = plain_word(server.host, "server")?;
@@ -568,8 +587,9 @@ pub fn one_shot_login(server: Server, login: &AdminLogin, database: Option<&str>
         other => return Err(fail(format!("No database kind {other}: postgres or mysql"))),
     };
     let script = format!(
-        "set -u\n{sign_in} >/dev/null 2>&1 || {{ echo 'moqui: the login of {user} was refused'; exit 5; }}\n\
-         echo 'moqui: {user} signed in'\n"
+        "set -u\ne=$({sign_in} 2>&1 >/dev/null) || {{ {}; echo 'moqui: the login of {user} was refused'; exit 5; }}\n\
+         echo 'moqui: {user} signed in'\n",
+        certificate_lines()
     );
     Ok(one_shot(script, login_files(server, login)?))
 }
@@ -660,7 +680,9 @@ pub fn create_direct(direct: &Direct, database: &str, user: &str, password: &str
     }
     if !found.is_empty() {
         return Err(fail(format!(
-            "On {}:{}: {}; a provision makes its own and does not take one that is there (reasonCode databaseExists)",
+            "On {}:{}: {}; a removed instance leaves its database and user there, and a provision makes its own and takes \
+             none that is there. When its data is not needed any more, drop both on the server and provision again; or make \
+             a new instance with another id and name (reasonCode databaseExists)",
             direct.host,
             direct.port,
             found.join(", ")

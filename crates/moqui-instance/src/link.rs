@@ -266,7 +266,7 @@ pub fn make_pairing_code(facade: &EntityFacade, instance_id: &str) -> Result<Zer
     check_caller(facade, &row)?;
     if is_removed(&row) {
         return Err(fail(format!(
-            "AppInstance {instance_id} is removed: provision it again, and it pairs by itself"
+            "AppInstance {instance_id} is removed, and its link ended for good: no code pairs it (reasonCode removed)"
         )));
     }
     let _authz = authz_off();
@@ -280,8 +280,7 @@ pub fn make_pairing_code(facade: &EntityFacade, instance_id: &str) -> Result<Zer
     Ok(code)
 }
 
-/// Whether the instance is wanted removed: whoever still shows its link key holds a volume it left, so it is no link's
-/// until a provision wants it running again.
+/// Whether the instance is wanted removed: whoever still shows its link key holds a volume it left, so it is no link's.
 pub(crate) fn is_removed(instance: &EntityValue) -> bool {
     field(instance, "desiredStateEnumId") == "IdsRemoved"
 }
@@ -669,9 +668,33 @@ pub fn note_bootstrap(facade: &EntityFacade, instance_id: &str) -> Result<(), Li
     parts.store(facade)
 }
 
+/// What the manager pinned of a container's link and unseal, of the instance's extensions: its link key, bundle key and
+/// proof key, and what a link of that key offered.
+const PINNED: &[&str] = &[
+    "linkKeyHash",
+    "linkBundleKey",
+    "linkMoveDate",
+    "linkSignPublic",
+    "unsealProofKey",
+    "unsealProofTrust",
+    "unsealKeyPublic",
+    "unsealKeySignature",
+    "unsealKeyExpireMillis",
+];
+
+/// Forgets what was pinned of an instance's container: a new one has a link key of its own, so the old key, which is in
+/// a volume the old one left and in each copy of it, is never this instance's again.
+pub(crate) fn forget_pinned(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
+    let mut parts = Parts::new(instance_id);
+    for name in PINNED {
+        parts.set(name, Value::Null);
+    }
+    parts.store(facade)
+}
+
 /// Writes that `instance_id` is wanted removed, and closes what was open for it: a pairing token or code not used yet,
 /// its link on the member that holds one (at the commit), its bootstrap bundle and the shares that wait for it. Its link
-/// key stays on its row, taken for no link while it is removed ([`is_removed`]).
+/// key and proof key are forgotten ([`forget_pinned`]).
 pub(crate) fn close_removed(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
     let _authz = authz_off();
     let tx = facade.transactions_for(INSTANCE_PAIRING)?;
@@ -696,6 +719,7 @@ pub(crate) fn close_removed(facade: &EntityFacade, instance_id: &str) -> Result<
             parts.set("linkCheckedDate", moqui_core::user::now_value());
         }
         parts.store(facade)?;
+        forget_pinned(facade, instance_id)?;
         tell_key(facade, instance_id, "")
     })?;
     drop_bundle(instance_id);

@@ -17,6 +17,10 @@
 //! people ([`loosened`]) waits as an `InstanceEnvironmentChange` until another member approves it, the row as it was
 //! meanwhile. A group with no other member who could approve has nobody to ask: the change is made. Either way each field's
 //! change is in the audit log.
+//!
+//! An approver group is taken only with a member who can act for it ([`can_act`]). When none is left (they left the group,
+//! or lost INSTANCE_ADMIN or their account), a member of ADMIN who holds INSTANCE_ADMIN changes the environment in their
+//! place ([`check_changer`]), which the log says.
 
 use std::collections::BTreeMap;
 
@@ -31,7 +35,7 @@ use serde_json::{json, Value as Json};
 use crate::actions::{self, DONE, REFUSED, WAITING};
 use crate::common::{
     authz_off, fail, field, find, now, one, out, require_instance_admin, required, rows, Out, Params, ENVIRONMENT,
-    ENVIRONMENT_CHANGE,
+    ENVIRONMENT_CHANGE, INSTANCE_ADMIN,
 };
 use crate::services::{check_indicator, check_vault, prepare, Given};
 
@@ -47,6 +51,7 @@ const FIELDS: &[&str] = &[
     "environmentTypeEnumId",
     "vaultId",
     "approverUserGroupId",
+    "recoveryUserGroupId",
     "requiredPipeline",
     "machineAccess",
     "unsealPolicyEnumId",
@@ -71,6 +76,24 @@ fn check(facade: &EntityFacade, given: &Given) -> Result<(), LibError> {
         ));
     }
     check_vault(facade, given)?;
+    if let Some(group) = given.new_value("approverUserGroupId").filter(|group| !group.is_empty()) {
+        check_group(facade, &group)?;
+        if !members_who(facade, &group, can_act)? {
+            return Err(fail(format!(
+                "Group {group} has no member with an open account who holds {INSTANCE_ADMIN}, so nobody could act in the \
+                 environment or approve for it (reasonCode noApprover)"
+            )));
+        }
+    }
+    if let Some(group) = given.new_value("recoveryUserGroupId").filter(|group| !group.is_empty()) {
+        check_group(facade, &group)?;
+        if !members_who(facade, &group, open_account)? {
+            return Err(fail(format!(
+                "Group {group} has no member with an open account, so nobody could hold a recovery share (reasonCode \
+                 noHolder)"
+            )));
+        }
+    }
     for name in ["singlePersonDeploy", "machineAccess", "automaticRecovery"] {
         check_indicator(given, name)?;
     }
@@ -91,14 +114,74 @@ fn check(facade: &EntityFacade, given: &Given) -> Result<(), LibError> {
     Ok(())
 }
 
-/// The fields of `new` that let more happen with fewer people than `stored`: another or no approver group, vault or
-/// required pipeline, and a person alone, machine access, automatic recovery or an automatic unseal turned on.
+fn check_group(facade: &EntityFacade, group: &str) -> Result<(), LibError> {
+    match one(facade, "moqui.security.UserGroup", "userGroupId", group)? {
+        Some(_) => Ok(()),
+        None => Err(fail(format!("No user group {group} (reasonCode noGroup)"))),
+    }
+}
+
+/// Whether the account of `user` is open. One that could not be read counts as closed, and is logged.
+fn open_account(user: &str) -> bool {
+    match moqui_core::user::user_account_closed(user) {
+        Ok(closed) => !closed,
+        Err(err) => {
+            tracing::error!("Instances: the account of user {user} was not read: {err}");
+            false
+        }
+    }
+}
+
+/// Whether `user`, a member of an environment's approver group, could act for it: an open account that holds
+/// INSTANCE_ADMIN.
+fn can_act(user: &str) -> bool {
+    open_account(user) && moqui_core::user::user_has_permission(user, INSTANCE_ADMIN).unwrap_or(false)
+}
+
+/// Whether a member of `group` now is one that `can` takes.
+fn members_who(facade: &EntityFacade, group: &str, can: impl Fn(&str) -> bool) -> Result<bool, LibError> {
+    let _authz = authz_off();
+    let now = moqui_core::user::now_value();
+    Ok(rows(facade, "moqui.security.UserGroupMember", "userGroupId", group)?
+        .iter()
+        .filter(|member| moqui_core::user::membership_open(member, &now))
+        .any(|member| can(&field(member, "userId"))))
+}
+
+/// The caller may change `environment`: as [`actions::check_caller`], or, when its approver group is gone or has nobody
+/// left who could act for it, as a member of ADMIN, which is logged. The caller's INSTANCE_ADMIN is checked before.
+fn check_changer(facade: &EntityFacade, environment: &EntityValue) -> Result<(), LibError> {
+    let refused = match actions::check_caller(environment) {
+        Ok(()) => return Ok(()),
+        Err(refused) => refused,
+    };
+    let group = field(environment, "approverUserGroupId");
+    if !moqui_core::user::is_in_group("ADMIN").unwrap_or(false) || members_who(facade, &group, can_act)? {
+        return Err(refused);
+    }
+    tracing::warn!(
+        "Instances: user {}, a member of ADMIN and not of group {group}, changes environment {}: nobody in the group could",
+        moqui_core::user::current_user_id()?.unwrap_or_default(),
+        field(environment, "environmentId")
+    );
+    Ok(())
+}
+
+/// The fields of `new` that let more happen with fewer people than `stored`: another or no approver group, recovery
+/// group, vault, required pipeline or unseal method, and a person alone, machine access, automatic recovery or an
+/// automatic unseal turned on.
 fn loosened(stored: &EntityValue, new: &EntityValue) -> Vec<&'static str> {
     let changed = |name: &&'static str| field(stored, name) != field(new, name);
-    let mut fields: Vec<&'static str> = ["approverUserGroupId", "vaultId", "requiredPipeline"]
-        .into_iter()
-        .filter(changed)
-        .collect();
+    let mut fields: Vec<&'static str> = [
+        "approverUserGroupId",
+        "recoveryUserGroupId",
+        "vaultId",
+        "requiredPipeline",
+        "unsealMethod",
+    ]
+    .into_iter()
+    .filter(changed)
+    .collect();
     fields.extend(
         ["singlePersonDeploy", "machineAccess", "automaticRecovery"]
             .into_iter()
@@ -119,20 +202,14 @@ fn asks_another(facade: &EntityFacade, environment: &EntityValue) -> Result<Opti
         return Ok(None);
     }
     let caller = moqui_core::user::current_user_id()?.unwrap_or_default();
-    let now = moqui_core::user::now_value();
-    Ok(rows(facade, "moqui.security.UserGroupMember", "userGroupId", &group)?
-        .iter()
-        .filter(|member| moqui_core::user::membership_open(member, &now))
-        .map(|member| field(member, "userId"))
-        .any(|user| user != caller && actions::check_user(environment, &user).is_ok())
-        .then_some(caller))
+    Ok(members_who(facade, &group, |user| user != caller && can_act(user))?.then_some(caller))
 }
 
-/// `store#InstanceEnvironment`.
+/// `store#InstanceEnvironment`: by [`check_changer`].
 pub(crate) fn store_instance_environment(params: &Params, facade: &EntityFacade) -> Out {
     let given = prepare(facade, params, ENVIRONMENT, "environmentId", FIELDS)?;
     if let Some(stored) = &given.existing {
-        actions::check_caller(stored)?;
+        check_changer(facade, stored)?;
         let loosened = loosened(stored, &given.row);
         if !loosened.is_empty() {
             if let Some(user) = asks_another(facade, stored)? {

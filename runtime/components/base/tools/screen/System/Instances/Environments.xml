@@ -60,7 +60,14 @@ along with this software (see the LICENSE.md file). If not, see
                         <entity-find entity-name="moqui.security.vault.Vault"><econdition field-name="vaultKindEnumId" value="VkOperational"/>
                             <order-by field-name="vaultName"/></entity-find></entity-options></drop-down>
                 </default-field></field>
-                <field name="approverUserGroupId"><default-field title="Approver group"><text-line size="30"/></default-field></field>
+                <field name="approverUserGroupId"><default-field title="Approver group" tooltip="Its members act in the environment and approve for it: at least one has an open account and the INSTANCE_ADMIN permission">
+                    <drop-down allow-empty="true"><entity-options key="${userGroupId}" text="${description || userGroupId}">
+                        <entity-find entity-name="moqui.security.UserGroup"><order-by field-name="description"/></entity-find></entity-options></drop-down>
+                </default-field></field>
+                <field name="recoveryUserGroupId"><default-field title="Recovery group" tooltip="Its members hold the recovery shares of the environment's instances, one each">
+                    <drop-down allow-empty="true"><entity-options key="${userGroupId}" text="${description || userGroupId}">
+                        <entity-find entity-name="moqui.security.UserGroup"><order-by field-name="description"/></entity-find></entity-options></drop-down>
+                </default-field></field>
                 <field name="requiredPipeline"><default-field title="Required pipeline"><text-line size="30"/></default-field></field>
                 <field name="machineAccess"><default-field title="Machine access" tooltip="Its operations use the items the vault gave it, with no approver">
                     <drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
@@ -93,6 +100,20 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="environmentTypeEnumId"><default-field title="Type">
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
             <field name="vaultId"><default-field title="Vault"><display/></default-field></field>
+            <field name="approverUserGroupId"><default-field title="Approver group">
+                <container-dialog id="Approvers_${environmentId}" button-text="${approverUserGroupId || 'None'}">
+                    <label type="p" text="A change by a member of the group waits for another member. When nobody in the group could act any more, a member of ADMIN names another group here."/>
+                    <!-- hemp: tools:outline/InstanceSetup#e3p88 -->
+                    <form-single name="StoreApprovers" transition="storeEnvironment">
+                        <field name="environmentId"><default-field><hidden/></default-field></field>
+                        <field name="approverUserGroupId"><default-field title="Approver group" tooltip="Its members act in the environment and approve for it: at least one has an open account and the INSTANCE_ADMIN permission">
+                            <drop-down allow-empty="true"><entity-options key="${userGroupId}" text="${description || userGroupId}">
+                                <entity-find entity-name="moqui.security.UserGroup"><order-by field-name="description"/></entity-find></entity-options></drop-down>
+                        </default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
             <field name="machineAccess"><default-field title="Machine access"><display/></default-field></field>
             <field name="requiredPipeline"><default-field title="Pipeline"><display/></default-field></field>
             <field name="leaseLimitMinutes"><default-field title="Lease limit"><display/></default-field></field>

@@ -401,15 +401,24 @@ fn plain(name: &str) -> String {
         .collect()
 }
 
-/// The network of an environment's instances: `moqui-<id>`, its id lowered and each character a network's name does not
-/// take `_`; with a hash of the id after it when that is the network of another environment's instances.
+/// The network of an environment's instances: the one they have; for the first, `moqui-<id>`, its id lowered and each
+/// character a network's name does not take `_`, with a hash of the id after it when that is the network of another
+/// environment's instances.
 fn network_of(facade: &EntityFacade, environment_id: &str) -> Result<String, LibError> {
     use sha2::Digest as _;
+    let shared = |name: &str| -> Result<bool, LibError> {
+        Ok(rows(facade, crate::common::APP_INSTANCE, "networkName", name)?
+            .iter()
+            .any(|row| field(row, "environmentId") != environment_id))
+    };
+    for row in rows(facade, crate::common::APP_INSTANCE, "environmentId", environment_id)? {
+        let own = field(&row, "networkName");
+        if !own.is_empty() && !shared(&own)? {
+            return Ok(own);
+        }
+    }
     let name = format!("moqui-{}", plain(environment_id).to_ascii_lowercase());
-    let taken = rows(facade, crate::common::APP_INSTANCE, "networkName", &name)?
-        .iter()
-        .any(|row| field(row, "environmentId") != environment_id);
-    Ok(if taken {
+    Ok(if shared(&name)? {
         let hash = moqui_vault::text::hex(&sha2::Sha256::digest(environment_id.as_bytes()));
         format!("{name}-{}", hash.get(..12).unwrap_or(&hash))
     } else {

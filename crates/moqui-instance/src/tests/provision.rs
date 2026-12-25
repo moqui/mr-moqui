@@ -973,7 +973,8 @@ fn an_environment_has_a_network_of_its_own() {
     let second = postgres("env-net_a", "pg-net2");
     assert_eq!(network(&first), "moqui-env_net_a");
     assert!(network(&second).starts_with("moqui-env_net_a-"), "{}", network(&second));
-    assert_eq!(network(&postgres("env-net.a", "pg-net3")), network(&first));
+    let other = postgres("env-net.a", "pg-net3");
+    assert_eq!(network(&other), network(&first));
     assert_eq!(network(&postgres("env-net_a", "pg-net4")), network(&second));
     for id in [&first, &second] {
         crate::provision::provision(&facade, &registry, id, None).unwrap();
@@ -988,6 +989,12 @@ fn an_environment_has_a_network_of_its_own() {
     super::set_instance(&facade, &third, &[("networkName", Value::string(&taken))]);
     let refused = crate::provision::provision(&facade, &registry, &third, None).unwrap_err();
     assert!(refused.message().contains("networkTaken"), "{refused}");
+    // an environment stays on the network its instances have, also once the plain name is free
+    super::set_instance(&facade, &third, &[("networkName", Value::string(network(&second)))]);
+    for id in [&first, &other] {
+        super::set_instance(&facade, id, &[("networkName", Value::string("moqui-elsewhere"))]);
+    }
+    assert_eq!(network(&postgres("env-net_a", "pg-net6")), network(&second));
 }
 
 /// A removal asks for the lock of the database user its provision made, and never waits for it: an approver opens the
@@ -1130,6 +1137,123 @@ fn stop_start_and_remove_go_through_the_host_type_and_the_reconcile_job_observes
     for verb in ["IatProvision", "IatStop", "IatStart", "IatRemove"] {
         assert!(verbs.contains(&verb.to_string()), "{verbs:?}");
     }
+}
+
+/// A removal that stopped once the container was gone is finished by asking for it again. What it kept is named when the
+/// instance is provisioned again, which takes none of it, pins nothing of the old container, and leaves it removed when it
+/// fails.
+#[test]
+fn a_removed_instance_is_provisioned_again_as_a_new_one() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "again", FakeEngine::docker());
+    create(
+        &facade,
+        "moqui.server.instance.InstanceImage",
+        json!({ "instanceImageId": "BrokenPg", "instanceKindId": "postgres", "imageName": "broken" }),
+    );
+    let pg = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_image_id: "Postgres18".to_string(),
+            instance_name: "pg-again".to_string(),
+            ..NewInstance::default()
+        },
+    );
+    login(&fleet.vault.maker.user);
+    let registry = lease::registry(ctx.factory());
+    let of = |name: &str| field_of(&facade, INSTANCE, "appInstanceId", &pg, name);
+    crate::provision::provision(&facade, &registry, &pg, None).unwrap();
+
+    // as a removal that failed after the container went leaves it
+    let container = of("instanceUuid");
+    fleet.engine.host().remove_container(&container, false).unwrap();
+    super::set_instance(
+        &facade,
+        &pg,
+        &[("instanceUuid", Value::Null), ("linkKeyHash", Value::string("fp-old"))],
+    );
+    sys(|| crate::lifecycle::act(&facade, &registry, &pg, "remove", None, false)).unwrap();
+    assert_eq!(
+        (of("desiredStateEnumId"), of("linkKeyHash")),
+        ("IdsRemoved".into(), String::new())
+    );
+
+    let refused = || {
+        let refused = crate::provision::provision(&facade, &registry, &pg, None).unwrap_err();
+        assert_eq!(of("desiredStateEnumId"), "IdsRemoved");
+        refused.message().to_string()
+    };
+    assert!(refused().contains("depositKept"), "{}", refused());
+    sys(|| {
+        for item in crate::common::rows(
+            &facade,
+            "moqui.security.vault.VaultItem",
+            "vaultId",
+            &fleet.vault.vault_id,
+        )
+        .unwrap()
+        {
+            item.delete(&facade).unwrap();
+        }
+    });
+    assert!(refused().contains("volumeKept"), "{}", refused());
+    for (volume, _) in fleet.engine.volumes() {
+        fleet.engine.host().remove_volume(&volume).unwrap();
+    }
+    set_row(
+        &facade,
+        INSTANCE,
+        "appInstanceId",
+        &pg,
+        &[("instanceImageId", "BrokenPg")],
+    );
+    assert!(refused().contains("unwell"), "{}", refused());
+
+    set_row(
+        &facade,
+        INSTANCE,
+        "appInstanceId",
+        &pg,
+        &[("instanceImageId", "Postgres18")],
+    );
+    super::set_instance(&facade, &pg, &[("linkKeyHash", Value::string("fp-old"))]);
+    crate::provision::provision(&facade, &registry, &pg, None).unwrap();
+    assert_eq!(
+        (of("desiredStateEnumId"), of("linkKeyHash")),
+        ("IdsRunning".into(), String::new())
+    );
+}
+
+/// An action whose lease is over, with nothing left that waits for it, is marked failed by the reconcile job, and one
+/// whose lease has time goes on waiting.
+#[test]
+fn an_action_that_nothing_waits_for_any_more_is_marked_failed() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "left", FakeEngine::docker());
+    let now = moqui_core::user::now_millis();
+    let waiting = |lease: &str, expires: i64| {
+        create(
+            &facade,
+            "moqui.security.vault.VaultLease",
+            json!({ "leaseId": lease, "vaultId": fleet.vault.vault_id, "expireMillis": expires }),
+        );
+        create(
+            &facade,
+            ACTION,
+            json!({ "instanceActionId": format!("A-{lease}"), "appInstanceId": "any", "actionEnumId": "IatLockDatabase",
+                    "statusId": crate::actions::WAITING, "leaseId": lease, "startDate": now }),
+        );
+    };
+    waiting("lease-over", now - 3_600_000);
+    waiting("lease-open", now + 3_600_000);
+    sys(|| crate::reconcile::reconcile(&facade)).unwrap();
+    let of = |lease: &str, name: &str| field_of(&facade, ACTION, "instanceActionId", &format!("A-{lease}"), name);
+    assert_eq!(of("lease-over", "statusId"), crate::actions::FAILED);
+    assert!(of("lease-over", "report").contains("Ask for the action again"));
+    assert!(!of("lease-over", "endDate").is_empty());
+    assert_eq!(of("lease-open", "statusId"), crate::actions::WAITING);
 }
 
 #[test]

@@ -488,10 +488,10 @@ fn a_changed_link_key_is_told_at_its_commit() {
     assert_eq!(state(), "revoked");
 }
 
-/// A removed instance's link key is no link's, its code pairs nothing and its link is told to close; an instance wanted
-/// running again links with the key it has.
+/// A removed instance's link key is no link's, its code pairs nothing and its link is told to close; that key is not taken
+/// again once the instance is wanted running again, whose new container pairs with one of its own.
 #[test]
-fn a_removed_instance_links_again_only_once_it_is_provisioned_again() {
+fn a_removed_instances_link_key_is_never_taken_again() {
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     let (environment, _) = rows(&facade, "gone");
@@ -527,7 +527,10 @@ fn a_removed_instance_links_again_only_once_it_is_provisioned_again() {
         "gone-a",
         &[("desiredStateEnumId", moqui_lib::object::Value::string("IdsRunning"))],
     );
-    assert_eq!(known(), (true, true, true, true));
+    assert_eq!(known(), (false, false, false, false));
+    for name in ["linkKeyHash", "linkBundleKey", "linkSignPublic", "unsealProofKey"] {
+        assert_eq!(state(name), "", "{name}");
+    }
 }
 
 /// A confirmation of a move that no link used holds for the hours of `manage@address-confirm-hours`, or without an end

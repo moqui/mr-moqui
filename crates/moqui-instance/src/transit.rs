@@ -328,7 +328,8 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
             report.push_str(&format!(", approved by {approver}"));
             crate::actions::finish(facade, &field(&action, "instanceActionId"), DONE, &report)?;
         }
-        None if lately(facade, ask.instance_id, DONE)?.len() < ACTIONS_KEPT => {
+        // one from a new address always has its row
+        None if new_address || lately(facade, ask.instance_id, DONE)?.len() < ACTIONS_KEPT => {
             record(facade, ask, DONE, &report)?;
         }
         // its earlier ones say enough of an instance that unseals again and again

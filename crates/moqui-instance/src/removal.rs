@@ -16,8 +16,9 @@
 //! asked): the instance keeps its link key and its database's password there.
 //!
 //! - **Its link.** An instance wanted removed is no link's and gets no unseal by transit, whatever key it shows
-//!   ([`crate::link::is_removed`], [`crate::link::close_removed`]); a provision that wants it running again gives both
-//!   back.
+//!   ([`crate::link::is_removed`]), and the link key and proof key the manager pinned are forgotten
+//!   ([`crate::link::close_removed`]): a provision makes a container with a key of its own, and the old one stays a
+//!   stranger's.
 //! - **Its database user.** The user the provision made is locked on its server: it signs in no more, and its database
 //!   stays as it is. That opens the server's admin login, so it is an action of its own (`IatLockDatabase`,
 //!   [`lock`]) after the removal, which it never holds up: it runs at once under the environment's machine access, or

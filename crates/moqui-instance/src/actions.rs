@@ -165,6 +165,71 @@ pub(crate) fn start_waiting(facade: &EntityFacade, action_id: &str, report: &str
     })
 }
 
+/// Ends the action `action_id` as failed with `why`, in the step that takes it out of waiting ([`take_waiting`]): it is
+/// never seen running, and one that runs or ended is left as it is. True when it was waiting.
+fn fail_waiting(facade: &EntityFacade, action_id: &str, why: &str) -> Result<bool, LibError> {
+    let mut ended = None;
+    take_waiting(facade, action_id, |row| {
+        set_end(facade, row, FAILED, why);
+        ended = Some(row.clone());
+        Ok(())
+    })?;
+    if let Some(row) = &ended {
+        crate::monitor::note_action_end(facade, row, FAILED);
+    }
+    Ok(ended.is_some())
+}
+
+/// Marks as failed each action that waits for a lease which ended, or whose time passed, a while ago: the thread that
+/// waited for it is gone (its server was stopped or started again), so nothing runs it. How many.
+pub(crate) fn end_abandoned(facade: &EntityFacade) -> Result<usize, LibError> {
+    /// A waiting thread ends its action itself at the lease's time limit: longer after it, none does.
+    const GONE_MILLIS: i64 = 5 * 60_000;
+    let past = moqui_core::user::now_millis() - GONE_MILLIS;
+    let mut ended = 0;
+    let waiting = find(facade, ACTION)?
+        .eq("statusId", Value::string(WAITING))
+        .list()?
+        .into_values();
+    for action in waiting {
+        let (action_id, lease_id) = (field(&action, "instanceActionId"), field(&action, "leaseId"));
+        if lease_id.is_empty() {
+            continue;
+        }
+        let done = (|| -> Result<bool, LibError> {
+            let over = one(facade, "moqui.security.vault.VaultLease", "leaseId", &lease_id)?.is_none_or(|lease| {
+                let ended_at = lease.get("endedDate").and_then(moqui_core::user::value_millis);
+                let limit = field(&lease, "expireMillis").parse::<i64>().unwrap_or(0);
+                ended_at.unwrap_or(limit) < past
+            });
+            if !over {
+                return Ok(false);
+            }
+            fail_waiting(
+                facade,
+                &action_id,
+                &format!(
+                    "nothing was done: lease {lease_id} is over, and the server that waited for it was stopped or started \
+                     again. Ask for the action again"
+                ),
+            )
+        })();
+        match done {
+            Ok(true) => {
+                ended += 1;
+                tracing::error!(
+                    "Instances: action {action_id} on AppInstance {} waited for lease {lease_id}, which is over, and nothing \
+                     runs it any more: it is marked failed; ask for it again",
+                    field(&action, "appInstanceId")
+                );
+            }
+            Ok(false) => {}
+            Err(err) => tracing::error!("Instances: the waiting action {action_id} was not looked at: {err}"),
+        }
+    }
+    Ok(ended)
+}
+
 /// Ends an action that waits for its lease (Monitor cancelled or timed out its recovery action): marked failed with
 /// `why`, and its lease ended, so its waiting thread runs nothing. True when it was waiting; an action that runs or
 /// ended is left as it is.
@@ -177,10 +242,9 @@ pub fn cancel_waiting(
     let Some(row) = one(facade, ACTION, "instanceActionId", action_id)? else {
         return Err(fail(format!("No InstanceAction {action_id}")));
     };
-    if !start_waiting(facade, action_id, why)? {
+    if !fail_waiting(facade, action_id, why)? {
         return Ok(false);
     }
-    finish(facade, action_id, FAILED, why)?;
     let lease_id = field(&row, "leaseId");
     if !lease_id.is_empty() {
         if let Err(err) = registry.end(facade, &lease_id) {
@@ -223,26 +287,27 @@ pub fn check_user(environment: &EntityValue, user_id: &str) -> Result<(), LibErr
     )))
 }
 
-/// Changes an action's state, with its report and the instance's version after it.
-pub fn finish(facade: &EntityFacade, action_id: &str, status: &str, report: &str) -> Result<(), LibError> {
-    let Some(mut row) = one(facade, ACTION, "instanceActionId", action_id)? else {
-        return Err(fail(format!("No InstanceAction {action_id}")));
-    };
+/// Sets an action's state on its row, with its report, the instance's version after it and, when it ended, when.
+fn set_end(facade: &EntityFacade, row: &mut EntityValue, status: &str, report: &str) {
     row.set("statusId", Value::string(status));
     if !report.is_empty() {
         row.set("report", Value::string(report));
     }
-    if let Ok(Some(instance)) = one(
-        facade,
-        crate::common::INSTANCE_DETAIL,
-        "appInstanceId",
-        &field(&row, "appInstanceId"),
-    ) {
+    let instance_id = field(row, "appInstanceId");
+    if let Ok(Some(instance)) = one(facade, crate::common::INSTANCE_DETAIL, "appInstanceId", &instance_id) {
         row.set("versionAfter", Value::string(field(&instance, "imageHash")));
     }
     if status != WAITING && status != RUNNING {
         row.set("endDate", now());
     }
+}
+
+/// Changes an action's state, with its report and the instance's version after it.
+pub fn finish(facade: &EntityFacade, action_id: &str, status: &str, report: &str) -> Result<(), LibError> {
+    let Some(mut row) = one(facade, ACTION, "instanceActionId", action_id)? else {
+        return Err(fail(format!("No InstanceAction {action_id}")));
+    };
+    set_end(facade, &mut row, status, report);
     row.update(facade)?;
     crate::monitor::note_action_end(facade, &row, status);
     Ok(())
@@ -647,17 +712,19 @@ pub fn wait_then_run(
                 }
                 // running: a cancel from here on leaves it to end as it does; one before it ended the action, which runs
                 // nothing
-                if !start_waiting(&facade, &waiting_action, "its lease is open: running")? {
-                    if opened.is_ok() {
-                        end_lease(
-                            &facade,
-                            &registry,
-                            &Opened {
-                                lease_id: Some(thread_lease.clone()),
-                                ..Opened::default()
-                            },
-                        );
-                    }
+                let started = start_waiting(&facade, &waiting_action, "its lease is open: running");
+                if !matches!(started, Ok(true)) && opened.is_ok() {
+                    // nothing runs under it: one cancelled, or whose row was not written
+                    end_lease(
+                        &facade,
+                        &registry,
+                        &Opened {
+                            lease_id: Some(thread_lease.clone()),
+                            ..Opened::default()
+                        },
+                    );
+                }
+                if !started? {
                     return Ok(None);
                 }
                 opened?;

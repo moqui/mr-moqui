@@ -186,15 +186,21 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::environments::store_instance_environment"
             allow-remote="false">
-        <description>Make or change an environment: its operational vault, approvers, required pipeline, machine access (Y
-            lets its operations run under the vault's machine access for it, with no approver), unseal policy and method,
-            transport and lease time limit. A given parameter that is empty clears its field. One that names an approver
-            group is changed only by its members, and a change that lets more happen with fewer people (another or no
-            approver group, vault or required pipeline; single-person deploys, machine access, automatic recovery or an
-            automatic unseal turned on) waits, whole, for another member (approve#InstanceEnvironmentChange) when the
-            group has one who could approve it: environmentChangeId is then the change that waits.</description>
+        <description>Make or change an environment: its operational vault, approvers, recovery holders, required pipeline,
+            machine access (Y lets its operations run under the vault's machine access for it, with no approver), unseal
+            policy and method, transport and lease time limit. A given parameter that is empty clears its field. An
+            approver group has a member with an open account who holds INSTANCE_ADMIN (noApprover), a recovery group one with
+            an open account (noHolder). One that names an approver group is changed only by its members, or, once none of
+            them could act, by a member of ADMIN (logged). A change that lets more happen with fewer people (another or no
+            approver group, recovery group, vault, required pipeline or unseal method; single-person deploys, machine
+            access, automatic recovery or an automatic unseal turned on) waits, whole, for another member
+            (approve#InstanceEnvironmentChange) when the group has one who could approve it: environmentChangeId is then the
+            change that waits.</description>
         <in-parameters>
-            <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk"/>
+            <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk">
+                <!-- a pause of its rollouts is Monitor's recovery step to make and end -->
+                <exclude field-name="rolloutPausedDate"/><exclude field-name="rolloutPausedReason"/>
+            </auto-parameters>
             <parameter name="environmentId" required="true"/>
         </in-parameters>
         <out-parameters>

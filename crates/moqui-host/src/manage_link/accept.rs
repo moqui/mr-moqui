@@ -1613,12 +1613,17 @@ impl Manager for Service {
             })
             .collect();
         let (set_id, threshold, link_public) = (request.set_id, request.threshold, request.link_public);
-        self.server
+        let recorded = self
+            .server
             .on_pool(move |facade| {
                 moqui_instance::shares::record_shares(facade, &instance, &link_public, &set_id, threshold, &sent)
             })
             .await?;
-        Ok(Response::new(SharesReply {}))
+        match recorded {
+            moqui_instance::shares::Recorded::Kept => Ok(Response::new(SharesReply {})),
+            // not a refusal of the set: the instance keeps it and sends it again
+            moqui_instance::shares::Recorded::Later(why) => Err(Status::resource_exhausted(why)),
+        }
     }
 
     async fn rotate_proof(

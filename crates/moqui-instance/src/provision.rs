@@ -211,6 +211,8 @@ enum Made {
         host: EntityValue,
         instance_id: String,
         container: String,
+        /// The instance's desired state before this provision, which an undo puts back.
+        desired: Value,
     },
 }
 
@@ -325,20 +327,28 @@ fn pair_helper(facade: &EntityFacade, step: &Step, name: &str, base: &str, boots
 }
 
 /// What is refused before anything is made: a volume that is there already (an earlier instance's data, with its own
-/// credentials), and a credential an earlier provision deposited and did not undo.
+/// credentials), and a credential that is in the vault already (a removed instance's, or an earlier provision's that was
+/// not undone).
 fn preflight(facade: &EntityFacade, plan: &Plan) -> Result<(), LibError> {
     for step in &plan.steps {
         let id = step.id();
-        if let Some(secret) = step
-            .secrets
-            .iter()
-            .find(|secret| field(secret, "generated") == "Y" && !field(secret, "depositedDate").is_empty())
-        {
-            return Err(fail(format!(
-                "AppInstance {id}: {} was deposited by an earlier provision that did not finish: withdraw the item in \
-                 System › Vaults and clear its binding before provisioning again (reasonCode depositKept)",
-                field(secret, "bindingKey")
-            )));
+        for secret in step.secrets.iter().filter(|secret| field(secret, "generated") == "Y") {
+            let binding = field(secret, "bindingKey");
+            // the item a member deleted is no more in the way, whenever it was deposited
+            let kept = crate::common::find(facade, "moqui.security.vault.VaultItem")?
+                .eq("vaultId", Value::string(&plan.vault_id))
+                .eq("bindingKey", Value::string(&binding))
+                .one()?
+                .is_some();
+            if kept {
+                return Err(fail(format!(
+                    "AppInstance {id}: {binding} is in vault {} already, of this instance before it was removed or of a \
+                     provision that was not undone, and may be the only way to what is left of it. When that is not needed \
+                     any more, delete the item in your vault client and provision again; or make a new instance with \
+                     another id and name (reasonCode depositKept)",
+                    plan.vault_id
+                )));
+            }
         }
         let volumes = rows(facade, INSTANCE_VOLUME, "appInstanceId", &id)?;
         if volumes.is_empty() {
@@ -349,8 +359,10 @@ fn preflight(facade: &EntityFacade, plan: &Plan) -> Result<(), LibError> {
             let name = field(&volume, "volumeName");
             if host.inspect_volume(&name)?.is_some() {
                 return Err(fail(format!(
-                    "AppInstance {id}: the volume {name} is there already, with an earlier instance's data and \
-                     credentials: remove it, or give the instance another name (reasonCode volumeKept)"
+                    "AppInstance {id}: the volume {name} is on its host already, kept when this instance was removed or \
+                     left by another, with that one's data and credentials, which a provision does not take. Recover by \
+                     hand what you need of it, remove the volume on the host and provision again; or make a new instance \
+                     with another id and name (reasonCode volumeKept)"
                 )));
             }
         }
@@ -366,20 +378,17 @@ fn undo(facade: &EntityFacade, made: Vec<Made>, report: &mut Vec<String>) {
                 host,
                 instance_id,
                 container,
+                desired,
             } => {
                 let done = connect_host(&host)
                     .and_then(|host| host.remove_container(&container, true))
                     .and_then(|()| {
                         crate::link::drop_bundle(&instance_id);
                         let mut row = plan::instance(facade, &instance_id)?;
-                        for name in [
-                            "instanceUuid",
-                            "pairingTokenHash",
-                            "pairingTokenExpireDate",
-                            "desiredStateEnumId",
-                        ] {
+                        for name in ["instanceUuid", "pairingTokenHash", "pairingTokenExpireDate"] {
                             row.set(name, Value::Null);
                         }
+                        row.set("desiredStateEnumId", desired);
                         row.set("observedState", Value::string("missing"));
                         crate::common::store_detail(facade, &row)?;
                         Ok(())
@@ -675,8 +684,9 @@ pub(crate) fn create_on(
             report.extend(lines.iter().cloned());
             if exit == EXIT_EXISTS {
                 return Err(fail(format!(
-                    "On {}: {}; a provision makes its own and does not take one that is there (reasonCode \
-                     databaseExists)",
+                    "On {}: {}; a removed instance leaves its database and user there, and a provision makes its own and \
+                     takes none that is there. When its data is not needed any more, drop both on the server and provision \
+                     again; or make a new instance with another id and name (reasonCode databaseExists)",
                     database.on,
                     lines.join("; ").replace("moqui: ", "")
                 )));
@@ -1244,7 +1254,10 @@ fn make_container(
         host: step.host.clone(),
         instance_id: id.clone(),
         container: container.clone(),
+        desired: instance.get("desiredStateEnumId").cloned().unwrap_or(Value::Null),
     });
+    // whatever a container before it left pinned: this one pairs with the link key it makes
+    crate::link::forget_pinned(facade, &id)?;
     crate::lifecycle::took_container(&mut instance, &container);
     instance.set("desiredStateEnumId", Value::string("IdsRunning"));
     crate::common::store_detail(facade, &instance)?;

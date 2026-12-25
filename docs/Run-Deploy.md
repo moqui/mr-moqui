@@ -3889,11 +3889,17 @@ as, and when it was deposited), never a value.
 
 **Who changes an environment.** The first set-up is any INSTANCE_ADMIN's. Once an environment names an approver group,
 only the group's members change it, make an instance in it, or change a cluster, host, image or database host that its
-instances use. A change that lets more happen with fewer people needs two of them: another or no approver group, vault or
-required pipeline, or single-person deploys, machine access, automatic recovery or an automatic unseal turned on. It
-waits, whole, under *Changes waiting for approval* on the Environments tab, and nothing is changed until another member
-approves it (`approve#InstanceEnvironmentChange`); any member cancels it. In a group with no other member who holds
-INSTANCE_ADMIN there is nobody to ask, and the change is made at once. Each of these fields' changes is in the audit log.
+instances use. A change that lets more happen with fewer people needs two of them: another or no approver group, recovery
+group, vault, required pipeline or unseal method, or single-person deploys, machine access, automatic recovery or an
+automatic unseal turned on. It waits, whole, under *Changes waiting for approval* on the Environments tab, and nothing is
+changed until another member approves it (`approve#InstanceEnvironmentChange`); any member cancels it. In a group with no
+other member who has an open account and holds INSTANCE_ADMIN there is nobody to ask, and the change is made at once. Each
+of these fields' changes is in the audit log.
+
+An approver group is taken only when it exists and has a member with an open account who holds INSTANCE_ADMIN
+(`noApprover`), and a recovery group only with a member who has an open account (`noHolder`). When the last such member of
+an approver group leaves later, nobody could act in the environment or correct it: a member of `ADMIN` who holds
+INSTANCE_ADMIN then changes it in their place (*Approver group* in the list), with a warning in the log.
 
 **Making an instance.** *New instance* (`create#AppInstance`) takes an image, an environment, a host, a container name,
 and the dependencies the kind takes: a database (another instance of the environment, or a database host) and search
@@ -3972,20 +3978,29 @@ follow its binding's by-hand steps on the instance page.
    `moqui-ingest-key`, which its telemetry export reads (`telemetry@otlp-headers-file`). Its database password reaches
    it in the bootstrap bundle over the manager link (M2), not as a file.
 8. **All or nothing.** A volume that is there already (an earlier instance's data, with its own credentials) is refused
-   before anything is made (`volumeKept`). When a step fails, what the provision made is undone, last first: its
+   before anything is made (`volumeKept`), and so is a credential's item that is in the vault already (`depositKept`). When a step fails, what the provision made is undone, last first: its
    containers and volumes removed, a database and user it made on a server made before dropped, its deposits withdrawn
-   (still wrapped to the deposit key, so no member had taken them in). Then the provision can run again. The action
+   (still wrapped to the deposit key, so no member had taken them in), and the instance's desired state is what it was
+   (a removed one stays removed). Then the provision can run again. The action
    row records what was made and undone, never a value, with its lease or machine access; the lease ends with the
    provision.
 
 **Start, stop, restart and remove** run the host type's services (`InstanceHostType`'s start, stop and remove
 services, only of `org.moqui.dev.InstanceServices`), under a lease when the host's client key is a vault item. Remove
-removes the container and, only when asked, its volumes, which hold its data; its row and its vault items stay. Its volumes, and any copy of them, hold its link key
-and its database's password, so a removed instance is no link's and gets no unseal by transit until it is provisioned
-again, and the database user its provision made is locked on its server (`NOLOGIN`, `ACCOUNT LOCK`; its database stays):
-at once with the environment's machine access, else once an approver opens the lease of the server's admin login, which
-the removal asks for and does not wait for. *Lock database user* on the removed instance's page asks again. To use the
-database elsewhere, unlock the user on the server (`LOGIN`, `ACCOUNT UNLOCK`) with a new password.
+removes the container and, only when asked, its volumes, which hold its data; its row and its vault items stay. A
+removal that failed part way is asked for again: it goes on when the container is gone already. Its volumes, and any
+copy of them, hold its link key and its database's password, so a removal ends its link for good (the manager forgets
+the link key and the proof key it pinned: a container that shows them again is a stranger, with no link and no unseal
+by transit), and the database user its provision made is locked on its server (`NOLOGIN`, `ACCOUNT LOCK`; its database
+stays): at once with the environment's machine access, else once an approver opens the lease of the server's admin
+login, which the removal asks for and does not wait for. *Lock database user* on the removed instance's page asks again.
+
+**After a removal**, what it kept is for recovery by hand: read the volumes on the host (a sealed one opens with its
+recovery shares), and to use the database elsewhere, unlock the user on the server (`LOGIN`, `ACCOUNT UNLOCK`) with a new
+password. A provision takes none of it. For a running instance again, make a new one with an id and a name of its own; or
+to provision the same row, first take away what is left of the removed one, which the provision names: its volumes on the
+host (`volumeKept`), its items in the vault (`depositKept`), and its database and user on their server
+(`databaseExists`). The new container makes a new link key and pairs with its own token.
 
 **The reconcile job** (`reconcile_AppInstances`, every five minutes) writes what each host says of each instance (its
 state, health and image digest) beside its desired state, and changes nothing on a host. An instance on a host reached

@@ -92,6 +92,11 @@ fn a_one_shot_holds_its_logins_in_files_only() {
     let script = file("database.sh");
     assert!(!script.contains("the-admin") && !script.contains("TheUserPassword123"));
     assert!(script.contains("e=3") && script.contains("exit $e"), "{script}");
+    // another certificate than the row's ends it at once, and says so
+    assert!(
+        script.contains("certificate of the database server does not match"),
+        "{script}"
+    );
     // it signs in only to the server that shows this certificate, by its name
     assert!(
         script.starts_with("set -u\nexport PGSSLMODE=verify-full PGSSLROOTCERT=/run/secrets/db-ca.crt\n"),

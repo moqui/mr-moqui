@@ -252,16 +252,20 @@ fn a_first_pin_after_the_first_start_and_a_method_not_the_managers_are_not_unsea
         Answer::Sealed { .. }
     ));
 
-    // a removed instance gets no unseal, and gets them again once it is wanted running again
-    let ask_of = |remote| ask(&late, "fp-late", remote, &wrap, &public);
-    super::set_instance(&facade, &late, &[("desiredStateEnumId", Value::string("IdsRemoved"))]);
-    let refused = sys(|| transit::unseal(&facade, &ask_of("10.0.0.1"))).unwrap_err();
-    assert!(refused.message().contains("was removed"), "{refused}");
+    // a removed instance gets no unseal, and the key it left gets none once the instance is wanted running again: its
+    // new container has another
+    let refused = || {
+        let unsealed = sys(|| transit::unseal(&facade, &ask(&late, "fp-late", "10.0.0.1", &wrap, &public)));
+        unsealed.unwrap_err().message().to_string()
+    };
+    sys(|| crate::link::close_removed(&facade, &late)).unwrap();
+    assert!(refused().contains("was removed"), "{}", refused());
     super::set_instance(&facade, &late, &[("desiredStateEnumId", Value::string("IdsRunning"))]);
-    assert!(matches!(
-        sys(|| transit::unseal(&facade, &ask_of("10.0.0.1"))).unwrap(),
-        Answer::Sealed { .. }
-    ));
+    assert!(refused().contains("is not pinned"), "{}", refused());
+    assert_eq!(
+        field_of(&facade, INSTANCE, "appInstanceId", &late, "unsealProofKey"),
+        ""
+    );
 
     // a tpm environment: no transit key is made for it, and transit refuses its unseal
     let tpm_env = environment(&facade, "IupAutomatic", "tpm", "");
@@ -529,9 +533,12 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
     assert!(record(&[send(&alice, 1, &link), send(&bob, 3, &link)], &link, 2).is_err());
     assert!(record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 3).is_err());
     // one to each holder is kept, as deliveries and share rows
-    record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap();
+    assert_eq!(
+        record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap(),
+        shares::Recorded::Kept
+    );
     assert_eq!(sys(|| shares::share_report(&facade, &id)).unwrap().len(), 2);
-    // a day's sets have an end; the last one stands
+    // a day's sets have an end; the last one stands, and the next is no refusal: it is taken later
     for set in 0..9 {
         create(
             &facade,
@@ -540,8 +547,11 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
                     "sentDate": moqui_core::user::now_millis() }),
         );
     }
-    let refused = record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap_err();
-    assert!(refused.message().contains("share sets in a day"), "{refused}");
+    let later = record(&[send(&alice, 1, &link), send(&bob, 2, &link)], &link, 2).unwrap();
+    assert!(
+        matches!(&later, shares::Recorded::Later(why) if why.contains("share sets in a day")),
+        "{later:?}"
+    );
     // only its recipient confirms a share
     login(&bob.0);
     assert!(shares::confirm(&facade, &format!("rs-test-{id}-1"), &"ab".repeat(64)).is_err());

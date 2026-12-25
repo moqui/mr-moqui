@@ -17,7 +17,8 @@
 //! no desired state: a difference is for an operator, and for Monitor's alerts (M4). A host reached with a client key,
 //! whose key is a vault item, is observed only while an action runs under a lease, until the manager link (M2) reports
 //! each instance's state. Each instance is observed on its own: a host that does not answer is marked unreachable and
-//! the others go on.
+//! the others go on. An action that waits for a lease which is over, on a server that was stopped meanwhile, is marked
+//! failed ([`crate::actions::end_abandoned`]).
 
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error as LibError;
@@ -37,6 +38,9 @@ pub struct Reconciled {
 
 /// One pass over the instances that have a container.
 pub fn reconcile(facade: &EntityFacade) -> Result<Reconciled, LibError> {
+    if let Err(err) = crate::actions::end_abandoned(facade) {
+        tracing::error!("Instances: the actions that wait for a lease were not looked at: {err}");
+    }
     let instances = find(facade, INSTANCE_DETAIL)?.list()?.into_values();
     let mut done = Reconciled::default();
     for row in instances {

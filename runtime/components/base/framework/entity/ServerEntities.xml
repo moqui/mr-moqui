@@ -259,8 +259,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="machineAccess" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: its operations run under the vault's
             machine access for this environment, with no approver (§3.8); the items must have been given</description></field>
         <field name="unsealPolicyEnumId" type="id" enable-audit-log="true"/>
-        <field name="unsealMethod" type="text-short"><description>transit, tpm, passphrase or shamir (M6)</description></field>
-        <field name="recoveryUserGroupId" type="id"><description>The group whose members hold its instances' recovery shares,
+        <field name="unsealMethod" type="text-short" enable-audit-log="true"><description>transit, tpm, passphrase or shamir (M6)</description></field>
+        <field name="recoveryUserGroupId" type="id" enable-audit-log="true"><description>The group whose members hold its instances' recovery shares,
             one each, in their personal vaults; a holder's key is taken only with a key check by an approver the instance
             pinned (M6, plans/archive/Vault-Instances.md §4.5)</description></field>
         <field name="transportEnumId" type="id"/>

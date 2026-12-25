@@ -183,7 +183,9 @@ fn the_only_member_of_an_approver_group_has_nobody_to_ask() {
     let (ctx, facade) = setup();
     let _guard = ctx.enter();
     load(&facade, "InstanceTypeData.xml");
-    admins(&facade, "SOLO_OPS", &["ann"], &["ann"]);
+    // the other's account is closed
+    admins(&facade, "SOLO_OPS", &["ann", "old"], &["ann", "old"]);
+    close(&facade, "old");
     login("ann");
     for fields in [
         [("environmentId", "prod"), ("approverUserGroupId", "SOLO_OPS")],
@@ -192,6 +194,82 @@ fn the_only_member_of_an_approver_group_has_nobody_to_ask() {
         call("store#InstanceEnvironment", &fields).unwrap();
     }
     assert_eq!(environment(&facade, "singlePersonDeploy"), "Y");
+}
+
+/// Closes the account of `user`.
+fn close(facade: &EntityFacade, user: &str) {
+    super::sys(|| {
+        let mut account = crate::common::one(facade, "moqui.security.UserAccount", "userId", user)
+            .unwrap()
+            .unwrap();
+        account.set("disabled", Value::string("Y"));
+        account.update(facade).unwrap();
+    });
+}
+
+/// An approver group is there and has a member who could act, a recovery group one who could hold a share; when nobody
+/// in the approver group is left to, a member of ADMIN puts it right, and nobody of ADMIN before.
+#[test]
+fn an_approver_group_has_a_member_who_can_act_and_an_admin_puts_right_one_with_none_left() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    load(&facade, "InstanceTypeData.xml");
+    admins(&facade, "LEFT_OPS", &["ann", "eve", "adm"], &["ann"]);
+    for group in ["EMPTY_OPS", "ADMIN"] {
+        create(&facade, "moqui.security.UserGroup", json!({ "userGroupId": group }));
+    }
+    for (group, user) in [("ADMIN", "adm"), ("PLAIN_OPS", "plain")] {
+        create(
+            &facade,
+            "moqui.security.UserGroupMember",
+            json!({ "userGroupId": group, "userId": user, "fromDate": 0 }),
+        );
+    }
+    create(
+        &facade,
+        "moqui.security.UserGroup",
+        json!({ "userGroupId": "PLAIN_OPS" }),
+    );
+    create(
+        &facade,
+        "moqui.security.UserAccount",
+        json!({ "userId": "plain", "username": "plain" }),
+    );
+    let store =
+        |name: &str, group: &str| call("store#InstanceEnvironment", &[("environmentId", "prod"), (name, group)]);
+    login("ann");
+    for (name, group, reason) in [
+        ("approverUserGroupId", "NO_OPS", "noGroup"),
+        ("approverUserGroupId", "EMPTY_OPS", "noApprover"),
+        ("approverUserGroupId", "PLAIN_OPS", "noApprover"),
+        ("recoveryUserGroupId", "NO_OPS", "noGroup"),
+        ("recoveryUserGroupId", "EMPTY_OPS", "noHolder"),
+    ] {
+        let refused = store(name, group).unwrap_err();
+        assert!(refused.contains(reason), "{group}: {refused}");
+    }
+    store("recoveryUserGroupId", "PLAIN_OPS").unwrap();
+    store("approverUserGroupId", "LEFT_OPS").unwrap();
+
+    login("adm");
+    let refused = store("approverUserGroupId", "LEFT_OPS_ADMINS").unwrap_err();
+    assert!(refused.contains("notEnvironmentMember"), "{refused}");
+    close(&facade, "ann");
+    login("eve");
+    let refused = store("approverUserGroupId", "LEFT_OPS_ADMINS").unwrap_err();
+    assert!(refused.contains("notEnvironmentMember"), "{refused}");
+    login("adm");
+    store("approverUserGroupId", "LEFT_OPS_ADMINS").unwrap();
+    assert_eq!(environment(&facade, "approverUserGroupId"), "LEFT_OPS_ADMINS");
+
+    // the unseal method and the recovery holders are changed by two; a pause of its rollouts by no form
+    for (name, value) in [("unsealMethod", "shamir"), ("recoveryUserGroupId", "LEFT_OPS_ADMINS")] {
+        assert!(
+            store(name, value).unwrap().contains_key("environmentChangeId"),
+            "{name}"
+        );
+    }
+    assert_eq!(environment(&facade, "recoveryUserGroupId"), "PLAIN_OPS");
 }
 
 #[test]
