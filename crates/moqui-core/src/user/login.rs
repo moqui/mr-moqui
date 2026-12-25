@@ -1700,7 +1700,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         session::set_scoped_key(Some(hashed.clone()));
     }
     // a device's key shows when it was last used, in the user's device list (plans/archive/Mobile-Desktop.md, MD3)
-    if !text_field(&row, "deviceName").is_empty() {
+    // which a terminal's look for changes is not, as it is asked by nobody and may write nothing
+    if !text_field(&row, "deviceName").is_empty() && !crate::watch::check::checking() {
         note_key_used(&facade, &row, &hashed);
     }
     Ok(())

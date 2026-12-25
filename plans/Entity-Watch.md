@@ -24,7 +24,7 @@ them edit one form together. The version checks some services already do stay as
 - **The shared draft holds only the record's own fields.** The task form also has a private note and the person's own hours; sharing those would show the note and log one person's time as another's.
 - **Not every form co-edits from the start.** It works by itself where a form's fields match its record, and is declared on the main edit forms. Most forms take script-built values.
 - **New rows:** a line added to an open order is noticed (its owner counts as changed). A new row that would match some list's filter is not.
-- **Later, not now:** the plain html client, drive text files. The terminal: P12 and P13.
+- **Later, not now:** the plain html client, drive text files. The terminal: P13.
 
 ## Design
 
@@ -226,7 +226,9 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 ### 13. The terminal
 
 - **Notices and people:** the terminal sends a tab id and its parts, checks quietly as the browser does, and shows "Changed by Ana, F5 reads it" and who else is here on its title line, with no dialog,
-  as every one takes the keys. A typed field whose value changed underneath asks first: today a reload keeps the text and the next save overwrites the other's.
+  as every one takes the keys. A typed field whose value changed underneath asks first: before, a reload kept the text and the next save overwrote the other's.
+- **What stands for a session:** over HTTP the login key, as for any client. A terminal in the server's process (SSH, the browser terminal) has neither a session nor a key: its link does, and what it watches ends with it.
+- **What a terminal compares** is the document of a part without what no one sees: hidden values, messages, parameters. So a stamp alone that others changed is not told, and a save is refused until F5. The browser renews it without a word.
 - **Forms together** with the browser's room and messages, and a Knowledge page read live, then edited, through the services of section 12.
 
 ## Phases
@@ -248,7 +250,7 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll` ([MCP](../docs/ai/MCP.md#watching-for-changes)) | Done 2026-12-24 |
 | P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
 | P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
-| P12 Terminal notices | the tab id and parts of the terminal client, the check, the title line, the question for a typed field | Planned |
+| P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24 |
 | P13 Terminal together | forms edited together, Knowledge pages live | Planned |
 
 ## Measured

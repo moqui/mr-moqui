@@ -21,7 +21,7 @@ use crate::forms::{self, Scope};
 use crate::link::{LinkCall, LinkError, TransitionOutcome};
 use crate::model::{Choice, Widget};
 use crate::nav::Location;
-use crate::state::{Confirm, Purpose, Then};
+use crate::state::{Confirm, Purpose, Save, Then};
 
 impl Session {
     // ---- forms ----
@@ -58,7 +58,7 @@ impl Session {
         self.submit_form_with(form_id, then, None);
     }
 
-    fn submit_form_with(&mut self, form_id: &str, then: Option<Then>, pressed: Option<String>) {
+    pub(super) fn submit_form_with(&mut self, form_id: &str, then: Option<Then>, pressed: Option<String>) {
         if self.lanes.busy(&Purpose::Transition) {
             return;
         }
@@ -78,8 +78,8 @@ impl Session {
             &values,
             form.exclude_empty_fields,
         );
-        if let Some(name) = pressed {
-            fields.insert(name.clone(), name);
+        if let Some(name) = &pressed {
+            fields.insert(name.clone(), name.clone());
         }
         // A row action's form posts the selected rows as its list's selection parameter.
         if let Some(list) = &form.selection {
@@ -119,6 +119,14 @@ impl Session {
                 }
             }
             self.request_level(&location.path, location.parameters, Intent::Navigate { history: true });
+            return;
+        }
+        let save = || Save {
+            form: form_id.to_string(),
+            then: then.clone(),
+            pressed: pressed.clone(),
+        };
+        if form.writes && !self.watch_may_save(&form, save) {
             return;
         }
         let keys = form

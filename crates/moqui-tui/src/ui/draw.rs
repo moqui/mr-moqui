@@ -248,7 +248,27 @@ fn rule(paint: &mut Painter, row: u16, width: u16, framed: &Frame, joint: Joint)
     }
 }
 
-/// `≡ Gallery ▸ Detail · Enumeration` on the left; the user, the clock and the spinner on the right.
+/// What the title line says of the screen: that it changed since it was read, and who else has it open.
+fn notices(session: &Session) -> Vec<(String, String)> {
+    let changed = session.changed_notice();
+    let people = session.people_notice();
+    let of = |notice: &Option<crate::session::Notice>, short: bool| match notice {
+        Some(notice) => format!("{}  ", if short { &notice.short } else { &notice.text }),
+        None => String::new(),
+    };
+    let mut out = vec![(of(&changed, false), of(&people, false))];
+    if people.is_some() {
+        out.push((of(&changed, false), of(&people, true)));
+    }
+    if changed.is_some() {
+        out.push((of(&changed, true), of(&people, true)));
+        out.push((of(&changed, true), String::new()));
+    }
+    out
+}
+
+/// `≡ Gallery ▸ Detail · Enumeration` on the left; the user, the clock and the spinner on the right, and before them what
+/// is said of the screen ([`notices`]).
 fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Option<&str>) {
     let width = usize::from(framed.terminal);
     let crumb = format!(" {} ", paint.theme.glyph(Glyph::Crumb));
@@ -328,11 +348,22 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     choices.push(format!("{spin}{short}{user}{clock}"));
     choices.push(format!("{spin}{short}{clock}"));
     choices.push(format!("{spin}{short}"));
-    let fits = |right: &String| display_width(&left) + display_width(right) < width;
-    let right = match choices.iter().position(fits) {
-        Some(index) => choices.swap_remove(index),
-        None => choices.pop().unwrap_or_default(),
+    let mut said = notices(session);
+    let least = said.len() - 1;
+    // the longest notice that fits with any of the choices, as the counters are worth less than what is said of the screen
+    let fits = |notice: &(String, String), choice: &String| {
+        display_width(&left) + display_width(&notice.0) + display_width(&notice.1) + display_width(choice) < width
     };
+    let found = said
+        .iter()
+        .enumerate()
+        .find_map(|(at, notice)| Some((at, choices.iter().position(|choice| fits(notice, choice))?)));
+    let (notice, right) = match found {
+        Some((at, index)) => (said.swap_remove(at), choices.swap_remove(index)),
+        None => (said.swap_remove(least), choices.pop().unwrap_or_default()),
+    };
+    let said = format!("{}{}", notice.0, notice.1);
+    let right = format!("{said}{right}");
     let room = width.saturating_sub(display_width(&right) + 1);
     paint.fixed(0, 0, &truncate_width(&left, room), Look::role(Role::Text).bold(), room);
     // A click on the crumbs is the palette; on the `≡` of a hidden drawer, the drawer.
@@ -342,8 +373,24 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     }
     let x = u16::try_from(width.saturating_sub(display_width(&right))).unwrap_or(0);
     paint.fixed(x, 0, &right, Look::role(Role::Muted), display_width(&right));
-    if !chips.is_empty() && right.starts_with(&chips) {
-        let mut at = x;
+    if !said.is_empty() {
+        let changed = display_width(&notice.0);
+        paint.fixed(x, 0, notice.0.trim_end(), Look::role(Role::Warning), changed);
+        let at = x.saturating_add(u16::try_from(changed).unwrap_or(0));
+        paint.fixed(
+            at,
+            0,
+            notice.1.trim_end(),
+            Look::role(Role::Info),
+            display_width(&notice.1),
+        );
+        if changed > 0 {
+            let shown = u16::try_from(display_width(notice.0.trim_end())).unwrap_or(0);
+            paint.area(Rect::new(x, 0, shown, 1), Target::KeyLine(Action::Refresh));
+        }
+    }
+    if !chips.is_empty() && right[said.len()..].starts_with(&chips) {
+        let mut at = x.saturating_add(u16::try_from(display_width(&said)).unwrap_or(0));
         for chip in session.indicators() {
             let shown = u16::try_from(display_width(&chip.label) + 2).unwrap_or(0);
             paint.fixed(

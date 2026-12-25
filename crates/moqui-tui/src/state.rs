@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::link::LinkCall;
+use crate::watch::TabAsk;
 
 /// Why a request was sent. Each purpose has its own lane (section 3.6).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,6 +67,12 @@ pub enum Purpose {
     Menu,
     /// An Assist call, by its lane: one per call kind, a turn and a decision each their own.
     Assist(String),
+    /// A quiet look whether a part of the screen changed (`session/watch.rs`).
+    Watch,
+    /// Who else has the screen's records open.
+    WatchPeople,
+    /// Who made the change the title line tells of.
+    WatchName,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +80,8 @@ pub struct Request {
     pub id: u64,
     pub purpose: Purpose,
     pub call: LinkCall,
+    /// The tab the request is of, while the session watches for changes ([`crate::ScreenLink::call_at`]).
+    pub tab: Option<TabAsk>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -112,6 +121,7 @@ impl Lanes {
             id: self.next,
             purpose: purpose.clone(),
             call,
+            tab: None,
         };
         let single = matches!(purpose, Purpose::Transition | Purpose::Login);
         let lane = self.lanes.entry(purpose).or_default();
@@ -236,6 +246,21 @@ impl Edits {
         self.originals.get(key).map(String::as_str).unwrap_or("")
     }
 
+    /// The keys typed in whose value is another in `fresh`, what the server sends now, than the one they were typed over:
+    /// someone changed it meanwhile. Not one where the same was typed.
+    pub fn changed_under(&self, fresh: &BTreeMap<String, String>) -> Vec<String> {
+        let was = |key: &str| {
+            let chosen = self.starts.get(key).map(|(replaced, _)| replaced);
+            chosen.or_else(|| self.originals.get(key))
+        };
+        let changed = |key: &&String| {
+            fresh
+                .get(*key)
+                .is_some_and(|now| was(key).is_some_and(|was| was != now) && self.get(key) != now)
+        };
+        self.dirty.iter().filter(changed).cloned().collect()
+    }
+
     pub fn any_dirty(&self) -> bool {
         !self.dirty.is_empty()
     }
@@ -329,8 +354,29 @@ pub enum Then {
     AssistBack(String),
     /// End the leave to change documents without asking.
     AssistGrants,
+    /// Submit a form though the screen changed since it was read.
+    Save(Box<Save>),
     /// Only close: an Esc that leaves the form's edits.
     Nothing,
+}
+
+/// A submit held back by a question: the form's id, what comes after it and the button that was pressed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Save {
+    pub form: String,
+    pub then: Option<Then>,
+    pub pressed: Option<String>,
+}
+
+/// A field that was typed in and whose value another changed meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedOver {
+    pub key: String,
+    /// Its title.
+    pub label: String,
+    /// The value typed and the one the server has now, as the field shows them.
+    pub mine: String,
+    pub theirs: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,6 +388,11 @@ pub enum ConfirmKind {
     /// An Assist approval: its summary and "Field: current → proposed" lines; Approve, Edit in screen (when offered)
     /// or Reject.
     Approval(AssistApproval),
+    /// A field typed in that another changed: Keep mine or Take theirs, starting at Keep mine.
+    Changed(TypedOver),
+    /// A save of a form on a screen that changed since it was read: Cancel, Read it first or Save anyway, starting at Read
+    /// it first.
+    Stale,
     /// The answer of a worker, whole, and what its manager gets of it ([`crate::assist::workers::CHOICES`]).
     Answer(crate::assist::workers::Answer),
 }
@@ -388,10 +439,32 @@ impl Confirm {
         }
     }
 
+    pub fn changed(field: TypedOver) -> Self {
+        Self {
+            kind: ConfirmKind::Changed(field),
+            then: Then::Nothing,
+            at: 0,
+            from: 0,
+            seen: 0,
+        }
+    }
+
+    pub fn stale(save: Save) -> Self {
+        Self {
+            kind: ConfirmKind::Stale,
+            then: Then::Save(Box::new(save)),
+            at: 1,
+            from: 0,
+            seen: 0,
+        }
+    }
+
     pub fn choices(&self) -> &'static [&'static str] {
         match &self.kind {
             ConfirmKind::Leave => &["Stay", "Discard", "Save"],
             ConfirmKind::Ask(_) => &["No", "Yes"],
+            ConfirmKind::Changed(_) => &["Keep mine", "Take theirs"],
+            ConfirmKind::Stale => &["Cancel", "Read it first", "Save anyway"],
             ConfirmKind::Approval(card) if card.plan.is_some() => card.plan.unwrap_or_default(),
             ConfirmKind::Approval(card) => match (card.can_edit, card.details.is_empty()) {
                 (true, true) => &["Approve", "Edit in screen", "Reject"],
@@ -455,6 +528,30 @@ mod tests {
         assert!(lanes.push(Purpose::Transition, options(2)).is_none());
         assert_eq!(lanes.take().len(), 1);
         assert!(lanes.any_busy());
+    }
+
+    /// Only what was typed over a value that is another now is asked about.
+    #[test]
+    fn a_field_typed_in_whose_value_changed_is_found() {
+        let values = |one: &[(&str, &str)]| -> BTreeMap<String, String> {
+            one.iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        };
+        let mut edits = Edits::default();
+        edits.load(
+            values(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4"), ("e", "")]),
+            false,
+        );
+        // a first choice the client made is typed over the server's value
+        edits.set_start("e", "first".to_string());
+        for key in ["a", "b", "c", "e"] {
+            edits.set(key, "typed".to_string());
+        }
+        let fresh = values(&[("a", "9"), ("b", "2"), ("c", "typed"), ("d", "9"), ("e", "")]);
+        assert_eq!(edits.changed_under(&fresh), vec!["a".to_string()]);
+        // gone from the screen: nothing to ask
+        assert!(edits.changed_under(&BTreeMap::new()).is_empty());
     }
 
     #[test]

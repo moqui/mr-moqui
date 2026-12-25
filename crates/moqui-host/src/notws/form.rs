@@ -364,6 +364,11 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
     let Ok(message) = serde_json::from_str::<Json>(text) else {
         return false;
     };
+    take_message(factory, slot.id, &slot.user_id, &message)
+}
+
+/// Take a tab's word on a form, from the socket or the terminal's link `id` of the user `user_id`. False when it is none.
+pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user_id: &str, message: &Json) -> bool {
     let word = |name: &str| message.get(name).and_then(Json::as_str);
     let (Some(kind), Some(tab), Some(key)) = (
         word("form"),
@@ -376,7 +381,7 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
         return true;
     };
     let tab = TabKey {
-        user: Arc::from(slot.user_id.as_str()),
+        user: Arc::from(user_id),
         tab: Arc::from(tab),
     };
     let at = At {
@@ -387,40 +392,40 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
     let caps = super::PresenceCaps::of(factory);
     static UPDATES: OnceLock<Mutex<HashMap<u64, Bucket>>> = OnceLock::new();
     let may = match kind {
-        "join" => super::join_allowed(slot.id, &slot.user_id, &caps),
+        "join" => super::join_allowed(id, user_id, &caps),
         // what ends something is always taken
         "leave" | "saved" => true,
-        _ => take(UPDATES.get_or_init(Default::default), &slot.id, caps.updates_per_minute),
+        _ => take(UPDATES.get_or_init(Default::default), &id, caps.updates_per_minute),
     };
     if !may {
-        at.push(slot.id, &tab, json!({ "form": "busy", "field": word("field") }));
+        at.push(id, &tab, json!({ "form": "busy", "field": word("field") }));
         return true;
     }
     if !facade.watches().enabled() || !facade.watches().settings().co_edit {
-        at.push(slot.id, &tab, json!({ "form": "left", "why": "off" }));
+        at.push(id, &tab, json!({ "form": "left", "why": "off" }));
         return true;
     }
     let held = rooms(factory);
     let mut held = lock(&held.rooms);
     if kind == "join" {
-        join(&at, &mut held, tab, slot.id);
+        join(&at, &mut held, tab, id);
         return true;
     }
     let Some(room) = held.get_mut(&key) else {
-        at.push(slot.id, &tab, json!({ "form": "left", "why": "gone" }));
+        at.push(id, &tab, json!({ "form": "left", "why": "gone" }));
         return true;
     };
     // the tab's own place in the room, taken on this socket
     if !room
         .members
         .iter()
-        .any(|member| member.tab == tab && member.socket == slot.id)
+        .any(|member| member.tab == tab && member.socket == id)
     {
-        at.push(slot.id, &tab, json!({ "form": "left", "why": "gone" }));
+        at.push(id, &tab, json!({ "form": "left", "why": "gone" }));
         return true;
     }
     match kind {
-        "set" => set(&at, room, &tab, slot.id, &message),
+        "set" => set(&at, room, &tab, id, message),
         "focus" => {
             if let Some(member) = room.at(&tab) {
                 member.field = word("field").unwrap_or_default().chars().take(200).collect();
@@ -429,14 +434,14 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
         }
         "saving" => {
             if let Some(mark) = room.at(&tab).map(|member| member.mark) {
-                room.saving = Some((mark, Some(slot.id), Instant::now() + SAVE_FOR));
+                room.saving = Some((mark, Some(id), Instant::now() + SAVE_FOR));
                 at.send(room, Some(&tab), |_, _| {
                     Some(json!({ "form": "saving", "by": form_text(mark) }))
                 });
                 at.publish(json!({ "op": "saving", "mark": mark }));
             }
         }
-        "saved" => saved(&at, room, &tab, slot.id, &message),
+        "saved" => saved(&at, room, &tab, id, message),
         "leave" => at.out(room, &tab, ""),
         _ => {}
     }

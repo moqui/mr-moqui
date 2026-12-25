@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::sync::lock;
 use moqui_tui::{
-    AdminAccount, AdminSetup, Choice, LinkError, PushSink, RawBody, Reply, ScreenLink, ScreenModel, SessionEvent,
-    SessionOptions, ShellInfo, Subscription, TransitionOutcome,
+    AdminAccount, AdminSetup, Choice, LinkCall, LinkError, PushSink, RawBody, Reply, ScreenLink, ScreenModel,
+    SessionEvent, SessionOptions, ShellInfo, Subscription, TabAsk, TransitionOutcome,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
@@ -207,6 +207,15 @@ impl ScreenLink for GatedLink {
 
     fn navigation(&self, path: &str, parameters: &BTreeMap<String, String>) -> Reply {
         self.link.navigation(path, parameters)
+    }
+
+    /// Through the gate's own calls, a sign-in among them, whatever a call says it is of; a look only reads a screen.
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        if tab.check {
+            return self.link.call_at(call, tab);
+        }
+        let _tab = crate::tui::OfTab::set(tab);
+        self.call(call)
     }
 
     fn parent(&self, path: &str, page: &str, parameters: &BTreeMap<String, String>) -> Reply {

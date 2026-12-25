@@ -207,6 +207,8 @@ pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: 
     let (session, key) = match &part.credential {
         Credential::Session(id) => (Some(&**id), None),
         Credential::LoginKey(hash) => (None, Some(&**hash)),
+        // its channel is in this process, whatever the member it was told before
+        Credential::Link(_) => return false,
     };
     let body = json!({
         "target": member, "user": &*part.key.user, "tab": &*part.key.tab, "session": session, "key": key,

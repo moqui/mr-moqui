@@ -2101,6 +2101,7 @@ ${items}$closeChildren();
     const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
     const $state = ${attr(node, "state") && !inAiOff(node) ? `Object.entries((${attr(node, "state")}) || {}).filter(([, $one]) => ["string", "number", "boolean"].includes(typeof $one)).slice(0, 20)` : "[]"};
     const $found = !!($entity && $record);
+    if ($found) sri.watchRecord($entity, $record, ${attr(node, "viewers") !== "false"});
     if ($found || $state.length) $emit(Object.assign({t:"context",id:$uid(${jsString(idOf(node))}),entity:$found ? $entity : "",record:$found ? $record : "",title:${attr(node, "title") ? `$found ? $value(${S.expandExpr(attr(node, "title"))}) : ""` : '""'}},
         $state.length ? {state:Object.fromEntries($state.map(([$name, $one]) => [$name, String($one)]))} : {}));
 }

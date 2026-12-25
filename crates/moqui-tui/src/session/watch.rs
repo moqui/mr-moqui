@@ -1,0 +1,1069 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! Entity Watch in the terminal (docs/logic/Entity-Watch.md, "The terminal"): the session tells the server which parts it
+//! shows, looks at one again when the server says that something it read was changed, and says on the title line that the
+//! screen changed and who else has it open. Nothing is loaded anew without the user: every dialog takes the keys, so there is
+//! none, and F5 reads the changes. What the browser does is `WebrootWatch.js`; the terms are the same.
+//!
+//! A part is what one request loads: the leaf level, a level above it, the body of a dynamic container. Each has a scope (a
+//! name the server knows it by) and the number of the load it shows. Requests are marked as they go out
+//! ([`Session::take_requests`]), so whatever asks for a part needs to know nothing of this.
+
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value as Json};
+
+use super::{Overlay, Session, Timer};
+use crate::forms::FormInfo;
+use crate::keys::Action;
+use crate::link::{LinkCall, LinkError, Reply};
+use crate::model::Node;
+use crate::nav::level_path;
+use crate::state::{Confirm, ConfirmKind, Purpose, Request, Save, TypedOver};
+use crate::watch::{Look, Mark, TabAsk, Watched};
+
+/// The seconds before a part is looked at again while changes to it go on.
+const WAITS: [u64; 4] = [0, 5, 15, 60];
+/// After a look at a part that long ago the waits start over.
+const CALM: Duration = Duration::from_secs(120);
+/// A terminal with no key for so long asks for nothing that only ran out.
+const IDLE: Duration = Duration::from_secs(300);
+/// How long before the server lets a part go it is registered again.
+const RENEW_BEFORE: Duration = Duration::from_secs(120);
+/// How long the server keeps what a load registered, until it says.
+const EXPIRE: Duration = Duration::from_secs(900);
+/// The parts the server takes from one tab.
+const MAX_PARTS: usize = 64;
+/// How often a look that failed is tried again.
+const RETRIES: u8 = 3;
+/// The wait before a failed one is.
+const RETRY: Duration = Duration::from_secs(15);
+/// The people named on the title line.
+const NAMED: usize = 3;
+/// The records of one change kept to say who made it.
+const MAX_RECORDS: usize = 20;
+
+/// What of the screen one request loads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Leaf,
+    /// A level above the leaf, by its path.
+    Parent(String),
+    /// The body of a dynamic container or dialog, by its id.
+    Fragment(String),
+}
+
+/// Who changed a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// The user, in another tab.
+    You,
+    User,
+    System,
+}
+
+/// What the server said of a part since it was looked at last.
+#[derive(Clone, Debug, Default)]
+struct Told {
+    changed: bool,
+    /// By what this session saved.
+    own: bool,
+    /// The records the screen is about that were changed: entity and id.
+    records: Vec<((String, String), By)>,
+}
+
+impl Told {
+    fn add(&mut self, more: Told) {
+        self.changed |= more.changed;
+        self.own |= more.own;
+        self.records.extend(more.records);
+        let over = self.records.len().saturating_sub(MAX_RECORDS);
+        self.records.drain(..over);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Part {
+    scope: String,
+    load: u64,
+    mark: Mark,
+    /// What the user sees of it.
+    look: Option<Look>,
+    /// When it was registered.
+    at: Instant,
+    told: Option<Told>,
+    /// When it is looked at again.
+    due: Option<Instant>,
+    /// It is due only because the server let it go.
+    lapsed: bool,
+    step: usize,
+    looked: Option<Instant>,
+    failed: u8,
+    /// Another look than the one shown, to be seen a second time before it counts: some screens are another each time.
+    doubt: Option<Look>,
+    restless: bool,
+    /// What waits for F5.
+    changed: Option<Told>,
+}
+
+impl Part {
+    fn new(scope: String, load: u64, watched: Watched, now: Instant) -> Self {
+        Self {
+            scope,
+            load,
+            mark: watched.mark,
+            look: watched.look,
+            at: now,
+            told: None,
+            due: None,
+            lapsed: false,
+            step: 0,
+            looked: None,
+            failed: 0,
+            doubt: None,
+            restless: false,
+            changed: None,
+        }
+    }
+
+    fn live(&self) -> bool {
+        matches!(self.mark, Mark::Watched | Mark::Once)
+    }
+
+    /// It was told of: it is looked at within `spread`, later while changes go on.
+    fn tell(&mut self, told: Told, lapsed: bool, spread: Duration, now: Instant) {
+        self.told.get_or_insert_default().add(told);
+        self.lapsed |= lapsed;
+        if self.looked.is_some_and(|looked| now.duration_since(looked) > CALM) {
+            self.step = 0;
+        }
+        let waited = self.looked.map(|looked| looked + Duration::from_secs(WAITS[self.step]));
+        let due = waited.map_or(now, |at| at.max(now)) + Duration::from_millis(200) + part_of(spread);
+        self.due = Some(self.due.map_or(due, |set| set.min(due)));
+    }
+}
+
+/// A request on its way that loads or looks at a part.
+#[derive(Clone, Debug)]
+struct Flown {
+    key: Key,
+    scope: String,
+    load: u64,
+    /// For a look, the load the part showed as it was asked.
+    looks: Option<u64>,
+}
+
+/// One of the others at a record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Person {
+    name: String,
+    editing: bool,
+}
+
+/// What the title line says of the screen: the whole text, and what is left of it where there is no room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub short: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Watch {
+    /// The session has a channel to the server, and neither the server nor the user turned watching off.
+    on: bool,
+    tab: String,
+    /// The cluster member with the session's channel, as it said.
+    member: String,
+    expire: Duration,
+    parts: BTreeMap<Key, Part>,
+    flying: BTreeMap<u64, Flown>,
+    /// The part that is looked at now.
+    looking: Option<Key>,
+    loads: u64,
+    scopes: u64,
+    heard: Option<u64>,
+    /// What the server was told last; None to tell it again.
+    said: Option<Json>,
+    /// Something was said since the watch began.
+    spoke: bool,
+    used: Instant,
+    /// The records others have open too, and who they are.
+    people_at: Json,
+    people_due: bool,
+    people: Vec<Person>,
+    more: u64,
+    /// Whose change waits, and the records that were asked for it.
+    changer: String,
+    changer_at: Json,
+    /// A form is saved though its screen changed.
+    save_anyway: bool,
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Self {
+            on: false,
+            tab: String::new(),
+            member: String::new(),
+            expire: EXPIRE,
+            parts: BTreeMap::new(),
+            flying: BTreeMap::new(),
+            looking: None,
+            loads: 0,
+            scopes: 0,
+            heard: None,
+            said: None,
+            spoke: false,
+            used: Instant::now(),
+            people_at: Json::Null,
+            people_due: false,
+            people: Vec::new(),
+            more: 0,
+            changer: String::new(),
+            changer_at: Json::Null,
+            save_anyway: false,
+        }
+    }
+}
+
+/// 24 hex digits, another each time.
+fn new_tab() -> String {
+    let number = || RandomState::new().build_hasher().finish();
+    let text = format!("{:016x}{:016x}", number(), number());
+    text[..24].to_string()
+}
+
+/// A part of `spread` by chance, so that all who are told at once do not ask at once.
+fn part_of(spread: Duration) -> Duration {
+    let millis = u64::try_from(spread.as_millis()).unwrap_or(0);
+    Duration::from_millis(RandomState::new().build_hasher().finish() % (millis + 1))
+}
+
+fn text_of(value: &Json, name: &str) -> String {
+    value.get(name).and_then(Json::as_str).unwrap_or_default().to_string()
+}
+
+fn flag_of(value: &Json, name: &str) -> bool {
+    value.get(name).and_then(Json::as_bool).unwrap_or_default()
+}
+
+/// How a person is called: by a name this user may see, or not at all. As the browser's `personName`.
+fn person_name(person: &Json) -> String {
+    let named = [text_of(person, "name"), text_of(person, "username")]
+        .into_iter()
+        .find(|name| !name.is_empty());
+    let agent = text_of(person, "agent");
+    if !agent.is_empty() {
+        return match named {
+            _ if flag_of(person, "own") => format!("{agent} for you"),
+            Some(name) => format!("{agent} for {name}"),
+            None => agent,
+        };
+    }
+    named.unwrap_or_else(|| {
+        if flag_of(person, "outside") {
+            "Someone in another organization".to_string()
+        } else {
+            "Someone".to_string()
+        }
+    })
+}
+
+/// What a message of the server says of a part.
+fn told_of(news: &Json) -> Told {
+    let documents = news
+        .get("documents")
+        .and_then(Json::as_array)
+        .is_some_and(|documents| !documents.is_empty());
+    let records = news.get("records").and_then(Json::as_array).into_iter().flatten();
+    Told {
+        // the terminal shows no document as it is written, so a save of one is a change
+        changed: flag_of(news, "changed") || documents,
+        own: flag_of(news, "own"),
+        records: records
+            .map(|record| {
+                let by = match record.get("by").and_then(Json::as_str) {
+                    Some("you") => By::You,
+                    Some("user") => By::User,
+                    _ => By::System,
+                };
+                ((text_of(record, "entity"), text_of(record, "id")), by)
+            })
+            .collect(),
+    }
+}
+
+impl Watch {
+    fn begin(&mut self) {
+        *self = Self {
+            on: true,
+            tab: new_tab(),
+            ..Self::default()
+        };
+    }
+
+    /// The header of a request for `part`: its scope and load.
+    fn header(&self, part: Option<(&str, u64)>) -> String {
+        match part {
+            Some((scope, load)) => format!("{};{};{scope};{load}", self.tab, self.member),
+            None => format!("{};{};;", self.tab, self.member),
+        }
+    }
+
+    /// Mark a request as this session's, and one that loads a part with the part and the number of the load.
+    /// `navigates`: the level it asks for is another screen, a part of its own.
+    fn send(&mut self, request: &mut Request, navigates: bool) {
+        let key = match &request.purpose {
+            Purpose::Login | Purpose::AdminSetup => return,
+            Purpose::Level => Some(Key::Leaf),
+            Purpose::Parent(path) => Some(Key::Parent(path.clone())),
+            Purpose::Fragment(id) => Some(Key::Fragment(id.clone())),
+            Purpose::Watch => self.looking.clone(),
+            _ => None,
+        };
+        let check = request.purpose == Purpose::Watch;
+        let Some(key) = key else {
+            request.tab = Some(TabAsk {
+                header: self.header(None),
+                check: false,
+            });
+            return;
+        };
+        self.loads += 1;
+        let load = self.loads;
+        let shown = self.parts.get(&key).filter(|_| !navigates);
+        let looks = shown.filter(|_| check).map(|part| part.load);
+        let scope = match shown {
+            Some(part) => part.scope.clone(),
+            None => {
+                self.scopes += 1;
+                format!("t{}", self.scopes)
+            }
+        };
+        request.tab = Some(TabAsk {
+            header: self.header(Some((&scope, load))),
+            check,
+        });
+        let flown = Flown {
+            key,
+            scope,
+            load,
+            looks,
+        };
+        self.flying.insert(request.id, flown);
+    }
+
+    /// The first part that is due, or that is to be registered again, and when.
+    fn next(&self, now: Instant) -> Option<(Key, Instant)> {
+        let idle = now.duration_since(self.used) > IDLE;
+        let renew = |part: &Part| part.at + self.expire.saturating_sub(RENEW_BEFORE);
+        self.parts
+            .iter()
+            .filter(|(_, part)| part.live())
+            .filter_map(|(key, part)| {
+                let told = part.told.as_ref().is_some_and(|told| told.changed);
+                let at = match part.due {
+                    Some(due) if !(idle && part.lapsed && !told) => due,
+                    // what a screen gives once cannot be asked again
+                    None if !idle && part.mark == Mark::Watched => renew(part),
+                    _ => return None,
+                };
+                Some((key.clone(), at))
+            })
+            .min_by_key(|(_, at)| *at)
+    }
+
+    /// The bodies of dialogs and containers whose change waits for F5.
+    fn changed_bodies(&self) -> impl Iterator<Item = &String> {
+        self.parts.iter().filter_map(|(key, part)| match key {
+            Key::Fragment(id) if part.changed.is_some() => Some(id),
+            _ => None,
+        })
+    }
+
+    /// The records whose change waits for F5, and who made them.
+    fn waiting(&self) -> Option<Vec<&((String, String), By)>> {
+        let mut changed = self.parts.values().filter_map(|part| part.changed.as_ref()).peekable();
+        changed.peek()?;
+        Some(changed.flat_map(|told| &told.records).collect())
+    }
+}
+
+impl Session {
+    // ---- the loop's side ----
+
+    /// Mark the requests that go out: which tab they are of, and which part of its screen they load.
+    pub(super) fn watch_requests(&mut self, requests: &mut [Request]) {
+        if !self.watch.on {
+            return;
+        }
+        for request in requests {
+            let navigates = matches!(
+                self.intents.get(&request.id),
+                Some((super::Intent::Navigate { .. }, _)) if request.purpose == Purpose::Level
+            );
+            self.watch.send(request, navigates);
+        }
+    }
+
+    /// The channel to the server is there (or gone): the session watches from its first request on, unless the shell data
+    /// says that the user turned it off.
+    pub(super) fn watch_channel(&mut self, on: bool) {
+        if on && self.shell.entity_watch != Some(false) {
+            if !self.watch.on {
+                self.watch.begin();
+            }
+        } else {
+            self.watch_end();
+        }
+    }
+
+    /// The server or the user turned it off.
+    fn watch_end(&mut self) {
+        if !self.watch.on {
+            return;
+        }
+        let last = self.watch.spoke.then(|| self.watch.nothing());
+        self.watch = Watch::default();
+        self.timers.remove(&Timer::Watch);
+        self.timers.remove(&Timer::WatchPeople);
+        self.lanes.cancel(&Purpose::Watch);
+        if self.frames {
+            self.frames_out.extend(last);
+        }
+    }
+
+    /// What the server is to be told, when it is another than the last: the parts on screen.
+    pub(super) fn watch_say(&mut self) -> Option<Json> {
+        if !self.watch.on {
+            return None;
+        }
+        self.watch_keep_shown();
+        let editing = self.edits.any_dirty();
+        let watch = &mut self.watch;
+        let mut live: Vec<&Part> = watch.parts.values().filter(|part| part.live()).collect();
+        if live.is_empty() && !watch.spoke {
+            return None;
+        }
+        live.sort_by_key(|part| std::cmp::Reverse(part.load));
+        let scopes: Vec<Json> = live
+            .iter()
+            .take(MAX_PARTS)
+            .map(|part| json!([part.scope, part.load]))
+            .collect();
+        let mut message = watch.nothing();
+        message["editing"] = Json::Bool(editing);
+        message["scopes"] = Json::Array(scopes);
+        if watch.said.as_ref() == Some(&message) {
+            return None;
+        }
+        watch.said = Some(message.clone());
+        watch.spoke = true;
+        Some(message)
+    }
+
+    /// Forget the parts that are not on screen any more.
+    fn watch_keep_shown(&mut self) {
+        let paths: Vec<&str> = self
+            .nav
+            .parents()
+            .iter()
+            .map(|level| level.model.screen.path.as_str())
+            .collect();
+        let open = self.dialogs_open();
+        let shown = |id: &String| {
+            open.contains(&id.as_str())
+                || (self.fragments.contains_key(id) && self.index.dynamic.get(id).is_some_and(|info| !info.dialog))
+        };
+        let gone: Vec<Key> = self
+            .watch
+            .parts
+            .keys()
+            .filter(|key| match key {
+                Key::Leaf => false,
+                Key::Parent(path) => !paths.contains(&path.as_str()),
+                Key::Fragment(id) => !shown(id),
+            })
+            .cloned()
+            .collect();
+        for key in gone {
+            self.watch.parts.remove(&key);
+        }
+    }
+
+    /// The answer to request `id` came: what it says of the part it loads, taken out of its model. None for a request that
+    /// loads none, and for a look.
+    pub(super) fn watch_landed(&mut self, id: u64, reply: &mut Reply) -> Option<Landed> {
+        let flown = self.watch.flying.remove(&id)?;
+        if flown.looks.is_some() {
+            // the part is looked at no more, whatever the answer
+            self.watch.looking = None;
+            return Some(Landed(flown, None));
+        }
+        let (Reply::Level(Ok(model)) | Reply::Fragment(Ok(model))) = reply else {
+            return None;
+        };
+        let watched = model.watched.take().map(|watched| *watched).unwrap_or_default();
+        Some(Landed(flown, Some(watched)))
+    }
+
+    /// The part a request loaded is on screen.
+    pub(super) fn watch_shown(&mut self, landed: Landed) {
+        let Landed(flown, Some(watched)) = landed else {
+            return;
+        };
+        let now = Instant::now();
+        let part = Part::new(flown.scope, flown.load, watched, now);
+        self.watch.parts.insert(flown.key, part);
+        self.watch_keep_shown();
+        self.watch_name_changer();
+        self.watch_schedule();
+    }
+
+    // ---- what the server says ----
+
+    /// A message of Entity Watch.
+    pub(super) fn watch_push(&mut self, message: &Json) {
+        if !self.watch.on {
+            return;
+        }
+        let kind = text_of(message, "watch");
+        match kind.as_str() {
+            // the channel is there, or there again
+            "open" => self.watch.said = None,
+            "off" => {
+                self.watch.spoke = false;
+                self.watch_end();
+            }
+            _ if text_of(message, "tab") != self.watch.tab => {}
+            "hold" => {
+                self.watch.member = text_of(message, "member");
+                if let Some(minutes) = message
+                    .get("expire")
+                    .and_then(Json::as_u64)
+                    .filter(|minutes| *minutes > 0)
+                {
+                    self.watch.expire = Duration::from_secs(minutes * 60);
+                }
+                // what the server has nothing for: after its restart every terminal asks, so not all at once
+                for scope in message.get("missing").and_then(Json::as_array).into_iter().flatten() {
+                    let told = Told {
+                        changed: true,
+                        ..Told::default()
+                    };
+                    self.watch_tell(
+                        scope.as_str().unwrap_or_default(),
+                        0,
+                        told,
+                        true,
+                        Duration::from_secs(5),
+                    );
+                }
+            }
+            "news" => {
+                self.watch.heard = message.get("number").and_then(Json::as_u64);
+                for news in message.get("scopes").and_then(Json::as_array).into_iter().flatten() {
+                    let load = news.get("load").and_then(Json::as_u64).unwrap_or(0);
+                    let spread = Duration::from_millis(1500);
+                    self.watch_tell(
+                        &text_of(news, "scope"),
+                        load,
+                        told_of(news),
+                        flag_of(news, "lapsed"),
+                        spread,
+                    );
+                }
+            }
+            "people" => {
+                let records = message.get("records").cloned().unwrap_or_default();
+                let any = records.as_array().is_some_and(|records| !records.is_empty());
+                self.watch.people_due = any;
+                self.watch.people_at = records;
+                if any {
+                    self.set_timer(
+                        Timer::WatchPeople,
+                        Instant::now() + Duration::from_millis(200) + part_of(Duration::from_secs(1)),
+                    );
+                } else {
+                    self.timers.remove(&Timer::WatchPeople);
+                    self.watch.people.clear();
+                    self.watch.more = 0;
+                }
+            }
+            _ => {}
+        }
+        self.watch_schedule();
+    }
+
+    /// The part `scope` was told of. `load` is the load the news are of: one shown since then has it already; 0 for what the
+    /// server has none for.
+    fn watch_tell(&mut self, scope: &str, load: u64, told: Told, lapsed: bool, spread: Duration) {
+        let now = Instant::now();
+        let part = self
+            .watch
+            .parts
+            .values_mut()
+            .find(|part| part.scope == scope && part.live());
+        if let Some(part) = part.filter(|part| load == 0 || load >= part.load) {
+            part.tell(told, lapsed, spread, now);
+        }
+    }
+
+    // ---- the looks ----
+
+    /// A key was pressed, text pasted or the mouse used.
+    pub(super) fn watch_used(&mut self) {
+        if !self.watch.on {
+            return;
+        }
+        let now = Instant::now();
+        let back = now.duration_since(self.watch.used) > IDLE;
+        self.watch.used = now;
+        if back {
+            self.watch_schedule();
+            if self.watch.people_due {
+                self.set_timer(Timer::WatchPeople, now);
+            }
+        }
+    }
+
+    fn watch_schedule(&mut self) {
+        match self.watch.next(Instant::now()) {
+            Some((_, at)) => self.set_timer(Timer::Watch, at),
+            None => {
+                self.timers.remove(&Timer::Watch);
+            }
+        }
+    }
+
+    /// The time of the next look came: one part at a time.
+    pub(super) fn watch_turn(&mut self, now: Instant) {
+        if !self.watch.on || self.watch.looking.is_some() {
+            return;
+        }
+        let Some((key, _)) = self.watch.next(now).filter(|(_, at)| *at <= now) else {
+            self.watch_schedule();
+            return;
+        };
+        let call = self.watch_call(&key);
+        let Some(part) = self.watch.parts.get_mut(&key) else {
+            return;
+        };
+        part.due = None;
+        part.lapsed = false;
+        part.looked = Some(now);
+        part.step = (part.step + 1).min(WAITS.len() - 1);
+        match call.filter(|_| part.mark == Mark::Watched) {
+            Some(call) => {
+                self.watch.looking = Some(key);
+                self.lanes.push(Purpose::Watch, call);
+            }
+            // it cannot be asked again as it was: the user reads it again, or not
+            None => {
+                part.at = now;
+                let told = part.told.take().filter(|told| told.changed);
+                self.watch_changed(&key, told);
+            }
+        }
+        self.watch_schedule();
+    }
+
+    /// The request that loads the part `key` as it is on screen.
+    fn watch_call(&self, key: &Key) -> Option<LinkCall> {
+        match key {
+            Key::Leaf => {
+                let location = self.nav.location();
+                Some(self.level_call(&location.path, &location.parameters))
+            }
+            Key::Parent(path) => {
+                let level = self
+                    .nav
+                    .parents()
+                    .iter()
+                    .find(|level| level.model.screen.path == *path)?;
+                Some(LinkCall::Parent {
+                    path: level_path(path),
+                    page: self.path().to_string(),
+                    parameters: level.parameters.clone(),
+                })
+            }
+            Key::Fragment(id) => Some(LinkCall::Fragment {
+                url: self
+                    .index
+                    .dynamic
+                    .get(id)
+                    .map(|info| info.url.clone())
+                    .filter(|url| !url.is_empty())?,
+                parameters: BTreeMap::new(),
+            }),
+        }
+    }
+
+    /// What a look found.
+    pub(super) fn watch_looked(&mut self, landed: Option<Landed>, result: Result<Watched, LinkError>) {
+        if let Some(Landed(flown, _)) = landed {
+            self.watch_compare(&flown, result);
+        }
+        self.watch_schedule();
+    }
+
+    fn watch_compare(&mut self, flown: &Flown, result: Result<Watched, LinkError>) {
+        let now = Instant::now();
+        let Some(part) = self
+            .watch
+            .parts
+            .get_mut(&flown.key)
+            .filter(|part| Some(part.load) == flown.looks)
+        else {
+            // loaded again or gone meanwhile
+            return;
+        };
+        let told = part.told.take().unwrap_or_default();
+        let watched = match result {
+            Ok(watched) => watched,
+            Err(_) => {
+                // no answer now: what was told is still to be looked at, for a while
+                part.failed += 1;
+                if part.failed <= RETRIES && told.changed {
+                    part.told = Some(told);
+                    part.due = Some(now + RETRY.max(Duration::from_secs(WAITS[part.step])));
+                }
+                // not again before the next use, when it only ran out
+                part.at = now;
+                return;
+            }
+        };
+        part.failed = 0;
+        let look = match watched {
+            Watched {
+                mark: Mark::Watched,
+                look: Some(look),
+            } => look,
+            // a screen that cannot be looked at quietly
+            _ => {
+                part.at = now;
+                let told = Some(told).filter(|told| told.changed);
+                self.watch_changed(&flown.key, told);
+                return;
+            }
+        };
+        part.load = flown.load;
+        part.at = now;
+        if part.look.as_ref().is_some_and(|shown| shown.alike(&look)) {
+            part.look = Some(look);
+            part.doubt = None;
+            // someone took it back
+            part.changed = None;
+            return;
+        }
+        if let Some(changed) = &mut part.changed {
+            changed.add(told);
+            self.watch_name_changer();
+            return;
+        }
+        if told.own && !told.changed {
+            // the user's own save here: what it answered with is what they saw
+            part.look = Some(look);
+            return;
+        }
+        if told.records.is_empty() {
+            if part.restless {
+                return;
+            }
+            // of something it shows, or of nothing (the server was started again): seen twice before it counts
+            match part.doubt.take() {
+                None => {
+                    part.doubt = Some(look);
+                    part.told = Some(told);
+                    part.due = Some(now);
+                    return;
+                }
+                Some(before) if !before.alike(&look) => {
+                    part.restless = true;
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
+        part.doubt = None;
+        self.watch_changed(&flown.key, Some(told));
+    }
+
+    /// The part `key` is another than the one shown.
+    fn watch_changed(&mut self, key: &Key, told: Option<Told>) {
+        let (Some(part), Some(told)) = (self.watch.parts.get_mut(key), told) else {
+            return;
+        };
+        part.changed.get_or_insert_default().add(told);
+        self.watch_name_changer();
+    }
+
+    // ---- who ----
+
+    /// Ask who made the change that waits, once for its records.
+    fn watch_name_changer(&mut self) {
+        let mut records: Vec<Json> = Vec::new();
+        for ((entity, id), by) in self.watch.waiting().unwrap_or_default() {
+            let record = json!([entity, id]);
+            if *by == By::User && !records.contains(&record) {
+                records.push(record);
+            }
+        }
+        let records = Json::Array(records);
+        if records == self.watch.changer_at {
+            return;
+        }
+        self.watch.changer.clear();
+        self.watch.changer_at = records.clone();
+        self.lanes.cancel(&Purpose::WatchName);
+        if records.as_array().is_some_and(|records| !records.is_empty()) {
+            self.watch_ask_people(Purpose::WatchName, &records, true);
+        }
+    }
+
+    fn watch_ask_people(&mut self, purpose: Purpose, records: &Json, last_change: bool) {
+        let mut parameters = BTreeMap::from([("records".to_string(), records.to_string())]);
+        if last_change {
+            parameters.insert("lastChange".to_string(), "true".to_string());
+        }
+        let call = LinkCall::Json {
+            url: "/watchPeople".to_string(),
+            method: "get".to_string(),
+            parameters,
+        };
+        self.lanes.push(purpose, call);
+    }
+
+    pub(super) fn watch_name_reply(&mut self, result: Result<Json, LinkError>) {
+        // no answer: it is someone
+        let Ok(value) = result else { return };
+        let records = value.get("recordList").and_then(Json::as_array).into_iter().flatten();
+        let changer = records
+            .filter_map(|record| record.get("changedBy").filter(|by| by.is_object()))
+            .next();
+        if let Some(changer) = changer {
+            self.watch.changer = person_name(changer);
+        }
+    }
+
+    /// Who the others are is asked soon after they came, by a terminal that is used.
+    pub(super) fn watch_people_turn(&mut self) {
+        if !self.watch.on || !self.watch.people_due || self.watch.used.elapsed() > IDLE {
+            return;
+        }
+        self.watch.people_due = false;
+        let records = self.watch.people_at.clone();
+        self.watch_ask_people(Purpose::WatchPeople, &records, false);
+    }
+
+    pub(super) fn watch_people_reply(&mut self, result: Result<Json, LinkError>) {
+        // what comes after everyone left is not theirs any more
+        let any = self
+            .watch
+            .people_at
+            .as_array()
+            .is_some_and(|records| !records.is_empty());
+        let (Ok(value), true) = (result, any) else {
+            return;
+        };
+        let mut people: Vec<Person> = Vec::new();
+        let mut more = 0;
+        for record in value.get("recordList").and_then(Json::as_array).into_iter().flatten() {
+            more += record.get("more").and_then(Json::as_u64).unwrap_or(0);
+            for person in record.get("people").and_then(Json::as_array).into_iter().flatten() {
+                let person = Person {
+                    name: person_name(person),
+                    editing: flag_of(person, "editing"),
+                };
+                match people.iter_mut().find(|known| known.name == person.name) {
+                    Some(known) => known.editing |= person.editing,
+                    None => people.push(person),
+                }
+            }
+        }
+        self.watch.people = people;
+        self.watch.more = more;
+    }
+
+    // ---- what the title line says ----
+
+    /// That the screen changed since it was read, and by whom.
+    pub fn changed_notice(&self) -> Option<Notice> {
+        let records = self.watch.waiting()?;
+        let chords = self.keys.chords(Action::Refresh);
+        let key = chords.first().map_or_else(|| "F5".to_string(), |press| press.label());
+        let by = if !self.watch.changer.is_empty() {
+            format!(" by {}", self.watch.changer)
+        } else if !records.is_empty() && records.iter().all(|(_, by)| *by == By::You) {
+            " by you elsewhere".to_string()
+        } else {
+            String::new()
+        };
+        Some(Notice {
+            text: format!("Changed{by}, {key} reads it"),
+            short: format!("Changed ({key})"),
+        })
+    }
+
+    /// Who else has the screen's records open.
+    pub fn people_notice(&self) -> Option<Notice> {
+        let watch = &self.watch;
+        if watch.people.is_empty() {
+            return None;
+        }
+        let named: Vec<String> = watch
+            .people
+            .iter()
+            .take(NAMED)
+            .map(|person| format!("{}{}", person.name, if person.editing { " (editing)" } else { "" }))
+            .collect();
+        let count = watch.people.len() + usize::try_from(watch.more).unwrap_or(0);
+        let more = match count - named.len() {
+            0 => String::new(),
+            more => format!(" +{more}"),
+        };
+        Some(Notice {
+            text: format!("Also here: {}{more}", named.join(", ")),
+            short: format!("+{count} here"),
+        })
+    }
+
+    // ---- fields and saves ----
+
+    /// The open dialogs whose own body changed since it was read.
+    pub(super) fn watch_changed_dialogs(&self) -> Vec<String> {
+        let open = self.dialogs_open();
+        let changed = self.watch.changed_bodies().filter(|id| open.contains(&id.as_str()));
+        changed.cloned().collect()
+    }
+
+    /// The screen comes again with `fresh` values: each field typed in whose value is another now is asked about. The text
+    /// typed stays until it is answered.
+    pub(super) fn ask_typed_over(&mut self, fresh: &BTreeMap<String, String>) {
+        let mut asked: Vec<TypedOver> = self
+            .edits
+            .changed_under(fresh)
+            .into_iter()
+            .map(|key| {
+                let node = key.split('#').next().unwrap_or(&key);
+                let shown = |value: &str| {
+                    let choices = self.index.choices(node);
+                    let label = choices
+                        .iter()
+                        .find(|choice| choice.value == value)
+                        .map(|choice| &choice.label);
+                    label
+                        .filter(|label| !label.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| value.to_string())
+                };
+                let field = self.index.fields.get(node);
+                TypedOver {
+                    label: field
+                        .map(|field| {
+                            if field.title.is_empty() {
+                                &field.name
+                            } else {
+                                &field.title
+                            }
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| node.to_string()),
+                    mine: shown(self.edits.get(&key)),
+                    theirs: shown(fresh.get(&key).map(String::as_str).unwrap_or_default()),
+                    key,
+                }
+            })
+            .collect();
+        // the last pushed is the first asked
+        asked.reverse();
+        for field in asked {
+            // one still open for the field is asked with the newer value
+            self.overlays.retain(|overlay| match overlay {
+                Overlay::Confirm(confirm) => {
+                    !matches!(&confirm.kind, ConfirmKind::Changed(open) if open.key == field.key)
+                }
+                _ => true,
+            });
+            self.overlays.push(Overlay::Confirm(Confirm::changed(field)));
+        }
+    }
+
+    /// Whether `form` may be saved now. No when the part of the screen it is in changed since it was read: then
+    /// the user is asked first.
+    pub(super) fn watch_may_save(&mut self, form: &FormInfo, save: impl FnOnce() -> Save) -> bool {
+        if std::mem::take(&mut self.watch.save_anyway) || !self.watch.on {
+            return true;
+        }
+        let changed = |key: &Key| self.watch.parts.get(key).is_some_and(|part| part.changed.is_some());
+        let within = |id: &str| form.id.strip_prefix(id).is_some_and(|rest| rest.starts_with('/'));
+        let fragments: Vec<&Key> = self
+            .watch
+            .parts
+            .keys()
+            .filter(|key| matches!(key, Key::Fragment(id) if within(id)))
+            .collect();
+        let holds = |nodes: &[Node]| {
+            let mut found = false;
+            // by its fields, as a list's rows are forms with no node of their own
+            crate::model::walk(nodes, &mut |node| {
+                found |= matches!(node, Node::Field { id, .. } if form.fields.contains(id));
+            });
+            found
+        };
+        let stale = if !fragments.is_empty() {
+            fragments.into_iter().any(changed)
+        } else if let Some(level) = self.nav.parents().iter().find(|level| holds(&level.model.c)) {
+            changed(&Key::Parent(level.model.screen.path.clone()))
+        } else {
+            holds(&self.model().c) && changed(&Key::Leaf)
+        };
+        if stale {
+            self.overlays.push(Overlay::Confirm(Confirm::stale(save())));
+        }
+        !stale
+    }
+
+    /// The answer to that question was to save anyway.
+    pub(super) fn save_anyway(&mut self, save: Save) {
+        self.watch.save_anyway = true;
+        self.submit_form_with(&save.form, save.then, save.pressed);
+        self.watch.save_anyway = false;
+    }
+}
+
+/// What the answer to a request says of a part: nothing for a look, which answers for itself.
+pub(super) struct Landed(Flown, Option<Watched>);
+
+impl Watch {
+    /// The word to the server of a session that shows nothing it watches.
+    fn nothing(&self) -> Json {
+        // a load still on its way is not to be taken for one that was given up
+        let up_to = self
+            .flying
+            .values()
+            .map(|flown| flown.load)
+            .min()
+            .map_or(self.loads, |load| load - 1);
+        let mut message = json!({
+            "watch": "live", "tab": self.tab, "visible": true, "editing": false, "scopes": [], "upTo": up_to,
+        });
+        if let Some(heard) = self.heard {
+            message["heard"] = Json::from(heard);
+        }
+        message
+    }
+}

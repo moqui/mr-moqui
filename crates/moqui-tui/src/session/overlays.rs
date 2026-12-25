@@ -97,6 +97,8 @@ impl Session {
             }
             Key::Enter => Some(confirm.choice()),
             Key::Escape | Key::F(12) => Some(confirm.choices()[0]),
+            // it comes with a screen, maybe while its user types on: a letter is not an answer
+            Key::Char(_) if matches!(confirm.kind, ConfirmKind::Changed(_)) => None,
             Key::Char(ch) => confirm
                 .choices()
                 .iter()
@@ -149,7 +151,13 @@ impl Session {
                     self.set_message("These edits are not in a form that can be saved.".to_string(), true);
                 }
             }
-            (ConfirmKind::Ask(_), "Yes") => self.run_then(confirm.then.clone()),
+            (ConfirmKind::Ask(_), "Yes") | (ConfirmKind::Stale, "Save anyway") => self.run_then(confirm.then.clone()),
+            (ConfirmKind::Changed(field), "Take theirs") => {
+                let theirs = self.edits.original(&field.key).to_string();
+                self.set_buffer(&field.key, theirs);
+                self.field_edits.remove(&field.key);
+            }
+            (ConfirmKind::Stale, "Read it first") => self.refresh(),
             (ConfirmKind::Approval(card), "Details") => {
                 let mut card = card.clone();
                 card.lines.push("Details:".to_string());
@@ -182,6 +190,7 @@ impl Session {
             Then::Back => self.go_back_now(),
             Then::Quit => self.quit = true,
             Then::Submit(id) => self.submit_form_of(&id, None, true),
+            Then::Save(save) => self.save_anyway(*save),
             Then::FollowLink(id) => self.follow_link_now(&id),
             Then::AssistAuto => {
                 self.assist.explained();

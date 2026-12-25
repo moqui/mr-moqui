@@ -44,7 +44,18 @@ impl Session {
         );
     }
 
+    /// F5 in a dialog with a body of its own reads that again too, when it is another by now.
+    pub(super) fn reload_changed_bodies(&mut self) {
+        for id in self.watch_changed_dialogs() {
+            if let Some(url) = self.index.dynamic.get(&id).map(|info| info.url.clone()) {
+                self.rereading.insert(id.clone());
+                self.request_fragment(&id, &url);
+            }
+        }
+    }
+
     pub(super) fn fragment_reply(&mut self, id: &str, result: Result<ScreenModel, LinkError>) {
+        let again = self.rereading.remove(id);
         let mut nodes = match result {
             Ok(model) => model.c,
             Err(err) => vec![Node::Error {
@@ -67,7 +78,9 @@ impl Session {
             self.reindex(true);
         }
         // The dialog it fills has the focus.
-        if self.dialogs_open().last() == Some(&id) {
+        if again {
+            self.rebuild_focus();
+        } else if self.dialogs_open().last() == Some(&id) {
             self.rebuild_focus();
             // a keep-open dialog's body starts the next entry on its first field
             if self.index.keep_open.contains_key(id) {
@@ -99,6 +112,7 @@ impl Session {
         let Some(info) = self.index.dynamic.get(id).cloned().filter(|info| info.dialog) else {
             return false;
         };
+        self.rereading.remove(id);
         self.request_fragment(id, &info.url);
         true
     }

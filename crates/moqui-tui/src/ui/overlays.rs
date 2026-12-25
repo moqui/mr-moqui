@@ -180,6 +180,26 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                         let width = usize::from(canvas.width).saturating_sub(6).min(76);
                         ("Confirm", crate::layout::wrap(text, width))
                     }
+                    ConfirmKind::Changed(field) => {
+                        let width = usize::from(canvas.width).saturating_sub(6).min(76);
+                        let value = |name: &str, text: &str| {
+                            let text = if text.is_empty() { "(empty)" } else { text };
+                            crate::layout::wrap(&format!("{name}: {text}"), width)
+                                .into_iter()
+                                .take(4)
+                        };
+                        let mut lines = crate::layout::wrap(&format!("{} was changed by others", field.label), width);
+                        lines.extend(value("Theirs", &field.theirs));
+                        lines.extend(value("Yours", &field.mine));
+                        ("What you typed", lines)
+                    }
+                    ConfirmKind::Stale => (
+                        "Save",
+                        vec![
+                            "This changed since it was read.".to_string(),
+                            "To save now may write over the change.".to_string(),
+                        ],
+                    ),
                     ConfirmKind::Approval(card) if card.plan.is_some() => ("Review the plan", card.lines.clone()),
                     ConfirmKind::Approval(card) => ("Assist asks to", card.lines.clone()),
                     ConfirmKind::Answer(answer) => ("The answer of a worker", answer.lines()),

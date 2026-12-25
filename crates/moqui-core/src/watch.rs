@@ -17,6 +17,7 @@
 //! ([`moqui_entity::entity::watch`]).
 
 pub(crate) mod check;
+pub use check::CHECK_HEADER;
 pub mod cluster;
 pub mod names;
 
@@ -112,10 +113,58 @@ pub(crate) fn share_hash_key(facade: &EntityFacade) {
 /// What signed the request on this thread in, which its tab's watches end with. None for one with neither a session
 /// that is kept nor a login key.
 fn credential() -> Option<Credential> {
+    if let Some(link) = LINK.with(|link| link.borrow().clone()) {
+        return Some(Credential::Link(link));
+    }
     if let Some(key) = user::login_key_id() {
         return Some(Credential::LoginKey(Arc::from(key)));
     }
     user::session::bound_session_id().map(|id| Credential::Session(Arc::from(id)))
+}
+
+thread_local! {
+    /// The link of the terminal client the request on this thread is of ([`of_link`]).
+    static LINK: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+/// The request on this thread is one of a terminal client in this process, until this is dropped ([`of_link`]).
+#[must_use = "the request is the link's only while this lives"]
+pub struct LinkRequest(Option<check::Check>);
+
+/// The render on this thread from here on is a request of the terminal client with the link `link`: what it reads is noted
+/// for the tab its header names, as a browser's request is, though it has no web session and no login key. `checks`: it only
+/// looks whether something changed (`watch/check.rs`), so it leaves nothing behind. Its user is signed in already.
+pub fn of_link(link: &Arc<str>, checks: bool) -> LinkRequest {
+    LINK.with(|held| *held.borrow_mut() = Some(Arc::clone(link)));
+    LinkRequest(checks.then(check::start))
+}
+
+impl LinkRequest {
+    /// Whether it asked for something a check may not do, so what it answers is not the screen.
+    #[must_use]
+    pub fn refused(&self) -> bool {
+        self.0.is_some() && check::refused()
+    }
+}
+
+impl Drop for LinkRequest {
+    fn drop(&mut self) {
+        LINK.with(|held| *held.borrow_mut() = None);
+    }
+}
+
+/// Whether the request on this thread is of such a link.
+pub(crate) fn link_request() -> bool {
+    LINK.with(|link| link.borrow().is_some())
+}
+
+/// Whether what `origin` renders is a page of the tab its request names: a browser's, or that of a terminal client.
+fn of_a_tab(origin: &RenderOrigin) -> bool {
+    match origin {
+        RenderOrigin::Browser => true,
+        RenderOrigin::Terminal => link_request(),
+        _ => false,
+    }
 }
 
 /// The credential the work on this thread signed in with, that is not a session's ([`Origin::login_key`]).
@@ -133,7 +182,7 @@ pub(crate) fn origin() -> Origin {
             Tab::parse(header).map(|tab| Arc::from(tab.tab))
         })
         // an agent's or a job's own work inside a request is not the tab's
-        .filter(|_| screen::current_origin().is_none_or(|origin| origin == RenderOrigin::Browser));
+        .filter(|_| screen::current_origin().is_none_or(|origin| of_a_tab(&origin)));
     Origin {
         user,
         tab,
@@ -257,12 +306,12 @@ pub(crate) struct Reading {
 }
 
 /// Note what the request on this thread reads from now on, when it loads a part of a tab's page for a signed-in user at
-/// a browser: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
+/// a browser or a terminal client: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
 pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -> Option<Reading> {
     let tab = Tab::parse(request.header(TAB_HEADER)?)?;
     let (scope, load) = tab.part?;
     let facade = facade.filter(|facade| facade.watches().enabled())?;
-    if screen::current_origin() != Some(RenderOrigin::Browser)
+    if !screen::current_origin().is_some_and(|origin| of_a_tab(&origin))
         || crate::entity::cache::sim_entered()
         || user::session::presenter_mark().is_some()
     {

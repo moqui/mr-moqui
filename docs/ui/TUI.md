@@ -536,6 +536,11 @@ no `btn-type` is drawn as a plain one and a `primary` one bold, so a row of link
 the hint line gives its text and the reason, and Enter gives the reason as the message and does nothing. A link disabled
 with no reason (its transition out of the user's reach) is left out, as before.
 
+**Changes made elsewhere.** When others change what the screen shows, the title line says so and by whom ("Changed by Ana, F5
+reads it"), and it says who else has the record open ("Also here: Ben (editing)"). F5, or a click on the notice, reads the
+changes and keeps what was typed; a field typed in that others changed too is asked about. See
+[Entity Watch](../logic/Entity-Watch.md#the-terminal).
+
 A successful write and F5 refresh the current screen and its cached parent screens, so a record's header and actions
 reflect child-screen changes. Moving between child tabs, or resizing the terminal, reuses those parents. Each parent
 screen is asked for naming the screen below it it is loaded for (`X-Moqui-Page-Path`): one the user may not open alone,

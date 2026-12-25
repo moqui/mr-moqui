@@ -48,6 +48,7 @@ mod shortcuts;
 mod structure;
 mod submit;
 mod walk;
+mod watch;
 
 use walk::RecordWalk;
 
@@ -57,6 +58,7 @@ pub use shell::{
     terminal_url, ColumnEntry, Columns, Editor, Menu, MenuAct, MenuEntry, Palette, PaletteRow, Prompt, PromptThen,
 };
 pub use structure::{TreeNode, TreeState};
+pub use watch::Notice;
 
 /// Messages kept for Alt+M (section 1.2).
 const HISTORY: usize = 25;
@@ -248,6 +250,10 @@ pub enum Timer {
     Assist,
     /// An explicitly active live component.
     Component(String),
+    /// Look again at a part that changed, or keep it registered.
+    Watch,
+    /// Ask who else has the screen's records open.
+    WatchPeople,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -430,6 +436,8 @@ pub struct Session {
     given_text: BTreeMap<String, String>,
     /// The bodies of dynamic dialogs and containers by node id, kept so a reload of the screen does not blank them.
     fragments: BTreeMap<String, Vec<Node>>,
+    /// The open dialogs whose body was asked for again, by their ids: the focus stays where it is in it.
+    rereading: BTreeSet<String>,
     /// The last messages, newest last.
     history: VecDeque<Message>,
     /// The text `/` looks for and `n` and `N` go on with.
@@ -460,6 +468,8 @@ pub struct Session {
     preview_tops: BTreeMap<String, usize>,
     /// The Assist pane (F2).
     assist: crate::assist::Assist,
+    /// What the server tells of changes to the screen (Entity Watch).
+    watch: watch::Watch,
 }
 
 impl Session {
@@ -536,6 +546,7 @@ impl Session {
             shown_text: BTreeMap::new(),
             given_text: BTreeMap::new(),
             fragments: BTreeMap::new(),
+            rereading: BTreeSet::new(),
             history: VecDeque::new(),
             search: String::new(),
             palette_found: (String::new(), Vec::new()),
@@ -551,6 +562,7 @@ impl Session {
             area_tops: BTreeMap::new(),
             preview_tops: BTreeMap::new(),
             assist: crate::assist::Assist::default(),
+            watch: watch::Watch::default(),
         };
         session.reindex(false);
         session.show_model_messages();
@@ -572,11 +584,14 @@ impl Session {
 
     /// The calls to run now.
     pub fn take_requests(&mut self) -> Vec<Request> {
-        self.lanes.take()
+        let mut requests = self.lanes.take();
+        self.watch_requests(&mut requests);
+        requests
     }
 
     /// The answer to request `id`.
-    pub fn on_reply(&mut self, id: u64, reply: Reply) {
+    pub fn on_reply(&mut self, id: u64, mut reply: Reply) {
+        let landed = self.watch_landed(id, &mut reply);
         // what Back's screen held goes with any answer to Back's request, and is put back only by a screen it brings
         let back = match &self.back_kept {
             Some((back_id, ..)) if *back_id == id => self.back_kept.take().map(|(_, location, kept)| (location, kept)),
@@ -589,6 +604,14 @@ impl Session {
                 return;
             }
         };
+        // asked by nobody: no dialog and no message says that one failed
+        match (&purpose, reply) {
+            (Purpose::Watch, Reply::Looked(result)) => return self.watch_looked(landed, result),
+            (Purpose::WatchPeople, Reply::Json(result)) => return self.watch_people_reply(result),
+            (Purpose::WatchName, Reply::Json(result)) => return self.watch_name_reply(result),
+            (Purpose::Watch | Purpose::WatchPeople | Purpose::WatchName, _) => return,
+            (_, other) => reply = other,
+        }
         if let Some(LinkError::Auth(_)) = reply.error() {
             self.intents.remove(&id);
             if !matches!(purpose, Purpose::Login | Purpose::AdminSetup) {
@@ -655,6 +678,9 @@ impl Session {
             }
             _ => {}
         }
+        if let Some(landed) = landed {
+            self.watch_shown(landed);
+        }
     }
 
     /// Run every queued call on this thread until none is left.
@@ -665,7 +691,7 @@ impl Session {
                 return;
             }
             for request in requests {
-                let reply = link.call(&request.call);
+                let reply = link.answer(&request);
                 self.on_reply(request.id, reply);
             }
         }
@@ -902,7 +928,7 @@ impl Session {
             .collect();
         for timer in due {
             self.timers.remove(&timer);
-            self.fire(timer);
+            self.fire(timer, now);
             changed = true;
         }
         changed
@@ -916,7 +942,7 @@ impl Session {
             .timers
             .keys()
             .filter(|timer| match timer {
-                Timer::Counts | Timer::Assist => false,
+                Timer::Counts | Timer::Assist | Timer::Watch | Timer::WatchPeople => false,
                 Timer::Component(id) => self.component_tick_is_wait(id),
                 _ => true,
             })
@@ -924,17 +950,19 @@ impl Session {
             .collect();
         for timer in &waits {
             self.timers.remove(timer);
-            self.fire(timer.clone());
+            self.fire(timer.clone(), Instant::now());
         }
         !waits.is_empty()
     }
 
-    fn fire(&mut self, timer: Timer) {
+    fn fire(&mut self, timer: Timer, now: Instant) {
         match timer {
             Timer::Counts => self.read_counts(),
             Timer::Suggest(field) => self.request_suggestions(&field),
             Timer::Palette => self.request_palette(),
             Timer::Assist => self.assist_poll(false),
+            Timer::Watch => self.watch_turn(now),
+            Timer::WatchPeople => self.watch_people_turn(),
             Timer::Component(id) => {
                 if self.component_poll_enabled(&id) {
                     self.component_tick(&id);
@@ -1401,10 +1429,12 @@ impl Session {
     /// focus, as the browser's mousedown, input and blur.
     pub fn forget_placed(&mut self) {
         self.placed = None;
+        self.watch_used();
     }
 
     /// One key. Returns true when the session should end.
     pub fn on_key(&mut self, press: &KeyPress) -> bool {
+        self.watch_used();
         if self.message_expired() {
             self.clear_message();
         }
@@ -2188,6 +2218,7 @@ impl Session {
     pub fn refresh(&mut self) {
         self.reload();
         self.reload_parents();
+        self.reload_changed_bodies();
     }
 
     /// A record's header is a separate level. Refresh it after a write or explicit reload, while normal tab
@@ -2223,22 +2254,29 @@ impl Session {
             path: path.to_string(),
             parameters: parameters.clone(),
         });
-        let mut sent = parameters.clone();
-        if let Some(rows) = self.page_rows {
-            sent.entry("pageSize".to_string()).or_insert_with(|| rows.to_string());
-        }
-        if self.mobile {
-            sent.insert("_uiType".to_string(), "mobile".to_string());
-        }
-        let call = LinkCall::Level {
-            path: shell::terminal_url(path),
-            parameters: sent,
-        };
+        let call = self.level_call(path, &parameters);
         let id = self.lanes.push(Purpose::Level, call);
         if let Some(id) = id {
             self.intents.insert(id, (intent, parameters));
         }
         id
+    }
+
+    /// The call that asks for the screen at `path`, with what the terminal's size adds.
+    fn level_call(&self, path: &str, parameters: &BTreeMap<String, String>) -> LinkCall {
+        let mut parameters = parameters.clone();
+        if let Some(rows) = self.page_rows {
+            parameters
+                .entry("pageSize".to_string())
+                .or_insert_with(|| rows.to_string());
+        }
+        if self.mobile {
+            parameters.insert("_uiType".to_string(), "mobile".to_string());
+        }
+        LinkCall::Level {
+            path: shell::terminal_url(path),
+            parameters,
+        }
     }
 
     fn request_shell(&mut self, path: &str) {
@@ -2453,6 +2491,7 @@ impl Session {
             self.set_timer(Timer::Counts, Instant::now() + self.counts_every());
         }
         self.shell = shell;
+        self.watch_channel(self.frames);
         self.read_indicators();
         // the shell data comes for each sign-in: the palette's Recent is asked anew for this user
         self.recent_records = None;
@@ -2560,11 +2599,15 @@ impl Session {
     }
 
     /// The model changed: index it, take the values it sends, and rebuild the focus. With `keep`, edits that are still
-    /// dirty stay.
+    /// dirty stay, and one whose value changed underneath is asked about.
     fn reindex(&mut self, keep: bool) {
         self.apply_views();
         self.index = Index::with_extras(self.nav.models(), &self.extras);
-        self.edits.load(self.index.initial_values(), keep);
+        let fresh = self.index.initial_values();
+        if keep {
+            self.ask_typed_over(&fresh);
+        }
+        self.edits.load(fresh, keep);
         if !keep {
             self.start_loads.clear();
         }

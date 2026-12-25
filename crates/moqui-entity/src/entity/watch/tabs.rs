@@ -34,6 +34,8 @@ pub enum Credential {
     Session(Arc<str>),
     /// A client app's login key, by its hash.
     LoginKey(Arc<str>),
+    /// The link of a terminal client in this process, by its id: its watches end with it, and no other server knows it.
+    Link(Arc<str>),
 }
 
 /// A tab: the id its page made up counts only beside the user.

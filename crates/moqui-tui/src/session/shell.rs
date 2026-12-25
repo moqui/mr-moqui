@@ -1163,10 +1163,15 @@ impl Session {
     }
 
     /// A notification came: the counters are read now, and its title goes on the message line unless an error holds it.
-    /// A room's frame goes to the component that joined its topic instead, and reads no counter.
+    /// A room's frame goes to the component that joined its topic instead, and one of Entity Watch to the watch; neither
+    /// reads a counter.
     pub fn on_push(&mut self, push: &crate::link::Push) {
         if push.frame {
-            self.component_push(push);
+            if push.topic == crate::link::WATCH_TOPIC {
+                self.watch_push(&push.message);
+            } else {
+                self.component_push(push);
+            }
             return;
         }
         self.read_counts();

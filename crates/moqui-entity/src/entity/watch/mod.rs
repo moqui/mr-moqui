@@ -590,6 +590,11 @@ impl Watches {
         self.clear_where(|credential, _| matches!(credential, Credential::LoginKey(held) if &**held == hash))
     }
 
+    /// Drop the tabs of a terminal client's link that is let go.
+    pub fn clear_link(&self, link: &str) -> usize {
+        self.clear_where(|credential, _| matches!(credential, Credential::Link(id) if &**id == link))
+    }
+
     pub fn clear_user(&self, user: &str) -> usize {
         self.clear_where(|_, key| &*key.user == user)
     }

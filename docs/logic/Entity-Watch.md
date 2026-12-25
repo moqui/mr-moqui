@@ -111,6 +111,20 @@ about, so the window "Also here" shows who has it open, who writes in it and the
   the page of one who just closed it shows it without asking.
 - **Names** in a document (carets, cells, presence) are for each user what the window tells them of the others (Names, above).
 
+### The terminal
+
+The [terminal client](../ui/TUI.md) of a person (over SSH, in the browser, and `moqui tui --server`) is told as a tab is. Every one
+of its dialogs takes the keys, so it opens none: the title line says **Changed by Ana, F5 reads it**, "by you elsewhere" for the
+user's own change in another tab, or only "Changed". Where there is little room that is **Changed (F5)**. Next to it stands who else has the
+record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded before the user presses F5 (or clicks the notice).
+
+- What was typed stays over F5 as before. A field that was typed in and whose value others changed meanwhile is asked about, one
+  by one: **Keep mine** (Enter or Esc) or **Take theirs**.
+- A save on a screen that is said to have changed asks first: **Read it first**, **Save anyway** or Cancel.
+- A stamp alone that others changed shows nothing, so nothing is said. A save is then refused as before, and goes through after F5.
+- The preference `ENTITY_WATCH` turns it off here too. An agent's screen session (`agent-apps`, Assist) is no tab and is told nothing:
+  it has the `watch` tool. A `moqui tui` that starts a server of its own has nobody else to hear of.
+
 ### Between the tab and the server
 
 The tab says over its notification socket (`/notws`) which parts it shows, and is answered with those the server holds
@@ -130,6 +144,10 @@ that writes anything else as it is made answers a check with `X-Moqui-Watch: ref
 
 The watches of a tab end when it is closed, with its session (logout, a forced end, expiry) or login key, and a minute
 after its socket is gone.
+
+A terminal client over HTTP does all of this with its login key, as a page does with its session. One in the server's process has
+no session, key or socket: its link stands for all three (`moqui_core::watch::of_link`, `notws::link`), known to this process
+alone, and its watches end with the link. Its messages are held to the same rates.
 
 ### In a cluster
 

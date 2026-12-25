@@ -1,0 +1,533 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! Entity Watch in the terminal (docs/logic/Entity-Watch.md, "The terminal"): what the session says to the server of what it
+//! shows, the quiet looks after news, what the title line says, and the questions for what was typed over a value that
+//! others changed.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use moqui_tui::{
+    Choice, ConfirmKind, Key, KeyPress, LinkCall, LinkError, Look, Mark, Overlay, Push, Reply, ScreenLink, ScreenModel,
+    Session, ShellInfo, TabAsk, TransitionOutcome, Watched, WATCH_TOPIC,
+};
+use serde_json::{json, Value};
+
+const PATH: &str = "/apps/app/Task";
+
+/// A server with one screen, a form of a task, that watches what it answers.
+struct Server {
+    name: Mutex<String>,
+    note: Mutex<String>,
+    mark: Mutex<Mark>,
+    /// Another text in the screen at each render.
+    restless: Mutex<Option<u32>>,
+    people: Mutex<Value>,
+    entity_watch: Option<bool>,
+    asked: Mutex<Vec<(LinkCall, Option<TabAsk>)>>,
+    saved: Mutex<Vec<BTreeMap<String, String>>>,
+}
+
+impl Server {
+    fn new() -> Self {
+        Self {
+            name: Mutex::new("Fence".to_string()),
+            note: Mutex::new("Along the road".to_string()),
+            mark: Mutex::new(Mark::Watched),
+            restless: Mutex::new(None),
+            people: Mutex::new(json!({ "recordList": [] })),
+            entity_watch: Some(true),
+            asked: Mutex::default(),
+            saved: Mutex::default(),
+        }
+    }
+
+    fn text(&self) -> String {
+        let count = self.restless.lock().unwrap().as_mut().map(|count| {
+            *count += 1;
+            *count
+        });
+        json!({
+            "v": 1, "screen": { "path": PATH, "pathList": ["apps", "app", "Task"], "title": "Task" },
+            "c": [
+                { "t": "text", "id": "count", "text": format!("Seen {}", count.unwrap_or(0)) },
+                { "t": "dynamicDialog", "id": "View", "url": "/view", "button": "View", "title": "View it" },
+                { "t": "form", "id": "F", "name": "F", "transitionUrl": "/apps/app/Task/update", "writes": true, "c": [
+                    { "t": "field", "id": "F.name", "name": "name", "title": "Name",
+                        "w": { "kind": "textLine", "value": *self.name.lock().unwrap() } },
+                    { "t": "field", "id": "F.note", "name": "note", "title": "Note",
+                        "w": { "kind": "textLine", "value": *self.note.lock().unwrap() } },
+                    { "t": "field", "id": "F.save", "name": "save", "title": "Save", "w": { "kind": "submit", "text": "Save" } }
+                ] }
+            ]
+        })
+        .to_string()
+    }
+
+    fn watched(&self, text: &str) -> Watched {
+        let mark = *self.mark.lock().unwrap();
+        Watched {
+            mark,
+            look: (mark == Mark::Watched).then(|| Look::of(text)).flatten(),
+        }
+    }
+
+    /// How often it was asked to look, and the header of the last request that loaded or looked at a part.
+    fn looks(&self) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter(|(_, tab)| tab.as_ref().is_some_and(|tab| tab.check))
+            .count()
+    }
+
+    fn last_part(&self) -> String {
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .rev()
+            .filter_map(|(_, tab)| tab.as_ref())
+            .find(|tab| !tab.header.ends_with(';'))
+            .map(|tab| tab.header.clone())
+            .unwrap_or_default()
+    }
+
+    fn people_asked(&self) -> Vec<BTreeMap<String, String>> {
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter_map(|(call, _)| match call {
+                LinkCall::Json { url, parameters, .. } if url == "/watchPeople" => Some(parameters.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl ScreenLink for Server {
+    fn level(&self, _path: &str, _parameters: &BTreeMap<String, String>) -> Result<ScreenModel, LinkError> {
+        let text = self.text();
+        let mut model = ScreenModel::from_json(&text).map_err(LinkError::Model)?;
+        model.watched = Some(Box::new(self.watched(&text)));
+        Ok(model)
+    }
+
+    fn transition(
+        &self,
+        _url: &str,
+        _method: &str,
+        fields: &BTreeMap<String, String>,
+    ) -> Result<TransitionOutcome, LinkError> {
+        self.saved.lock().unwrap().push(fields.clone());
+        *self.name.lock().unwrap() = fields["name"].clone();
+        Ok(TransitionOutcome::saved("Saved"))
+    }
+
+    fn json(&self, _url: &str, _method: &str, _parameters: &BTreeMap<String, String>) -> Result<Value, LinkError> {
+        Ok(self.people.lock().unwrap().clone())
+    }
+
+    fn options(&self, _url: &str, _parameters: &BTreeMap<String, String>) -> Result<Vec<Choice>, LinkError> {
+        Ok(Vec::new())
+    }
+
+    fn shell(&self, _path: &str) -> Result<ShellInfo, LinkError> {
+        Ok(ShellInfo {
+            entity_watch: self.entity_watch,
+            ..ShellInfo::default()
+        })
+    }
+
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        self.asked.lock().unwrap().push((call.clone(), Some(tab.clone())));
+        if tab.check {
+            let text = self.text();
+            return Reply::Looked(Ok(self.watched(&text)));
+        }
+        self.call(call)
+    }
+}
+
+/// A session with the screen open, whose channel takes frames.
+fn open(server: &Server) -> Session {
+    let mut session = Session::start(PATH);
+    session.set_frames(true);
+    session.run_now(server);
+    session
+}
+
+fn push(session: &mut Session, message: Value) {
+    session.on_push(&Push {
+        topic: WATCH_TOPIC.to_string(),
+        message,
+        frame: true,
+        ..Push::default()
+    });
+}
+
+/// The tab, the scope and the load of the part last loaded.
+fn part(server: &Server) -> (String, String, u64) {
+    let header = server.last_part();
+    let parts: Vec<&str> = header.split(';').collect();
+    (parts[0].to_string(), parts[2].to_string(), parts[3].parse().unwrap())
+}
+
+/// Tell the session that its screen was changed, `records` being those it is about, and let the time of its looks come.
+fn tell(session: &mut Session, server: &Server, news: Value) {
+    let (tab, scope, load) = part(server);
+    let mut one = json!({ "scope": scope, "load": load, "changed": true, "own": false, "lapsed": false, "documents": [], "records": [] });
+    for (key, value) in news.as_object().unwrap() {
+        one[key] = value.clone();
+    }
+    push(
+        session,
+        json!({ "watch": "news", "tab": tab, "number": 1, "scopes": [one] }),
+    );
+    pass_time(session, server);
+}
+
+fn pass_time(session: &mut Session, server: &Server) {
+    for minutes in 1..4 {
+        session.on_time(Instant::now() + Duration::from_secs(61 * minutes));
+        session.run_now(server);
+    }
+}
+
+fn by_ana() -> Value {
+    json!({ "records": [{ "entity": "Task", "id": "T1", "by": "user" }] })
+}
+
+fn press(session: &mut Session, server: &Server, key: Key) {
+    session.press(&KeyPress::plain(key), server);
+}
+
+fn typed(session: &mut Session, server: &Server, text: &str) {
+    for ch in text.chars() {
+        press(session, server, Key::Char(ch));
+    }
+}
+
+fn changed(session: &Session) -> String {
+    session.changed_notice().map(|notice| notice.text).unwrap_or_default()
+}
+
+fn question(session: &Session) -> Option<&ConfirmKind> {
+    match session.top_overlay() {
+        Some(Overlay::Confirm(confirm)) => Some(&confirm.kind),
+        _ => None,
+    }
+}
+
+/// The server is told which part shows which load, once, and that someone types; every request says the tab.
+#[test]
+fn the_server_is_told_what_the_screen_shows() {
+    let server = Server::new();
+    let mut session = open(&server);
+    let (tab, scope, load) = part(&server);
+    assert_eq!(tab.len(), 24);
+    let said = session.take_frames();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["watch"], "live");
+    assert_eq!(said[0]["tab"], json!(tab));
+    assert_eq!(said[0]["scopes"], json!([[scope, load]]));
+    assert_eq!(said[0]["upTo"], json!(load));
+    assert_eq!(said[0]["editing"], json!(false));
+    assert!(session.take_frames().is_empty());
+    session.focus_key("F.name");
+    typed(&mut session, &server, "x");
+    assert_eq!(session.take_frames()[0]["editing"], json!(true));
+    // the channel is there again: the server knows nothing of what was said
+    push(&mut session, json!({ "watch": "open" }));
+    assert_eq!(session.take_frames().len(), 1);
+    // the member that holds the channel is in the requests from then on
+    push(
+        &mut session,
+        json!({ "watch": "hold", "tab": tab, "member": "m1", "expire": 15, "missing": [] }),
+    );
+    press(&mut session, &server, Key::F(5));
+    let asked = server.asked.lock().unwrap();
+    assert!(asked.iter().all(|(_, ask)| ask
+        .as_ref()
+        .is_some_and(|ask| ask.header.starts_with(&format!("{tab};")))));
+    assert!(asked
+        .last()
+        .unwrap()
+        .1
+        .as_ref()
+        .unwrap()
+        .header
+        .starts_with(&format!("{tab};m1;")));
+}
+
+/// News are looked at quietly; what shows the same says nothing, and what does not says who changed it until it is read.
+#[test]
+fn a_change_is_told_by_who_made_it() {
+    let server = Server::new();
+    let mut session = open(&server);
+    tell(&mut session, &server, by_ana());
+    assert_eq!(server.looks(), 1);
+    assert_eq!(changed(&session), "");
+    assert!(!session.is_busy());
+
+    *server.people.lock().unwrap() = json!({ "recordList": [{ "changedBy": { "name": "Ana", "username": "ana" } }] });
+    *server.name.lock().unwrap() = "Wall".to_string();
+    tell(&mut session, &server, by_ana());
+    assert_eq!(changed(&session), "Changed by Ana, F5 reads it");
+    assert_eq!(session.changed_notice().unwrap().short, "Changed (F5)");
+    let asked = server.people_asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["records"], r#"[["Task","T1"]]"#);
+    assert_eq!(asked[0]["lastChange"], "true");
+    // what is shown is what was read
+    assert_eq!(session.buffer("F.name"), "Fence");
+
+    press(&mut session, &server, Key::F(5));
+    assert_eq!(changed(&session), "");
+    assert_eq!(session.buffer("F.name"), "Wall");
+
+    // a change taken back is none
+    *server.name.lock().unwrap() = "Hedge".to_string();
+    tell(
+        &mut session,
+        &server,
+        json!({ "records": [{ "entity": "Task", "id": "T1", "by": "you" }] }),
+    );
+    assert_eq!(changed(&session), "Changed by you elsewhere, F5 reads it");
+    *server.name.lock().unwrap() = "Wall".to_string();
+    tell(&mut session, &server, by_ana());
+    assert_eq!(changed(&session), "");
+}
+
+/// The user's own save here is not told, and neither is a screen that is another each time it is made.
+#[test]
+fn what_is_no_news_to_the_user_is_not_told() {
+    let server = Server::new();
+    let mut session = open(&server);
+    *server.name.lock().unwrap() = "Wall".to_string();
+    tell(&mut session, &server, json!({ "changed": false, "own": true }));
+    assert_eq!(changed(&session), "");
+    // something it shows, but not what it is about: seen twice before it counts
+    *server.name.lock().unwrap() = "Gate".to_string();
+    let before = server.looks();
+    tell(&mut session, &server, json!({}));
+    assert_eq!(server.looks(), before + 2);
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+
+    let restless = Server::new();
+    *restless.restless.lock().unwrap() = Some(0);
+    let mut session = open(&restless);
+    tell(&mut session, &restless, json!({}));
+    assert_eq!(changed(&session), "");
+    tell(&mut session, &restless, by_ana());
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+
+    // one that cannot be looked at says it changed, unseen
+    let once = Server::new();
+    *once.mark.lock().unwrap() = Mark::Once;
+    let mut session = open(&once);
+    tell(&mut session, &once, json!({}));
+    assert_eq!(once.looks(), 0);
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
+/// A field typed in whose value another changed is asked about when the screen comes again: the text typed stays unless
+/// the other's is taken, and a letter typed on is no answer.
+#[test]
+fn text_typed_over_a_changed_value_is_asked_about() {
+    let server = Server::new();
+    let mut session = open(&server);
+    session.focus_key("F.name");
+    typed(&mut session, &server, "s");
+    *server.note.lock().unwrap() = "Behind the barn".to_string();
+    press(&mut session, &server, Key::F(5));
+    // another field changed, which takes its new value
+    assert_eq!(question(&session), None);
+    assert_eq!(session.buffer("F.note"), "Behind the barn");
+
+    *server.name.lock().unwrap() = "Wall".to_string();
+    press(&mut session, &server, Key::F(5));
+    let Some(ConfirmKind::Changed(field)) = question(&session) else {
+        panic!("{:?}", session.top_overlay());
+    };
+    assert_eq!(
+        (field.label.as_str(), field.mine.as_str(), field.theirs.as_str()),
+        ("Name", "Fences", "Wall")
+    );
+    typed(&mut session, &server, "take");
+    assert!(question(&session).is_some());
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(question(&session), None);
+    assert_eq!(session.buffer("F.name"), "Fences");
+    assert!(session.is_dirty("F.name"));
+    // it is asked once for the value
+    press(&mut session, &server, Key::F(5));
+    assert_eq!(question(&session), None);
+
+    *server.name.lock().unwrap() = "Gate".to_string();
+    press(&mut session, &server, Key::F(5));
+    press(&mut session, &server, Key::Right);
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(session.buffer("F.name"), "Gate");
+    assert!(!session.is_dirty("F.name"));
+}
+
+/// A save on a screen that is known to have changed asks first.
+#[test]
+fn a_save_over_a_change_asks_first() {
+    let server = Server::new();
+    let mut session = open(&server);
+    session.focus_key("F.name");
+    typed(&mut session, &server, "s");
+    *server.note.lock().unwrap() = "Behind the barn".to_string();
+    tell(&mut session, &server, by_ana());
+    session.focus_key("F.save");
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(question(&session), Some(&ConfirmKind::Stale));
+    assert!(server.saved.lock().unwrap().is_empty());
+    // Enter reads it first, with the text typed kept
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(changed(&session), "");
+    assert_eq!(session.buffer("F.note"), "Behind the barn");
+    assert_eq!(session.buffer("F.name"), "Fences");
+    session.focus_key("F.save");
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(server.saved.lock().unwrap().len(), 1);
+
+    // Esc saves nothing, and to save anyway saves once
+    session.focus_key("F.name");
+    typed(&mut session, &server, "!");
+    *server.note.lock().unwrap() = "In front".to_string();
+    tell(&mut session, &server, by_ana());
+    session.focus_key("F.save");
+    press(&mut session, &server, Key::Enter);
+    press(&mut session, &server, Key::Escape);
+    assert_eq!(server.saved.lock().unwrap().len(), 1);
+    press(&mut session, &server, Key::Enter);
+    press(&mut session, &server, Key::Right);
+    press(&mut session, &server, Key::Enter);
+    let saved = server.saved.lock().unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[1]["name"], "Fences!");
+    assert_eq!(saved[1]["save"], "save");
+}
+
+/// In a dialog with a body of its own F5 reads that again too, and the user stays in the field they are in.
+#[test]
+fn f5_in_a_dialog_reads_its_own_body_again() {
+    let server = Server::new();
+    let mut session = open(&server);
+    session.focus_key("View");
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(session.dialogs_open(), ["View"]);
+    session.focus_key("View/F.note");
+    *server.name.lock().unwrap() = "Wall".to_string();
+    tell(&mut session, &server, by_ana());
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+    assert_eq!(session.buffer("View/F.name"), "Fence");
+    press(&mut session, &server, Key::F(5));
+    assert_eq!(
+        (session.buffer("View/F.name"), session.focus_id()),
+        ("Wall", "View/F.note")
+    );
+    assert_eq!(changed(&session), "");
+    press(&mut session, &server, Key::Escape);
+    assert!(session.dialogs_open().is_empty());
+}
+
+/// Who else is there is asked for the records the server names, and says who types.
+#[test]
+fn the_others_at_the_record_are_named() {
+    let server = Server::new();
+    let mut session = open(&server);
+    let (tab, _, _) = part(&server);
+    *server.people.lock().unwrap() = json!({ "recordList": [{ "entity": "Task", "id": "T1", "more": 0, "people": [
+        { "name": "Ana" }, { "name": null, "username": "ben", "editing": true }, { "name": "Cleo", "agent": "Dev", "editing": true },
+        { "name": null, "outside": true }] }] });
+    push(
+        &mut session,
+        json!({ "watch": "people", "tab": tab, "records": [["Task", "T1"]] }),
+    );
+    assert_eq!(session.people_notice(), None);
+    pass_time(&mut session, &server);
+    let notice = session.people_notice().unwrap();
+    assert_eq!(notice.text, "Also here: Ana, ben (editing), Dev for Cleo (editing) +1");
+    assert_eq!(notice.short, "+4 here");
+    assert_eq!(server.people_asked()[0].get("lastChange"), None);
+    push(&mut session, json!({ "watch": "people", "tab": tab, "records": [] }));
+    assert_eq!(session.people_notice(), None);
+}
+
+/// Neither a server that turned it off nor a user who did is asked or told anything more.
+#[test]
+fn it_can_be_turned_off() {
+    let server = Server::new();
+    let mut session = open(&server);
+    session.take_frames();
+    push(&mut session, json!({ "watch": "off" }));
+    assert!(session.take_frames().is_empty());
+    let before = server.asked.lock().unwrap().len();
+    press(&mut session, &server, Key::F(5));
+    assert_eq!(server.asked.lock().unwrap().len(), before);
+
+    let server = Server {
+        entity_watch: Some(false),
+        ..Server::new()
+    };
+    let mut session = open(&server);
+    assert!(session.take_frames().is_empty());
+}
+
+#[cfg(feature = "ui")]
+mod drawn {
+    use super::*;
+    use moqui_tui::AppView;
+
+    /// The title line says both where there is room, less where there is less, and the change where there is little.
+    #[test]
+    fn the_title_line_says_what_fits() {
+        let server = Server::new();
+        let mut session = open(&server);
+        let (tab, _, _) = part(&server);
+        *server.people.lock().unwrap() = json!({ "recordList": [{ "entity": "Task", "id": "T1", "more": 0,
+            "people": [{ "name": "Ben", "editing": true }], "changedBy": { "name": "Ana" } }] });
+        push(
+            &mut session,
+            json!({ "watch": "people", "tab": tab, "records": [["Task", "T1"]] }),
+        );
+        *server.name.lock().unwrap() = "Wall".to_string();
+        tell(&mut session, &server, by_ana());
+        let mut view = AppView::with_session(session, server);
+        view.set_clock("Thu 10:00");
+        let mut title = |width: u16| {
+            view.screen_text(width, 24)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(
+            title(120).contains("Changed by Ana, F5 reads it  Also here: Ben (editing)"),
+            "{}",
+            title(120)
+        );
+        assert!(
+            title(62).contains("Changed by Ana, F5 reads it  +1 here"),
+            "{}",
+            title(62)
+        );
+        assert!(title(36).contains("Changed (F5)"), "{}", title(36));
+        assert!(title(36).contains("Task"), "{}", title(36));
+    }
+}

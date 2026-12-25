@@ -21,7 +21,7 @@ use std::sync::Arc;
 use moqui_lib::object::Value;
 
 use super::{header_value, request, webroot, World};
-use crate::screen::serve_at;
+use crate::screen::{serve_at, RenderOrigin};
 use crate::watch::check::CHECK_HEADER;
 use crate::watch::{form_text, record_key, Credential, Live, TabKey, TabNews, TAB_HEADER, WATCHED_HEADER};
 use crate::web::{WebRequest, WebResponse};
@@ -294,6 +294,53 @@ fn a_page_looking_for_changes_leaves_nothing_behind() {
     let after = page.get("/Notes.qvt", "tab1;;notes;6");
     assert!(!after.body_text().contains("saved note"), "{}", after.body_text());
     assert_eq!(watched(&after).as_deref(), Some("1"));
+}
+
+/// A terminal client in this process has neither a session nor a login key: its link stands for them, for its own renders
+/// alone. A look of it writes nothing, and what it watched ends with the link.
+#[test]
+fn a_terminal_in_this_process_watches_by_its_link() {
+    let page = Page::open("link");
+    let link: Arc<str> = Arc::from("7");
+    let send = |path: &str, tab: &str, origin: RenderOrigin, checks: bool| {
+        let context = page.world.factory.new_context();
+        let _entered = context.enter();
+        crate::user::internal_login_user("ada").unwrap();
+        let asked = crate::watch::of_link(&link, checks);
+        let output = crate::screen::make_render(&page.world.factory)
+            .root_screen(page.root.as_str())
+            .screen_path(path)
+            .parameters([("id".to_string(), Value::string("P1"))].into())
+            .origin(origin)
+            .as_request(true)
+            .header(TAB_HEADER, tab)
+            .render();
+        let mark = output
+            .ok()
+            .and_then(|output| output.header(WATCHED_HEADER).map(str::to_string));
+        (mark, asked.refused())
+    };
+    let agent = RenderOrigin::Agent {
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    assert_eq!(send("/Point.qvt", "tab1;;t1;1", agent, false), (None, false));
+    let watched = (Some("1".to_string()), false);
+    assert_eq!(send("/Point.qvt", "tab1;;t1;1", RenderOrigin::Terminal, false), watched);
+    assert!(page.news("tab1", "t1", 1).is_empty());
+    page.save("P1", "tab2");
+    assert!(page.news("tab1", "t1", 1)[0].scopes[0].changed);
+
+    assert_eq!(send("/Point.qvt", "tab1;;t1;2", RenderOrigin::Terminal, true), watched);
+    assert!(send("/Writes.qvt", "tab1;;t2;3", RenderOrigin::Terminal, true).1);
+    let name = page.get("/Point/read", "tab2").body_text();
+    assert!(name.contains("name1"), "{name}");
+    // a render after it is of no link
+    let context = page.world.factory.new_context();
+    let _entered = context.enter();
+    assert!(!crate::watch::link_request());
+    let watches = page.world.facade.watches();
+    assert_eq!((watches.clear_link("8"), watches.clear_link("7")), (0, 1));
 }
 
 /// The watches of a session end with it.

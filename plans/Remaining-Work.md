@@ -141,7 +141,7 @@ Built 2026-12-24; plan [Entity-Watch](Entity-Watch.md), guide [Entity-Watch](../
 
 | Area | Item | Source |
 |---|---|---|
-| Clients | The plain html client and the terminal are told of no changes; drive text files are not edited together | [Limits](Entity-Watch.md#limits-and-why) |
+| Clients | The plain html client is told of no changes; the terminal fills in no form together with others (P13); drive text files are not edited together | [Limits](Entity-Watch.md#limits-and-why) |
 | Forms | Those of server-static screens are not filled in together; in a formatted text area (`rich`, `rich-light`, `html`) the last text set stands, where a shared document as Knowledge's would merge it | [Measured, P6 and P7](Entity-Watch.md#measured) |
 | Agents | The `watch` tool is for agents of this server; outside ones, pages edited by agents and the terminal are phases P10 to P13 | [Agents and the terminal](Entity-Watch.md#agents-and-the-terminal) |
 | Lists | A new row that a list's find would match now is not told; only one whose owner the page shows is | [Limits](Entity-Watch.md#limits-and-why) |

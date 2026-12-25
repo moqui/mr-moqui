@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::watch::Watched;
+
 /// Model version this crate reads.
 pub const MODEL_VERSION: u32 = 1;
 
@@ -54,6 +56,9 @@ pub struct ScreenModel {
     pub focus: String,
     #[serde(default)]
     pub c: Vec<Node>,
+    /// What the link says of the answer it came in, of a part the session watches ([`crate::ScreenLink::call_at`]).
+    #[serde(skip)]
+    pub watched: Option<Box<Watched>>,
 }
 
 impl ScreenModel {

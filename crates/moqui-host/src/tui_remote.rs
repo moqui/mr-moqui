@@ -254,6 +254,12 @@ impl Transport for Http {
                 crate::tui::page_path_header(&ask.page),
             );
         }
+        if let Some(tab) = crate::tui::tab_ask() {
+            request = request.header(moqui_core::watch::TAB_HEADER, tab.header);
+            if tab.check {
+                request = request.header(moqui_core::watch::CHECK_HEADER, "1");
+            }
+        }
         if let Some(stored) = self.stored() {
             request = request.header("login_key", stored.key);
         }
@@ -469,6 +475,8 @@ impl Http {
                 .send(tungstenite::Message::Text(frame.to_string().into()))
                 .map_err(|err| err.to_string())?;
         }
+        // the session says again what it shows, as what it said before was of the last socket
+        sink(crate::tui::socket_push(&serde_json::json!({ "watch": "open" })));
         loop {
             if stop.load(Ordering::Relaxed) {
                 let _ = socket.close(None);
