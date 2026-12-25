@@ -52,7 +52,6 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     moqui_core::rust_service!(map, add_vault_member)?;
     moqui_core::rust_service!(map, remove_vault_member)?;
     moqui_core::rust_service!(map, leave_vault)?;
-    moqui_core::rust_service!(map, tell_vault_managers)?;
     moqui_core::rust_service!(map, ack_vault_key_version)?;
     Ok(())
 }
@@ -511,50 +510,6 @@ fn leave_vault(params: &Params, facade: &EntityFacade) -> Out {
         ),
     )?;
     Ok(out([("vaultId", Value::string(vault_id))]))
-}
-
-/// `tell#VaultManagers`: an account was closed (userId): the other managers of each vault its person is a member of are
-/// told to remove them, since a closed account keeps the wraps it had. Nothing for an account that is open. A rule on
-/// the account calls it, and no client.
-fn tell_vault_managers(params: &Params, facade: &EntityFacade) -> Out {
-    let _authz = authz_off();
-    let closed_id = required(params, "userId")?;
-    let mut told = 0;
-    if moqui_core::user::user_account_closed(&closed_id).map_err(|err| fail(err.message()))? {
-        let name = crate::common::person_name(facade, &closed_id)?;
-        let rows = find(facade, MEMBER)?.eq("userId", Value::string(&closed_id)).list()?;
-        let vault_ids: BTreeSet<String> = rows.iter().map(|row| field(row, "vaultId")).collect();
-        for vault_id in vault_ids {
-            let vault = crate::common::vault_row(facade, &vault_id, false)?;
-            let members = find(facade, MEMBER)?
-                .eq("vaultId", Value::string(&vault_id))
-                .eq("keyVersion", Value::I64(int_field(&vault, "keyVersion")))
-                .list()?;
-            if !members.iter().any(|row| field(row, "userId") == closed_id) {
-                continue;
-            }
-            let managers: BTreeSet<String> = members
-                .iter()
-                .filter(|row| field(row, "roleEnumId") == "VrManage")
-                .map(|row| field(row, "userId"))
-                .filter(|user_id| *user_id != closed_id && recovery_key_of(user_id).is_none())
-                .collect();
-            if managers.is_empty() {
-                continue;
-            }
-            crate::recovery::tell_managers(
-                managers,
-                &vault_id,
-                &closed_id,
-                &format!(
-                    "The account of {name}, a member of a vault you manage, was closed: remove them from its members, \
-                     which gives it a new key, and change what they knew at its source"
-                ),
-            )?;
-            told += 1;
-        }
-    }
-    Ok(out([("vaultCount", Value::I64(told))]))
 }
 
 /// `remove#VaultMember`: the member's wraps deleted and the vault key rotated, in one transaction that names the

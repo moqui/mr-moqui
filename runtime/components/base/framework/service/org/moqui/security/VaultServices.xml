@@ -379,12 +379,15 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
         <out-parameters><parameter name="vaultId"/></out-parameters>
     </service>
-    <service verb="tell" noun="VaultManagers" type="rust" location="moqui_vault_server::members::tell_vault_managers">
-        <description>Tells the other managers of each vault the person of a closed account (userId) is a member of to remove
-            them: a closed account keeps the wraps it had. Nothing for an account that is open. The UserAccountIssuedAccess
-            rule calls it when an account closes; an end date that passes later closes one with no update, and shows in the
-            vault's member list (accountClosed).</description>
-        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+    <service verb="tell" noun="VaultManagers" type="rust" location="moqui_vault_server::accounts::tell_vault_managers"
+            authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>Tells the managers of each vault whose member's account closed, or opened again, since they were last told:
+            a closed account keeps the wraps it had until a manager removes the person. Where no manager's account is open, the
+            holders of VAULT_ADMIN are told. The UserAccountIssuedAccess rule calls it for one user (userId) after the change is
+            committed, and the daily send#ExpiryReminders for everyone, since an end date that passes changes no row. Each vault
+            in a transaction of its own, with an event (VeAccountClosed, VeAccountOpened); one that fails is logged and stays
+            due.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
         <out-parameters><parameter name="vaultCount" type="Long"/></out-parameters>
     </service>
     <service verb="remove" noun="VaultMember" type="rust" location="moqui_vault_server::members::remove_vault_member">

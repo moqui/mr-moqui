@@ -731,6 +731,35 @@ fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
     assert!(kinds.contains(&format!("leases had opened: {PASSWORD}")), "{kinds:?}");
 }
 
+/// Where no manager's account is open, the holders of `VAULT_ADMIN` hear that a member's account closed.
+#[test]
+fn the_vault_admins_are_told_where_no_managers_account_is_open() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fixture = fixture(&facade, "admins");
+    let admin = Client::new(&facade, "admins-other");
+    create(
+        &facade,
+        "moqui.security.UserGroupMember",
+        json!({ "userGroupId": "VT_admins", "userId": admin.user, "fromDate": 0 }),
+    );
+    super::set_closed(&facade, &fixture.maker.user, true);
+    super::login(&admin.user);
+    let told = call("tell#VaultManagers", json!({ "userId": fixture.maker.user })).unwrap();
+    assert_eq!(told["vaultCount"], json!(1));
+    let titles = super::all_text(&facade, "moqui.security.user.NotificationMessage");
+    let title = titles
+        .iter()
+        .find(|title| title.contains("nobody with an open account"));
+    assert!(
+        title.is_some_and(|title| title.contains("the vault prod")),
+        "{titles:?}"
+    );
+    let told = super::all_text(&facade, "moqui.security.user.NotificationMessageUser");
+    assert!(told.contains(&admin.user), "{told:?}");
+    assert!(!told.contains(&fixture.maker.user), "{told:?}");
+}
+
 /// Names that do not fit one event's detail go on in the next, none cut off.
 #[test]
 fn an_events_names_go_on_in_as_many_events_as_they_need() {

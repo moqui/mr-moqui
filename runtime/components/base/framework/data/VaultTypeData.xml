@@ -93,6 +93,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="VeItemFill" enumTypeId="VaultEventType" description="Item filled into a site" sequenceNum="34"/>
     <moqui.basic.Enumeration enumId="VeItemCopy" enumTypeId="VaultEventType" description="Item value copied" sequenceNum="35"/>
     <moqui.basic.Enumeration enumId="VeMemberLeft" enumTypeId="VaultEventType" description="Member left" sequenceNum="36"/>
+    <!-- a member's closed account, and its opening after that, as the vault's managers were told of them -->
+    <moqui.basic.Enumeration enumId="VeAccountClosed" enumTypeId="VaultEventType" description="Member's account closed" sequenceNum="37"/>
+    <moqui.basic.Enumeration enumId="VeAccountOpened" enumTypeId="VaultEventType" description="Member's account open again" sequenceNum="38"/>
 
     <moqui.basic.StatusType statusTypeId="VaultRecoverySession" description="Vault recovery"/>
     <moqui.basic.StatusItem statusId="VrsOpen" statusTypeId="VaultRecoverySession" description="Open" sequenceNum="1"/>

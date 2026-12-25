@@ -25,8 +25,8 @@ use moqui_vault::vault::{self, Recipient, Signer};
 use serde_json::{json, Value as Json};
 
 use super::{
-    add_item, call, event_kinds, login, make_user, new_id, open_vault, setup, shared_vault, strong_login, sys, text,
-    Client,
+    add_item, call, event_kinds, login, make_user, new_id, open_vault, set_closed, setup, shared_vault, strong_login,
+    sys, text, Client,
 };
 
 /// The rotation `remover` makes to remove `removed`: the next entry, every item key rewrapped and each remaining
@@ -630,28 +630,29 @@ fn the_managers_are_told_of_a_members_closed_account() {
     let mut alice = Client::new(&facade, "alice");
     let mut bob = Client::new(&facade, "bob");
     let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "read")]);
-    let tell = || {
+    // of one user after a change, or of everyone by the daily check: told once either way
+    let tell = |parameters: Json| {
         login("alice");
-        call("tell#VaultManagers", json!({ "userId": "bob" })).unwrap()["vaultCount"].clone()
+        call("tell#VaultManagers", parameters).unwrap()["vaultCount"].clone()
     };
-    assert_eq!(tell(), json!(0));
-    sys(|| {
-        let mut row = facade
-            .find("moqui.security.UserAccount")
-            .unwrap()
-            .eq("userId", Value::string("bob"))
-            .one()
-            .unwrap()
-            .unwrap();
-        row.set("disabled", Value::string("Y"));
-        row.update(&facade).unwrap();
-    });
-    assert_eq!(tell(), json!(1));
+    assert_eq!(tell(json!({ "userId": "bob" })), json!(0));
+    assert_eq!(tell(json!({})), json!(0));
+    set_closed(&facade, "bob", true);
+    assert_eq!(tell(json!({})), json!(1));
+    assert_eq!(tell(json!({ "userId": "bob" })), json!(0));
     let told = notices(&facade, "alice");
     assert!(
-        told.iter().any(|title| title.contains("The account of bob Example")),
+        told.len() == 1 && told[0].contains("The account of bob Example") && told[0].contains("If it is still closed"),
         "{told:?}"
     );
+    set_closed(&facade, "bob", false);
+    assert_eq!(tell(json!({})), json!(1));
+    assert_eq!(tell(json!({})), json!(0));
+    let told = notices(&facade, "alice");
+    assert!(told.iter().any(|title| title.contains("is open again")), "{told:?}");
+    set_closed(&facade, "bob", true);
+    assert_eq!(tell(json!({})), json!(1));
+    assert_eq!(notices(&facade, "alice").len(), 3);
     let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
     let closed: Vec<&Json> = vault["memberList"]
         .as_array()

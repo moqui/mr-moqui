@@ -580,6 +580,7 @@ along with this software (see the LICENSE.md file). If not, see
                 account's.</description></parameter>
             <parameter name="invitations" type="Boolean" default="true"><description>Also the invitations others sent to the
                 address, which an application ends.</description></parameter>
+            <parameter name="endedByUserId"><description>Who made the change, when this follows it as nobody.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="endedCounts" type="Map"/>
@@ -587,6 +588,15 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
             .end({userId}))</script></actions>
+    </service>
+    <service verb="follow" noun="AccountChange" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>What the UserAccountIssuedAccess rule asks in the transaction of a change that closes an account or opens
+            it again: the calls ({name, parameters}: end#IssuedAccess, end#OpenRegistration, the vaults' tell#VaultManagers)
+            run once it is committed, each in a transaction of its own; one that fails is logged and undoes nothing. It reads
+            and writes nothing itself.</description>
+        <in-parameters><parameter name="calls" type="List" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .followChange({calls}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="reset" noun="Password" authenticate="anonymous-all" allow-remote="true">

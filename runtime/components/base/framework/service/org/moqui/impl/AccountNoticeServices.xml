@@ -71,7 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="send" noun="ExpiryReminders" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
         <description>Remind each account's owner of the second factors, printed codes, access tokens, keys and password that
             end soon, once at each of the times of user-facade/account-notices@reminder-days, and remove the notices told
-            long ago (ServiceJob account_expiry_reminders, daily).</description>
+            long ago (ServiceJob account_expiry_reminders, daily). The managers of vaults hear here of a member's account whose
+            end date passed (VaultServices tell#VaultManagers).</description>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/AccountNotice.js').execute('remind', {}))</script></actions>
     </service>
 </services>
