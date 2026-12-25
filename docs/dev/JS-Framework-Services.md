@@ -739,6 +739,7 @@ Each `run#` task also takes `async` (answers `taskId`), `webhookUrl` and `allowI
 |---|---|
 | `EdgeServices.get#LinkStatus` | → `nodeRole`, `state`, `url`, `rttMs`, `lastError`, `compatible` |
 | `EdgeServices.create#PairingCode`, `pair#EdgeNode` | `validMinutes` → `code`; `url*`, `code*`, `expectFingerprint` |
+| `EdgeServices.get#PairingCodes`, `cancel#PairingCode` | → `codeList` (the unused codes); `pairingCodeId*` → `cancelled` |
 | `EdgeServices.enqueue#Item` | `kind*`, `conversationKey*`, `idempotencyKey`, `payload`, `contentLocation` → `queueItemId`, `created`: an item for the other end, delivered in order once the link is up |
 | `EdgeServices.get#QueueStatus` | `pairedNodeId` → `kindList`, `paused` |
 | `ClientSyncServices.call#ClientRequest` | `serviceName*`, `clientRef`, `parameters` → `result`, `duplicate`: the call runs once per `clientRef` of the user |

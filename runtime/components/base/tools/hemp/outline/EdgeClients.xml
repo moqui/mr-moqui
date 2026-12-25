@@ -24,10 +24,11 @@ along with this software (see the LICENSE.md file). If not, see
     <section id="sk30v" title="Clients">
         <element id="e4nlp" kind="form" label="Make a pairing code">
             <interaction>how long it is good for and for which node chosen</interaction>
-            <response>the code shows once, and pairs one node</response>
+            <response>the code shows once, and pairs one node; one not used yet is listed, and can be cancelled</response>
             <link type="designs" ref="story/ConnectSystems#aq367"/>
             <link type="designs" ref="framework:story/ClientsAndEdge#a9jqc"/>
             <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#PairingCode"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#PairingCodeList"/>
             <link type="implements" artifact="form:component://tools/screen/System/EdgeClients/Clients.xml#LinkKey"/>
         </element>
         <element id="e7125" kind="table" label="Clients">
