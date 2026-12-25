@@ -177,6 +177,15 @@ pub(crate) fn apply_credential_floor(context: &ExecutionContext, scope: &str) {
     session.authz.checks = None;
 }
 
+/// Narrow this context's session, after its login, as the one that asked for its work was: by what the user turned off
+/// for agents (`withheld`) and by the scope of the narrow credential it signed in by (`floor_scope`), each where given.
+pub fn set_narrowing(withheld: Option<Arc<Withheld>>, floor_scope: Option<&str>) {
+    set_credential_floor(floor_scope.unwrap_or_default());
+    if withheld.is_some() {
+        set_withheld(withheld);
+    }
+}
+
 /// The scope of the narrow credential whose floor this context's session keeps ([`set_credential_floor`]), carried
 /// with its async, queued and agent work.
 pub fn floor_scope() -> Option<String> {

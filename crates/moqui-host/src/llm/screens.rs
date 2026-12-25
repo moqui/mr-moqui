@@ -88,7 +88,10 @@ impl AgentLink {
     /// or terminal run's step carries what its user turned off for agents; the drawer's sync-in, from the user's own
     /// request, sets the conversation's narrowing after this.
     fn gate(&self, agent_id: &str, run_id: Option<&str>, gate: TransitionGate) {
-        self.link.set_withheld(moqui_core::user::withhold::withheld());
+        self.link.set_narrowing(
+            moqui_core::user::withhold::withheld(),
+            moqui_core::user::withhold::floor_scope(),
+        );
         let origin = RenderOrigin::Agent {
             agent_id: agent_id.to_string(),
             run_id: run_id.map(str::to_string),
@@ -412,7 +415,9 @@ impl ScreenSessions for ScreenRegistry {
         held.link
             .gate(&held.agent_id, held.run_id.as_deref(), TransitionGate::Hold);
         // the user's request carries no narrowing; the conversation's is given
-        held.link.link.set_withheld(withheld);
+        held.link
+            .link
+            .set_narrowing(withheld, moqui_core::user::withhold::floor_scope());
         let wanted = ScreenState {
             path: state.path.clone(),
             parameters: state.parameters.clone(),

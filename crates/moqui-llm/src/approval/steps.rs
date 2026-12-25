@@ -86,10 +86,10 @@ pub struct StepsRequest<'a> {
 /// authorization disabled) with none.
 pub fn run(factory: &Arc<ExecutionContextFactory>, request: &StepsRequest<'_>) -> StepsRun {
     // the sim of a narrowed context (a drawer or terminal run's tool) is as narrowed
-    let withheld = moqui_core::user::withhold::withheld();
+    let narrowing = super::preview::narrowing_here();
     std::thread::scope(|scope| {
         scope
-            .spawn(framework_thread(|| in_sim(factory, request, withheld)))
+            .spawn(framework_thread(|| in_sim(factory, request, narrowing)))
             .join()
             .unwrap_or_else(|_| {
                 tracing::error!("the sim run of {} failed unexpectedly", request.label);
@@ -125,7 +125,7 @@ type RowKey = (String, Vec<(String, String)>);
 fn in_sim(
     factory: &Arc<ExecutionContextFactory>,
     request: &StepsRequest<'_>,
-    withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+    (withheld, floor_scope): super::preview::Narrowing,
 ) -> StepsRun {
     let facade = match run::facade_of(factory) {
         Ok(facade) => facade,
@@ -146,9 +146,7 @@ fn in_sim(
                 tracing::warn!("the sim run of {} could not log in: {error}", request.label);
                 return StepsRun::default();
             }
-            if withheld.is_some() {
-                moqui_core::user::withhold::set_withheld(withheld);
-            }
+            moqui_core::user::withhold::set_narrowing(withheld, floor_scope.as_deref());
             None
         }
         None => Some(context.disable_authz()),
