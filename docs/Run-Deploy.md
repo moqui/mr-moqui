@@ -1952,7 +1952,7 @@ server, may do no more than `status`, and the socket's file mode keeps it from c
 another user when that one is not there, or `--socket PATH`; it reads no conf for it.
 
 **What is recorded.** Each command that changes the seal, a key or a stored secret, or gives one out (`init` with
-`--from` and `--take-shares`, `unseal`, `seal`, `rekey`, `rotate-root`, `export-seal`, `secret put`, `rm` and `accept`,
+`--from` and `--take-shares`, `unseal`, `seal`, `rekey`, `recovery-shares`, `rotate-root`, `export-seal`, `secret put`, `rm` and `accept`,
 `keyring-reset`, `ssh-host-key next` and `switch`), is a line of the audit log (`moqui.monitor.audit`) with the user id
 of who ran it and how it ended, never a value; while the server serves it is a row of `EntityAuditLog` too, as a key
 rotation is. With no server running the line goes to the runtime's log files, unless the runtime is another user's.
@@ -1988,6 +1988,7 @@ moqui operator unseal --recovery         # one recovery share, which opens any m
 moqui operator seal                      # drop every key from memory now and close the listeners
 moqui operator rekey --method shamir     # wrap the root key under another method, with the recovery shares
 moqui operator rekey --method passphrase # off the dev seal: a new root key and the recovery shares (no server needed)
+moqui operator recovery-shares           # new recovery shares in place of lost ones, once unsealed (printed once)
 moqui operator rotate-root               # a new root key, and new keys under it, in one rename, with the recovery shares
 moqui operator export-seal FILE          # the recovery bundle: seal.json and the database identity, mode 0600
 moqui operator init --from FILE          # restore a bundle on a clean runtime, then unseal --recovery
@@ -2110,6 +2111,11 @@ from the conf files only.
 tests start as before. A production instance waits sealed for `moqui operator init`, unless `seal@method` names an
 automatic method (`tpm`, `kms`, `transit`): then it makes its seal and starts, and holds the recovery shares in memory, logging an error
 until `moqui operator init --take-shares` reads them once (they are lost if the server stops or is sealed first).
+Where they are lost, or a holder left, `moqui operator recovery-shares` makes a new set on the unsealed server, as `rekey`
+and `rotate-root` ask for the old one: by the current passphrase, by the shares that unseal a `shamir` seal, or for an
+automatic method as root (not as a member of the operator group alone, as the shares open the seal by themselves). The
+old set then opens only the recovery bundles made before, so export a new one; each member of a cluster has a set of its
+own, and a managed instance's set is its manager's to replace ([Managed instances](#managed-instances)).
 `moqui load` and other commands that boot a runtime open its seal with no operator: an automatic method, or on a
 production runtime with no seal yet a root key in memory only, never a seal of their own; a `passphrase` or `shamir`
 seal they open only at a terminal, which asks for its passphrase or recovery shares (with no terminal, they stop and

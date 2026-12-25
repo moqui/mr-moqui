@@ -419,6 +419,34 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 )))
             }
         }
+        ["recovery-shares"] => {
+            to.needs_server("recovery-shares")?;
+            let mut request = json!({"command": "recovery-shares"});
+            let status = to.call(json!({"command": "status"}))?;
+            match status["status"]["method"].as_str().unwrap_or("") {
+                "passphrase" => {
+                    request["current_passphrase"] = Value::String(read_secret("Current passphrase: ")?.to_string());
+                }
+                "shamir" => {
+                    println!("Enter the shares that unseal this server, an empty line after the last.");
+                    let mut shares = Vec::new();
+                    while let Ok(share) = read_secret(&format!("Share {}: ", shares.len() + 1)) {
+                        shares.push(Value::String(share.to_string()));
+                    }
+                    request["shares"] = Value::Array(shares);
+                }
+                _ => {}
+            }
+            let mut answer = to.call(request)?;
+            print_shares(&answer);
+            scrub(&mut answer);
+            println!(
+                "The recovery shares from before no longer open this seal, but they open each recovery bundle made \
+                 before: export it again (moqui operator export-seal <file>), and destroy the old bundles or keep their \
+                 shares as long as them."
+            );
+            Ok(())
+        }
         ["export-seal", path] => {
             let answer = to.call(json!({"command": "export-seal"}))?;
             write_private(Path::new(path), answer["bundle"].as_str().unwrap_or_default())?;

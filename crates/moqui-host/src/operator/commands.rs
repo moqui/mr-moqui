@@ -13,8 +13,8 @@
  */
 
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
-//! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list`, `secret-rm` and `secret-accept` (S4),
-//! `rotate` and `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
+//! `seal`, `rekey`, `recovery-shares`, `rotate-root`, `export-seal` and `secret-put`, `secret-list`, `secret-rm` and
+//! `secret-accept` (S4), `rotate` and `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
 //! (docs/security/Factor-Recovery.md), and `listeners` and `listener`
 //! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::listeners::{Actor, Change};
-use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, UnsealInput};
+use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, SharesAuth, UnsealInput};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -47,11 +47,11 @@ struct Request {
     force: bool,
     /// `rotate --emergency`: previous signing keys verify nothing from now on.
     emergency: bool,
-    /// The recovery shares of `rekey` and `rotate-root`.
+    /// The recovery shares of `rekey` and `rotate-root`; the `shamir` method's own of `recovery-shares`.
     shares: Vec<Zeroizing<String>>,
     /// What authorizes a `rekey`: `shares` (the default), `passphrase` (with `current_passphrase`) or `dev`.
     auth: Option<String>,
-    /// The current `passphrase` seal's passphrase, for a `rekey` it authorizes (`passphrase` is the new one).
+    /// The current `passphrase` seal's passphrase, for a `rekey` (`passphrase` is the new one) or `recovery-shares`.
     current_passphrase: Option<Zeroizing<String>>,
     /// A recovery bundle to restore (`init --from`).
     bundle: Option<String>,
@@ -177,7 +177,7 @@ impl Acted {
             "init" if request.bundle.is_some() => of_seal("init --from".to_string()),
             "init" => of_seal(format!("init{}", method())),
             "unseal" if request.recovery => of_seal("unseal --recovery".to_string()),
-            command @ ("unseal" | "seal" | "export-seal") => of_seal(command.to_string()),
+            command @ ("unseal" | "seal" | "export-seal" | "recovery-shares") => of_seal(command.to_string()),
             "rekey" => of_seal(format!("rekey{}", method())),
             "rotate-root" => of_seal(format!("rotate-root{forced}")),
             command @ ("secret-put" | "secret-rm" | "secret-accept") => Self {
@@ -358,6 +358,23 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 "status": status(keeper),
                 "warning": warning,
             }))
+        }
+        "recovery-shares" => {
+            // what opens the seal now; an automatic method opens it for root, not for the operator group
+            let auth = match (request.current_passphrase, request.shares) {
+                (Some(passphrase), _) => SharesAuth::Passphrase(passphrase),
+                (None, shares) if !shares.is_empty() => SharesAuth::MethodShares(shares),
+                _ if uid == 0 => SharesAuth::HostRoot,
+                _ => {
+                    return Err(Error::new(
+                        "new recovery shares open the seal by themselves: with an automatic method only root makes them \
+                         (run this as root), and otherwise the current passphrase or the shamir method's shares authorize \
+                         them",
+                    ))
+                }
+            };
+            let shares = keeper.renew_recovery_shares(&auth)?;
+            Ok(json!({"ok": true, "recovery_shares": texts(&shares), "status": status(keeper)}))
         }
         "rotate-root" => {
             // the root key every member's seal.json holds: not rotated on one member alone unless forced, and refused

@@ -114,6 +114,14 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
         assert_eq!(made["ok"], true, "{made}");
         ran(0, json!({"command": "status"}));
         ran(0, json!({"command": "export-seal"}));
+        let renew = json!({"command": "recovery-shares"});
+        assert_eq!(
+            ran(8, renew)["ok"],
+            false,
+            "an operator who is not root, and gives nothing"
+        );
+        let renew = json!({"command": "recovery-shares", "current_passphrase": "the first passphrase"});
+        assert_eq!(ran(8, renew)["recovery_shares"].as_array().unwrap().len(), 5);
         ran(8, json!({"command": "seal"}));
         ran(8, json!({"command": "unseal", "passphrase": "another passphrase"}));
         ran(
@@ -127,6 +135,8 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
         [
             r#"Operator command "init --method passphrase" by uid 7: done"#,
             r#"Operator command "export-seal" by uid 0: done"#,
+            r#"Operator command "recovery-shares" by uid 8: failed"#,
+            r#"Operator command "recovery-shares" by uid 8: done"#,
             r#"Operator command "seal" by uid 8: asked"#,
             r#"Operator command "seal" by uid 8: done"#,
             r#"Operator command "unseal" by uid 8: failed"#,

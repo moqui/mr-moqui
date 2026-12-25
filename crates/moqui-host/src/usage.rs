@@ -1025,6 +1025,10 @@ moqui operator <command> [--socket PATH | --files]
                              root key and the recovery shares stay. From the dev seal (a production server waits
                              with one, and moqui load refuses it): a new root key, and the recovery shares made and
                              shown once
+    recovery-shares          Make new recovery shares in place of lost ones, once unsealed, and print them once: by the
+                             current passphrase (a passphrase seal), the shares that unseal it (shamir), or as root
+                             (tpm, kms, transit). The shares from before then open only the bundles made before; on a
+                             cluster it is this member's seal alone
     rotate-root [--force]    A new root key, with the recovery shares: seal.json's wraps and bootstrap secrets are
                              written again, with new keys for the keyring's rows and the stored secrets, and
                              switched in one rename; the server then moves the rows to the new keys. Refused on a
@@ -1500,7 +1504,7 @@ pub fn command_usage(command: &str) -> Error {
         "models" => "moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | rekey --method M [--recovery] | recovery-shares | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | secret accept NAME|all | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \

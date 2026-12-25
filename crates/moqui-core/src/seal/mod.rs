@@ -58,7 +58,7 @@ pub mod v2_only;
 
 pub use file::SealFile;
 pub use methods::{Method, MethodKind};
-pub use rotate::{Rekey, RekeyAuth, RotateRoot};
+pub use rotate::{Rekey, RekeyAuth, RotateRoot, SharesAuth};
 
 /// The settings of the `seal` conf element (plans/archive/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
 #[derive(Clone, Debug)]
@@ -1415,13 +1415,7 @@ impl Keeper {
             )
         } else {
             let (salt, hashes) = methods::shamir::hashes(&file.method)?;
-            let threshold = file
-                .method
-                .get("threshold")
-                .and_then(Value::as_u64)
-                .and_then(|threshold| usize::try_from(threshold).ok())
-                .ok_or_else(|| Error::new("seal.json's shamir method has no threshold"))?;
-            (salt, hashes, threshold)
+            (salt, hashes, methods::shamir::threshold(&file.method)?)
         };
         if inner.entering != Some(kind) {
             // shares of the other kind entered before are dropped: the two do not combine
@@ -1508,7 +1502,8 @@ impl Keeper {
             if inner.held_shares.take().is_some() {
                 tracing::error!(
                     "Sealed with the recovery shares of this server's first start still unread: they are dropped with \
-                     every other key, and no copy is left; make new ones with rekey or rotate-root once unsealed"
+                     every other key, and no copy is left; once unsealed make new ones as root with `moqui operator \
+                     recovery-shares`"
                 );
             }
             self.unsealed.store(false, Ordering::SeqCst);

@@ -956,6 +956,71 @@ fn a_restore_names_the_bundles_database_and_says_when_it_is_another() {
     }
 }
 
+/// New recovery shares while unsealed are authorized by what opens the seal: the passphrase, the method's own shares,
+/// or for an automatic method the host's root. They open the seal, the ones before do not, and a sealed one makes none.
+#[cfg(unix)]
+#[test]
+fn new_recovery_shares_are_made_while_unsealed_by_what_opens_the_seal() {
+    let opens = |scratch: &Scratch, shares: &[Zeroizing<String>]| {
+        let sealed = reopen(scratch, "test");
+        sealed.set_base_delay(std::time::Duration::from_millis(1));
+        shares[..3]
+            .iter()
+            .all(|share| sealed.unseal(UnsealInput::Recovery(share.clone())).is_ok())
+            && sealed.is_unsealed()
+    };
+    methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let secret = |text: &str| Zeroizing::new(text.to_string());
+
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    made.set_base_delay(std::time::Duration::from_millis(1));
+    let first = init(&made, MethodKind::Passphrase, Some("the first passphrase")).recovery_shares;
+    let root_id = made.status().root_id;
+    assert!(made.renew_recovery_shares(&SharesAuth::HostRoot).is_err());
+    assert!(made
+        .renew_recovery_shares(&SharesAuth::Passphrase(secret("another passphrase")))
+        .is_err());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let renewed = made
+        .renew_recovery_shares(&SharesAuth::Passphrase(secret("the first passphrase")))
+        .unwrap();
+    assert_eq!((renewed.len(), made.status().root_id), (5, root_id));
+    assert!(opens(&scratch, &renewed) && !opens(&scratch, &first));
+    made.seal();
+    assert!(made
+        .renew_recovery_shares(&SharesAuth::Passphrase(secret("the first passphrase")))
+        .is_err());
+
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    let issued = init(&made, MethodKind::Shamir, None);
+    assert!(made.renew_recovery_shares(&SharesAuth::HostRoot).is_err());
+    let two = SharesAuth::MethodShares(issued.method_shares[..2].to_vec());
+    assert!(made
+        .renew_recovery_shares(&two)
+        .unwrap_err()
+        .to_string()
+        .contains("2 of the 3"));
+    let three = SharesAuth::MethodShares(issued.method_shares[1..4].to_vec());
+    let renewed = made.renew_recovery_shares(&three).unwrap();
+    assert!(opens(&scratch, &renewed));
+
+    // an automatic first start whose shares nobody read
+    let scratch = Scratch::new();
+    let conf = SealConf {
+        method: "tpm".to_string(),
+        systemd_creds_command: stub_systemd_creds(&scratch.0),
+        ..SealConf::with_purpose("production")
+    };
+    let made = Keeper::open(&scratch.seal_path(), conf).unwrap();
+    made.start(Mode::Operator).unwrap();
+    assert!(made.status().shares_waiting);
+    let renewed = made.renew_recovery_shares(&SharesAuth::HostRoot).unwrap();
+    assert!(!made.status().shares_waiting);
+    assert!(opens(&scratch, &renewed));
+}
+
 /// [`keeper`], for a test whose own variable is named `keeper`.
 fn reopen(scratch: &Scratch, purpose: &str) -> Keeper {
     keeper(scratch, purpose)
