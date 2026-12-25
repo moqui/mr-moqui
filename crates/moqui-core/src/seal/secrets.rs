@@ -340,7 +340,7 @@ impl Keeper {
     }
 
     /// Record the generations `seen` in `seal.json`, each when it is newer than the one there; never lowered.
-    fn record_secret_generations(&self, seen: &[(String, u64)]) -> Result<(), Error> {
+    pub(super) fn record_secret_generations(&self, seen: &[(String, u64)]) -> Result<(), Error> {
         let raise = |held: &mut BTreeMap<String, u64>| {
             let mut raised = false;
             for (name, generation) in seen {

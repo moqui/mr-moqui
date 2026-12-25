@@ -709,6 +709,9 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
         b"field-key-pass"
     );
 
+    after_crash
+        .record_secret_generations(&[("ops-token".to_string(), 3)])
+        .unwrap();
     // a rotation that completes: a new root key, new method shares, the same recovery shares and secrets
     let rotated = after_crash
         .rotate_root(rotate::RotateRoot {
@@ -725,6 +728,8 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
             .unwrap();
     }
     assert_eq!(next.status().root_id, new_root);
+    // and what it names of the stored secrets
+    assert_eq!(next.seal_file().unwrap().secret_generations["ops-token"], 3);
     assert_eq!(
         next.bootstrap_secret("crypt-pass").unwrap().unwrap().as_slice(),
         b"field-key-pass"
@@ -893,6 +898,7 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
     let issued = init(&made, MethodKind::Shamir, None);
     made.set_bootstrap_secret("embedded-postgres-password", b"a bootstrap password")
         .unwrap();
+    made.record_secret_generations(&[("ops-token".to_string(), 3)]).unwrap();
     let bundle = made.export_bundle().unwrap();
     let parsed: Value = serde_json::from_str(&bundle).unwrap();
     assert_eq!(parsed["format"], export::BUNDLE_FORMAT);
@@ -922,6 +928,7 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
             .unwrap();
     }
     assert_eq!(restored.status().root_id, made.status().root_id);
+    assert_eq!(restored.seal_file().unwrap().secret_generations["ops-token"], 3);
     assert_eq!(
         restored
             .bootstrap_secret("embedded-postgres-password")
