@@ -389,9 +389,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 match serving(keeper)
                     .and_then(|factory| moqui_core::user::session::end_every_session(&factory, &facade))
                 {
-                    Ok((_, sessions)) => answer["sessionsEnded"] = json!(sessions),
+                    Ok(ended) => {
+                        answer["sessionsEnded"] = json!(ended.sessions);
+                        answer["accountsNotEnded"] = json!(ended.accounts_not_ended);
+                    }
                     Err(err) => {
-                        tracing::error!(error = %err, "the sessions were not ended after an emergency rotation")
+                        tracing::error!(error = %err, "the sessions were not ended after an emergency rotation");
+                        answer["sessionsNotEnded"] = json!(true);
                     }
                 }
             }

@@ -1103,7 +1103,7 @@ moqui operator <command> [--socket PATH | --files]
                              device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
                              tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
                              --jobs every job. It prints what it leaves, with the option for each kind not
-                             asked for. --dry-run counts and changes nothing. The run is on the audit log with
+                             asked for. --dry-run counts and changes no record. The run is on the audit log with
                              its counts and reason, and on the security log with its counts; a kind that fails
                              is named, the others go on, and the exit status is 1.
                              With the server stopped it works on the database itself, with no listener, no job

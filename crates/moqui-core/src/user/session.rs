@@ -1822,19 +1822,29 @@ fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<Strin
         .collect()
 }
 
+/// What [`end_every_session`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EndedSessions {
+    /// The accounts whose sessions ended.
+    pub accounts: usize,
+    /// The sessions ended.
+    pub sessions: usize,
+    /// The accounts of which a session, or a connection signed in by a password, was not ended.
+    pub accounts_not_ended: usize,
+}
+
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
 /// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
 /// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Every
 /// account's `accessEndedDate` is set too, so the SSH connections signed in by a password end ([`super::standing`]).
-/// Returns the accounts and the sessions ended.
 ///
 /// # Errors
 ///
-/// The session rows and visits cannot be read.
+/// The session rows, the visits or the accounts cannot be read.
 pub fn end_every_session(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
-) -> Result<(usize, usize), Error> {
+) -> Result<EndedSessions, Error> {
     let _authz = without_authz();
     let mut users = BTreeSet::new();
     for row in facade
@@ -1866,33 +1876,37 @@ pub fn end_every_session(
             .filter(|live| !live.retired)
             .filter_map(|live| live.columns.user_id.clone()),
     );
-    let (mut accounts, mut ended) = (0, 0);
-    for user_id in users.iter().filter(|user_id| !user_id.trim().is_empty()) {
-        match end_sessions_using(factory, facade, user_id, None, delete_session_row) {
+    let mut done = EndedSessions::default();
+    let mut not_ended = BTreeSet::new();
+    for user_id in users.into_iter().filter(|user_id| !user_id.trim().is_empty()) {
+        match end_sessions_using(factory, facade, &user_id, None, delete_session_row) {
             Ok(count) => {
-                accounts += 1;
-                ended += count;
+                done.accounts += 1;
+                done.sessions += count;
             }
-            Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
+            Err(err) => {
+                tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended");
+                not_ended.insert(user_id);
+            }
         }
     }
     publish_sessions_of(factory, facade, None);
-    end_every_password_standing(facade);
-    Ok((accounts, ended))
+    end_every_password_standing(facade, &mut not_ended)?;
+    done.accounts_not_ended = not_ended.len();
+    Ok(done)
 }
 
-/// Set every account's `accessEndedDate`. One that cannot be written is logged and the rest go on.
-fn end_every_password_standing(facade: &EntityFacade) {
-    let accounts = match facade
+/// Set every account's `accessEndedDate`. One that cannot be written is logged and added to `not_ended`, and the rest go
+/// on.
+///
+/// # Errors
+///
+/// The accounts cannot be read.
+fn end_every_password_standing(facade: &EntityFacade, not_ended: &mut BTreeSet<String>) -> Result<(), Error> {
+    let accounts = facade
         .find(USER_ACCOUNT)
         .and_then(|find| find.select_field("userId").list())
-    {
-        Ok(accounts) => accounts,
-        Err(err) => {
-            tracing::error!(error = %err, "the accounts were not read, so the end of their access was not kept");
-            return;
-        }
-    };
+        .map_err(Error::from)?;
     let now = super::login::now_value();
     for account in accounts.iter() {
         let Some(user_id) = account.get("userId").cloned() else {
@@ -1904,8 +1918,10 @@ fn end_every_password_standing(facade: &EntityFacade) {
         });
         if let Err(err) = ended {
             tracing::error!(?user_id, error = %err, "the end of an account's access was not kept");
+            not_ended.insert(moqui_lib::object::to_plain_string(&user_id));
         }
     }
+    Ok(())
 }
 
 fn end_sessions_using(
@@ -4076,6 +4092,8 @@ fn refresh_from_account() -> Result<(), Error> {
         .one()
         .map_err(Error::from)?
     else {
+        // an account that is not there is closed, as `login::user_account_closed` has it
+        clear_login();
         return Ok(());
     };
     let logged_out = account

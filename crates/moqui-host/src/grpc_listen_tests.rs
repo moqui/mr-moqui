@@ -93,10 +93,10 @@ async fn a_grpc_connection_with_nothing_sent_or_no_call_in_flight_closes() {
     let mut talking = Idle::with_limits(server, Arc::clone(&activity), short, short * 2);
     client.write_all(b"P").await.unwrap();
     assert_eq!(talking.read(&mut buf).await.unwrap(), 1);
-    activity.started();
+    let call = activity.started();
     let open = tokio::time::timeout(short * 4, talking.read(&mut buf)).await;
     assert!(open.is_err(), "still open with a call in flight");
-    activity.ended();
+    drop(call);
     let read = tokio::time::timeout(limit, talking.read(&mut buf))
         .await
         .expect("closed")

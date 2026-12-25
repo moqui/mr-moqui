@@ -59,9 +59,9 @@ pub(crate) use listening::{AddressHold, GrpcNames, ServeTask, WebContext};
 pub(crate) use serve::h2_request_form;
 pub(crate) use serve::{http1_builder, run_connection, Activity, Http, Listening, Serving};
 // the gRPC listener's connections end with its stop's grace as the web listeners' do
-#[cfg(feature = "grpc")]
-pub(crate) use serve::WriteStall;
 pub(crate) use serve::{DownServe, Forward, Peer, WebApp};
+#[cfg(feature = "grpc")]
+pub(crate) use serve::{InFlight, WriteStall};
 pub(crate) use upload::read_to_spool;
 use upload::{read_multipart, upload_has_user};
 // the edge link's down connection and its tunnels use these, and the tests

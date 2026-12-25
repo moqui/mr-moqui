@@ -264,7 +264,11 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 eprintln!("Not rotated: {failure}");
             }
             if let Some(ended) = answer["sessionsEnded"].as_u64() {
-                println!("Every session ended: {ended}");
+                println!("Sessions ended: {ended}");
+            }
+            let not_ended = sessions_not_ended(&answer);
+            if let Some(left) = &not_ended {
+                eprintln!("{left}");
             }
             let external: Vec<&str> = answer["external"]
                 .as_array()
@@ -278,10 +282,12 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                     println!("  {name}");
                 }
             }
-            if failed.is_empty() {
-                Ok(())
-            } else {
+            if !failed.is_empty() {
                 Err(Error::new("some purposes were not rotated"))
+            } else if not_ended.is_some() {
+                Err(Error::new("not every session was ended"))
+            } else {
+                Ok(())
             }
         }
         ["ssh-host-key", action] => {
@@ -511,6 +517,20 @@ const LEFT_AS_IT_WAS: &[&str] = &[
     "accounts and access closed after the backup was made: they are open again and are closed by hand",
 ];
 
+/// What an emergency rotation says of the sessions it did not end, `None` when it ended them all or was to end none.
+fn sessions_not_ended(answer: &Value) -> Option<String> {
+    let what = if answer["sessionsNotEnded"] == Value::Bool(true) {
+        "The sessions were not all ended".to_string()
+    } else {
+        let accounts = answer["accountsNotEnded"].as_u64().filter(|count| *count > 0)?;
+        format!("The sessions of {accounts} account(s) were not all ended")
+    };
+    Some(format!(
+        "{what}: see the log, then end them with `moqui operator end-links --reason TEXT`, which also ends every link, \
+         invitation and code that was handed out"
+    ))
+}
+
 /// The request of `end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT`.
 fn end_links_request(options: &[&str]) -> Result<Value, Error> {
     let usage = || crate::usage::command_usage("operator");
@@ -557,7 +577,7 @@ fn end_links_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
     let texts = |list: &Value| -> Vec<String> { list.as_array().into_iter().flatten().map(text_of).collect() };
     let failed = texts(&ended["failedKinds"]);
     let mut lines = vec![if dry_run {
-        "Would end (nothing was changed):".to_string()
+        "Would end (no record was changed):".to_string()
     } else {
         "Ended:".to_string()
     }];

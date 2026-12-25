@@ -25,7 +25,9 @@ along with this software (see the LICENSE.md file). If not, see
             transaction="ignore">
         <description>Create or change a trigger (AgentAdmin) and keep what fires it: the cron job, paused while the trigger
             is paused or its breaker is open, and the link of its DataDocument to the AgentTriggers feed. The breaker and
-            its count are not set here (reset#AgentTriggerBreaker).</description>
+            its count are not set here (reset#AgentTriggerBreaker). runAsUserId is the caller, the trigger's agent's own
+            run-as or chat user, or another agent's, which needs ADMIN_LOGIN_AS and an account holding no access the caller
+            lacks when the trigger's work is set.</description>
         <in-parameters>
             <parameter name="triggerId"/>
             <parameter name="agentId"/>

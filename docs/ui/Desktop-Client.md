@@ -73,7 +73,7 @@ Chromium's. An event stream is answered 503.
   sign-in. What is kept then depends on the device mode (below).
 - **Renewal:** at start and every six hours, a key with less than a third of its life left is renewed
   (`moqui_client::renewal`, `/qapps/renewClientDevice`), and its pages' sockets open again with the new one; the server
-  ends the old key ten minutes later. The shell says to update the app when the server's `clientApi` is newer than it
+  ends the old key ten minutes later. One that failed is tried again each minute for those ten minutes, and so on each later look. The shell says to update the app when the server's `clientApi` is newer than it
   knows.
 - **Apps and devices:** the account menu lists the account's apps and devices signed in by a key of their own
   (`/qapps/clientDevices`), each with the offline maps it downloaded and to sign out; so does My Account's Account page in BOSS.

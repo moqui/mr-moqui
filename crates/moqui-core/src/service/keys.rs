@@ -336,11 +336,15 @@ fn rotate_key(
     if emergency && emergency_ends_sessions(purpose) {
         if let Some(factory) = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory())) {
             match crate::user::session::end_every_session(&factory, &ring.facade) {
-                Ok((accounts, sessions)) => {
-                    out["sessionsEnded"] = json!(sessions);
-                    out["accountsEnded"] = json!(accounts);
+                Ok(ended) => {
+                    out["sessionsEnded"] = json!(ended.sessions);
+                    out["accountsEnded"] = json!(ended.accounts);
+                    out["accountsNotEnded"] = json!(ended.accounts_not_ended);
                 }
-                Err(err) => tracing::error!(error = %err, "the sessions were not ended after an emergency rotation"),
+                Err(err) => {
+                    tracing::error!(error = %err, "the sessions were not ended after an emergency rotation");
+                    out["sessionsNotEnded"] = json!(true);
+                }
             }
         }
     }

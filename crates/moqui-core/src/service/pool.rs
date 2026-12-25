@@ -677,8 +677,8 @@ impl ServicePools {
     /// Run the tx rules of a service call on a service worker, as the current user and agent run, without waiting.
     /// Rules kept in the outbox row `outbox` stay there when the queue is full or the pool is stopping, and the
     /// scheduler runs them later (HL-025); others are stored as a queued job then, which the scheduler runs later (here
-    /// or on another member), and a failure to store them is logged with the service and phase. With no worker threads
-    /// they run now.
+    /// or on another member), and those that are not stored (a value under a secret's name is not) run now. With no
+    /// worker threads they run now.
     pub(crate) fn spawn_rules(&self, factory: &Arc<ExecutionContextFactory>, rules: TxRules, outbox: Option<String>) {
         let job = RulesJob {
             rules,
@@ -702,7 +702,7 @@ impl ServicePools {
         if job.outbox.is_some() {
             left_in_outbox(&job, "the service worker queue is full or stopping");
         } else {
-            spill_rules(job, "the service worker queue is full or stopping");
+            spill_rules(job, "the service worker queue is full or stopping", false);
         }
     }
 
@@ -1512,8 +1512,8 @@ fn fail_pending(shared: &Shared) {
 }
 
 /// Work still queued when the pool stops. Fire-and-forget calls and tx rules are stored as queued jobs, which run
-/// on the next start or on another member (HL-025); a caller waiting for a result gets an error. What is not kept is
-/// logged by name.
+/// on the next start or on another member (HL-025); a caller waiting for a result gets an error. Tx rules that are not
+/// kept run now; any other work that is not is logged by name.
 fn fail_one(work: Work) {
     let stopped = Error::new("service worker pool is not running");
     match work {
@@ -1533,7 +1533,7 @@ fn fail_one(work: Work) {
         Work::Rules(job) if job.outbox.is_some() => {
             left_in_outbox(&job, "the service worker pool stopped before they ran")
         }
-        Work::Rules(job) => spill_rules(*job, "the service worker pool stopped before they ran"),
+        Work::Rules(job) => spill_rules(*job, "the service worker pool stopped before they ran", true),
         Work::Job(run) => super::jobs::abandon(*run),
         #[cfg(test)]
         Work::Task(_) => {}
@@ -1692,33 +1692,39 @@ impl Shared {
     }
 }
 
-/// Store tx rules the queue could not take as a queued job. A failure loses them, so it is an error naming them.
-fn spill_rules(job: RulesJob, why: &str) {
+/// Store tx rules the queue could not take as a queued job. Those that are not stored (a call with a value under a
+/// secret's name, or no database to store it in) run now, on this thread: nothing else would run them. `own_cleanup` as
+/// [`run_rules`] has it.
+fn spill_rules(job: RulesJob, why: &str, own_cleanup: bool) {
     let RulesJob {
         rules,
         factory,
-        trace_context: _,
-        outbox: _,
+        trace_context,
+        outbox,
     } = job;
     let (service, when) = (rules.service.clone(), rules.when.clone());
     let call = super::jobs::QueuedCall {
-        service: rules.service,
-        parameters: rules.parameters,
-        caller: rules.caller,
+        service: rules.service.clone(),
+        parameters: rules.parameters.clone(),
+        caller: rules.caller.clone(),
         rules: Some(super::jobs::QueuedRules {
-            when: rules.when,
-            results: rules.results,
-            authz: rules.authz,
+            when: rules.when.clone(),
+            results: rules.results.clone(),
+            authz: rules.authz.clone(),
         }),
     };
     match super::jobs::persist_queued(&factory, &call) {
         Ok(()) => tracing::warn!(service = %service, when = %when, "{why}: the service tx rules are queued as a job"),
-        Err(err) => tracing::error!(
-            service = %service,
-            when = %when,
-            error = %err,
-            "{why}, and the service tx rules could not be queued as a job: they are not run"
-        ),
+        Err(err) => {
+            tracing::warn!(service = %service, when = %when, "{why}, and the service tx rules are not queued as a job, so they run now: {err}");
+            let job = RulesJob {
+                rules,
+                factory,
+                trace_context,
+                outbox,
+            };
+            run_rules(job, own_cleanup);
+        }
     }
 }
 

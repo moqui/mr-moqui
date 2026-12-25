@@ -49,6 +49,28 @@ fn only_http_and_https_are_sent_and_methods_parse() {
     assert_eq!(delete.method(), Method::Delete);
 }
 
+/// An https-only client sends no http URL, whichever way it is asked.
+#[test]
+fn an_https_only_client_refuses_http_in_every_way_to_send() {
+    let url = "http://127.0.0.1:9/";
+    let client = RestClient::new().https_only(true);
+    let abort = Abort::flag(std::sync::Arc::default());
+    let upload = OpenRequest {
+        body: None,
+        ..open_request(url)
+    };
+    let refusals = [
+        client.get(url).send(false).err(),
+        client.open(open_request(url)).err(),
+        client.open_abortable(open_request(url), &abort).err(),
+        client.upload(upload, Box::new(std::io::empty()), Some(0)).err(),
+    ];
+    for refused in refusals {
+        let refused = refused.expect("refused");
+        assert!(refused.message().contains("over https only"), "{refused}");
+    }
+}
+
 #[test]
 fn internal_addresses_are_recognized() {
     for text in [

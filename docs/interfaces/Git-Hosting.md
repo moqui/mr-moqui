@@ -149,7 +149,9 @@ first branch pushed) its default branch.
   other login (the web, any other REST resource, a socket) refuses it, and it is in the user's device list. A REST
   resource names the scopes it takes (`key-scope`, for it and the resources below it; `mr-rest-api.xsd`), so an
   application declares its own routes. A client that is let go ends what it held with `revoke#UserHeldKey` (the key
-  itself, the user's own only); a request a scoped key signed in ends that key alone. The REST has both as
+  itself, the user's own only); a request a scoped key signed in ends that key alone. A key made on a device
+  (`UserLoginKey.madeByLoginKey`) goes on when the device signs out, as it may be another machine's; signing the device
+  out in the device list names it. The REST has both as
   `hosting/gatewayKey` (made only with the account's key) and `hosting/keyRevoke` (POST; it takes every scope). The Dev
   AIDE's Connect keeps a `git`, a `tasks` and a `gateway` key, never the account's but for a Smithy server's installed
   app key ([Dev-AIDE](../tools/Dev-AIDE.md#group-servers); plans/archive/design-dev-aide.md question 18).

@@ -335,6 +335,10 @@ The parts of the security review's last findings that need a device, a build or 
 | Demo data: on a server with the purpose production, load it: the warning, and the question. The demo's own sign-in | [Security-Review2](Security-Review2.md#untested-changes) |
 | Development server: `./moq run`, opened from another machine: not reached. With `http_bind=0.0.0.0` it is, and the log says so. A load test from another machine with the setting | [Security-Review2](Security-Review2.md#untested-changes) |
 | End links: `moqui operator end-links`: with the server running, over its socket; with it stopped on a Postgres and a MySQL server; with a seal opened by a passphrase and by shares; a dry run first | [Security-Review2](Security-Review2.md#untested-changes) |
+| On Linux with the Android tools, `scripts/check-android.sh` with `SimCallRulesTest`, then on a phone: Answer from the lock screen in one tap; with a second call ringing, Answer, Decline and Reply of each notification act on their own call | [Security-Review2](Security-Review2.md#findings-by-area) SEC-CLI-207 |
+| The container's start on a real volume: a fresh one, one restored by root, an env file mounted read only that uid 1000 can read, and one it cannot | [Security-Review2](Security-Review2.md#findings-by-area) SEC-SUP-208 |
+| The browser worker from a package on a Linux host: the unit starts, the worker opens a page, and it does not see `/opt/moqui/db` or the conf | [Security-Review2](Security-Review2.md#findings-by-area) SEC-SUP-209 |
+| Two devices of one account renewing their keys at the same moment, on Postgres and on MySQL: both stay signed in | [Security-Review2](Security-Review2.md#findings-by-area) SEC-ADM-207 |
 | Product search: the time of the shop's and the catalog's search on a large catalog | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Build and release

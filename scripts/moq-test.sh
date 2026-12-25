@@ -2723,6 +2723,36 @@ check "image runtime directory root's and sticky" 0 '' -- \
 lacks "image gives moqui no binary or runtime directory" 'chown (-R )?moqui:moqui /opt/moqui( |$)|chown .*moqui:moqui .*/opt/moqui/moqui' -- \
     cat "$SRC/podman/Containerfile"
 lacks "entrypoint leaves the runtime directory's owner" 'chown .*"\$runtime"' -- cat "$SRC/podman/entrypoint.sh"
+# the entrypoint as root, on a volume and a runtime of the fixture's, with a chown that prints what it is given
+E=$FIX/entrypoint
+mkdir -p "$E/bin" "$E/opt" "$E/elsewhere"
+sed -e "s#/var/lib/moqui#$E/data#g" -e "s#/opt/moqui#$E/opt#g" "$SRC/podman/entrypoint.sh" >"$E/run.sh"
+printf '#!/bin/sh\necho 0\n' >"$E/bin/id"
+printf '#!/bin/sh\necho "chown $*"\n' >"$E/bin/chown"
+printf '#!/bin/sh\necho "started $*"\n' >"$E/opt/moqui"
+chmod +x "$E/bin/id" "$E/bin/chown" "$E/opt/moqui"
+entrypoint() { PATH="$E/bin:$PATH" sh "$E/run.sh"; }
+check "the entrypoint gives a new volume to the moqui user and starts the server" 0 '^started operator bind ' -- entrypoint
+check "with its directories linked into the runtime" 0 '' -- test -d "$E/opt/db/" -a -f "$E/opt/.env"
+check "and an env file of its user's alone" 0 '^-rw-------' -- ls -l "$E/data/env"
+check "a volume restored by root is the moqui user's again" 0 "^chown -h moqui:moqui $E/data/env\$" -- entrypoint
+rm -rf "$E/data/log" "$E/data/env"
+ln -s "$E/elsewhere" "$E/data/log" && ln -s "$E/elsewhere/env" "$E/data/env"
+: >"$E/elsewhere/env"
+lacks "what a link in the volume names keeps its owner" 'data/(log|env)' -- entrypoint
+check "and the server still starts" 0 '^started operator bind ' -- entrypoint
+# an env file mounted read only, which chown cannot give away
+rm -f "$E/data/env" && : >"$E/data/env"
+printf '#!/bin/sh\ncase "$*" in */env) exit 1 ;; esac\n' >"$E/bin/chown"
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$E/bin/setpriv"
+chmod +x "$E/bin/setpriv"
+check "an env file mounted read only that the moqui user reads is enough" 0 '^started operator bind ' -- entrypoint
+printf '#!/bin/sh\nexit 1\n' >"$E/bin/setpriv"
+check "one that it cannot read stops the start, and says so" 1 'cannot read .*/data/env' -- entrypoint
+# the browser worker has the program and nothing else of the server's
+worker=$SRC/systemd/moqui-browser-worker.service
+check "the browser worker's unit has an empty runtime directory" 0 '' -- grep -qx 'TemporaryFileSystem=/opt/moqui:ro' "$worker"
+check "with the program alone in it" 0 '^BindReadOnlyPaths=/opt/moqui/moqui$' -- grep '^Bind' "$worker"
 
 # The Windows tool scripts (cmake.sh, ninja.sh, nasm.sh) are kept without the executable bit, and moq runs them on every
 # OS (they print nothing off Windows): run through bash, never as a command (a macOS desktop build stopped on it).

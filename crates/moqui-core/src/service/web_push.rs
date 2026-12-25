@@ -669,26 +669,22 @@ pub(crate) fn forget_device_key(facade: &EntityFacade, hashed_key: &str) {
 }
 
 /// Move the registrations of the device key `old_key` to its renewal `new_key` (both stored hashes), so the device keeps
-/// its push past the old key's end. In a transaction of its own, after the new key is made in one too (so the key it
-/// points to exists); if the renewal's transaction then rolls back, the registration points at a key the device never
-/// got and is deleted at a push once the old key ends. Logged: the app registers again with its key when it next
-/// starts.
-pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) {
-    if old_key.is_empty() || new_key.is_empty() || !defined(facade) {
-        return;
+/// its push past the old key's end. In the renewal's transaction: a registration never names a key that is not there,
+/// which would end it ([`with_live_keys`]).
+///
+/// # Errors
+///
+/// Returns an error when a row cannot be read or written; the renewal then fails.
+pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), LibError> {
+    if !defined(facade) {
+        return Ok(());
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let moved = facade.transactions_for(SUBSCRIPTION).and_then(|tx| {
-        tx.run(TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(SUBSCRIPTION)?
-                .eq("loginKey", Value::string(old_key))
-                .update_all([("loginKey".to_string(), Value::string(new_key))])
-        })
-    });
-    if let Err(err) = moved {
-        tracing::warn!(error = %err, "the push registrations of a renewed device key were not moved");
-    }
+    facade
+        .find(SUBSCRIPTION)?
+        .eq("loginKey", Value::string(old_key))
+        .update_all([("loginKey".to_string(), Value::string(new_key))])?;
+    Ok(())
 }
 
 /// Delete the subscriptions the visit stored, at logout. A failure is logged: the browser's own unsubscribe and the

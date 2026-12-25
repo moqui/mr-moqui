@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
             or one credential by credentialKind (accessToken, deviceKey, loginKey, appPassword, sshKey, sipDevice, meshRadio)
             and credentialId. What the account set that others may use goes on and is named in leftList, for the
             administrator to decide: repository push mirrors and webhooks, chat bridges of its own, and the shared devices it
-            registered for other accounts. CI runner and pool tokens name no account: revoke#AllAccess ends them.
+            registered for other accounts; for one deviceKey the keys for one service made on the device. CI runner and pool tokens name no account: revoke#AllAccess ends them.
             The account is not disabled (the lifecycle's, P6). Needs ADMIN_IDENTITY_MANAGE, and is refused for an account in a
             privileged group the caller is not in or holding a sealed permission the caller lacks; the caller scopes the target and
             asks for ADMIN_IDENTITY_GLOBAL where the identity is shared. Every kind, sessions included, also needs the caller's sign-in in
@@ -148,7 +148,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="failedKinds" type="List"/>
             <parameter name="leftList" type="List"><description>What goes on without the account: each kind (gitMirror,
                 gitWebhook, chatBridge, sharedDevice), id, name (an outside address by its host alone) and where (its
-                repository, network or display account); at most 200 of a kind, empty for one credential</description></parameter>
+                repository, network or display account); at most 200 of a kind. For one credential the keys made on that
+                device alone (scopedKey: its name, and where the service it opens)</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAccountAccess', context))</script></actions>

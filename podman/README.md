@@ -45,7 +45,7 @@ podman/build.sh --agent-image --chromium --rust             # agents build Rust 
 
 ## The server's container
 
-The container starts as root so it can chown a new data volume, then drops to uid 1000 before the binary. The binary and the conf are root's and read-only to uid 1000; `/opt/moqui` is root's, group `moqui` and sticky, so the server adds files there but cannot replace the binary or the conf, and `components/` is uid 1000's. Embedded Postgres will not run as root. One volume, mounted at `/var/lib/moqui`, holds `db`, `log`, `cert`, `tmp`, `install`, `txlog`, and the generated secrets file. Those paths are symlinks into `/opt/moqui`, which is the runtime directory.
+The container starts as root so it can chown a new data volume, then drops to uid 1000 before the binary. The binary and the conf are root's and read-only to uid 1000; `/opt/moqui` is root's, group `moqui` and sticky, so the server adds files there but cannot replace the binary or the conf, and `components/` is uid 1000's. Embedded Postgres will not run as root. One volume, mounted at `/var/lib/moqui`, holds `db`, `log`, `cert`, `tmp`, `install`, `txlog`, and the generated secrets file. Those paths are symlinks into `/opt/moqui`, which is the runtime directory. A name in the volume that is itself a symlink is used as it is, and what it names must already be uid 1000's. An `env` file mounted read only keeps its owner; uid 1000 must be able to read it, and the server starts with it, but a setting changed in the app that is kept there cannot be saved.
 
 The server starts sealed ([Run-Deploy, Sealed start](../docs/Run-Deploy.md#sealed-start)): a production container's
 first start opens no port and waits on its operator socket for the seal to be made. The entrypoint makes that socket

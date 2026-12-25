@@ -629,7 +629,8 @@ function cancelWithAccess(p) {
     const open = find(RECOVERY, p.userId ? {userId: p.userId} : {}).condition("statusId", "in", OPEN)
     for (const {factorRecoveryId} of Array.from(open.selectField("factorRecoveryId").useCache(false).list())) {
         try {
-            const row = lockRow(factorRecoveryId)
+            // not the whole row, which has the new authenticator's secret
+            const row = find(RECOVERY, {factorRecoveryId}).selectFields("factorRecoveryId,userId,statusId").forUpdate(true).one()
             if (!OPEN.includes(row?.statusId)) continue
             close(row, "FrecCancelled", "the account's access was ended")
             cancelledCount++

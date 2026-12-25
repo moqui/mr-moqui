@@ -1308,6 +1308,12 @@ fn count_slots(pred: &Pred) -> usize {
 }
 
 fn eval_pred(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Result<bool, Error> {
+    Ok(told(pred, row, params, idx)? == Some(true))
+}
+
+/// A predicate as SQL tells it: `None` where a comparison with a null is neither true nor false, which a `NOT` leaves so.
+fn told(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Result<Option<bool>, Error> {
+    let known = |matched: bool, nulls: bool| (matched || !nulls).then_some(matched);
     match pred {
         Pred::Cmp { field, op, upper } => {
             let param = take_param(params, idx)?;
@@ -1317,48 +1323,56 @@ fn eval_pred(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Resul
                     Value::String(text) => Value::String(text.to_uppercase()),
                     other => other.clone(),
                 };
-                return Ok(compare(&fold(&left), *op, &fold(param)));
+                return Ok(known(
+                    compare(&fold(&left), *op, &fold(param)),
+                    left.is_null() || param.is_null(),
+                ));
             }
-            Ok(compare(&left, *op, param))
+            Ok(known(compare(&left, *op, param), left.is_null() || param.is_null()))
         }
         Pred::In { field, slots, negated } => {
             let left = row.get(field).cloned().unwrap_or(Value::Null);
-            let mut found = false;
+            let (mut found, mut nulls) = (false, left.is_null());
             for _ in 0..*slots {
-                if compare(&left, Op::Eq, take_param(params, idx)?) {
-                    found = true;
-                }
+                let param = take_param(params, idx)?;
+                nulls |= param.is_null();
+                found |= !left.is_null() && !param.is_null() && compare(&left, Op::Eq, param);
             }
-            Ok(if *negated { !found && !left.is_null() } else { found })
+            Ok(known(found, nulls).map(|found| found != *negated))
         }
         Pred::IsNull { field, negated } => {
             let is_null = row.get(field).is_none_or(Value::is_null);
-            Ok(if *negated { !is_null } else { is_null })
+            Ok(Some(is_null != *negated))
         }
         Pred::Fields { field, op, other } => {
             let left = row.get(field).cloned().unwrap_or(Value::Null);
             let right = row.get(other).cloned().unwrap_or(Value::Null);
-            Ok(!left.is_null() && !right.is_null() && compare(&left, *op, &right))
+            let nulls = left.is_null() || right.is_null();
+            Ok((!nulls).then(|| compare(&left, *op, &right)))
         }
         Pred::And(parts) => {
-            let mut all = true;
+            let mut all = Some(true);
             for part in parts {
-                if !eval_pred(part, row, params, idx)? {
-                    all = false;
+                match told(part, row, params, idx)? {
+                    Some(false) => all = Some(false),
+                    None => all = all.filter(|all| !all),
+                    Some(true) => {}
                 }
             }
             Ok(all)
         }
         Pred::Or(parts) => {
-            let mut any = false;
+            let mut any = Some(false);
             for part in parts {
-                if eval_pred(part, row, params, idx)? {
-                    any = true;
+                match told(part, row, params, idx)? {
+                    Some(true) => any = Some(true),
+                    None => any = any.filter(|any| *any),
+                    Some(false) => {}
                 }
             }
             Ok(any)
         }
-        Pred::Not(inner) => Ok(!eval_pred(inner, row, params, idx)?),
+        Pred::Not(inner) => Ok(told(inner, row, params, idx)?.map(|matched| !matched)),
         Pred::Exists(related) => {
             *idx += shadow_slots(related.shadow.as_ref());
             let named = row.iter().map(|(column, value)| {
@@ -1378,7 +1392,7 @@ fn eval_pred(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Resul
                 any = any || eval_pred(&related.pred, &both, params, &mut idx.clone())?;
             }
             *idx += count_slots(&related.pred);
-            Ok(any)
+            Ok(Some(any))
         }
     }
 }
@@ -2242,8 +2256,20 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
         }
         return Ok(Pred::In { field, slots, negated });
     }
+    if cur.eat_keyword("BETWEEN") {
+        expect_slot(cur, upper)?;
+        cur.expect_keyword("AND")?;
+        expect_slot(cur, upper)?;
+        let bound = |op| Pred::Cmp {
+            field: field.clone(),
+            op,
+            upper,
+        };
+        let within = Pred::And(vec![bound(Op::Ge), bound(Op::Le)]);
+        return Ok(if negated { Pred::Not(Box::new(within)) } else { within });
+    }
     if negated {
-        return Err(cur.fail("expected IN after NOT"));
+        return Err(cur.fail("expected LIKE, IN or BETWEEN after NOT"));
     }
     let Some(op) = cur.eat_op() else {
         return Err(cur.fail("expected comparison"));
