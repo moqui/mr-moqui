@@ -627,6 +627,8 @@ along with this software (see the LICENSE.md file). If not, see
                 expireDate: expiry.expireDate ?? null, viewOnce: null}
             // a bridge's old message (send#Message backfill, noNotices): the clients neither chime for it nor take it as the room's newest
             if (noDevicePush && sentAt !== now) event.backfill = true
+            // one a bridge gave its own time: a newer message of the room stays its last, here and in the clients
+            if (sentAt !== now) event.late = true
             // a view-once message's file is had only through open#ViewOnce
             if (expiry.viewOnce) { const type = String(((event.attachments || [])[0] || {}).contentType || ''); event.attachments = []
                 event.viewOnce = {kind: /^video\//i.test(type) ? 'video' : /^image\//i.test(type) ? 'photo' : null, openedByMe: false, gone: false} }

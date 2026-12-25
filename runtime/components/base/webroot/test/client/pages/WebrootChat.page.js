@@ -1091,6 +1091,8 @@ test("the app notifies a message by the room's level, not its own, not on do not
     assert.equal(chat.notification(message, "R1", Object.assign({}, base, { quiet: true })), null, "do not disturb");
     assert.equal(chat.notification(message, "R1", Object.assign({}, base, { seen: true })), null, "the room shows");
     assert.equal(chat.notification(message, "R1", Object.assign({}, base, { levels: { R1: "none" } })), null, "nothing");
+    assert.equal(chat.notification(event({ backfill: true, late: true }), "R1", base), null, "a bridge's old message");
+    assert.ok(chat.notification(event({ late: true }), "R1", base), "one that came some minutes late");
     const mentionsOnly = Object.assign({}, base, { levels: { R1: "mentions" } });
     assert.equal(chat.notification(message, "R1", mentionsOnly), null, "mentions only, not mentioned");
     assert.ok(chat.notification(event({ mentions: ["ann"] }), "R1", mentionsOnly));
