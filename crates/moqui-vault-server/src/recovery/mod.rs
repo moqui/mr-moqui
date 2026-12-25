@@ -192,7 +192,7 @@ pub(crate) fn check_one_recovery(entry: &KeyVersion) -> Result<(), LibError> {
 }
 
 /// Marks a recovery key used: a recovery has the shares that rebuild it whole in the recovering holder's client (the
-/// limit of Shamir, §3.12). The managers of every vault that lists it are told to replace it once that recovery ended
+/// limit of Shamir, §3.12). The managers of every vault that lists it are told that they can replace it now
 /// (`remove#VaultMember` of it with a new recovery key listed in the same rotation), and the key list shows it as used.
 /// It still recovers the vaults that list it until then. Its first use is marked and told; a later one changes nothing.
 pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<(), LibError> {
@@ -247,8 +247,8 @@ pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<
         .topic(TOPIC)
         .user_ids(managers)
         .title(format!(
-            "Recovery key {recovery_key_id} was used: once that recovery ended, replace it in the vaults you manage that \
-             list it"
+            "Recovery key {recovery_key_id} was used: you can replace it now in the vaults you manage that list it (a \
+             recovery under way there starts again with the new one)"
         ))
         .message_map(message)
         .persist(true)

@@ -349,7 +349,8 @@ list), so a person asked to join sees it.
   who ever gave that starter a share of it, in any session, of a vault deleted since too. With the last of those shares
   the key is marked used (`usedDate`;
   `list#VaultRecoveryKeys` answers `used`, and a screen shows it as "used, replace") and the managers of every vault that
-  lists it are told to replace it once the recovery ended. Until they do it still recovers those vaults: a second try, or
+  lists it are told that they can replace it now; a recovery still under way there then starts again with the new one. Until
+  they do it still recovers those vaults: a second try, or
   another vault. After a recovery `moqui vault recovery start` offers to make a new one for the same holders.
   A manager replaces it with `moqui vault recovery replace <vaultId> --key <new>`: one rotation that removes the used
   key and lists the new one (`remove#VaultMember` of the old recovery member, with the new one in the entry), so the
