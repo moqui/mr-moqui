@@ -1103,8 +1103,8 @@ pub(super) struct EntityShape {
     /// The view's `pq-expression` aliases with `default-display="true"`, which the auto fields show after the others.
     pub pq_display: Vec<String>,
     /// The fields the auto fields leave out: the encrypted ones and the password fields (by name on any entity, and a
-    /// view's alias that reads one, whatever its name: [`EntityShape::leave_out`]), which a screen's own find would show decrypted or as the stored hash, as generic access never answers them (SEC-DAT-92),
-    /// and the json ones.
+    /// view's alias that reads one, whatever its name: `leave_out`), which a screen's own find would show decrypted or as
+    /// the stored hash, as generic access never answers them (SEC-DAT-92), and the json ones.
     pub hidden: Vec<String>,
     /// The data tools leave these out of auto fields. Existing application forms keep them.
     deprecated: Vec<String>,
