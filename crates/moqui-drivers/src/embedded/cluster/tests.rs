@@ -807,7 +807,7 @@ fn a_postmaster_of_an_earlier_image_is_taken_over_and_stopped() {
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     assert_eq!(postmaster_pid(&data_dir), pid, "taken over, not restarted");
     assert_eq!(
-        owner_of(&data_dir).and_then(|owner| owner.image),
+        users_of(&data_dir).first().and_then(|owner| owner.image.clone()),
         Some(image_token().to_string())
     );
     drop(driver);
@@ -815,10 +815,10 @@ fn a_postmaster_of_an_earlier_image_is_taken_over_and_stopped() {
     assert!(!process_live(pid), "the taken-over postmaster {pid} was not stopped");
 }
 
-/// A postmaster a short command started (`moqui save-db` of a stopped server) is a server's that starts before the command
-/// ends: the command leaves it running, and the server stops it. Another command takes none over.
+/// A command (`moqui save-db` of a stopped server) stops the postmaster it started, and a second handle in one process
+/// stops nothing.
 #[test]
-fn a_commands_postmaster_is_a_servers_that_starts_meanwhile() {
+fn a_command_stops_its_own_postmaster() {
     let dir = temp_cluster_dir();
     let _guard = DirGuard(dir.clone());
     let mut options = StartOptions::new(20);
@@ -830,23 +830,73 @@ fn a_commands_postmaster_is_a_servers_that_starts_meanwhile() {
     let _kill = KillGuard(pid);
     let (second, driver) = EmbeddedCluster::start_with(&dir, &options).unwrap();
     drop((second, driver));
-    assert!(process_live(pid), "a second command stops nothing");
-
-    let (server, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
-    assert_eq!(postmaster_pid(&data_dir), pid, "taken over, not restarted");
-    drop(command);
-    assert!(process_live(pid), "the command stopped the server's postmaster {pid}");
-    driver.connect_postgres().unwrap();
-    drop(driver);
-    drop(server);
-    assert!(!process_live(pid), "the server did not stop postmaster {pid}");
-
-    // with no server meanwhile the command stops its own
-    let (command, driver) = EmbeddedCluster::start_with(&dir, &options).unwrap();
-    let pid = postmaster_pid(&data_dir);
-    drop(driver);
+    assert!(process_live(pid), "a second handle stops nothing");
     drop(command);
     assert!(!process_live(pid), "the command left postmaster {pid}");
+}
+
+/// A server that starts beside a command (`moqui save-db`) and ends before it leaves the postmaster to it, so the dump is
+/// whole; the command stops it then.
+#[test]
+fn a_server_that_ends_first_leaves_the_postmaster_to_the_command() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let mut options = StartOptions::new(20);
+    options.command = true;
+    let (command, driver) = EmbeddedCluster::start_with(&dir, &options).unwrap();
+    let data_dir = command.data_dir().to_path_buf();
+    let pid = postmaster_pid(&data_dir);
+    let _kill = KillGuard(pid);
+    let (server, servers_driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    drop((servers_driver, server));
+    assert!(process_live(pid), "the server stopped the command's postmaster {pid}");
+    driver.connect_postgres().unwrap();
+    drop((driver, command));
+    assert!(!process_live(pid), "the command left postmaster {pid}");
+    assert_eq!(owner_pid(&data_dir), None);
+}
+
+/// Whoever ends last stops the postmaster: one another process still uses goes on after its owner, and is that
+/// process's then. A process that was killed counts for nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_last_process_that_uses_a_postmaster_stops_it() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let data_dir = cluster.data_dir().to_path_buf();
+    drop(driver);
+    let pid = postmaster_pid(&data_dir);
+    let _kill = KillGuard(pid);
+    let mut user = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let file = data_dir.join(OWNER_FILE);
+    let mut named = std::fs::read_to_string(&file).unwrap();
+    let namespace = pid_namespace().unwrap();
+    named.push_str(&format!(
+        "{} other {namespace}\n{} gone {namespace}\n",
+        user.id(),
+        gone_pid()
+    ));
+    std::fs::write(&file, named).unwrap();
+    drop(cluster);
+    assert!(process_live(pid), "stopped under process {}", user.id());
+    assert_eq!(owner_pid(&data_dir), Some(user.id()));
+
+    // one that starts beside it is a user too, and leaves the postmaster to it
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let named: Vec<u32> = users_of(&data_dir).iter().map(|user| user.pid).collect();
+    assert_eq!(named, [user.id(), std::process::id()]);
+    drop((driver, cluster));
+    assert!(process_live(pid), "stopped under process {}", user.id());
+    assert_eq!(users_of(&data_dir).len(), 1);
+
+    // it was killed: the next start takes the postmaster over and stops it
+    user.kill().unwrap();
+    user.wait().unwrap();
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    assert_eq!(postmaster_pid(&data_dir), pid, "taken over, not restarted");
+    drop((driver, cluster));
+    assert!(!process_live(pid), "postmaster {pid} was left");
 }
 
 #[test]
@@ -904,8 +954,9 @@ fn the_owner_file_round_trips() {
     let _guard = DirGuard(dir.clone());
     std::fs::create_dir_all(&dir).unwrap();
     assert_eq!(owner_pid(&dir), None);
-    write_owner(&dir, false);
-    assert_eq!(owner_of(&dir), Some(Owner::this_image(false)));
+    let (me, command) = (Owner::this_image(false), Owner::this_image(true));
+    write_users(&dir, std::slice::from_ref(&me));
+    assert_eq!(users_of(&dir), std::slice::from_ref(&me));
     #[cfg(target_os = "linux")]
     assert!(
         Owner::this_image(false)
@@ -921,16 +972,16 @@ fn the_owner_file_round_trips() {
     // an older build's file names the process alone
     std::fs::write(dir.join(OWNER_FILE), "1234\n").unwrap();
     assert_eq!(
-        owner_of(&dir),
-        Some(Owner {
+        users_of(&dir),
+        [Owner {
             pid: 1234,
             image: None,
             namespace: None,
             command: false
-        })
+        }]
     );
-    write_owner(&dir, true);
-    assert_eq!(owner_of(&dir), Some(Owner::this_image(true)));
+    write_users(&dir, &[command.clone(), me.clone()]);
+    assert_eq!(users_of(&dir), [command, me]);
     assert_eq!(owner_pid(&dir), Some(std::process::id()));
     remove_owner(&dir);
     assert_eq!(owner_pid(&dir), None);
