@@ -2670,6 +2670,37 @@ fn with_no_visits_a_session_is_ended_by_a_key_of_its_own() {
     assert!(!lock_sessions(&factory).is_live(&again));
 }
 
+/// With no visits a sign-in is written before its response: its row alone lists it, and says whose the key is where it is
+/// ended by name from another browser. A session of nobody waits for the flush.
+#[test]
+fn with_no_visits_a_sign_in_is_written_before_its_response() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    set_off(&factory, &["visit-enabled"]);
+    let guard = bind(&factory, None, None, false).unwrap();
+    let id = guard.session_id();
+    save_parameter("k", "v");
+    start_deferred_visit().unwrap();
+    end_request().unwrap();
+    assert!(load_session_optional(&facade, &id).is_none(), "nobody's: later");
+    // written with no user, as by a flush between two requests
+    flush_dirty(&factory).unwrap();
+    set_user("ada", "ada");
+    end_request().unwrap();
+    let row = load_session(&facade, &id);
+    assert_eq!(text(&row, "userId"), "ada");
+    assert_eq!(Some(text(&row, "visitId")), session_key());
+    save_parameter("k", "v2");
+    let before = text(&row, "sessionRevision");
+    end_request().unwrap();
+    assert_eq!(
+        text(&load_session(&facade, &id), "sessionRevision"),
+        before,
+        "a later change waits for the flush"
+    );
+}
+
 /// `server-stats@visitor-enabled` false: no Visitor and no cookie of one, and a cookie from before is not read; the visit
 /// is stored without. Both off, a request stores nothing.
 #[test]

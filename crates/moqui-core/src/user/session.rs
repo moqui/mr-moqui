@@ -1099,7 +1099,8 @@ pub fn live_session_user_id(factory: &ExecutionContextFactory, session_id: &str)
 }
 
 /// Guarantee mode flushes the bound session. Eventual mode returns without writing, except a session whose row is not
-/// written yet (new in this request, or a new id after sign-in) on a member of a pool behind an edge node ([`pooled`]).
+/// written yet (new in this request, or a new id after sign-in) on a member of a pool behind an edge node ([`pooled`]),
+/// or that of a sign-in where no visits are kept ([`flush_bound`]).
 pub fn end_request() -> Result<(), Error> {
     flush_bound_if_guarantee()
 }
@@ -4738,27 +4739,37 @@ fn flush_bound_if_guarantee() -> Result<(), Error> {
     flush_bound(pooled)
 }
 
-/// Flush the bound session in guarantee mode, or in eventual mode when its row is not written yet and `new_first`
-/// says so for this node. A failure of the second is logged and not the request's: the session stays dirty, and the
-/// scheduled flush tries again.
+/// Flush the bound session in guarantee mode, or in eventual mode when its row is not written yet and `new_first` says
+/// so for this node, or when its row does not name its user and it has a key in a visit's place ([`SESSION_KEY`]): with
+/// no visit the row alone lists it and says whose it is where it is ended. A failure in eventual mode is logged and not
+/// the request's: the session stays dirty, and the scheduled flush tries again.
 fn flush_bound(new_first: impl FnOnce(&ExecutionContextFactory) -> bool) -> Result<(), Error> {
-    let (factory, id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
+    let (factory, id, user_id, key) = with_session(|session| {
+        (
+            session.factory.clone(),
+            session.bound_id.clone(),
+            session.user_id.clone().filter(|_| !session.anonymous),
+            session.visit_id.clone().filter(|key| is_session_key(key)),
+        )
+    });
     let (Some(factory), Some(id)) = (factory, id) else {
         return Ok(());
     };
-    let (guarantee, unwritten) = {
+    let (guarantee, unwritten, unlisted) = {
         let table = lock_sessions(&factory);
-        let unwritten = table
-            .sessions
-            .get(&id)
-            .is_none_or(|live| live.snapshot.is_none() && !live.retired);
-        (table.mode == FlushMode::Guarantee, unwritten)
+        let live = table.sessions.get(&id);
+        let unwritten = live.is_none_or(|live| live.snapshot.is_none() && !live.retired);
+        let names_both = |row: &Snapshot| row.columns.user_id == user_id && row.columns.visit_id == key;
+        let unlisted = user_id.is_some()
+            && key.is_some()
+            && live.is_none_or(|live| !live.retired && !live.snapshot.as_ref().is_some_and(names_both));
+        (table.mode == FlushMode::Guarantee, unwritten, unlisted)
     };
     if guarantee {
         sync_bound(&factory);
         return flush_id(&factory, &id);
     }
-    if !(unwritten && new_first(&factory)) {
+    if !unlisted && !(unwritten && new_first(&factory)) {
         return Ok(());
     }
     sync_bound(&factory);
