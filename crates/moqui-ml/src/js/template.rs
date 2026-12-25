@@ -19,7 +19,8 @@
 //! `": "` between items, keys in their own order) rather than minijinja's HTML-safe compact JSON.
 //!
 //! A template is downloaded data and renders natively, out of reach of the script's interrupt, so a render is bounded:
-//! fuel (minijinja's measure of work and of the bytes made), recursion depth and output length.
+//! fuel (minijinja's measure of work and of the bytes made), recursion depth and output length; `tojson`, which runs
+//! outside that measure, by the depth, the indent and the bytes it writes.
 //!
 //! transformers' own tag `{% generation %}` ... `{% endgeneration %}` (it marks the assistant's text, for a training
 //! mask; Qwen4's template has it) renders its body as it is: it is read as `{% if true %}` ... `{% endif %}`, its
@@ -65,7 +66,22 @@ fn generation_tags(template: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Renders `template` with `vars` (`messages`, `tools`, `add_generation_prompt`, `bos_token` and the rest).
+///
+/// The fuel lets a template put a value in a value some hundred thousand times, and letting such a value go takes a call
+/// for each: a render has a thread with room for them ([`STACK`]).
 pub fn chat_template(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("chat-template".to_string())
+            .stack_size(STACK)
+            .spawn_scoped(scope, || render(template, vars))
+            .map_err(|e| crate::Error::invalid("chat_template", format!("no thread to render on: {e}")))?
+            .join()
+            .unwrap_or_else(|_| Err(crate::Error::invalid("chat_template", "the render broke off")))
+    })
+}
+
+fn render(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
     let mut env = Environment::new();
     let syntax = minijinja::syntax::SyntaxConfig::builder()
         .trim_blocks(true)
@@ -74,7 +90,10 @@ pub fn chat_template(template: &str, vars: Vec<(String, Value)>) -> crate::Resul
         .map_err(|e| crate::Error::invalid("chat_template", e))?;
     env.set_syntax(syntax);
     env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
-    env.add_filter("tojson", tojson);
+    let written = std::sync::atomic::AtomicUsize::new(0);
+    env.add_filter("tojson", move |value: Value, kwargs: Kwargs| {
+        tojson(&value, &kwargs, &written)
+    });
     env.add_function("raise_exception", |message: String| -> Result<Value, Error> {
         Err(Error::new(ErrorKind::InvalidOperation, message))
     });
@@ -110,6 +129,18 @@ const RECURSION_LIMIT: usize = 50;
 /// The most text a render may give.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
+/// The stack of a render's thread, which takes memory only as far as it is used.
+const STACK: usize = 512 * 1024 * 1024;
+
+/// How deep a value `tojson` writes may nest: more than a request's JSON can.
+const MAX_JSON_DEPTH: usize = 128;
+
+/// The most spaces a level of `tojson` may be indented by; templates use 2 or 4.
+const MAX_INDENT: usize = 100;
+
+/// The most text all the `tojson` of a render may write, [`MAX_OUTPUT`] each.
+const MAX_JSON: usize = 8 * MAX_OUTPUT;
+
 /// The output, refused past [`MAX_OUTPUT`].
 struct Capped(Vec<u8>);
 
@@ -144,20 +175,33 @@ pub fn json_value(value: &serde_json::Value) -> Value {
     }
 }
 
-/// `tojson(x, indent=None, sort_keys=False)` as transformers defines it over `json.dumps`.
-fn tojson(value: Value, kwargs: Kwargs) -> Result<Value, Error> {
+/// `tojson(x, indent=None, sort_keys=False)` as transformers defines it over `json.dumps`. `written` counts what the
+/// render's calls of it wrote.
+fn tojson(value: &Value, kwargs: &Kwargs, written: &std::sync::atomic::AtomicUsize) -> Result<Value, Error> {
     let indent: Option<usize> = kwargs.get("indent")?;
     let sort_keys: Option<bool> = kwargs.get("sort_keys")?;
     let ensure_ascii: Option<bool> = kwargs.get("ensure_ascii")?;
     kwargs.assert_all_used()?;
+    if let Some(indent) = indent.filter(|n| *n > MAX_INDENT) {
+        return Err(refused(format!("an indent of {indent} is more than {MAX_INDENT}")));
+    }
     let mut out = String::new();
     let style = Style {
         indent,
         sort_keys: sort_keys.unwrap_or(false),
         ensure_ascii: ensure_ascii.unwrap_or(false),
     };
-    write_json(&mut out, &value, &style, 0)?;
+    write_json(&mut out, value, &style, 0)?;
+    if written.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed) + out.len() > MAX_JSON {
+        return Err(refused(format!(
+            "the template writes more than {MAX_JSON} bytes of JSON"
+        )));
+    }
     Ok(Value::from(out))
+}
+
+fn refused(why: String) -> Error {
+    Error::new(ErrorKind::InvalidOperation, format!("tojson: {why}"))
 }
 
 struct Style {
@@ -174,6 +218,13 @@ fn newline(out: &mut String, style: &Style, level: usize) {
 }
 
 fn write_json(out: &mut String, value: &Value, style: &Style, level: usize) -> Result<(), Error> {
+    if level > MAX_JSON_DEPTH {
+        return Err(refused(format!("the value nests more than {MAX_JSON_DEPTH} deep")));
+    }
+    // a value that holds one part many times is short in memory and long as text
+    if out.len() > MAX_OUTPUT {
+        return Err(refused(format!("the text passes {MAX_OUTPUT} bytes")));
+    }
     match value.kind() {
         ValueKind::Undefined | ValueKind::None => out.push_str("null"),
         ValueKind::Bool => out.push_str(if value.is_true() { "true" } else { "false" }),
@@ -187,18 +238,18 @@ fn write_json(out: &mut String, value: &Value, style: &Style, level: usize) -> R
         }
         ValueKind::String => write_string(out, value.as_str().unwrap_or(""), style.ensure_ascii),
         ValueKind::Seq | ValueKind::Iterable => {
-            let items: Vec<Value> = value.try_iter()?.collect();
-            if items.is_empty() {
+            let mut items = value.try_iter()?.peekable();
+            if items.peek().is_none() {
                 out.push_str("[]");
                 return Ok(());
             }
             out.push('[');
-            for (i, item) in items.iter().enumerate() {
+            for (i, item) in items.enumerate() {
                 if i > 0 {
                     out.push_str(if style.indent.is_some() { "," } else { ", " });
                 }
                 newline(out, style, level + 1);
-                write_json(out, item, style, level + 1)?;
+                write_json(out, &item, style, level + 1)?;
             }
             newline(out, style, level);
             out.push(']');

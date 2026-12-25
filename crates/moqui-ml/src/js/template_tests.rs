@@ -65,6 +65,11 @@ fn a_runaway_template_is_stopped_quickly() {
         "{% for a in range(100000) %}{% for b in range(100000) %}x{% endfor %}{% endfor %}",
         "{% set ns = namespace(s='ab') %}{% for i in range(64) %}{% set ns.s = ns.s ~ ns.s %}{% endfor %}{{ ns.s | length }}",
         "{% macro f(n) %}{{ f(n + 1) }}{% endmacro %}{{ f(0) }}",
+        "{{ [1] | tojson(indent=4000000000) }}",
+        "{% set ns = namespace(v=[1]) %}{% for i in range(100000) %}{% set ns.v = [ns.v] %}{% endfor %}{{ ns.v | tojson }}",
+        "{% set ns = namespace(v=[1]) %}{% for j in range(100000) %}{% for i in range(100000) %}{% set ns.v = [ns.v] %}{% endfor %}{% endfor %}",
+        "{% set ns = namespace(v=[1]) %}{% for i in range(40) %}{% set ns.v = [ns.v, ns.v] %}{% endfor %}{{ ns.v | tojson }}",
+        "{% set s = range(20000) | list %}{% for i in range(100000) %}{% set x = s | tojson %}{% endfor %}",
     ] {
         let message = js.text(&format!(
             "try {{ ec.ml.chat_template({template:?}, []); 'rendered' }} catch (e) {{ e.message }}"

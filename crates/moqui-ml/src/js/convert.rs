@@ -20,7 +20,7 @@
 use candle_core::{CpuStorage, Storage};
 use quickjs_oxide::engine::api::core::{InitValue, JsBigInt, ObjectRef, PropertyKey, Scope, TypedArrayKind, Value};
 
-use super::tensor::TensorBox;
+use super::tensor::{reserve, TensorBox};
 use super::{key, Fail, Ml, Res};
 use crate::tensor::{self, DType, Device, Tensor};
 
@@ -203,14 +203,16 @@ pub(crate) fn get_tensor(s: &mut Scope<'_>, options: Option<&ObjectRef>, name: &
     }
 }
 
-/// The elements of an array value.
+/// The elements of an array value. A length it only states (`new Array(4e9)`) is measured against the runtime's memory cap
+/// before anything is made for it.
 pub(crate) fn array_items(s: &mut Scope<'_>, object: &ObjectRef) -> Res<Vec<Value>> {
     if let Some(values) = s.dense_array_values(object)? {
         return Ok(values);
     }
     let length = s.get_property(object, &key("length"))?;
     let n = num_of(&length, "length")?.unwrap_or(0.0) as usize;
-    let mut out = Vec::with_capacity(n);
+    reserve(s, "array", n.saturating_mul(size_of::<Value>()))?;
+    let mut out = Vec::new();
     for i in 0..n {
         out.push(s.get_property(object, &PropertyKey::index(i as u32))?);
     }
