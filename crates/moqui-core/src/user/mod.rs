@@ -185,17 +185,24 @@ pub(crate) fn stored_password_matches(
 /// end date): a closed account decides nothing. One locked for a while after failed sign-ins is open. For deciding what
 /// another user may see or do (the chat record rule, the approvals a merge request counts). Where the user is the
 /// caller, the work is the caller's still: of the same agent, and as narrow (what is turned off for agents, the scope of the
-/// credential they signed in by).
+/// credential they signed in by). For what the account holds, however it is signed in now: [`as_user_whole`].
 pub fn as_user<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
-    as_account(user_id, false, work)
+    as_account(user_id, false, true, work)
+}
+
+/// [`as_user`] with the account's whole rights, also where the user is the caller: only for asking whether an account still
+/// has a right that something stored rests on (a mirror's credential, a fork that is followed), never for an act of the caller's.
+pub fn as_user_whole<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
+    as_account(user_id, false, false, work)
 }
 
 /// [`as_user`] for a closed account too: only for what its user held, asked to hand over what they left.
 pub fn as_user_even_closed<T>(user_id: &str, work: impl FnOnce() -> T) -> Option<T> {
-    as_account(user_id, true, work)
+    as_account(user_id, true, true, work)
 }
 
-fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> Option<T> {
+/// `as_caller`: where the account is the caller's own, the work is as narrow as the caller is.
+fn as_account<T>(user_id: &str, even_closed: bool, as_caller: bool, work: impl FnOnce() -> T) -> Option<T> {
     use crate::context::ExecutionContext;
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))?;
     let facade = factory.entity()?;
@@ -217,7 +224,7 @@ fn as_account<T>(user_id: &str, even_closed: bool, work: impl FnOnce() -> T) -> 
             None
         }
     }?;
-    let is_own = session::current_user_id().ok().flatten().as_deref() == Some(user_id);
+    let is_own = as_caller && session::current_user_id().ok().flatten().as_deref() == Some(user_id);
     let origin = is_own.then(crate::service::pool::current_origin).flatten();
     // a command over a mesh keeps its mark in the user's context too (plans/archive/Chat-Mesh.md §4.6)
     let mesh = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();

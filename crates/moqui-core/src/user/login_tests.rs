@@ -2856,6 +2856,8 @@ fn work_as_the_caller_keeps_the_scope_of_their_sign_in() {
     internal_login_scoped("ada", Some("dav")).unwrap();
     assert_eq!(crate::user::as_user("ada", work), Some(narrow));
     assert_eq!(crate::user::as_user("bob", work), Some((None, false)));
+    // what the account itself holds, however it is signed in
+    assert_eq!(crate::user::as_user_whole("ada", work), Some((None, true)));
 }
 
 /// `ada` in a group granting the sealed `CONF_EDIT` and the gateway's `LlmGatewayUse`, with an app password of `scope`:
