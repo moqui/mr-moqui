@@ -2235,7 +2235,7 @@ function linkRoomOpen(link) {
 
 /**
  * A meeting going on is the room's no more: Assist and the presenter, who are in it as the room's members, leave it, and
- * nothing of it is posted there. The people in it stay.
+ * nothing of it is posted there. The people in it stay; an open board the link's owner may read no more closes, for all.
  */
 function detachRoom(callSessionId) {
   for (const leg of rows(LEG, { callSessionId, statusId: 'ClsAnswered' })) {
@@ -2245,8 +2245,10 @@ function detachRoom(callSessionId) {
   const session = lockSession(callSessionId)
   if (!session || session.statusId === 'CssEnded' || !session.chatRoomId) return session
   session.set('chatRoomId', null)
-  bump(session)
+  const stageChanged = stageRules.closeUnreadable(session, linkOwner(session))
+  const published = bump(session)
   session.update()
+  if (stageChanged && !published) publishStage(session)
   pushState(session, 'left')
   return session
 }
