@@ -20,14 +20,23 @@ import java.lang.ref.WeakReference
  */
 class SimRoleActivity : Activity() {
     private var done = false
+    /** Android's own question (the role's, or the permissions') is up: its answer comes to this activity made again. */
+    private var asking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ObscuredTouches.refuse(window.decorView)
-        shown?.get()?.replaced()
+        // the same question made again by Android (a rotation, the dark theme) takes no one's place
+        if (savedInstanceState == null) shown?.get()?.replaced()
         shown = WeakReference(this)
-        if (savedInstanceState != null) return
+        asking = savedInstanceState?.getBoolean(ASKING) == true
+        if (asking) return
         if (SimRole.held(this)) askPermissions() else explain()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ASKING, asking)
     }
 
     /** The app's dialog: Continue asks Android for the role, anything else cancels. */
@@ -59,6 +68,7 @@ class SimRoleActivity : Activity() {
             return
         }
         try {
+            asking = true
             startActivityForResult(intent, ASK_ROLE)
         } catch (err: Exception) {
             Log.w(TAG, "Android's role dialog did not open: ${err.message}")
@@ -75,7 +85,12 @@ class SimRoleActivity : Activity() {
     /** The role's permissions not granted with it, asked now that the person chose the app. */
     private fun askPermissions() {
         val missing = SimRole.missing(this)
-        if (missing.isEmpty()) finishWith(SimRole.HELD) else requestPermissions(missing.toTypedArray(), ASK_PERMISSIONS)
+        if (missing.isEmpty()) {
+            finishWith(SimRole.HELD)
+            return
+        }
+        asking = true
+        requestPermissions(missing.toTypedArray(), ASK_PERMISSIONS)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -109,6 +124,7 @@ class SimRoleActivity : Activity() {
         /** The question that shows. */
         private var shown: WeakReference<SimRoleActivity>? = null
         private const val TAG = "moqui-phone"
+        private const val ASKING = "asking"
         private const val ASK_ROLE = 7301
         private const val ASK_PERMISSIONS = 7302
     }
