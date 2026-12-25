@@ -1173,7 +1173,7 @@ function start(p) {
     invitees = Array.from(new Set(asked.map((id) => String(id || '').trim()).filter((id) => id && id !== me)))
     if (!invitees.length) return refuse('noCallee', 'Choose someone to call')
     const known = Array.from(find('moqui.security.UserAccount').condition('userId', 'in', invitees)
-      .selectField('userId').selectField('disabled').list()).filter((a) => a.disabled !== 'Y').map((a) => a.userId)
+      .selectField('userId').selectField('username').list()).filter((a) => ec.user.accountOpen(a.username)).map((a) => a.userId)
     if (known.length !== invitees.length) return refuse('noCallee', 'Choose someone to call')
     // an app's call-target providers may keep the people called to the user's own (the same answer as for no such user)
     if (refusedTargets(invitees).length) return refuse('noCallee', 'Choose someone to call')
