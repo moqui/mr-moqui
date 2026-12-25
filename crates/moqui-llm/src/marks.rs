@@ -184,11 +184,13 @@ impl Marked {
         let mut room = cap;
         loop {
             let shown = self.show(&give(room));
-            let over = shown.chars().count().saturating_sub(cap);
-            if cap == 0 || over == 0 || over >= room {
+            let length = shown.chars().count();
+            if cap == 0 || length <= cap || room <= 1 {
                 return shown;
             }
-            room -= over;
+            // less by what is over; where each line has marks of its own, in proportion
+            let less = room.saturating_sub(length - cap).max(room.saturating_mul(cap) / length);
+            room = less.clamp(1, room - 1);
         }
     }
 
