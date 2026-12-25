@@ -25,6 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::host::HostAccess;
 use crate::term::access;
+use crate::term::record::Copies;
 use crate::term::registry::Registry;
 use crate::term::session::{Kind, Out, Session};
 
@@ -120,7 +121,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     if id.is_empty() {
         return "attach: which session? sessions lists them".to_string();
     }
-    let user_id = super::host::account_id(&access.factory, &access.user).await;
+    let user_id = access.user.user_id().to_string();
     let Some(factory) = access.factory.upgrade() else {
         return String::new();
     };
@@ -176,11 +177,28 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     let mut detached = false;
     let mut from_stream = [0u8; 4096];
     let mut sizing = true;
+    // a window that watches keeps its user's clipboard: what the program copies is the typing window's
+    let mut copies = Copies::default();
+    let mut check = tokio::time::interval(crate::recheck::every());
+    check.tick().await;
     loop {
         tokio::select! {
+            // as the browser's window is asked (`termws`): one that only watches needs no permission of the kind
+            _ = check.tick() => {
+                if !viewer && kept.kind != Kind::Apps && !super::host::still_allowed(access, kept.kind).await {
+                    tracing::info!("attach {} by {}: detached, they may no longer open it", kept.id, access.user.username);
+                    reason = access::Refusal::NotAvailable.message().to_string();
+                    break;
+                }
+            }
             next = out.recv() => match next {
                 Some(Out::Bytes(bytes)) => {
-                    if stream.write_all(&bytes).await.is_err() {
+                    let written = if viewer {
+                        stream.write_all(&copies.without(&bytes)).await
+                    } else {
+                        stream.write_all(&bytes).await
+                    };
+                    if written.is_err() {
                         break;
                     }
                     drawn += bytes.len() as u64;

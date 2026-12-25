@@ -32,29 +32,27 @@ pub(crate) mod host;
 pub(crate) mod line;
 pub(crate) mod shell;
 
-/// A prompt's user: the username it was opened with, and the account that is ([`Self::of`], or the first sign-in's),
-/// which every later line is run as: a username given to another account since is not this user's.
+/// A prompt's user: the username it was opened with, and the id of the account that was, which every later line is run
+/// as: a username given to another account since is not this user's.
 #[derive(Clone)]
 pub(crate) struct PromptUser {
     pub username: String,
-    user_id: std::sync::Arc<std::sync::OnceLock<String>>,
+    user_id: String,
 }
 
 impl PromptUser {
-    /// Of a transport that knows the username alone.
+    /// Of the account `user_id`, whose username is `username` as the prompt opens.
     #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
-    pub fn named(username: &str) -> Self {
+    pub fn signed_in(username: &str, user_id: &str) -> Self {
         Self {
             username: username.to_string(),
-            user_id: std::sync::Arc::default(),
+            user_id: user_id.to_string(),
         }
     }
 
     #[cfg(feature = "devtools")]
     pub fn of(account: &crate::term::session::Account) -> Self {
-        let user = Self::named(&account.name);
-        let _ = user.user_id.set(account.id.clone());
-        user
+        Self::signed_in(&account.name, &account.id)
     }
 
     /// Sign the user in on this request worker.
@@ -64,8 +62,7 @@ impl PromptUser {
     /// Returns an error when the account may not sign in, or the username is another account's now.
     pub fn log_in(&self) -> Result<(), moqui_core::context::Error> {
         moqui_core::user::internal_login_user(&self.username)?;
-        let now = moqui_core::user::current_user_id()?.unwrap_or_default();
-        if *self.user_id.get_or_init(|| now.clone()) != now {
+        if moqui_core::user::current_user_id()?.as_deref() != Some(self.user_id.as_str()) {
             moqui_core::user::logout_local()?;
             return Err(moqui_core::context::Error::new(
                 "this account has another username now; open a new command line",
@@ -74,10 +71,10 @@ impl PromptUser {
         Ok(())
     }
 
-    /// The account's id, once it signed in here.
+    /// The account's id.
     #[cfg_attr(not(all(feature = "devtools", unix)), allow(dead_code))]
     pub fn user_id(&self) -> &str {
-        self.user_id.get().map_or("", String::as_str)
+        &self.user_id
     }
 }
 

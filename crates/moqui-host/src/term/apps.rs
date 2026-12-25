@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use moqui_core::context::ExecutionContextFactory;
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_lib::sync::lock;
 use moqui_tui::{
     AdminAccount, AdminSetup, Choice, LinkError, PushSink, RawBody, Reply, ScreenLink, ScreenModel, SessionEvent,
@@ -31,6 +31,7 @@ use moqui_tui::{
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
 
+use super::session::Account;
 use super::{Ended, SessionSlot, Start, Who, IDLE, LOGIN_WAIT, MAX_LOGIN_FAILURES};
 use crate::tui::HostLink;
 
@@ -73,20 +74,28 @@ impl Write for FrameWriter {
     }
 }
 
-/// Whether `username` may read Monitor Logs: view the System app (`component://tools/screen/System.xml`, which Monitor and its
-/// Logs screen inherits) and the `otel_logs` dataset that screen reads, checked on the request pool as that user; none
-/// when it could not be asked. Blocks until the pool answers.
-fn log_right(factory: &Weak<ExecutionContextFactory>, username: &str) -> Option<bool> {
+/// Whether `account` may read Monitor Logs: view the System app (`component://tools/screen/System.xml`, which Monitor and its
+/// Logs screen inherits) and the `otel_logs` dataset that screen reads, checked on the request pool as that account; none
+/// when it could not be asked. Not under a username it no longer has. Blocks until the pool answers.
+fn log_right(factory: &Weak<ExecutionContextFactory>, account: &Account) -> Option<bool> {
     let factory = factory.upgrade()?;
-    let username = username.to_string();
+    let account = account.clone();
     let owner = Arc::clone(&factory);
     let rx = factory
         .request_pool()
-        .try_submit(owner, move || {
-            if moqui_core::user::username_account_closed(&username)? {
+        .try_submit(Arc::clone(&owner), move || {
+            let facade = owner
+                .entity()
+                .ok_or_else(|| moqui_core::context::Error::new("the entity facade is not installed"))?;
+            let named = {
+                let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+                moqui_core::user::canonical::find_account(&facade, &account.name, false)?
+                    .and_then(|row| row.get("userId").map(moqui_lib::object::to_plain_string))
+            };
+            if named.as_deref() != Some(account.id.as_str()) || moqui_core::user::user_account_closed(&account.id)? {
                 return Ok(false);
             }
-            moqui_core::user::internal_login_user(&username)?;
+            account.log_in()?;
             Ok(
                 moqui_core::user::authorize("AT_XML_SCREEN", "component://tools/screen/System.xml", "view").is_ok()
                     && moqui_core::user::authorize("AT_SERVICE", "org.moqui.report.dataset.otel_logs", "view").is_ok(),
@@ -97,30 +106,30 @@ fn log_right(factory: &Weak<ExecutionContextFactory>, username: &str) -> Option<
 }
 
 /// [`log_right`], a check that fails being a no.
-fn may_read_log_now(factory: &Weak<ExecutionContextFactory>, username: &str) -> bool {
-    log_right(factory, username) == Some(true)
+fn may_read_log_now(factory: &Weak<ExecutionContextFactory>, account: &Account) -> bool {
+    log_right(factory, account) == Some(true)
 }
 
-async fn may_read_log(factory: &Weak<ExecutionContextFactory>, username: &str) -> bool {
+async fn may_read_log(factory: &Weak<ExecutionContextFactory>, account: &Account) -> bool {
     let factory = Weak::clone(factory);
-    let username = username.to_string();
-    tokio::task::spawn_blocking(move || may_read_log_now(&factory, &username))
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || may_read_log_now(&factory, &account))
         .await
         .unwrap_or(false)
 }
 
-/// The log pane's lines, WARN and ERROR only, forwarded to the session of `username` until it is gone, another user
+/// The log pane's lines, WARN and ERROR only, forwarded to the session of `account` until it is gone, another user
 /// logged in to it, or theirs is no longer the right to read them, asked again each [`LOG_CHECK`] (a check that could not
 /// be made changes nothing): the pane closes then.
-fn forward_log(gate: &Gate, username: &str) {
+fn forward_log(gate: &Gate, account: &Account) {
     let lines = crate::logging::tap_at(LOG_LINES, tracing::Level::WARN);
     let to_session = gate.events.clone();
     let factory = Weak::clone(&gate.factory);
     let logins = Arc::clone(&gate.logins);
     let login = logins.load(Ordering::Acquire);
-    let user = username.to_string();
+    let user = account.clone();
     let _ = std::thread::Builder::new()
-        .name(format!("term-log-{username}"))
+        .name(format!("term-log-{}", account.name))
         .spawn(move || {
             let mut checked = Instant::now();
             // Ends when the session's inbox is gone, at the next line after it.
@@ -253,14 +262,19 @@ impl ScreenLink for GatedLink {
             Ok(()) => {
                 gate.logged_in.store(true, Ordering::Release);
                 gate.logins.fetch_add(1, Ordering::AcqRel);
-                if let (Some(done), Some(standing)) = (&gate.done, self.link.take_password_standing()) {
-                    done.done(username, standing);
+                // the link keeps the account its own login answered
+                let account = self.link.account();
+                if let (Some(done), Some(standing), Some(account)) =
+                    (&gate.done, self.link.take_password_standing(), &account)
+                {
+                    done.done(account, standing);
                 }
                 tracing::info!("{}: {username} logged in", gate.label);
-                let log = may_read_log_now(&gate.factory, username);
-                if log {
-                    forward_log(gate, username);
+                let log = account.filter(|account| may_read_log_now(&gate.factory, account));
+                if let Some(account) = &log {
+                    forward_log(gate, account);
                 }
+                let log = log.is_some();
                 let _ = gate.events.send(SessionEvent::LogOffered(log));
                 Ok(())
             }
@@ -357,7 +371,7 @@ impl ScreenLink for GatedLink {
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, start: &mut Start) -> Ended {
     let label = start.label.clone();
     let username = match &start.who {
-        Who::User(username) => username.clone(),
+        Who::User(user) => user.name.clone(),
         Who::Login { .. } => String::new(),
     };
     let admission = std::mem::replace(&mut start.admission, super::Admission::Counted);
@@ -394,13 +408,13 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
     });
     // The log pane, WARN and ERROR only, for a user who may read Monitor Logs, which shows the same log.
     let (log, link, login_name) = match &start.who {
-        Who::User(username) => {
-            let log = may_read_log(&start.factory, username).await;
+        Who::User(user) => {
+            let log = may_read_log(&start.factory, user).await;
             if log {
-                forward_log(&gate, username);
+                forward_log(&gate, user);
             }
-            let link = HostLink::weak_as_user(Weak::clone(&start.factory), username.clone())
-                .over_listener(start.listener.clone());
+            let link =
+                HostLink::weak_as_account(Weak::clone(&start.factory), user).over_listener(start.listener.clone());
             (log, link, None)
         }
         Who::Login { name, .. } => (

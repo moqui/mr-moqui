@@ -1166,8 +1166,8 @@
         },
 
         // Take a user's share of the session back: their windows on it are let go.
-        revoke(key, username) {
-            return request("revoke", { sessionId: key, username })
+        revoke(key, userId) {
+            return request("revoke", { sessionId: key, userId })
                 .then((out) => {
                     if (out.session && state.sessions[key]) Object.assign(state.sessions[key], { shares: out.session.shares || [] });
                 })
@@ -1633,8 +1633,8 @@
             }
         },
         methods: {
-            revoke(username) {
-                terminal.revoke(this.node.session, username);
+            revoke(userId) {
+                terminal.revoke(this.node.session, userId);
             },
             settings() {
                 terminal.openSettings(this.node.session);
@@ -1669,9 +1669,9 @@
             ':aria-label="labels.watchers" @click.stop><q-tooltip>{{labels.watchers}}</q-tooltip><q-menu><q-list dense style="min-width: 200px">' +
             '<q-item v-for="(name, at) in watchers" :key="\'w\' + at"><q-item-section>{{name}}</q-item-section></q-item>' +
             '<q-separator v-if="watchers.length && shares.length"></q-separator>' +
-            '<q-item v-for="share in shares" :key="share.username"><q-item-section>{{share.username}}' +
+            '<q-item v-for="share in shares" :key="share.userId"><q-item-section>{{share.username}}' +
             '<q-item-label caption>{{share.write ? labels.mayType : labels.mayWatch}}</q-item-label></q-item-section>' +
-            '<q-item-section side><q-btn flat dense no-caps size="sm" color="negative" :label="labels.revoke" @click="revoke(share.username)"></q-btn></q-item-section></q-item>' +
+            '<q-item-section side><q-btn flat dense no-caps size="sm" color="negative" :label="labels.revoke" @click="revoke(share.userId)"></q-btn></q-item-section></q-item>' +
             "</q-list></q-menu></q-btn>" +
             '<q-btn v-if="!workspace.narrow" flat dense round size="sm" icon="sym_o_vertical_split" :aria-label="labels.splitRight" @click.stop="workspace.splitPane(node.id, \'row\')"><q-tooltip>{{labels.splitRight}}</q-tooltip></q-btn>' +
             '<q-btn v-if="!workspace.narrow" flat dense round size="sm" icon="sym_o_horizontal_split" :aria-label="labels.splitDown" @click.stop="workspace.splitPane(node.id, \'column\')"><q-tooltip>{{labels.splitDown}}</q-tooltip></q-btn>' +

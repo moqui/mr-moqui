@@ -371,7 +371,7 @@ async fn may_attach(
         let strong = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
             .ok_or_else(|| CoreError::new("no execution context is entered"))?;
         let _bound = if by_key {
-            moqui_core::user::internal_login_user(&user.name)?;
+            user.log_in()?;
             None
         } else {
             Some(moqui_core::user::session::bind_id(&strong, Some(&session_id), https)?)
@@ -564,7 +564,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     let kept = if restart && kept.kind == Kind::Thread && kept.info().ended.is_some() && !viewer {
         let (id, user, facts) = (id.clone(), user.clone(), facts_for_restart.clone());
         let restarted = crate::worker::on_pool(&Arc::downgrade(&factory), move |factory| {
-            moqui_core::user::internal_login_user(&user.name)?;
+            user.log_in()?;
             let strong = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
                 .ok_or_else(|| CoreError::new("no execution context is entered"))?;
             let registry = Registry::of(factory);
@@ -718,6 +718,10 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         ..
     } = opened;
     let by_key = key_hash.is_some();
+    let user = Account {
+        id: user_id.clone(),
+        name: username,
+    };
     let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
         session_id,
@@ -725,7 +729,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         key_hash,
         client: facts.client_ip.clone(),
     };
-    let label = format!("browser terminal of {username}");
+    let label = format!("browser terminal of {}", user.name);
     // The session starts at the page's first size.
     // A stop does not wait for the page's size either: the HTTP listener's drain waits for this socket (HL-027).
     let first = match first_message(&mut socket, &mut shutdown, parse_resize).await {
@@ -745,7 +749,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
     let mut start = Start {
         factory: Arc::downgrade(&factory),
         sessions: Sessions::of(&factory),
-        who: Who::User(username.clone()),
+        who: Who::User(user),
         terminal: Terminal {
             term: "xterm-256color".to_string(),
             env: BTreeMap::from([

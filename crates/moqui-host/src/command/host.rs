@@ -75,12 +75,13 @@ async fn allowed_profiles(access: &HostAccess) -> Result<Vec<Profile>, String> {
     }
 }
 
-/// Whether the user may go on with a program `sh` runs ([`access::still_open_to`]), over SSH too, where nothing else asks
-/// while it runs. A busy pool or a failed read changes nothing.
-async fn still_allowed(access: &HostAccess) -> bool {
+/// Whether the user may go on typing in a session of `kind`, a program `sh` runs or one attached here
+/// ([`access::still_open_to`]), over SSH too, where nothing else asks while it is open. A busy pool or a failed read
+/// changes nothing.
+pub(super) async fn still_allowed(access: &HostAccess, kind: Kind) -> bool {
     let user_id = access.user.user_id().to_string();
     crate::worker::on_pool(&access.factory, move |factory| {
-        access::still_open_to(factory, Kind::Host, &user_id)
+        access::still_open_to(factory, kind, &user_id)
     })
     .await
     .unwrap_or(true)
@@ -112,24 +113,12 @@ pub(crate) async fn profile_names(access: &HostAccess) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The id of the prompt's account, signing it in when nothing at the prompt has yet; empty when it cannot sign in.
-pub(super) async fn account_id(factory: &Weak<ExecutionContextFactory>, user: &super::PromptUser) -> String {
-    if user.user_id().is_empty() {
-        let signing_in = user.clone();
-        if let Err(err) = crate::worker::on_pool(factory, move |_| signing_in.log_in()).await {
-            tracing::info!("the prompt of {}: {}", user.username, err.message());
-        }
-    }
-    user.user_id().to_string()
-}
-
 /// `sessions`: the user's kept terminal sessions.
 pub(crate) async fn sessions(factory: &Weak<ExecutionContextFactory>, user: &super::PromptUser) -> String {
-    let user_id = account_id(factory, user).await;
     let Some(factory) = factory.upgrade() else {
         return String::new();
     };
-    let listed = crate::term::registry::Registry::of(&factory).list(&user_id);
+    let listed = crate::term::registry::Registry::of(&factory).list(user.user_id());
     if listed.is_empty() {
         return "no sessions".to_string();
     }
@@ -258,7 +247,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     loop {
         tokio::select! {
             _ = check.tick() => {
-                if !still_allowed(access).await {
+                if !still_allowed(access, Kind::Host).await {
                     tracing::info!("sh {} for {}: ended, they may no longer run it", profile.name, access.user.username);
                     let why = access::Refusal::NotAvailable.message().to_string();
                     let _ = stream.write_all(format!("{newline}{}", refused(why)).as_bytes()).await;

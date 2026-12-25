@@ -33,6 +33,8 @@ use moqui_tui::{
     Subscription, TransitionOutcome, ValidationError,
 };
 
+use crate::term::session::Account;
+
 /// Redirects a level or a fragment follows before it gives up: a transition answers its screen with one.
 const FRAGMENT_REDIRECTS: usize = 4;
 
@@ -507,6 +509,21 @@ impl HostLink {
         *lock(&link.transport.user) = Some(username.into());
         link
     }
+
+    /// [`Self::weak_as_user`] of an account the caller knows by its id too: each call, the first as well, is that
+    /// account's or is refused.
+    pub(crate) fn weak_as_account(factory: Weak<ExecutionContextFactory>, account: &Account) -> Self {
+        let link = Self::weak_as_user(factory, account.name.clone());
+        *lock(&link.transport.user_id) = Some(account.id.clone());
+        link
+    }
+
+    /// The account the link is logged in as, once its login or a first call said which.
+    pub(crate) fn account(&self) -> Option<Account> {
+        let name = lock(&self.transport.user).clone()?;
+        let id = lock(&self.transport.user_id).clone()?;
+        Some(Account { id, name })
+    }
 }
 
 /// Mark the request worker's context with the listener a link's call came over, when it came over one.
@@ -659,17 +676,21 @@ impl Transport for InProcess {
         let invalid = Arc::clone(&self.invalid_login);
         let attempt = lock(&self.code_attempt).clone();
         let kept = Arc::clone(&self.standing);
-        let answer = self.on_pool_anonymous(move || {
+        let (answer, user_id) = self.on_pool_anonymous(move || {
             let standing = moqui_core::user::PasswordStanding::of(&name)?;
             let answer = moqui_core::user::login_with_code(&name, &secret, &code, attempt.as_deref());
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(answer.is_err() && refused, std::sync::atomic::Ordering::Release);
             *lock(&kept) = standing.filter(|_| matches!(answer, Ok(CodeLogin::LoggedIn)));
-            answer
+            // the account that logged in, read where it did: by a later call the username may be another's
+            Ok((answer?, moqui_core::user::current_user_id()?))
         })?;
         match answer {
             CodeLogin::LoggedIn => {
-                *lock(&self.user_id) = None;
+                let Some(user_id) = user_id.filter(|id| !id.is_empty()) else {
+                    return Err(LinkError::Remote("the sign-in did not say whose it is".into()));
+                };
+                *lock(&self.user_id) = Some(user_id);
                 *lock(&self.user) = Some(username.to_string());
                 *lock(&self.code_attempt) = None;
                 Ok(())

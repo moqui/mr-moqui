@@ -30,11 +30,10 @@ const WAIT_MAX: Duration = Duration::from_secs(300);
 
 /// The session `id` names, when the prompt's user may drive it.
 async fn target(access: &HostAccess, id: &str) -> Result<Arc<Session>, String> {
-    let user_id = super::host::account_id(&access.factory, &access.user).await;
     let Some(factory) = access.factory.upgrade() else {
         return Err("the server is stopping".to_string());
     };
-    let session = attach::find(&factory, id, &user_id)?;
+    let session = attach::find(&factory, id, access.user.user_id())?;
     if session.kind == Kind::Apps {
         return Err("an apps session has no screen to read".to_string());
     }

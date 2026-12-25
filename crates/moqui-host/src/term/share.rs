@@ -158,24 +158,28 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
     answer("session", &session.to_json())
 }
 
-/// `revoke#TerminalSessionShare`: take `username`'s share back; their windows on the session are let go.
+/// `revoke#TerminalSessionShare`: take the share of the account `userId` back, one of those the session lists; its windows
+/// on the session are let go. By the id alone: the username it was shared by may be another account's now.
 pub fn revoke_terminal_session_share(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let (session, owner) = match owned(parameters) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
-    let with = text(parameters, "username");
+    let user_id = text(parameters, "userId");
+    let shares = session.shares();
+    let Some((with, _)) = shares.iter().find(|(with, _)| with.id == user_id) else {
+        return refuse("noShare", "The session is not shared with that user");
+    };
     let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
-    if let Some(user_id) = user_id_of(facade, &with) {
-        close_rows(facade, &session.id, Some(&user_id))?;
-        if session.unshare(&user_id) {
-            tracing::info!(
-                "terminal session {} of {}: {with}'s share revoked",
-                session.id,
-                owner.name
-            );
-        }
-    }
+    close_rows(facade, &session.id, Some(&with.id))?;
+    session.unshare(&with.id);
+    tracing::info!(
+        "terminal session {} of {}: the share of {} ({}) revoked",
+        session.id,
+        owner.name,
+        with.name,
+        with.id
+    );
     answer("session", &session.to_json())
 }
 

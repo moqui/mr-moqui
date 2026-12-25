@@ -152,6 +152,24 @@ pub(crate) struct Account {
     pub name: String,
 }
 
+impl Account {
+    /// Sign the account in on this request worker, for one piece of work.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the account may not sign in, or its username is another account's now.
+    pub fn log_in(&self) -> Result<(), moqui_core::context::Error> {
+        moqui_core::user::internal_login_user(&self.name)?;
+        if moqui_core::user::current_user_id()?.as_deref() != Some(self.id.as_str()) {
+            moqui_core::user::logout_local()?;
+            return Err(moqui_core::context::Error::new(
+                "this account has another username now; sign in again",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// How a client joins a session (plans/archive/Terminal-Fancy2.md §4.4).
 #[derive(Clone, Debug)]
 pub(crate) struct Joining {
@@ -568,9 +586,15 @@ impl Session {
         lock(&self.shares).get(user_id).map(|(_, write)| *write)
     }
 
-    /// The usernames of the users it is shared with, and whether each may type.
-    pub fn shares(&self) -> Vec<(String, bool)> {
-        lock(&self.shares).values().cloned().collect()
+    /// The accounts it is shared with, each with the username it was shared by, and whether each may type.
+    pub fn shares(&self) -> Vec<(Account, bool)> {
+        lock(&self.shares)
+            .iter()
+            .map(|(id, (name, write))| {
+                let (id, name) = (id.clone(), name.clone());
+                (Account { id, name }, *write)
+            })
+            .collect()
     }
 
     pub async fn detach(&self, client: u64) {
@@ -728,7 +752,7 @@ impl Session {
             "recording": self.recording().is_some(),
             "recordingForced": self.recording().is_some_and(|recording| recording.forced),
             "thread": self.thread().map(ThreadMeta::to_json),
-            "shares": self.shares().iter().map(|(user, write)| serde_json::json!({"username": user, "write": write})).collect::<Vec<_>>(),
+            "shares": self.shares().iter().map(|(user, write)| serde_json::json!({"userId": user.id, "username": user.name, "write": write})).collect::<Vec<_>>(),
         })
     }
 }

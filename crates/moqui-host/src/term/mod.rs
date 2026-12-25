@@ -244,8 +244,8 @@ impl Drop for SessionSlot {
 /// Who a session runs as.
 #[derive(Clone, Debug)]
 pub(crate) enum Who {
-    /// A user the transport logged in.
-    User(String),
+    /// The account the transport logged in: every call is that account's, whoever has its username later.
+    User(session::Account),
     /// No user yet: the client's dialog logs in, starting with `name` (the SSH login name). `done` is the transport's
     /// part in that login ([`DialogLogin`]). Only SSH starts one.
     #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
@@ -267,8 +267,8 @@ pub(crate) trait DialogLogin: Send + Sync + std::fmt::Debug {
     fn take(&self, username: &str) -> Result<(), String>;
     /// The login failed: give back what [`Self::take`] took.
     fn give_back(&self);
-    /// The login of `username` succeeded, by the password as `standing` has it.
-    fn done(&self, username: &str, standing: moqui_core::user::PasswordStanding);
+    /// `account` logged in, by the password as `standing` has it.
+    fn done(&self, account: &session::Account, standing: moqui_core::user::PasswordStanding);
     /// A sign-in or a code request with a password is about to be checked: the reason it may not be now (web
     /// protection's rate limit or ban of the client's address).
     ///

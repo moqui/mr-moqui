@@ -374,12 +374,104 @@ fn csi_query(params: &[u8], last: u8) -> bool {
 /// Whether an OSC with `payload` is for the terminal as it was written and not one it is shown again: a color query
 /// (`10;?`, `11;?`, `12;?`, `4;n;?`), or the clipboard's (`52;`), its contents asked for or written.
 fn osc_of_its_time(payload: &[u8]) -> bool {
-    payload.starts_with(b"52;")
+    osc_copy(payload)
         || (payload.ends_with(b";?")
             && (payload.starts_with(b"10;")
                 || payload.starts_with(b"11;")
                 || payload.starts_with(b"12;")
                 || payload.starts_with(b"4;")))
+}
+
+/// Whether an OSC with `payload` is the clipboard's, as far as it is there.
+fn osc_copy(payload: &[u8]) -> bool {
+    payload.starts_with(b"52;")
+}
+
+/// What stands at one place of a terminal's output ([`piece`]), and how many bytes it takes.
+enum Piece<'a> {
+    /// A character, or a control or the start of a sequence that is none of the others.
+    Plain(usize),
+    /// A CSI sequence: its parameters and its final byte.
+    Csi(&'a [u8], u8, usize),
+    /// An OSC: its payload.
+    Osc(&'a [u8], usize),
+    /// A sequence or a character the bytes end in; of an OSC, the payload so far.
+    Unfinished(Option<&'a [u8]>),
+}
+
+/// The C1 control at the start of `bytes`, with its length: in the two bytes UTF-8 has it in, or alone, where it is no
+/// part of a character, as a terminal that is not UTF-8 reads it.
+fn c1(bytes: &[u8]) -> Option<(u8, usize)> {
+    match bytes {
+        [0xc2, code @ 0x80..=0x9f, ..] => Some((*code, 2)),
+        [code @ 0x80..=0x9f, ..] => Some((*code, 1)),
+        _ => None,
+    }
+}
+
+/// The length of the character at the start of `bytes`, 1 for a byte that is none; none for one `bytes` ends in.
+fn character(bytes: &[u8]) -> Option<usize> {
+    let length = match bytes.first() {
+        Some(0xc2..=0xdf) => 2,
+        Some(0xe0..=0xef) => 3,
+        Some(0xf0..=0xf4) => 4,
+        _ => return Some(1),
+    };
+    let head = &bytes[..bytes.len().min(length)];
+    match std::str::from_utf8(head) {
+        Ok(_) => Some(length),
+        Err(err) if err.error_len().is_none() => None,
+        Err(_) => Some(1),
+    }
+}
+
+/// What stands at the start of `bytes`, which are not empty. A sequence ends where a terminal ends it: another control
+/// that starts one breaks it off, and is read as its own.
+fn piece(bytes: &[u8]) -> Piece<'_> {
+    const CSI: u8 = 0x9b;
+    const OSC: u8 = 0x9d;
+    const ST: u8 = 0x9c;
+    let (kind, start) = match bytes {
+        [0x1b] => return Piece::Unfinished(None),
+        [0x1b, b'[', ..] => (CSI, 2),
+        [0x1b, b']', ..] => (OSC, 2),
+        [0x1b, ..] => return Piece::Plain(1),
+        _ => match c1(bytes) {
+            Some(found) => found,
+            None => return character(bytes).map_or(Piece::Unfinished(None), Piece::Plain),
+        },
+    };
+    let mut at = start;
+    match kind {
+        CSI => loop {
+            match bytes.get(at) {
+                None => return Piece::Unfinished(None),
+                Some(last @ 0x40..=0x7e) => return Piece::Csi(&bytes[start..at], *last, at + 1),
+                Some(0x18 | 0x1a | 0x1b) => return Piece::Plain(at),
+                Some(_) if c1(&bytes[at..]).is_some() => return Piece::Plain(at),
+                Some(_) => match character(&bytes[at..]) {
+                    Some(length) => at += length,
+                    None => return Piece::Unfinished(None),
+                },
+            }
+        },
+        OSC => loop {
+            let payload = &bytes[start..at];
+            match &bytes[at..] {
+                [] | [0x1b] => return Piece::Unfinished(Some(payload)),
+                [0x07 | 0x18 | 0x1a, ..] => return Piece::Osc(payload, at + 1),
+                [0x1b, b'\\', ..] => return Piece::Osc(payload, at + 2),
+                [0x1b, ..] => return Piece::Osc(payload, at),
+                rest => match (c1(rest), character(rest)) {
+                    (Some((ST, length)), _) => return Piece::Osc(payload, at + length),
+                    (Some(_), _) => return Piece::Osc(payload, at),
+                    (None, Some(length)) => at += length,
+                    (None, None) => return Piece::Unfinished(Some(payload)),
+                },
+            }
+        },
+        _ => Piece::Plain(start),
+    }
 }
 
 /// `bytes` without the terminal's queries and copies ([`csi_query`], [`osc_of_its_time`]): the bytes kept, and the end of `bytes` held
@@ -388,75 +480,80 @@ fn osc_of_its_time(payload: &[u8]) -> bool {
 /// garbage, and an old copy would take the place of what the user has copied since.
 pub(crate) fn strip_queries(bytes: &[u8], whole: bool) -> (Vec<u8>, &[u8]) {
     let mut kept = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] != 0x1b {
-            kept.push(bytes[at]);
-            at += 1;
-            continue;
-        }
-        let start = at;
-        let Some(&kind) = bytes.get(at + 1) else {
-            if whole {
-                kept.push(bytes[at]);
-                at += 1;
-                continue;
-            }
-            return (kept, &bytes[start..]);
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (keep, length) = match piece(rest) {
+            Piece::Plain(length) => (true, length),
+            Piece::Csi(params, last, length) => (!csi_query(params, last), length),
+            Piece::Osc(payload, length) => (!osc_of_its_time(payload), length),
+            Piece::Unfinished(_) if whole => (true, rest.len()),
+            Piece::Unfinished(_) => return (kept, rest),
         };
-        match kind {
-            b'[' => {
-                let mut end = at + 2;
-                while end < bytes.len() && !(0x40..=0x7e).contains(&bytes[end]) {
-                    end += 1;
-                }
-                if end >= bytes.len() {
-                    if whole {
-                        kept.extend_from_slice(&bytes[start..]);
-                        return (kept, &[]);
-                    }
-                    return (kept, &bytes[start..]);
-                }
-                if !csi_query(&bytes[at + 2..end], bytes[end]) {
-                    kept.extend_from_slice(&bytes[start..=end]);
-                }
-                at = end + 1;
-            }
-            b']' => {
-                let mut end = at + 2;
-                let mut close = None;
-                while end < bytes.len() {
-                    if bytes[end] == 0x07 {
-                        close = Some((end, end + 1));
-                        break;
-                    }
-                    if bytes[end] == 0x1b && bytes.get(end + 1) == Some(&b'\\') {
-                        close = Some((end, end + 2));
-                        break;
-                    }
-                    end += 1;
-                }
-                let Some((payload_end, after)) = close else {
-                    if whole {
-                        kept.extend_from_slice(&bytes[start..]);
-                        return (kept, &[]);
-                    }
-                    return (kept, &bytes[start..]);
-                };
-                if !osc_of_its_time(&bytes[at + 2..payload_end]) {
-                    kept.extend_from_slice(&bytes[start..after]);
-                }
-                at = after;
-            }
-            _ => {
-                kept.push(bytes[at]);
-                at += 1;
-            }
+        if keep {
+            kept.extend_from_slice(&rest[..length]);
         }
+        rest = &rest[length..];
     }
     (kept, &[])
 }
 
+/// How many bytes at the end of `bytes` wait for more: an escape, or a character that is not whole.
+fn unfinished_tail(bytes: &[u8]) -> usize {
+    if bytes.last() == Some(&0x1b) {
+        return 1;
+    }
+    (1..=bytes.len().min(3))
+        .find(|count| bytes[bytes.len() - count] >= 0xc2)
+        .filter(|count| character(&bytes[bytes.len() - count..]).is_none())
+        .unwrap_or(0)
+}
+
+/// A window's output as it comes, without what programs copy to the clipboard.
+#[derive(Default)]
+pub(crate) struct Copies {
+    /// The end of what came last, when it may be the start of a copy: a few bytes at most.
+    held: Vec<u8>,
+    /// In a copy, whose end has not come: what comes is left out up to it.
+    in_copy: bool,
+}
+
+impl Copies {
+    /// What the window shows of `bytes`, after those before.
+    pub fn without(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut all = std::mem::take(&mut self.held);
+        if self.in_copy {
+            // read on as the copy it is, its payload so far left out
+            all.splice(0..0, *b"\x1b]52;");
+        }
+        self.in_copy = false;
+        all.extend_from_slice(bytes);
+        let mut kept = Vec::with_capacity(all.len());
+        let mut rest = all.as_slice();
+        while !rest.is_empty() {
+            let (keep, length) = match piece(rest) {
+                Piece::Plain(length) | Piece::Csi(_, _, length) => (true, length),
+                Piece::Osc(payload, length) => (!osc_copy(payload), length),
+                Piece::Unfinished(Some(payload)) if osc_copy(payload) => {
+                    self.in_copy = true;
+                    // the end may be half there: an escape, or the first byte of a character
+                    self.held = rest[rest.len() - unfinished_tail(rest)..].to_vec();
+                    return kept;
+                }
+                Piece::Unfinished(None) | Piece::Unfinished(Some(b"" | b"5" | b"52")) if rest.len() < 8 => {
+                    self.held = rest.to_vec();
+                    return kept;
+                }
+                // no copy, whatever comes: shown as it comes, and what follows of it is plain
+                Piece::Unfinished(_) => (true, rest.len() - unfinished_tail(rest)),
+            };
+            if keep {
+                kept.extend_from_slice(&rest[..length]);
+            }
+            rest = &rest[length..];
+        }
+        kept
+    }
+}
 #[cfg(test)]
 #[path = "record_tests.rs"]
 mod tests;

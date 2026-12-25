@@ -251,7 +251,7 @@ impl Registry {
         let start = Start {
             factory: Arc::downgrade(factory),
             sessions,
-            who: Who::User(username.to_string()),
+            who: Who::User(user.clone()),
             terminal: browser_terminal(),
             size: size_in,
             label: format!("browser terminal {id} of {username}"),
@@ -336,7 +336,7 @@ impl Registry {
         let apps = Start {
             factory: Arc::downgrade(factory),
             sessions,
-            who: Who::User(spec.user.name.clone()),
+            who: Who::User(spec.user.clone()),
             terminal: browser_terminal(),
             size: size_in,
             label: format!("browser command line {} of {}: apps", spec.id, spec.user.name),

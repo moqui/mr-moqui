@@ -35,6 +35,7 @@ use moqui_tui::{Agent, AgentAnswer, AGENT_HELP};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::server::IDLE;
+use crate::term::session::Account;
 use crate::term::{SessionSlot, Sessions};
 use crate::tui::HostLink;
 
@@ -58,14 +59,12 @@ pub(super) struct AgentSessions {
     live: Mutex<HashMap<String, Owned>>,
 }
 
-/// A held session with the name of the user it is for.
+/// A held session with the id of the account it is for.
 type Owned = (String, Arc<Mutex<Held>>);
 
-/// The session `id` in `live` when `username` holds it, read from the name kept beside it, not from the session.
-fn owned<'a, T>(live: &'a HashMap<String, (String, T)>, id: &str, username: &str) -> Option<&'a T> {
-    live.get(id)
-        .filter(|(owner, _)| owner == username)
-        .map(|(_, held)| held)
+/// The session `id` in `live` when the account `user_id` holds it, read from the id kept beside it, not from the session.
+fn owned<'a, T>(live: &'a HashMap<String, (String, T)>, id: &str, user_id: &str) -> Option<&'a T> {
+    live.get(id).filter(|(owner, _)| owner == user_id).map(|(_, held)| held)
 }
 
 impl AgentSessions {
@@ -87,8 +86,8 @@ impl AgentSessions {
         });
     }
 
-    fn get(&self, id: &str, username: &str) -> Option<Arc<Mutex<Held>>> {
-        owned(&lock(&self.live), id, username).map(Arc::clone)
+    fn get(&self, id: &str, user_id: &str) -> Option<Arc<Mutex<Held>>> {
+        owned(&lock(&self.live), id, user_id).map(Arc::clone)
     }
 }
 
@@ -97,7 +96,7 @@ pub(super) struct AgentAccess {
     pub factory: Weak<ExecutionContextFactory>,
     pub sessions: Arc<Sessions>,
     pub agents: Arc<AgentSessions>,
-    pub username: String,
+    pub user: Account,
 }
 
 /// The options of `open`: a path, `--size CxR`, `--json`.
@@ -134,9 +133,9 @@ fn parse_open(words: &[&str]) -> Result<Open, String> {
 
 /// A new agent, on a request worker of its own since the link blocks.
 async fn new_agent(access: &AgentAccess, open: Open) -> Result<(Agent<HostLink>, SessionSlot), String> {
-    let slot = access.sessions.take(&access.username)?;
+    let slot = access.sessions.take(&access.user.name)?;
     // agent-apps renders say where they come from; it writes with the authority of its own credentials, ungated.
-    let link = HostLink::weak_as_user(Weak::clone(&access.factory), access.username.clone())
+    let link = HostLink::weak_as_account(Weak::clone(&access.factory), &access.user)
         .with_render_options(moqui_core::screen::RenderOptions {
             origin: moqui_core::screen::RenderOrigin::AgentApps,
             ..moqui_core::screen::RenderOptions::default()
@@ -186,20 +185,20 @@ pub(super) async fn one_shot(access: &AgentAccess, args: &str) -> Option<(String
                     };
                     let answer = agent.look();
                     let held = Held {
-                        username: access.username.clone(),
+                        username: access.user.name.clone(),
                         agent,
                         last_used: Instant::now(),
                         _slot: slot,
                     };
                     lock(&access.agents.live)
-                        .insert(id.clone(), (access.username.clone(), Arc::new(Mutex::new(held))));
-                    tracing::info!("SSH agent-apps session {id} of {} started", access.username);
+                        .insert(id.clone(), (access.user.id.clone(), Arc::new(Mutex::new(held))));
+                    tracing::info!("SSH agent-apps session {id} of {} started", access.user.name);
                     (opened(&id, &answer), status(&answer))
                 }
             },
         },
         id => {
-            let Some(held) = access.agents.get(id, &access.username) else {
+            let Some(held) = access.agents.get(id, &access.user.id) else {
                 return Some((format!("--- error no session {id}; agent-apps open starts one"), 2));
             };
             let command = args.trim_start().strip_prefix(id).unwrap_or("").trim().to_string();
@@ -215,7 +214,7 @@ pub(super) async fn one_shot(access: &AgentAccess, args: &str) -> Option<(String
                     if closed {
                         lock(&access.agents.live)
                             .remove(id);
-                        tracing::info!("SSH agent-apps session {id} of {} closed", access.username);
+                        tracing::info!("SSH agent-apps session {id} of {} closed", access.user.name);
                     }
                     let code = status(&answer);
                     (answer.text, code)
@@ -241,7 +240,7 @@ pub(super) async fn lines<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, acc
             return 2;
         }
     };
-    tracing::info!("SSH agent-apps line session of {} started", access.username);
+    tracing::info!("SSH agent-apps line session of {} started", access.user.name);
     let agent = Arc::new(Mutex::new(agent));
     let first = lock(&agent).look();
     if stream.write_all(format!("{}\n", first.text).as_bytes()).await.is_err() {
@@ -292,7 +291,7 @@ pub(super) async fn lines<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, acc
         }
     }
     drop(slot);
-    tracing::info!("SSH agent-apps line session of {} ended", access.username);
+    tracing::info!("SSH agent-apps line session of {} ended", access.user.name);
     last
 }
 

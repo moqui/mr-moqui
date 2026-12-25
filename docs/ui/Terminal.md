@@ -128,7 +128,7 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   <id>` (the id or its start; Tab completes it) makes the SSH window the session's, as a page's would be: the session's
   output is replayed, the window it was shown in is told "opened elsewhere", and Ctrl+\ detaches with the session
   still running. A command line or a host session asks what an attach from the browser asks, by the SSH peer's
-  address; another user's id is no such session.
+  address, and its permission and switch again while the window is open; another user's id is no such session.
 - **The pty.** `moqui term-exec` (a hidden mode of every server binary, the Desktop app's too) makes itself the session
   leader with the pty as its terminal and then becomes the program. Windows servers have no host sessions yet.
 - **The end.** A session ends with its program, as a terminal window does: what it wrote is read out for a second
@@ -200,7 +200,8 @@ far behind is let go and comes back by what it drew. Only your own watching wind
   user's windows on it close. A session's end ends its shares; they outlive a restart of the server.
 - A user with a share passes the same rules for the place as you do (a remote client needs `terminal@remote` and a
   recent sign-in), and the driving services read a shared session too, typing only where the share lets them.
-- `/termws?session=<id>&observe=1` watches; over SSH, `attach --view <id>`.
+- `/termws?session=<id>&observe=1` watches; over SSH, `attach --view <id>`, where what a program copies to the clipboard
+  is left out.
 
 ## Thread terminals
 
