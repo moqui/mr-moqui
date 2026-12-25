@@ -333,7 +333,9 @@ fn walk(
         match part {
             Some(Inside::Field { told: false }) => return,
             Some(Inside::Holder) => {
-                for child in page.children(node) {
+                // one of no element of the page cannot be judged
+                let judged = |child: &&Value| child.get("backendDOMNodeId").is_some();
+                for child in page.children(node).filter(judged) {
                     walk(child, page, depth, parent_name, inside, out);
                 }
                 return;

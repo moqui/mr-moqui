@@ -182,8 +182,8 @@
     });
 
     // The text that shows, a line for each block and each field's value, and which element each piece is of. What is covered is
-    // in it as REDACTED.
-    const gather = (found) => {
+    // in it as REDACTED. all: a select's options that are not chosen too, which a read has and the eye does not.
+    const gather = (found, all) => {
         const closed = new Set(found.closed.map((one) => one.el));
         const parts = [];
         let text = "";
@@ -206,7 +206,7 @@
                 if (may && content && content !== "none" && content !== "normal" && /[A-Za-z0-9]/.test(content)) add(content.replace(/^"|"$/g, ""), own);
             };
             drawnText("::before");
-            if (may && el.tagName === "SELECT") alone(Array.from(el.selectedOptions || []).map((option) => option.textContent).join(", "), own.closest(".q-field") || own);
+            if (may && el.tagName === "SELECT") alone(Array.from((all ? el.options : el.selectedOptions) || []).map((option) => option.textContent).join(", "), own.closest(".q-field") || own);
             else if (may && /^(INPUT|TEXTAREA)$/.test(el.tagName)) {
                 if (!/^(checkbox|radio|hidden|range|color|file)$/.test(el.type)) alone(String(el.value || el.getAttribute("placeholder") || ""), own.closest(".q-field") || own);
             // what a picture or a chart says of itself, which the outline reads
@@ -268,7 +268,7 @@
         const found = app() ? plan(true) : plain();
         if (found.none) return { none: found.none };
         found.closed.forEach((one, index) => one.el.setAttribute(KEPT, String(index)));
-        return { why: found.closed.map((one) => one.why), none: "", text: read(found).text };
+        return { why: found.closed.map((one) => one.why), none: "", text: read(found, true).text };
     };
     const unmark = () => doc.querySelectorAll("[" + KEPT + "]").forEach((el) => el.removeAttribute(KEPT));
 
@@ -355,7 +355,7 @@
         }
         return Object.assign(summary(found), proof(found), read(found));
     };
-    const read = (found) => { given = gather(found); return { text: given.text }; };
+    const read = (found, all) => { given = gather(found, all); return { text: given.text }; };
     // {ok}: whether nothing shows that may not, each element that may not be seen being hidden as the browser computes it; else
     // what is wrong, for the server's log.
     const proof = (found) => {
