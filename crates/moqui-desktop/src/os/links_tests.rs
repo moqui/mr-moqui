@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{from_args, route, DEFAULT_COMMS_ROOT};
+use super::{from_args, route, whom as named, DEFAULT_COMMS_ROOT};
 use tauri::Url;
 
 fn node() -> Url {
@@ -69,6 +69,19 @@ fn a_mail_link_takes_to_headers_and_may_have_no_address() {
 fn a_named_address_keeps_its_name() {
     let (_, query) = routed("mailto:%22Jo%20Ann%22%20%3Cjo@example.com%3E", DEFAULT_COMMS_ROOT).unwrap();
     assert_eq!(query, pairs(&[("to", "\"Jo Ann\" <jo@example.com>")]));
+}
+
+#[test]
+fn a_question_about_a_link_names_whom_it_writes_to_or_calls() {
+    for (link, whom) in [
+        ("mailto:ann@example.com?subject=Hi&body=text", "ann@example.com"),
+        ("mailto:?to=bob%40example.com", "bob@example.com"),
+        ("mailto:?subject=Hi", ""),
+        ("tel:+15551234;ext=5", "+15551234"),
+        ("sip:ann@example.com", "ann@example.com"),
+    ] {
+        assert_eq!(named(&Url::parse(link).unwrap()), whom, "{link}");
+    }
 }
 
 #[test]

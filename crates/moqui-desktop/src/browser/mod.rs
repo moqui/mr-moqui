@@ -388,6 +388,7 @@ fn tab_builder(
     let frames = app.clone();
     let tab_label = label.to_string();
     let frame_label = label.to_string();
+    let navigating_label = label.to_string();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
         .web_content()
         .request_filter(move |url| guard::request_allowed(url, &node_ports(&requesting)))
@@ -395,7 +396,12 @@ fn tab_builder(
         .on_navigation(move |url| match guard::tab_goes(url, &node_ports(&navigating)) {
             guard::TabGoes::Here => true,
             guard::TabGoes::App => {
-                crate::os::opened(&navigating, vec![url.clone()]);
+                site::link_asked(
+                    &navigating,
+                    &navigating_label,
+                    url,
+                    tauri_runtime_cef::by_user_gesture(),
+                );
                 false
             }
             guard::TabGoes::Nowhere => {
@@ -403,9 +409,18 @@ fn tab_builder(
                 false
             }
         })
-        // a new window a page asks for is a tab of the same kind
+        // a new window a page asks for is a tab of the same kind, when the user did something in the page for it
         .on_new_window(move |url, _features| {
             let handle = opening.clone();
+            let by_user = tauri_runtime_cef::by_user_gesture();
+            if guard::tab_goes(&url, &[]) == guard::TabGoes::App {
+                site::link_asked(&handle, &tab_label, &url, by_user);
+                return NewWindowResponse::Deny;
+            }
+            if !by_user {
+                site::note(&handle, &tab_label, "a new window");
+                return NewWindowResponse::Deny;
+            }
             let private = tab_of(&handle, &tab_label).is_some_and(|tab| tab.private);
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = open(&handle, &url, private) {

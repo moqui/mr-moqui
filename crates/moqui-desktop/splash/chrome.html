@@ -401,7 +401,8 @@
     }
     function renderAsks() {
         const asks = state.asks || { permissions: [], auths: [] };
-        const all = (asks.permissions || []).length + (asks.auths || []).length + (asks.passkeys || []).length;
+        const all = (asks.permissions || []).length + (asks.auths || []).length + (asks.passkeys || []).length
+            + (asks.links || []).length;
         const key = JSON.stringify(asks);
         $("asks").style.display = all ? "" : "none";
         // the asks cover the page until they are answered
@@ -424,6 +425,23 @@
             const block = el("button", one.private ? "Don't allow" : "Block on this site");
             block.addEventListener("click", () => answer("block"));
             row.append(once, always, block);
+            card.append(line, row);
+            box.appendChild(card);
+        }
+        // a link the user followed that opens in the app: the site named, and whom it writes to or calls
+        for (const one of asks.links || []) {
+            const card = el("div", null, "ask");
+            const line = el("p");
+            line.append(...siteName(one), el("span", (one.mail ? " asks to write an email" + (one.to ? " to " + one.to : "")
+                : " asks to call " + one.to) + " in the app. Nothing is sent or called before you say so there."));
+            const row = el("div", null, "row");
+            const answer = (open) => ask("browser_link", { id: one.id, open }).then(() => null,
+                (err) => { $("menuError").textContent = message(err); });
+            const yes = el("button", "Open");
+            yes.addEventListener("click", () => answer(true));
+            const no = el("button", "Don't open");
+            no.addEventListener("click", () => answer(false));
+            row.append(yes, no);
             card.append(line, row);
             box.appendChild(card);
         }

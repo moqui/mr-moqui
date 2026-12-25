@@ -30,7 +30,7 @@ use super::{guard, store};
 pub(crate) const CHROME: &str = "chrome";
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 40] = [
+pub(crate) const PERMISSIONS: [&str; 41] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -71,6 +71,7 @@ pub(crate) const PERMISSIONS: [&str; 40] = [
     "allow-browser-share",
     "allow-browser-assist",
     "allow-browser-passkey",
+    "allow-browser-link",
 ];
 
 /// What a page's actions in the chrome do to the tab in front.
@@ -637,6 +638,13 @@ pub(crate) async fn browser_permission(
 ) -> Result<(), String> {
     caller(&webview)?;
     super::site::answer_permission(&app, id, &answer)
+}
+
+/// The user's answer to a link of a page that opens in the app (a mail address, a number): open it, or not.
+#[tauri::command]
+pub(crate) async fn browser_link(app: AppHandle, webview: Webview, id: u64, open: bool) -> Result<(), String> {
+    caller(&webview)?;
+    super::site::answer_link(&app, id, open)
 }
 
 /// The answers kept for the sites in the profile now (the settings' "Site permissions").
