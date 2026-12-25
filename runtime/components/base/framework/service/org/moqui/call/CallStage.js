@@ -81,6 +81,18 @@ function recurring(session,leg,pageId) {
     return present(session,stage,leg,'board',pageId) && store(session,stage)
 }
 function end(session) { return store(session, empty()) }
+/** Close the call's open boards that userId may not read, one on the stage too; true when the stage changed. */
+function closeUnreadable(session, userId) {
+    const stage = read(session)
+    let staged = false
+    for (const {wikiPageId} of ec.entity.find('moqui.call.CallBoard').condition({callSessionId:session.callSessionId, closedDate:null})
+        .disableAuthz().list()) {
+        if (boards.readable(wikiPageId, userId)) continue
+        boards.close(session, wikiPageId)
+        if (stage.wikiPageId === wikiPageId) staged = true
+    }
+    return staged && store(session, Object.assign(empty(), {requests:stage.requests, requested:stage.requested}))
+}
 /**
  * A leg's page connected again (a reload, a new socket): its screen share is gone with the old page, so its screen stage
  * ends. The presenter's call tab keeps its capture and takes its stage back once bound (Calls.js bindLeg, rebound#Presenter).
@@ -206,4 +218,4 @@ function change(p, engine) {
     }
     return {stage:current, stageRevision:Number(session.revision), shareModeEnumId:mode}
 }
-;({read, end, leave, rebound, setMode, change, recurring, presentFor, lookChanged})
+;({read, end, closeUnreadable, leave, rebound, setMode, change, recurring, presentFor, lookChanged})

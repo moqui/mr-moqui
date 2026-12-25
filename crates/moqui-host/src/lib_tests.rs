@@ -480,7 +480,8 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// result borrows and that only `Drop` frees, the operator socket's inherited descriptor (sealed start), and the ML
 /// engine's read-only map of a GGUF file (moqui-ml `weights/gguf.rs`, sound while the file is not written in place,
 /// which the model store never does), the two Windows calls that read a model file's id and its volume's file system
-/// (moqui-ml-meta `store/checked.rs`, built only for Windows); and the
+/// (moqui-ml-meta `store/checked.rs`, built only for Windows), the two that read and set the console's mode, for a secret
+/// typed with no echo (`echo.rs`, built only for Windows); and the
 /// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
 /// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
 /// until it is reviewed and listed. It does not prove the listed sites right, nor cover the dependencies' unsafe code or
@@ -492,6 +493,7 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         ("crates/moqui-drivers/src/embedded.rs", 1),
         ("crates/moqui-drivers/src/mysql.rs", 4),
         ("crates/moqui-host/src/detach.rs", 3),
+        ("crates/moqui-host/src/echo.rs", 2),
         ("crates/moqui-host/src/operator/socket.rs", 1),
         ("crates/moqui-host/src/systemd_notify.rs", 1),
         ("crates/moqui-host/src/test_cmd/interrupt.rs", 1),

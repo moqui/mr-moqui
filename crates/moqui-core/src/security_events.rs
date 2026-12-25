@@ -59,6 +59,8 @@ pub const EARLIER_SEAL: &str = "earlier_seal";
 pub const ROTATION: &str = "key_rotation";
 /// An operator accepted a reset of the keyring (`moqui operator keyring-reset --accept`).
 pub const KEYRING_RESET: &str = "keyring_reset";
+/// An operator took the stored secrets a restored database holds (`moqui operator secret accept`).
+pub const SECRETS_ACCEPTED: &str = "stored_secrets_accepted";
 
 /// Record one security event of `event` (one of the constants here), with a detail for the log line that names no
 /// secret.

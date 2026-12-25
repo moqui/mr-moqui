@@ -107,9 +107,9 @@ along with this software (see the LICENSE.md file). If not, see
             from its sent state: the status and sendOutcome stay what the transport left, the message is never marked
             Sent, and it is then listed as settled, out of what needs attention. One settled as notDelivered may be sent
             again (retry#MailOutcome). A settled message is not settled again (ALREADY_SETTLED). abandon closes a failed
-            or uncertain message of the mail service's own (Cancelled: not offered again). Nothing is sent. A registered
-            owner's message is reconciled by that owner's own service first, which checks the owner's permission
-            (OWNER_RECONCILES when it offers none), and the settlement is then recorded here the same way; a mail
+            or uncertain message of the mail service's own, or one whose registered owner answers abandonEligible
+            (Cancelled: not offered again). Nothing is sent. A registered owner's message is otherwise reconciled by that
+            owner's own service first, which checks the owner's permission (OWNER_RECONCILES when it offers none), and the settlement is then recorded here the same way; a mail
             account's message is its sender's (OWNER_ONLY). Refused too for a message that is not uncertain
             (NOT_UNCERTAIN, for delivered and notDelivered), one sent or cancelled (NOT_FAILED), a stale revision and an
             owner that could not be asked. With an operationKey a repeat answers the first result. Needs
@@ -137,9 +137,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationMail.js').execute('reconcileMailOutcome', context))</script></actions>
     </service>
     <service verb="claim" noun="MailOutcomeRetry" allow-remote="false">
-        <description>Internal to retry#MailOutcome (in no group's grant; it checks ADMIN_OPERATION_MANAGE itself): in a
-            transaction of its own, the message locked and, while it is still at the revision read and still known not
-            sent, marked uncertain with the claim's time, so a second request and a server that stops part way both find
+        <description>Internal to retry#MailOutcome, and to a registered owner that sends the stored message itself, which has
+            checked who asks (in no group's grant; it checks ADMIN_OPERATION_MANAGE itself): in a transaction of its own (an
+            owner's, in the one that prepares the message), the message locked and, while it is still at the revision read
+            and still known not sent, marked uncertain with the claim's time, so a second request and a server that stops part way both find
             it held; a settlement as not delivered is cleared by the mail service when the send begins, not here. With
             release the claim's time is cleared.</description>
         <in-parameters>
@@ -155,8 +156,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What a registered owner of mail send outcomes answers (moqui.server.MailOutcomeOwner ownerService):
             which of the given EmailMessages are its own (ownerList: emailMessageId, ownerRef the owner's own record,
             ownerStateText its state there in words, retryEligible and reconcileEligible when its recover service would
-            take that action now, selfRetrying when it tries the message again on its own). A message it does not answer
-            is not its own. It reads its own records only and returns no address, subject or body.</description>
+            take that action now, abandonEligible when the mail queue may close the message, which it does itself without
+            asking recover (not answered, it may not), selfRetrying when it tries the message again on its own). Only true
+            counts as yes. A message it does not answer is not its own. It reads its own records only and returns no
+            address, subject or body.</description>
         <in-parameters><parameter name="emailMessageIdList" type="List" required="true"/></in-parameters>
         <out-parameters><parameter name="ownerList" type="List"/></out-parameters>
     </service>
@@ -169,6 +172,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="emailMessageId" required="true"/>
             <parameter name="ownerRef"/>
             <parameter name="action" required="true"><description>retry, sent or notSent</description></parameter>
+            <parameter name="expectedRevision"><description>The message's revision that the person read, for an owner that sends the
+                stored message itself: claim#MailOutcomeRetry takes it</description></parameter>
             <parameter name="reason"/>
             <parameter name="operationKey"/>
         </in-parameters>
@@ -790,6 +795,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalList" type="List"/>
             <parameter name="sessionsEnded" type="Long"/>
             <parameter name="accountsEnded" type="Long"/>
+            <parameter name="accountsNotEnded" type="Long"><description>The accounts of which a session, or an SSH connection
+                signed in by a password, was not ended: each is in the log</description></parameter>
+            <parameter name="sessionsNotEnded" type="Boolean"><description>True when the sessions, or the accounts that have
+                them, could not be read, so any may go on</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>

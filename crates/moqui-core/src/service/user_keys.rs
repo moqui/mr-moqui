@@ -391,12 +391,7 @@ fn revoke_access_token(
         .filter_map(|row| row.get("loginKey").map(to_plain_string))
         .find(|key| access_token_id(key) == given)
         .unwrap_or(given);
-    let updated = facade
-        .find(USER_LOGIN_KEY)?
-        .eq("loginKey", Value::string(&key))
-        .eq("userId", Value::string(&user_id))
-        .update_all([("thruDate".to_string(), crate::user::now_value())])?;
-    if updated == 0 {
+    if crate::user::end_device_key(facade, &user_id, &key)?.is_empty() {
         add_error("you have no such access token");
     } else {
         revoke_mcp_grants(facade, &user_id, &key, None)?;
@@ -869,7 +864,9 @@ fn revoke_mcp_grants(facade: &EntityFacade, user_id: &str, key: &str, grant_id: 
 
 /// `revoke#UserDeviceKey`: sign one of the current user's devices out, by its `loginKey` (the stored hash). Its next
 /// request is refused, and its notification socket closes within a minute. An MCP client's key ends its grant too (the
-/// one the key names, or the device row's `grantId`), so the client cannot refresh it.
+/// one the key names, or the device row's `grantId`), so the client cannot refresh it. Out: `madeKeyList`, the keys for
+/// one service made on the device that still sign in ([`keys_made_on`]): one may be for another machine, so its owner
+/// ends it, by its own row of the device list.
 fn revoke_device_key(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -882,29 +879,56 @@ fn revoke_device_key(
         return Ok(BTreeMap::new());
     };
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let updated = facade
+    let is_device = facade
         .find(USER_LOGIN_KEY)?
         .eq("loginKey", Value::string(&key))
         .eq("userId", Value::string(&user_id))
         .condition(moqui_db::sql::Condition::is_not_null("deviceName"))
-        .update_all([("thruDate".to_string(), crate::user::now_value())])?;
+        .count()?
+        > 0;
     let grants = revoke_mcp_grants(facade, &user_id, &key, text(parameters, "grantId").as_deref())?;
-    if updated == 0 && grants == 0 {
-        add_error("you have no such device");
+    // with every key its renewals gave it, before or since, and what each made or sends
+    let ended = if is_device {
+        crate::user::end_device_key(facade, &user_id, &key)?
     } else {
-        // and the key it replaced, still in its grace: a device signed out keeps no key signing in
-        crate::user::end_replaced_keys(facade, &user_id, &key)?;
-        // the device gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and its location shares stop
-        // (plans/archive/Location-Sharing.md §3.4)
-        super::web_push::forget_device_key(facade, &key);
-        facade.watches().clear_login_key(&key);
-        crate::user::stop_key_location_shares(&key, &user_id);
-        // the command key it made for a mesh radio ends
-        super::mesh_admin::forget_device_key(facade, &key);
-        // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
-        crate::user::revoke_key_app_passwords(facade, &key);
+        Vec::new()
+    };
+    if ended.is_empty() && grants == 0 {
+        add_error("you have no such device");
+        return Ok(BTreeMap::new());
     }
-    Ok(BTreeMap::new())
+    Ok(out([(
+        "madeKeyList",
+        Value::List(keys_made_on(facade, &user_id, &ended)?),
+    )]))
+}
+
+/// The user's keys in date that were made on the device whose keys are `device_keys` (stored hashes), oldest first, each
+/// a Map of `loginKey` (its stored hash), `deviceName`, `scope`, `fromDate` and `thruDate`.
+fn keys_made_on(facade: &EntityFacade, user_id: &str, device_keys: &[String]) -> Result<Vec<Value>, LibError> {
+    if device_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = crate::user::now_millis();
+    let rows = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("userId", Value::string(user_id))
+        .condition(moqui_db::sql::Condition::is_in(
+            "madeByLoginKey",
+            device_keys.iter().map(Value::string).collect(),
+        ))
+        .order_by("fromDate", false)
+        .list()?;
+    Ok(rows
+        .iter()
+        .filter(|row| in_date(row, now))
+        .map(|row| {
+            Value::Map(row_map(
+                row,
+                &["loginKey", "deviceName", "scope", "fromDate", "thruDate"],
+            ))
+        })
+        .collect())
 }
 
 /// `renew#UserDeviceKey`: a new key for the device of this request's `login_key` header, with the same name and a full

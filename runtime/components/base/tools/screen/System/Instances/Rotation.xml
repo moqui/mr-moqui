@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Rotation (plans/archive/Vault-Instances.md §4.7, M5; docs/Run-Deploy.md "Rotation"): an environment's operational items with
     their age, rotation age and whether each is due (get#InstanceRotations: rows only, no value). The manager rotates an
-    item whose kind has a rotate service; another shows what to do by hand. Rotate due and Rotate all (after an incident,
+    item whose kind has a rotate service; another shows what to do by hand, and one that waits for an approval says so and for what. Rotate due and Rotate all (after an incident,
     Sealed-Secrets §3.12) post request#InstanceRotation: under the environment's machine access it runs now, else it asks
     for one lease of the items and this page goes to the lease dialog. -->
 <!-- hemp: tools:outline/Vaults -->
@@ -38,7 +38,22 @@ along with this software (see the LICENSE.md file). If not, see
         <if condition="environmentId &amp;&amp; ec.user.hasPermission('INSTANCE_ADMIN')">
             <service-call name="org.moqui.dev.InstanceServices.get#InstanceRotations" in-map="{environmentId:environmentId}"
                     out-map="rotationsOut" ignore-error="true" transaction="force-new"/>
-            <set field="itemList" from="rotationsOut?.itemList || []"/>
+            <!-- which items wait for an approval: a lease asked and not answered (its action waits), or a due one the nightly
+                job asks one for, since its login would go elsewhere than before (InstanceRotation.waitsFor, in words) -->
+            <script><![CDATA[
+                const vaultId = ec.entity.find('moqui.server.instance.InstanceEnvironment').condition({environmentId}).selectField('vaultId').disableAuthz().one()?.vaultId
+                const rows = vaultId ? Array.from(ec.entity.find('moqui.server.instance.InstanceRotation').condition({vaultId}).disableAuthz().list()) : []
+                const held = rows.filter(row => row.claimToken && row.claimedUntil && Number(row.claimedUntil) > Date.now()).map(row => row.claimToken)
+                const asked = new Set(!held.length ? [] : Array.from(ec.entity.find('moqui.server.instance.InstanceAction')
+                    .condition('leaseId', 'in', held).condition('statusId', 'IasWaiting').selectField('leaseId').disableAuthz().list()).map(row => row.leaseId))
+                const byBinding = new Map(rows.map(row => [row.bindingKey, row]))
+                itemList = Array.from(rotationsOut?.itemList || []).map(item => {
+                    const row = byBinding.get(item.bindingKey)
+                    const reason = row?.waitsFor && row.waitsFor !== row.lastActionId ? row.waitsFor : ''
+                    const waits = !!row && (asked.has(row.claimToken) || (item.due && !!reason))
+                    return Object.assign({}, item, {waitText: !waits ? '' : ec.l10n.localize('Waits for an approval') + (reason ? ': ' + reason : '')})
+                })
+            ]]></script>
             <set field="dueCount" from="rotationsOut?.dueCount || 0"/>
         </if>
     </actions>
@@ -75,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="rotationDays"><default-field title="Rotation age"><display text="${rotationDays || 'none'}"/></default-field></field>
                     <field name="due"><default-field title="Due"><display text="${due ? 'Yes' : 'No'}"/></default-field></field>
                     <field name="how"><default-field title="How">
-                        <display text="${rotatable ? (deposited ? 'By the manager, once a member takes it in' : 'By the manager') : byHand}"/>
+                        <display text="${waitText ? waitText : rotatable ? (deposited ? 'By the manager, once a member takes it in' : 'By the manager') : byHand}"/>
                     </default-field></field>
                     <field name="rotate"><default-field title="">
                         <link url="requestRotation" text="Rotate" link-type="hidden-form"

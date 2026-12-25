@@ -56,6 +56,7 @@ fn send_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("A delivery is sent by its signer, as a user"));
     }
     delivery.verify(&public_of(&mine)?.verify).map_err(refused)?;
+    crate::common::require_open_account(&delivery.recipient_user_id)?;
     let recipient = active_key(facade, &delivery.recipient_user_id)?
         .ok_or_else(|| fail(format!("{} has no personal vault key", delivery.recipient_user_id)))?;
     if field(&recipient, "personalKeyId") != delivery.recipient_key_id {
@@ -74,6 +75,7 @@ fn send_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
     if taken || crate::common::id_has_history(facade, "vaultDeliveryId", &delivery.delivery_id)? {
         return Err(crate::common::id_not_available("Delivery", &delivery.delivery_id));
     }
+    crate::limits::check_deliveries(facade, &me, &delivery.recipient_user_id)?;
     let mut row = facade.make_value(DELIVERY)?;
     row.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
     row.set("recipientUserId", Value::string(&delivery.recipient_user_id));
@@ -163,11 +165,14 @@ fn list_incoming_deliveries(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("deliveryList", value(&Json::Array(listed)))]))
 }
 
-/// `file#VaultDelivery`: the recipient filed the value into a vault (in their client); an event.
+/// `file#VaultDelivery`: the recipient filed the value into a vault (in their client), or wants it off their list; an
+/// event. A user's sealed value goes: the vault holds it, and the row stays as the record of who sent it. An instance's
+/// share stays, for a holder who only wrote it down.
 fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
     let delivery_id = required(params, "deliveryId")?;
+    let removed = crate::common::flag(params, "removed").unwrap_or(false);
     let mut row = find(facade, DELIVERY)?
         .eq("vaultDeliveryId", Value::string(&delivery_id))
         .one()?
@@ -175,12 +180,16 @@ fn file_vault_delivery(params: &Params, facade: &EntityFacade) -> Out {
         .ok_or_else(|| fail(format!("No delivery {delivery_id}")))?;
     if field(&row, "filedDate").is_empty() {
         row.set("filedDate", now());
+        if field(&row, "senderKind") == "user" {
+            row.set("sealedValue", Value::Null);
+        }
         row.update(facade)?;
         events::write(
             facade,
             Event {
                 kind: "VeDeliveryFiled",
                 delivery_id: Some(&delivery_id),
+                detail: removed.then(|| "removed, not filed".to_string()),
                 ..Event::default()
             },
         )?;

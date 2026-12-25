@@ -27,8 +27,8 @@
 
 use serde_json::{json, Value};
 
-use super::shapes::{bytes_of, label_of, scrub, str_of, u64_of};
-use super::Session;
+use super::shapes::{scrub, str_of, u64_of};
+use super::{OpenedItem, Session};
 use crate::passkey::{self, base64url, from_base64url, KEY_FIELD, PASSKEY_TYPE};
 use crate::rng::Rng;
 use crate::text::{hex, unhex};
@@ -100,7 +100,7 @@ impl Session {
         };
         let vault_key = self.vault_key(item.vault_id, item.key_version)?;
         let item_key = vault::new_item_key(rng);
-        let wrapped_item_key = vault::wrap_item_key(vault_key, &item_key, item, rng);
+        let wrapped_item_key = vault::wrap_item_key(vault_key, &item_key, item.key_version, item, rng);
         let created = passkey::create(&item_key, item, rp_id, user_verified(args), rng);
         let name = if user_name.is_empty() {
             rp_id.to_string()
@@ -113,7 +113,8 @@ impl Session {
                         KEY_FIELD: hex(&created.wrapped_key) },
             "uris": uris_of(rp_id, args)? })
         .to_string();
-        let sealed = vault::seal_item_body(&item_key, item, body.as_bytes(), rng)?;
+        // a new item's first revision
+        let sealed = vault::seal_item_body(&item_key, item, 1, body.as_bytes(), rng)?;
         Ok(json!({
             "wrapped_item_key": hex(&wrapped_item_key), "sealed_body": hex(&sealed),
             "credential_id": base64url(&created.credential_id),
@@ -127,15 +128,12 @@ impl Session {
     /// `passkey_assert`: an item's arguments (as `item_open` takes them), `rp_id`, `client_data_hash` (hex, 32
     /// bytes) and `user_verified`. Refused for an item that is no passkey, or a relying party id that is not the item's.
     pub(super) fn passkey_assert(&self, args: &Value) -> Result<Value, Error> {
-        let item = ItemRef {
-            vault_id: str_of(args, "vault_id")?,
-            item_id: str_of(args, "item_id")?,
-            key_version: u64_of(args, "key_version")?,
-            label: label_of(args)?,
-        };
-        let vault_key = self.vault_key(item.vault_id, item.key_version)?;
-        let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
-        let body = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
+        let OpenedItem {
+            item,
+            item_key,
+            revision,
+            body,
+        } = self.opened_item(args)?;
         let mut parsed: Value = serde_json::from_slice(&body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
         let answer = (|| {
             if parsed.get("type").and_then(Value::as_str) != Some(PASSKEY_TYPE) {
@@ -154,6 +152,7 @@ impl Session {
                 "signature": base64url(&asserted.signature),
                 "credential_id": fields.get("credentialId").cloned().unwrap_or(Value::Null),
                 "user_handle": fields.get("userHandle").cloned().unwrap_or(Value::Null),
+                "revision": revision,
             }))
         })();
         scrub(&mut parsed);

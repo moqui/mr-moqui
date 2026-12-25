@@ -135,7 +135,7 @@ spec({
         for (const [n, id, userId] of [[1, "TARGET", targetId], [2, "SELF", selfId], [3, "OTHER", sealedId]])
             make("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_" + id, userId, networkEnumId: "MnMeshCore",
                 externalKey: "f1a2b" + n + "0".repeat(58),
-                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp})
+                addressName: "Spec radio", fingerprint: "f100", linkedDate: ec.user.nowTimestamp, commandKey: "spec"})
         // what the target made: an ingest key, a room's invite link and a call link; and what it set that others use
         make("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST", userId: targetId, source: "spec",
             createdDate: ec.user.nowTimestamp, revoked: "N"})
@@ -373,6 +373,7 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.security.UserAccount", {userId: targetId}).hasLoggedOut == "Y"
         // its radio is unlinked, another account's is not, and what it made ends
         revoked.revokedCounts.meshRadios == 1 && one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).thruDate != null
+        one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_TARGET"}).commandKey == null
         one("moqui.chat.ChatAddress", {chatAddressId: "SPEC_SES_RADIO_OTHER"}).thruDate == null
         revoked.revokedCounts.ingestKeys == 1 && one("moqui.monitor.IngestKey", {ingestKeyId: "SPEC_SES_INGEST"}).revoked == "Y"
         revoked.revokedCounts.callLinks == 1 && one("moqui.call.CallLink", {callLinkId: "SPEC_SES_CALL_LINK"}).revokedDate != null
@@ -386,6 +387,29 @@ feature("revoke#AccountAccess ends another user's sessions, keys, app passwords,
         one("moqui.chat.ChatBridge", {chatBridgeId: "SPEC_SES_BRIDGE"}).statusId == "CbsNotConnected"
         // the operator's own sessions are untouched
         one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_4"}) != null
+    }
+})
+
+feature("ending one device's key ends its other keys and names the keys for one service made on it", {
+    when() {
+        const key = fields => make("moqui.security.UserLoginKey", Object.assign({userId: targetId, scope: "account",
+            deviceName: "Spec laptop", fromDate: ec.user.nowTimestamp, thruDate: new Date(Date.now() + 3600000)}, fields))
+        key({loginKey: "SPEC_SES_DEVICE_OLD", description: "renewed:SPEC_SES_DEVICE_NEW"})
+        key({loginKey: "SPEC_SES_DEVICE_NEW"})
+        key({loginKey: "SPEC_SES_DEVICE_GIT", scope: "git", deviceName: "Spec build host", madeByLoginKey: "SPEC_SES_DEVICE_NEW"})
+        return as(operator, () => {
+            confirm()
+            return invoke(S + "revoke#AccountAccess",
+                {userId: targetId, credentialKind: "deviceKey", credentialId: "SPEC_SES_DEVICE_OLD"})
+        })
+    },
+    then({error, revokedCounts, leftList}) {
+        const inDate = loginKey => Number(one("moqui.security.UserLoginKey", {loginKey}).thruDate) > Date.now()
+        error == ""
+        revokedCounts.deviceKey == 2
+        !inDate("SPEC_SES_DEVICE_OLD") && !inDate("SPEC_SES_DEVICE_NEW")
+        inDate("SPEC_SES_DEVICE_GIT")
+        leftList.length == 1 && leftList[0].kind == "scopedKey" && leftList[0].name == "Spec build host" && leftList[0].where == "git"
     }
 })
 

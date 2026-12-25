@@ -211,7 +211,7 @@ fn with_notes(fleet: &mut Fleet, facade: &EntityFacade, binding: &str) {
         .vault
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
+            json!({ "op": "item_seal", "revision": 2, "opened_revision": 1, "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
                     "label": label, "body": body.to_string() }),
         )
         .unwrap();
@@ -679,7 +679,7 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
                 "update#VaultItem",
                 json!({ "vaultItemId": text("vaultItemId"), "expectedRevision": text("revision").parse::<i64>().unwrap(),
                         "keyVersion": 1, "wrappedItemKey": text("wrappedItemKey"), "bodyCipher": text("bodyCipher"),
-                        "rotated": rotated }),
+                        "newItemKey": true, "rotated": rotated }),
             )
             .unwrap();
         sys(|| rotate::due::list(&facade, &fleet.environment, moqui_core::user::now_millis()))
@@ -1045,6 +1045,21 @@ fn only_the_rotation_whose_docker_host_changed_waits() {
     assert_eq!(job(), (Value::I64(0), Value::I64(1)));
     assert_eq!(leases(), leases_before + 1);
     assert_eq!(told(), 1);
+
+    // one that is rotated by hand meanwhile does not wait, and the other does until it is rotated too
+    let until = moqui_core::user::now_millis() + 60_000;
+    let under_way = |binding: &str| sys(|| rotate::claim::under_way(&facade, &vault_id, binding)).unwrap();
+    for binding in &moves {
+        assert!(!under_way(binding));
+        assert_eq!(job(), (Value::I64(0), Value::I64(1)));
+        sys(|| rotate::claim::claim(&facade, &vault_id, binding, "by hand", until)).unwrap();
+        assert!(under_way(binding));
+    }
+    assert_eq!(job(), (Value::I64(0), Value::I64(0)));
+    assert_eq!(leases(), leases_before + 1);
+    for binding in &moves {
+        sys(|| rotate::claim::release(&facade, &vault_id, binding, "by hand", None));
+    }
 
     // one approval of either lets both go on
     let one = planned(&moves[..1]);

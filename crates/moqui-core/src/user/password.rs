@@ -178,6 +178,46 @@ pub(crate) fn burn_verify(plain: &str) {
     let _ = passwords_match(plain, stored, ARGON2, "", false);
 }
 
+/// The work a check of `plain` against `stored` has less than one at the conf's cost, so each check takes as long,
+/// whenever the stored hash was made: all of it for a legacy hash or no hash, the difference for an argon2 one made at
+/// a lower cost ([`under_cost`]), and none for one at the conf's.
+pub(crate) fn burn_rest(plain: &str, stored: &str, hash_type: &str) {
+    let made_at = PasswordHash::new(stored)
+        .ok()
+        .filter(|_| is_argon2(hash_type, stored))
+        .and_then(|parsed| Params::try_from(&parsed).ok());
+    let Some(made_at) = made_at else {
+        burn_verify(plain);
+        return;
+    };
+    for (memory_kib, passes) in rest_of_cost(policy::argon2_cost(), made_at.m_cost(), made_at.t_cost()) {
+        let Ok(params) = Params::new(memory_kib, passes, 1, None) else {
+            continue;
+        };
+        let mut out = [0_u8; 32];
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        if argon2
+            .hash_password_into(plain.as_bytes(), b"burn-rest-of-cost", &mut out)
+            .is_ok()
+        {
+            std::hint::black_box(out);
+        }
+    }
+}
+
+/// The argon2 runs (memory in KiB, passes) that with one at `memory_kib` and `passes` fill as much memory as one at
+/// `cost`: whole passes over the memory of `cost`, then one over what is left.
+fn rest_of_cost(cost: policy::Argon2Cost, memory_kib: u32, passes: u32) -> Vec<(u32, u32)> {
+    let work = |memory_kib: u32, passes: u32| u64::from(memory_kib) * u64::from(passes);
+    let rest = work(cost.memory_kib, cost.passes).saturating_sub(work(memory_kib, passes));
+    let memory = u64::from(cost.memory_kib.max(1));
+    [(memory, rest / memory), (rest % memory, 1)]
+        .into_iter()
+        .filter(|(memory_kib, passes)| *passes > 0 && *memory_kib >= u64::from(Params::MIN_M_COST))
+        .filter_map(|(memory_kib, passes)| Some((u32::try_from(memory_kib).ok()?, u32::try_from(passes).ok()?)))
+        .collect()
+}
+
 fn verify_argon2(plain: &str, stored: &str) -> Result<bool, Error> {
     match Argon2::default().verify_password(plain.as_bytes(), stored) {
         Ok(()) => Ok(true),
@@ -256,6 +296,22 @@ mod tests {
         assert!(under_cost("$argon2i$v=19$m=65536,t=3,p=1$c2FsdHNhbHQ$aGFzaA"));
         assert!(!under_cost("$argon2id$v=19$m=262144,t=4,p=1$c2FsdHNhbHQ$aGFzaA"));
         assert!(!under_cost("not a hash"));
+    }
+
+    /// A check against a hash made at a lower cost, with the rest of its work, fills as much memory as one at the conf's.
+    #[test]
+    fn a_check_of_a_cheaper_hash_has_the_rest_of_the_confs_work() {
+        let cost = policy::Argon2Cost {
+            memory_kib: 65_536,
+            passes: 3,
+        };
+        assert!(rest_of_cost(cost, 65_536, 3).is_empty());
+        assert!(rest_of_cost(cost, 262_144, 4).is_empty());
+        assert_eq!(rest_of_cost(cost, 65_536, 2), [(65_536, 1)]);
+        let rest = rest_of_cost(cost, 19_456, 2);
+        assert_eq!(rest, [(65_536, 2), (26_624, 1)]);
+        let filled: u32 = rest.iter().map(|(memory_kib, passes)| memory_kib * passes).sum();
+        assert_eq!(filled + 19_456 * 2, 65_536 * 3);
     }
 
     /// ASVS v5.0.0-6.5.2: the printed codes of a batch are argon2id hashes with one random salt, another batch's with

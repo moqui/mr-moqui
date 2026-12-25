@@ -1050,7 +1050,8 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                      seal's. Restore the seal from its newest recovery bundle (with the server stopped move \
                      db/seal.json aside, moqui operator init --from FILE); no key is made over that one. Where the \
                      database is a copy of another server's, to be used under this seal, give up what is under that \
-                     key: moqui operator keyring-reset {name} --accept",
+                     key: moqui operator keyring-reset {name} --accept (refused where that server has had a rotate-root, \
+                     whose newer root key its rows are under)",
                     read.highest
                 )));
             }
@@ -2894,9 +2895,10 @@ impl FieldKeySource for KeyringSource {
             return Ok(());
         }
         Err(moqui_lib::error::Error::new(
-            "the key does not open under this server's seal, so the data is another instance's: its keyring is not \
-             loaded, and neither is a record with an encrypted value under one of its keys. This server's own keys and \
-             values are as they were. To load the data whole, load it where that instance's seal.json is",
+            "the key does not open under this server's seal, so the data is another instance's, or is from before a \
+             new root key of this one: its keyring is not loaded, and neither is a record with an encrypted value under \
+             one of its keys. This server's own keys and values are as they were. To load the data whole, load it where \
+             that instance's seal.json is, or the one from before the new root key",
         ))
     }
 }

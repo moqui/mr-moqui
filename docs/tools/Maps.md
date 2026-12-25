@@ -1045,10 +1045,11 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   (the latest position, and a kept trail in pages of up to 1000 points) answer the owner and the share's current
   audience only: a user whose entry is not revoked, or a member of a group whose entry is not revoked who is in the
   entry's snapshot and whose membership row of the snapshot is still current, checked again at every read and every
-  push. A viewer sees the latest position and a kept trail the server received from when the audience first reached
-  them only (by the server's receive time, `receivedDate`, never the device's; from their entry's `fromDate`, or their
-  group snapshot's `reachedDate`, kept when the group is added again only for the same membership row), so no position
-  reported before a person was added, or while they were out of the group, reaches them; the owner sees everything.
+  push. A viewer sees, and is pushed, only positions both taken by the device (`observedDate`, its minute for an
+  approximate share) and received by the server (`receivedDate`) from when the audience first reached them on (their
+  entry's `fromDate`, or their group snapshot's `reachedDate`, kept when the group is added again only for the same
+  membership row), so no position taken before a person was added, or while they were out of the group, reaches them, a
+  batch sent later included; the owner sees everything.
 - **A group's snapshot** (`LocationShareAudienceMember`) is the group's members when the owner adds the group, each with
   the membership row that makes them one, less every one the chat directory refuses the owner at that act (its hooks,
   the external-caller rule, the people who blocked the owner; a block made later applies at the next re-add, as for a
@@ -1211,8 +1212,9 @@ accepted invite:
   heading, speed, batteryLevel, observedDate}` (epoch milliseconds, required). The share, device and audience checks
   are the report's; the batch counts as one report for the interval. Each position is checked alone and taken in the
   order of its time: one not later than the newest taken is a duplicate, so a batch sent again after a lost answer is
-  taken once; a bad one is dropped and the rest are taken. Each taken goes on a kept trail, and the newest becomes the
-  latest position and is pushed once. The answer gives `taken`, `duplicates`, `dropped` and `throughDate`, the newest
+  taken once; a bad one is dropped and the rest are taken. Each taken goes on a kept trail, at the pace of single
+  reports (one nearer to the point before it than half of the interval is left out of the trail), and the newest becomes
+  the latest position and is pushed once. The answer gives `taken`, `duplicates`, `dropped` and `throughDate`, the newest
   time the batch held, up to which the device lets go of what it kept.
 - **The Android app.** Its service keeps the latest unsent fix, or the ordered queue when the owner chose a trail (`LocationQueue.kt`: AES-GCM with a data key sealed by the
   Android Keystore, at most 100,000 fixes or 7 days a share). Approximate fixes are reduced to a cell and minute

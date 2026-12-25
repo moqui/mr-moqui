@@ -45,7 +45,7 @@ pub enum MethodKind {
     Passphrase,
     /// k of n shares that operators enter, one each.
     Shamir,
-    /// `systemd-creds` with the TPM2, bound to its PCRs.
+    /// `systemd-creds` with the TPM2, bound to its PCR 7 (the Secure Boot state).
     Tpm,
     /// A cloud KMS key (S11).
     Kms,

@@ -243,6 +243,34 @@ function remoteJidOf(chatRoomId) {
   return key.includes('/') ? key.slice(key.indexOf('/') + 1) : null
 }
 
+/**
+ * Internal: how the people of other servers are named in conversations (chatRoomIdList; other rooms are left out):
+ * nameMap chatRoomId to { remoteJid, name }, the name its user gave the contact in their roster, else the address. It is
+ * for that conversation only: elsewhere a person has the name on their own row (get#ActorNames).
+ */
+function conversationNames(p) {
+  const ids = Array.from(p.chatRoomIdList || [])
+  const nameMap = {}
+  if (!ids.length) return { nameMap }
+  for (const row of find(MAPPING).condition('chatRoomId', 'in', ids).condition('chatBridgeId', FEDERATION).condition('thruDate', null).list()) {
+    const key = String(row.externalRoomId || '')
+    if (key.includes('/')) nameMap[row.chatRoomId] = { remoteJid: key.slice(key.indexOf('/') + 1) }
+  }
+  const roomIds = Object.keys(nameMap)
+  if (!roomIds.length) return { nameMap }
+  const userOf = {}
+  for (const row of find(MEMBER).condition('chatRoomId', 'in', roomIds).condition('userId', 'not-equals', null)
+    .selectField('chatRoomId').selectField('userId').list()) userOf[row.chatRoomId] = row.userId
+  const userIds = Array.from(new Set(Object.values(userOf)))
+  const names = {}
+  if (userIds.length) {
+    for (const item of find(ROSTER).condition('userId', 'in', userIds)
+      .condition('jid', 'in', Array.from(new Set(Object.values(nameMap).map((entry) => entry.remoteJid)))).list()) names[item.userId + ' ' + item.jid] = item.name
+  }
+  for (const [chatRoomId, entry] of Object.entries(nameMap)) entry.name = names[userOf[chatRoomId] + ' ' + entry.remoteJid] || entry.remoteJid
+  return { nameMap }
+}
+
 /** A file's name from its link's last path segment, as XMPP apps name a file they send; null when it has none. */
 function fileNameOf(url) {
   const path = String(url).replace(/[?#].*$/, '')
@@ -414,10 +442,10 @@ function receiveRemote(p) {
     return { outcome: 'refused', reasonCode: room.reasonCode || 'noRoom' }
   }
   const id = blank(p.id) ? null : String(p.id).slice(0, 200)
-  const name = rosterItem(userId, fromJid)?.name
+  // no displayName: the person's row is every user's, and the name this user gave them is this user's (conversationNames)
   const item = { itemId: 'm', type: 'message', externalRoomId: room.externalRoomId,
     externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid,
-    displayName: blank(name) ? fromJid : String(name).slice(0, 200), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
+    text: text.slice(0, MAX_TEXT), originDate: Date.now(),
     media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
   const transactionId = transactionIdOf(fromJid, item.externalEventId)
   // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
@@ -816,7 +844,7 @@ const operations = {
   createFederationBridge,
   ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence, removeOccupant, closeRoom, domainBlockedNow, inviteRemoteMember, removedMembers,
   remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
-  remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),
+  remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }), conversationNames,
 }
 
 function execute(op, parameters) {

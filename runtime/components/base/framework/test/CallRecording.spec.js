@@ -150,10 +150,44 @@ feature("the host records: each current leg gets the notice, logged; no one else
         rows.find(r => r.callLegId == aLeg.callLegId).ackDate != null
         rows.find(r => r.callLegId == bLeg.callLegId).ackDate == null
         seenByB.recording.state == "recording"
+        seenByB.recording.callRecordingId == recId
+        !("lastError" in seenByB.recording)
+        "lastError" in seenByA.recording
         seenByB.myConsent.noticed == true
         seenByB.canRecord == false
         seenByA.canRecord == true
         recording(recId).retentionUntilDate != null
+    }
+})
+
+feature("a room's group call shows its recording to the room's members; a phone call there only to the people in it", {
+    when() {
+        const room = as(A, "org.moqui.chat.ChatServices.create#Room", {roomTypeEnumId: "private", roomName: "Recording room", memberUserIdList: [B]}).chatRoomId
+        const session = kindEnumId => sys(() => {
+            const row = ec.entity.makeValue("moqui.call.CallSession")
+            row.setSequencedIdPrimary()
+            row.setFields({chatRoomId: room, kindEnumId, statusId: "CssActive", startedByUserId: A, startedDate: ec.user.nowTimestamp}, true, null, null)
+            row.create()
+            const person = ec.entity.makeValue("moqui.call.CallParticipant")
+            person.setSequencedIdPrimary()
+            person.setFields({callSessionId: row.callSessionId, userId: A, identityKindEnumId: "CikLocal", roleEnumId: "CprHost", admissionStatusId: "CasAdmitted"}, true, null, null)
+            person.create()
+            return row.callSessionId
+        })
+        const state = (userId, callSessionId) => as(userId, "get#RecordingState", {callSessionId})
+        const group = session("CskGroup")
+        const phone = session("CskPhone")
+        const out = {inPhone: state(A, phone), memberPhone: state(B, phone), memberGroup: state(B, group), strangerGroup: state(D, group)}
+        sys(() => ec.entity.find("moqui.call.CallSession").condition("callSessionId", "in", [group, phone]).updateAll({statusId: "CssEnded"}))
+        return out
+    },
+    then({inPhone, memberPhone, memberGroup, strangerGroup}) {
+        inPhone.errors == ""
+        inPhone.enabled == true
+        memberPhone.reasonCode == "notFound"
+        memberGroup.errors == ""
+        memberGroup.enabled == true
+        strangerGroup.reasonCode == "notFound"
     }
 })
 
@@ -217,7 +251,7 @@ function anon(name, parameters) {
     return Object.assign({errors}, out)
 }
 
-feature("a guest is told of the recording before joining and while waiting in the lobby, and reads nothing more of it", {
+feature("a guest is told of the recording before joining, while waiting in the lobby and in the call, and reads nothing more of it", {
     when() {
         const link = as(A, calls("create#CallLink"), {name: "Recorded meeting", policy: "lobby"})
         const quiet = anon(calls("check#CallLinkToken"), {token: link.token})
@@ -228,12 +262,16 @@ feature("a guest is told of the recording before joining and while waiting in th
         const guest = anon(calls("join#AsGuest"), {token: link.token, displayName: "Visitor"})
         const waiting = anon(calls("get#GuestState"), {credential: guest.credential})
         const detail = anon("org.moqui.call.CallRecordingServices.get#RecordingState", {credential: guest.credential})
+        const guestParticipant = sys(() => ec.entity.find("moqui.call.CallParticipant").condition("callSessionId", opened.callSessionId)
+            .condition("identityKindEnumId", "CikGuest").one())
+        as(A, calls("admit#Guest"), {callSessionId: opened.callSessionId, callParticipantId: guestParticipant.callParticipantId})
+        const inside = anon("org.moqui.call.CallRecordingServices.get#RecordingState", {credential: guest.credential})
         as(A, "stop#Recording", {callSessionId: opened.callSessionId})
         const stopped = anon(calls("get#GuestState"), {credential: guest.credential})
         as(A, calls("end#Call"), {callSessionId: opened.callSessionId})
-        return {quiet, started, before, guest, waiting, detail, stopped}
+        return {quiet, started, before, guest, waiting, detail, inside, stopped}
     },
-    then({quiet, started, before, guest, waiting, detail, stopped}) {
+    then({quiet, started, before, guest, waiting, detail, inside, stopped}) {
         quiet.valid == true
         quiet.routeContext.recording == null
         started.errors == ""
@@ -245,6 +283,9 @@ feature("a guest is told of the recording before joining and while waiting in th
         waiting.recording.state == "recording"
         waiting.people.length == 0
         detail.reasonCode == "notFound"
+        inside.errors == ""
+        inside.recording.state == "recording"
+        Object.keys(inside.recording).sort().join() == "ackRequired,kind,pauseReason,period,state"
         stopped.recording == null
     }
 })

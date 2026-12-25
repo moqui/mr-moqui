@@ -173,7 +173,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Vault" type="rust" location="moqui_vault_server::vaults::get_vault">
         <description>To a member (or a single-secret vault's owner): the vault, its member-list chain (entries, oldest
-            first, in the vault crate's shape), its current members and roles, the caller's own wraps of every key version
+            first, in the vault crate's shape), its current members and roles (accountClosed when the person's account
+            is closed), who left and is still in the member list
+            until a removal (leftUserIds), the caller's own wraps of every key version
             they hold (wraps), a single-secret vault's wrapped key (secretWrap), and an operational vault's deposit key
             (deposit, the vault crate's shape, whose signature the client checks on each open, and its private half
             wrapped by the vault key, depositWrappedPrivate). Anyone else is told there is no such vault.</description>
@@ -182,6 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="vault" type="Map"/>
             <parameter name="entries" type="List"/>
             <parameter name="memberList" type="List"/>
+            <parameter name="leftUserIds" type="List"/>
             <parameter name="wraps" type="List"/>
             <parameter name="secretWrap" type="Map"/>
             <parameter name="deposit" type="Map"/>
@@ -219,10 +222,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="delete" noun="Vault" type="rust" location="moqui_vault_server::vaults::delete_vault">
         <description>A manager (or a single-secret vault's owner) deletes the vault with its items, their history, its
             members, key versions and recovery wraps, after a recent sign-in (require#RecentAuth's rule); an operational
-            vault also needs VAULT_ADMIN. Its events stay, and its id is never given to another vault. An
-            event.</description>
+            vault also needs VAULT_ADMIN. Its open leases end and its machine access is deleted with it; rotateItems are the
+            items the server held a key of under either, to rotate at their source. Its events stay, and its id is never
+            given to another vault. An event.</description>
         <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
-        <out-parameters><parameter name="vaultId"/></out-parameters>
+        <out-parameters>
+            <parameter name="vaultId"/>
+            <parameter name="rotateItems" type="List"/>
+        </out-parameters>
     </service>
 
     <!-- Items (§3.2 to §3.4) -->
@@ -265,19 +272,29 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bindingKey"/>
             <parameter name="itemName"/>
             <parameter name="newItemKey" type="Boolean"><description>The client made a new item key for this write (the
-                vault crate's item_seal answers new_item_key): an environment's machine access to the item goes stale and
-                is given again</description></parameter>
+                vault crate's item_seal answers new_item_key), as every write of an operational item does: an environment's
+                machine access to the item goes stale and is given again</description></parameter>
             <parameter name="rotated" type="Boolean"><description>The value was changed at its source by hand (a credential the
                 manager cannot rotate, plans/archive/Vault-Instances.md §4.7): the item's age starts again (rotatedDate). Taking a
                 deposit in, or changing notes, leaves it</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="revision" type="Long"/></out-parameters>
+        <out-parameters>
+            <parameter name="revision" type="Long"/>
+            <parameter name="staleEnvironments" type="List"><description>The environments whose machine access to the item went
+                stale with this write: a manager gives it again (ask#VaultMachineAccess), it is not renewed by
+                itself</description></parameter>
+        </out-parameters>
     </service>
     <service verb="list" noun="VaultItems" type="rust" location="moqui_vault_server::items::list_vault_items">
         <description>A vault's items, to a member: each wrapped item key, its key version and revision, and a personal
             item's sealed body; an operational item's type, binding and name, and no body (a reveal is by role,
-            V2).</description>
-        <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
+            V2). The bodies of one answer are at most 8 MB: a personal item's row past them has bodyLeftOut instead, and
+            the client asks for those by id (itemIds) until it has them all.</description>
+        <in-parameters>
+            <parameter name="vaultId" required="true"/>
+            <parameter name="itemIds"><description>Only these items, their ids with commas between, at most
+                100</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="itemList" type="List"/>
             <parameter name="keyVersion" type="Long"/>
@@ -299,12 +316,14 @@ along with this software (see the LICENSE.md file). If not, see
             wrapped by the vault key (the vault crate's deposit_adopt), at the vault's current keyVersion, naming the
             revision it was made from (expectedRevision). The body stays as it is; the revision before is kept in
             VaultItemHistory. A lease can name the item after this. Refused for an item that is not a deposit. An
-            event.</description>
+            event, with origin, what the member's client found of who made the deposit (deposit_origin: proved, unchecked,
+            otherKey or refuted), which stays with the item until its next write.</description>
         <in-parameters>
             <parameter name="vaultItemId" required="true"/>
             <parameter name="expectedRevision" type="Long" required="true"/>
             <parameter name="keyVersion" type="Long" required="true"/>
             <parameter name="wrappedItemKey" required="true"/>
+            <parameter name="origin"/>
         </in-parameters>
         <out-parameters><parameter name="revision" type="Long"/></out-parameters>
     </service>
@@ -319,9 +338,14 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="rotationDays" type="Long"/></out-parameters>
     </service>
     <service verb="delete" noun="VaultItem" type="rust" location="moqui_vault_server::items::delete_vault_item">
-        <description>An item and its history, by a member who may write, after a recent sign-in. An event.</description>
+        <description>An item and its history, by a member who may write, after a recent sign-in. The leases that name it
+            end and the machine access to it is deleted with it; rotateItems is the item when the server held its key under
+            either, to rotate at its source. An event.</description>
         <in-parameters><parameter name="vaultItemId" required="true"/></in-parameters>
-        <out-parameters><parameter name="vaultItemId"/></out-parameters>
+        <out-parameters>
+            <parameter name="vaultItemId"/>
+            <parameter name="rotateItems" type="List"/>
+        </out-parameters>
     </service>
 
     <!-- Members and key versions (§3.9) -->
@@ -345,13 +369,35 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="revision" type="Long"/></out-parameters>
     </service>
+    <service verb="leave" noun="Vault" type="rust" location="moqui_vault_server::members::leave_vault">
+        <description>The caller gives up their access to a shared vault: their wraps of its key are deleted, so nothing of it
+            is given to them from then on, on any device. The signed member list names them until a manager removes them
+            (remove#VaultMember), which gives the vault a new key; the managers are told to, and to change what the person
+            knew at its source, and get#Vault names who left (leftUserIds). Refused for a single-secret vault, a personal
+            vault's owner, the last manager, and an operational vault it would leave with neither recovery nor two members.
+            Needs a recent sign-in. An event.</description>
+        <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
+        <out-parameters><parameter name="vaultId"/></out-parameters>
+    </service>
+    <service verb="tell" noun="VaultManagers" type="rust" location="moqui_vault_server::accounts::tell_vault_managers"
+            authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>Tells the managers of each vault whose member's account closed, or opened again, since they were last told:
+            a closed account keeps the wraps it had until a manager removes the person. Where no manager's account is open, the
+            holders of VAULT_ADMIN are told. The UserAccountIssuedAccess rule calls it for one user (userId) after the change is
+            committed, and the daily send#ExpiryReminders for everyone, since an end date that passes changes no row. Each vault
+            in a transaction of its own, with an event (VeAccountClosed, VeAccountOpened); one that fails is logged and stays
+            due.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <out-parameters><parameter name="vaultCount" type="Long"/></out-parameters>
+    </service>
     <service verb="remove" noun="VaultMember" type="rust" location="moqui_vault_server::members::remove_vault_member">
         <description>A manager removes another member (userId) and rotates the vault key, all in one transaction that names
             the vault revision it was made from (expectedRevision): revision 1 of the next key version without the member
             (entry), every item key rewrapped under it (itemKeys: item_id, wrapped_item_key), every remaining member's wrap
             remade (memberWraps). The removed member's wraps are deleted, and a write at the old version is refused from
             then on; the others' earlier wraps stay until they open the new version (ack#VaultKeyVersion). Removing the
-            recovery key's member turns recovery off; listing a new recovery key in the same rotation replaces it (after
+            recovery key's member turns recovery off; who left the vault (leave#Vault) goes with any removal, and is not
+            in the new list; listing a new recovery key in the same rotation replaces it (after
             a recovery used it). A vault keeps a manager, and an operational vault recovery on or two
             members. An operational vault takes the new version's
             deposit key the rotation made (deposit, depositWrappedPrivate, signed by the caller), else its deposit key is
@@ -430,8 +476,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="VaultLease" type="rust" location="moqui_vault_server::lease::services::get_vault_lease">
         <description>A lease, to a member of its vault, its requester or a holder of VAULT_ADMIN: its state, the signed
             statement (lease, which the lease dialog shows and the approver's client checks against the lease key its
-            user checked, never a column), the items' wrapped keys the approver unwraps (wrappedItemKeys, by item id),
-            the lease key and its fingerprint, who asked and approved and when, and whether this cluster member holds its
+            user checked, never a column), the items' wrapped keys the approver unwraps (wrappedItemKeys, by item id; none to
+            anyone without the vault's approve role),
+            the items whose value is a deposit taken in without proof that this server made it (unprovedItems, by item id:
+            unchecked, otherKey or refuted, as take#VaultDeposit was told), the lease key and its fingerprint, who asked and approved and when, and whether this cluster member holds its
             key (held).</description>
         <in-parameters><parameter name="leaseId" required="true"/></in-parameters>
         <out-parameters>
@@ -439,6 +487,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="lease" type="Map"/>
             <parameter name="statusId"/>
             <parameter name="wrappedItemKeys" type="Map"/>
+            <parameter name="unprovedItems" type="Map"/>
             <parameter name="leaseKey"/>
             <parameter name="leaseKeyFingerprint"/>
             <parameter name="held" type="Boolean"/>
@@ -628,9 +677,13 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="deliveryList" type="List"/></out-parameters>
     </service>
     <service verb="file" noun="VaultDelivery" type="rust" location="moqui_vault_server::deliveries::file_vault_delivery">
-        <description>The recipient filed a delivery's value into a vault in their client. Only the recipient. An
-            event.</description>
-        <in-parameters><parameter name="deliveryId" required="true"/></in-parameters>
+        <description>The recipient filed a delivery's value into a vault in their client. Only the recipient. A
+            user's sealed value is deleted then; the row stays. An event. With removed the recipient takes it off their
+            list unfiled, which the event says.</description>
+        <in-parameters>
+            <parameter name="deliveryId" required="true"/>
+            <parameter name="removed" type="Boolean" default="false"/>
+        </in-parameters>
         <out-parameters><parameter name="deliveryId"/></out-parameters>
     </service>
 
@@ -655,9 +708,14 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="recoveryKeyId"/></out-parameters>
     </service>
     <service verb="list" noun="VaultRecoveryKeys" type="rust" location="moqui_vault_server::recovery::keys::list_vault_recovery_keys">
-        <description>The recovery keys that have not ended (optionally of one userGroupId): each its signed record, its
-            maker's public halves (makerPublic, which a client checks against a key its user checked) and its holders with
-            their keys' public halves; to a caller with VAULT_RECOVERY also each holder's sealed share (held).</description>
+        <description>The recovery keys that have not ended (optionally of one userGroupId), each its signed record, its
+            maker's public halves (makerPublic, which a client checks against a key its user checked) and whether it was
+            used, and whether it is one to turn recovery on with (offered). Every one with its holders, their keys' public halves and each one's sealed share (held) to a caller with
+            VAULT_RECOVERY; with its holders to who holds a share of it or made it; without them, but with what it is kept
+            for (userGroupId, its name userGroupName, instanceId), the unused ones a manager may turn recovery on with: a
+            manager of a shared-key vault who is not EXTERNAL_USER, or a holder of VAULT_ADMIN, is offered those not kept for
+            an instance, and any manager of a vault that lists a used key those kept for the same, to replace it; and only
+            the record of those that member lists of the caller's vaults name.</description>
         <in-parameters><parameter name="userGroupId"/></in-parameters>
         <out-parameters><parameter name="recoveryKeyList" type="List"/></out-parameters>
     </service>
@@ -689,10 +747,13 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="recoverySessionId"/></out-parameters>
     </service>
     <service verb="get" noun="VaultRecoverySession" type="rust" location="moqui_vault_server::recovery::sessions::get_vault_recovery_session">
-        <description>To the holder who started it: what their client needs to finish the recovery: the session, the
+        <description>To the holder who started it, while it is open: what their client needs to finish the recovery: the session, the
             recovery key's record and maker's public halves, their own sealed share (held), the delivered shares (each with
-            its holder's row and public halves), the vault's member-list chain (entries), the recovery member's wrap of the
-            current key version (recoveryWrap), and the vault's revision.</description>
+            its holder's row and public halves), the vault's member-list chain (entries), the vault's
+            revision, and, once the other holders' shares it needs are delivered and after a recent sign-in, the recovery
+            member's wrap of the current key version (recoveryWrap); until then it is empty, and notCounted names the
+            holders whose delivered share does not count, since they no longer hold VAULT_RECOVERY or the
+            share.</description>
         <in-parameters><parameter name="recoverySessionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="session" type="Map"/>
@@ -703,6 +764,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="deliveries" type="List"/>
             <parameter name="entries" type="List"/>
             <parameter name="recoveryWrap" type="Map"/>
+            <parameter name="notCounted" type="List"/>
             <parameter name="revision" type="Long"/>
         </out-parameters>
     </service>

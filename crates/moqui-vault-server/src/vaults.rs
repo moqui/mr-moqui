@@ -157,6 +157,7 @@ fn create_vault(params: &Params, facade: &EntityFacade) -> Out {
         }
         entry.members.len()
     };
+    crate::limits::check_vaults(facade, &vault)?;
     events::write(
         facade,
         Event {
@@ -296,7 +297,7 @@ fn update_vault_header(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("revision", Value::I64(revision))]))
 }
 
-fn vault_json(vault: &EntityValue, role: &str, item_count: usize) -> Value {
+fn vault_json(vault: &EntityValue, role: &str, item_count: i64) -> Value {
     let mut map = moqui_lib::object::ValueMap::default();
     for name in [
         "vaultId",
@@ -316,12 +317,12 @@ fn vault_json(vault: &EntityValue, role: &str, item_count: usize) -> Value {
         }
     }
     map.insert("roleEnumId".to_string(), Value::string(role));
-    map.insert("itemCount".to_string(), Value::I64(item_count as i64));
+    map.insert("itemCount".to_string(), Value::I64(item_count));
     Value::Map(map)
 }
 
-fn item_count(facade: &EntityFacade, vault_id: &str) -> Result<usize, moqui_lib::error::Error> {
-    Ok(find(facade, ITEM)?.eq("vaultId", Value::string(vault_id)).list()?.len())
+fn item_count(facade: &EntityFacade, vault_id: &str) -> Result<i64, moqui_lib::error::Error> {
+    find(facade, ITEM)?.eq("vaultId", Value::string(vault_id)).count()
 }
 
 /// `list#Vaults`: the vaults the caller is a member of at their current key version, and their single-secret vaults.
@@ -356,8 +357,8 @@ fn list_vaults(_params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("vaultList", Value::List(listed))]))
 }
 
-/// `get#Vault`: to a member (or a single-secret vault's owner): the vault, its member-list chain and current members,
-/// and the caller's own wraps of every key version they hold; a single-secret vault's wrapped key to its owner.
+/// `get#Vault`: to a member (or a single-secret vault's owner): the vault, its member-list chain and current members, who
+/// left it and is still in the member list (`leftUserIds`), and the caller's own wraps of every key version they hold; a single-secret vault's wrapped key to its owner.
 fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -377,10 +378,21 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
             .map(|row| field(row, "roleEnumId"))
             .unwrap_or_default()
     };
+    let people = members.iter().map(|row| field(row, "userId"));
+    let closed = moqui_core::user::closed_accounts(
+        facade,
+        people
+            .filter(|user_id| moqui_vault::keyversion::recovery_key_of(user_id).is_none())
+            .collect(),
+    )?;
     let member_list: Vec<Value> = members
         .iter()
         .map(|row| {
             let mut map = moqui_lib::object::ValueMap::default();
+            map.insert(
+                "accountClosed".to_string(),
+                Value::Bool(closed.contains(&field(row, "userId"))),
+            );
             for name in ["userId", "personalKeyId", "roleEnumId", "keyVersion", "ackedDate"] {
                 if let Some(given) = row.get(name) {
                     map.insert(name.to_string(), given.clone());
@@ -389,15 +401,21 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
             Value::Map(map)
         })
         .collect();
-    let entries: Vec<Json> = chain_entries(facade, &vault_id)?
-        .iter()
-        .map(moqui_vault::ops::shapes::key_version_json)
-        .collect();
+    let chain = chain_entries(facade, &vault_id)?;
+    let left = match chain.last() {
+        Some(latest) => crate::members::left_people(facade, &vault, latest)?,
+        None => BTreeSet::new(),
+    };
+    let entries: Vec<Json> = chain.iter().map(moqui_vault::ops::shapes::key_version_json).collect();
     let secret_wrap: Json = serde_json::from_str(&field(&vault, "secretWrap")).unwrap_or(Json::Null);
     Ok(out([
         ("vault", vault_json(&vault, &role, item_count(facade, &vault_id)?)),
         ("entries", value(&Json::Array(entries))),
         ("memberList", Value::List(member_list)),
+        (
+            "leftUserIds",
+            Value::List(left.into_iter().map(Value::string).collect()),
+        ),
         ("wraps", my_wraps(facade, &vault_id, &me)?),
         ("secretWrap", value(&secret_wrap)),
         // an operational vault's deposit key: its client checks the signature on each open (§3.2)
@@ -410,7 +428,8 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
 }
 
 /// `delete#Vault`: a manager (or a single-secret vault's owner) deletes the vault, its items and their history, its
-/// members, key versions and recovery sessions. Its events stay.
+/// members and key versions, its machine access and its leases, which end first wherever they are
+/// held; its open recoveries end. Its events stay. The items the server held a key of are answered to rotate at their source (`rotateItems`).
 fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -422,9 +441,29 @@ fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("Deleting an operational vault needs the VAULT_ADMIN permission"));
     }
     crate::common::require_recent_auth()?;
-    for entity in [crate::common::ITEM_PENDING, ITEM_HISTORY, ITEM, MEMBER, KEY_VERSION] {
-        let rows = find(facade, entity)?.eq("vaultId", Value::string(&vault_id)).list()?;
-        for row in rows.iter() {
+    let mut held = crate::machine::delete_for_deleted(facade, &vault_id, None)?;
+    let opened = crate::lease::end_for_deleted(facade, &vault_id, None)?;
+    // the lease rows go with the vault: the event keeps what the server had opened, also of items deleted before
+    let had_opened = events::naming("leases had opened: ", opened.values().cloned());
+    held.extend(opened.into_keys());
+    let mut items = find(facade, ITEM)?.eq("vaultId", Value::string(&vault_id));
+    for name in ["vaultItemId", "bindingKey", "itemName", "vaultItemTypeId"] {
+        items = items.select_field(name);
+    }
+    let rotate = crate::items::rotate_at_source(items.list()?.iter(), &held);
+    // each by its key alone: the bodies are not read to be deleted
+    for (entity, key) in [
+        (crate::common::ITEM_PENDING, ["vaultItemId", "pendingId"].as_slice()),
+        (ITEM_HISTORY, &["vaultItemId", "revision"]),
+        (ITEM, &["vaultItemId"]),
+        (MEMBER, &[]),
+        (KEY_VERSION, &[]),
+    ] {
+        let mut rows = find(facade, entity)?.eq("vaultId", Value::string(&vault_id));
+        for name in key {
+            rows = rows.select_field(name);
+        }
+        for row in rows.list()?.iter() {
             row.delete(facade)?;
         }
     }
@@ -438,5 +477,17 @@ fn delete_vault(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
-    Ok(out([("vaultId", Value::string(vault_id))]))
+    // each a row of its own, as many as name them all
+    for detail in had_opened {
+        events::write(
+            facade,
+            Event {
+                kind: "VeVaultDeleted",
+                vault_id: Some(&vault_id),
+                detail: Some(detail),
+                ..Event::default()
+            },
+        )?;
+    }
+    Ok(out([("vaultId", Value::string(vault_id)), ("rotateItems", rotate)]))
 }

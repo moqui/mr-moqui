@@ -139,12 +139,13 @@ fn an_item_key_or_body_moved_to_another_item_vault_or_version_fails() {
     let mut rng = TestRng::new("vault-items");
     let vault_key = new_vault_key(&mut rng);
     let item_key = new_item_key(&mut rng);
-    let wrapped = wrap_item_key(&vault_key, &item_key, item(None), &mut rng);
-    let body = seal_item_body(&item_key, item(None), br#"{"v":1,"type":"login"}"#, &mut rng).unwrap();
+    let wrapped = wrap_item_key(&vault_key, &item_key, 1, item(None), &mut rng);
+    let body = seal_item_body(&item_key, item(None), 1, br#"{"v":1,"type":"login"}"#, &mut rng).unwrap();
     assert_eq!(unwrap_item_key(&vault_key, &wrapped, item(None)).unwrap(), item_key);
+    let opened = open_item_body(&item_key, item(None), &body).unwrap();
     assert_eq!(
-        &open_item_body(&item_key, item(None), &body).unwrap()[..],
-        br#"{"v":1,"type":"login"}"#
+        (opened.revision, &opened.json[..]),
+        (1, &br#"{"v":1,"type":"login"}"#[..])
     );
     for moved in [
         ItemRef {
@@ -191,8 +192,8 @@ fn an_operational_item_under_another_type_binding_or_name_fails() {
     let mut rng = TestRng::new("vault-operational");
     let vault_key = new_vault_key(&mut rng);
     let item_key = new_item_key(&mut rng);
-    let wrapped = wrap_item_key(&vault_key, &item_key, item(Some(LABEL)), &mut rng);
-    let body = seal_item_body(&item_key, item(Some(LABEL)), b"{}", &mut rng).unwrap();
+    let wrapped = wrap_item_key(&vault_key, &item_key, 1, item(Some(LABEL)), &mut rng);
+    let body = seal_item_body(&item_key, item(Some(LABEL)), 1, b"{}", &mut rng).unwrap();
     assert_eq!(
         unwrap_item_key(&vault_key, &wrapped, item(Some(LABEL))).unwrap(),
         item_key
@@ -287,8 +288,8 @@ fn a_rotation_rewraps_item_keys_and_makes_a_new_deposit_key() {
     let old_key = new_vault_key(&mut rng);
     let item_key = new_item_key(&mut rng);
     let old_item = item(Some(LABEL));
-    let wrapped = wrap_item_key(&old_key, &item_key, old_item, &mut rng);
-    let body = seal_item_body(&item_key, old_item, b"{}", &mut rng).unwrap();
+    let wrapped = wrap_item_key(&old_key, &item_key, 1, old_item, &mut rng);
+    let body = seal_item_body(&item_key, old_item, 1, b"{}", &mut rng).unwrap();
     let (old_deposit, _) = new_deposit_key(&old_key, "vault-1", 2, signer, &mut rng).unwrap();
     let me = Recipient {
         user_id: "manager",
@@ -316,8 +317,8 @@ fn a_rotation_rewraps_item_keys_and_makes_a_new_deposit_key() {
     };
     let rewrapped = &rotated.item_keys[0].1;
     assert_eq!(
-        unwrap_item_key(&rotated.vault_key, rewrapped, new_item).unwrap(),
-        item_key
+        unwrap_dated_item_key(&rotated.vault_key, rewrapped, new_item).unwrap(),
+        (item_key.clone(), 1)
     );
     assert!(open_item_body(&item_key, new_item, &body).is_ok());
     assert_eq!(

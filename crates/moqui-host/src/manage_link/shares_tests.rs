@@ -201,6 +201,7 @@ fn each_share_is_sealed_to_one_holder_only_and_confirmed_by_that_holder() {
         &ShareValue {
             instance_id: "prod-1".to_string(),
             instance_name: String::new(),
+            link_fingerprint: set.link_fingerprint.clone(),
             set_id: set.set_id.clone(),
             index: 3,
             of: 3,
@@ -220,4 +221,35 @@ fn each_share_is_sealed_to_one_holder_only_and_confirmed_by_that_holder() {
     // a replaced holder makes a new set due
     assert!(!holder_replaced(&set, &holders));
     assert!(holder_replaced(&set, &holders[..2]));
+    // and so does another link key: the holders filed this one
+    let fingerprint = |key: &SigningKey| managed::link_fingerprint(key.verifying_key().as_bytes());
+    assert!(!link_changed(&set, &fingerprint(&link)));
+    assert!(link_changed(&set, &fingerprint(&SigningKey::random(&mut OsRng))));
+}
+
+/// The held shares of an automatic init go to the holders, and a new split where none is held and none ever went; a set
+/// that went is made again when it was refused for good, and its holders are looked at once a link.
+#[test]
+fn a_share_set_is_due_when_no_holder_has_one() {
+    let sent = |refused| {
+        Some(ShareSet {
+            refused,
+            ..ShareSet::default()
+        })
+    };
+    for (set, held, count, check_holders, why) in [
+        (None, true, 5, false, Some(Due::Held)),
+        (None, false, 5, false, Some(Due::NeverSent)),
+        (None, false, 0, true, None),
+        (sent(true), true, 5, false, Some(Due::Held)),
+        (sent(true), false, 5, false, Some(Due::Replaced)),
+        (sent(false), true, 5, false, None),
+        (sent(false), false, 5, true, Some(Due::Replaced)),
+    ] {
+        assert_eq!(
+            due(set.as_ref(), held, count, check_holders),
+            why,
+            "{set:?} {held} {count}"
+        );
+    }
 }

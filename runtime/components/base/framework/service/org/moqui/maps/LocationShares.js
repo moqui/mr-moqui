@@ -134,14 +134,16 @@ const activeAudience = shareId => Array.from(find(AUDIENCE).condition("locationS
  * current. A membership row written by anyone else (an administrator, an app or household organizer, with whatever
  * dates or stamps) adds nobody, and a member taken out drops out at once. Reopening the same period can let
  * the same person back. Deleting the period drops the snapshot, even if the id is subsequently reused.
- * With userId, that user only. A legacy snapshot with no period id needs the owner to add the group again.
+ * With userId, that user only; with reachedBy, those reached by that time (epoch millis). A legacy snapshot with no
+ * period id needs the owner to add the group again.
  */
-function groupEntryUserIds(row, userId) {
+function groupEntryUserIds(row, userId, reachedBy) {
     let snapshot = find(AUDIENCE_MEMBER).condition("locationShareId", row.locationShareId).condition("audienceSeqId", row.audienceSeqId)
     if (userId) snapshot = snapshot.condition("userId", userId)
     const held = new Map()
-    for (const member of snapshot.selectField("userId,userGroupMemberId").list())
-        if (member.userGroupMemberId) held.set(member.userId, member.userGroupMemberId)
+    for (const member of snapshot.selectField("userId,userGroupMemberId,reachedDate").list())
+        if (member.userGroupMemberId && (reachedBy == null || (millis(member.reachedDate ?? row.fromDate) ?? 0) <= reachedBy))
+            held.set(member.userId, member.userGroupMemberId)
     if (!held.size) return []
     const current = find(GROUP_MEMBER)
         .condition("userGroupId", row.userGroupId)
@@ -210,15 +212,17 @@ const groupCheckFailed = () => ({reasonCode: "GROUP_CHECK_FAILED"})
  * The users a chat room entry reaches now (LsaChatRoom): the room's current members (not left, the room not out of their
  * sight by a block or the spam filter), read at each read and push, so a person who joins is reached at the next one
  * with no audience row written, and one who leaves, is taken out or blocks the room is not; never the owner, and nobody
- * the owner blocked or who blocked the owner. With userId, that user only.
+ * the owner blocked or who blocked the owner. With userId, that user only; with reachedBy, those who had joined by that
+ * time (epoch millis).
  */
-function roomEntryUserIds(share, row, userId) {
+function roomEntryUserIds(share, row, userId, reachedBy) {
     if (blank(row.chatRoomId)) return []
     let members = find(CHAT_MEMBER).condition("chatRoomId", row.chatRoomId).condition("leftDate", null).condition("filterEnumId", null)
     if (userId) members = members.condition("userId", userId)
     const ids = Array.from(
         new Set(
-            Array.from(members.selectField("userId").list())
+            Array.from(members.selectField("userId,joinedDate").list())
+                .filter(member => reachedBy == null || (millis(member.joinedDate) ?? 0) <= reachedBy)
                 .map(member => member.userId)
                 .filter(id => id && id !== share.ownerUserId)
         )
@@ -232,13 +236,17 @@ function roomEntryUserIds(share, row, userId) {
     return ids.filter(id => !blocked.has(id) && !blockers.has(id))
 }
 
-/** The users a share reaches now: its users whose entries are not revoked, its groups' members and its rooms' members as above, but its owner. */
-function currentUserIds(share) {
+/**
+ * The users a share reaches now: its users whose entries are not revoked, its groups' members and its rooms' members as
+ * above, but its owner. With reachedBy (epoch millis), those of them it had reached by then.
+ */
+function currentUserIds(share, reachedBy) {
     const ids = new Set()
     for (const row of activeAudience(share.locationShareId)) {
+        if (reachedBy != null && (millis(row.fromDate) ?? 0) > reachedBy && row.audienceTypeEnumId !== "LsaUserGroup") continue
         if (row.audienceTypeEnumId === "LsaUser" && row.userId) ids.add(row.userId)
-        if (row.audienceTypeEnumId === "LsaUserGroup" && row.userGroupId) for (const id of groupEntryUserIds(row)) ids.add(id)
-        if (row.audienceTypeEnumId === "LsaChatRoom" && row.chatRoomId) for (const id of roomEntryUserIds(share, row)) ids.add(id)
+        if (row.audienceTypeEnumId === "LsaUserGroup" && row.userGroupId) for (const id of groupEntryUserIds(row, null, reachedBy)) ids.add(id)
+        if (row.audienceTypeEnumId === "LsaChatRoom" && row.chatRoomId) for (const id of roomEntryUserIds(share, row, null, reachedBy)) ids.add(id)
     }
     ids.delete(share.ownerUserId)
     return Array.from(ids)
@@ -274,12 +282,22 @@ function reachedAt(share, userId) {
 }
 
 /**
- * A latest position as a viewer reached at `reached` may see it: only one the server received from then on (its
- * receive time, never the device's observedDate: an approximate share's minute and a device's fast clock would both
- * shift that), shown with its observedDate as ever.
+ * The earliest time a position may have been taken at for a viewer reached at `reached`: that time, or its minute for an
+ * approximate share, whose positions have the minute they were taken in.
  */
-function latestSince(latest, reached) {
+const takenFrom = (share, reached) => (share.precisionEnumId === "LspApproximate" ? Math.floor(reached / MINUTE) * MINUTE : reached)
+
+/** The latest a viewer may have been reached to be sent a position taken at `observed` (takenFrom, the other way). */
+const reachedByOf = (share, observed) => (share.precisionEnumId === "LspApproximate" ? observed + MINUTE - 1 : observed)
+
+/**
+ * A latest position as a viewer reached at `reached` may see it: only one the server received from then on (a device's
+ * fast clock does not make an earlier one later) and the device took from then on (one it kept while it had no network
+ * comes later than it was taken), shown with its observedDate as ever.
+ */
+function latestSince(share, latest, reached) {
     if (!latest || reached == null || latest.receivedDate == null || latest.receivedDate < reached) return null
+    if (latest.observedDate == null || latest.observedDate < takenFrom(share, reached)) return null
     const shown = Object.assign({}, latest)
     delete shown.receivedDate
     return shown
@@ -1008,8 +1026,9 @@ const BATCH_MAX = 500
  * report#Positions: the positions a device kept while it had no network, sent in one batch, under report#Position's
  * rules for the share and the device. The batch counts as one report for the rate (429). Each position is checked
  * alone and taken in the order of its time: one not later than the newest the share took is a duplicate (a batch sent
- * again after a lost answer), one that is not valid is dropped; neither refuses the rest. Each one taken goes on the
- * share's trail when it keeps one; the newest becomes its LocationLatest and is pushed, once. Out: statusCode, taken,
+ * again after a lost answer), one that is not valid is dropped; neither refuses the rest. Those taken go on the share's
+ * trail when it keeps one, at the pace of single reports: one nearer to the point before it than half of
+ * min-interval-seconds is left out of the trail; the newest becomes its LocationLatest and is pushed, once. Out: statusCode, taken,
  * duplicates, dropped, throughDate (the newest time the batch held, taken or not: the device lets go of all up to it)
  * and thruDate.
  */
@@ -1039,6 +1058,9 @@ function reportBatch(p) {
     let newest = latest && latest.observedDate != null ? millis(latest.observedDate) : null
     let cell = approximated ? lastCellOf(share, now) || latest : null
     let last = null
+    // the time of the last trail point: the latest position is one, or as near to one as the pace allows
+    let trailed = newest
+    const trailGap = (setting("min-interval-seconds", 5) * 1000) / 2
     let taken = 0
     let duplicates = 0
     let dropped = 0
@@ -1080,7 +1102,10 @@ function reportBatch(p) {
         last = {position, values, approximated}
         newest = position.observed
         taken++
-        if (share.keepTrail === "Y") keepTrailPoint(share, position, values, now)
+        if (share.keepTrail === "Y" && (trailed == null || position.observed - trailed >= trailGap)) {
+            keepTrailPoint(share, position, values, now)
+            trailed = position.observed
+        }
     }
     if (last) {
         keepPosition(share, last, now, null, true)
@@ -1155,13 +1180,14 @@ function keepPosition(share, taken, now, source, trailKept) {
         )
         .createOrUpdate()
     if (share.keepTrail === "Y" && !trailKept) keepTrailPoint(share, position, values, now)
-    const reached = currentUserIds(share)
+    // whom the share had reached when it was taken: one kept by a device with no network may come long after
+    const reached = currentUserIds(share, reachedByOf(share, position.observed))
     push(
         share,
         reached,
         Object.assign({event: "position", observedDate: position.observed, approximate: approximated, source}, values)
     )
-    // its XMPP contacts as they are at this report: one added later gets only what is received after
+    // its XMPP contacts as they are at this report: one added later gets only what is taken and received after
     pushXmppPosition(share, position)
 }
 
@@ -1293,8 +1319,8 @@ function takePosition(share, p, now, latest, cellBase) {
  * active share of another owner whose audience has the caller as an XMPP contact, its last stored position as its push
  * had it (pushXmppPosition): its latest from the device or the mesh radio (LocationLatest), or an approximate share's cell
  * from the owner's XMPP app (LocationXmppLatest), the newer received. An exact position from the XMPP app is never stored,
- * so none of it is sent. Only one received since the caller's XMPP entry was added, as a contact added later gets only the
- * pushes after it.
+ * so none of it is sent. Only one taken and received since the caller's XMPP entry was added, as a contact added later
+ * gets only the pushes after it.
  */
 function xmppLast() {
     const me = ec.user.userId
@@ -1316,7 +1342,8 @@ function xmppLast() {
         if (share.takeXmppLocation === "Y") stored.push(find(XMPP_LATEST).condition("locationShareId", shareId).one())
         const shown = stored
             .filter(row => row && row.latitude != null && row.longitude != null)
-            .filter(row => millis(row.receivedDate) != null && millis(row.receivedDate) >= reached)
+            .filter(row => millis(row.receivedDate) != null && millis(row.receivedDate) >= reached
+                && millis(row.observedDate) != null && millis(row.observedDate) >= takenFrom(share, reached))
             .sort((a, b) => millis(b.receivedDate) - millis(a.receivedDate))[0]
         if (!shown) continue
         positions.push({
@@ -1333,9 +1360,10 @@ function xmppLast() {
     return {positionList: positions}
 }
 
-/** A position the share took, to its XMPP contacts as they are now, with the share's end (for the session's own end). */
+/** A position the share took, to its XMPP contacts added by the time it was taken, with the share's end (for the session's own end). */
 function pushXmppPosition(share, position) {
-    pushXmpp(share, xmppUserIds(share), {
+    const reachedBy = reachedByOf(share, position.observed)
+    pushXmpp(share, xmppUserIds(share, activeAudience(share.locationShareId).filter(row => (millis(row.fromDate) ?? 0) <= reachedBy)), {
         event: "position",
         thruDate: millis(share.thruDate),
         observedDate: position.observed,
@@ -1718,7 +1746,7 @@ function findShared() {
     const shareList = shares.map(share =>
         Object.assign(viewerView(share, now), {
             ownerName: (owners[share.ownerUserId] || {}).name || share.ownerUserId,
-            latest: latestSince(latest[share.locationShareId] || null, reach[share.locationShareId])
+            latest: latestSince(share, latest[share.locationShareId] || null, reach[share.locationShareId])
         })
     )
     return {shareList}
@@ -1729,21 +1757,24 @@ function get(p) {
     const now = nowMillis()
     const share = shareOf(p.shareId)
     const owner = share != null && share.ownerUserId === ec.user.userId
-    // a viewer is one the share's current audience reaches (reachedAt is that check too), and sees what the server
-    // received from when it first reached them on; the owner sees everything
+    // a viewer is one the share's current audience reaches (reachedAt is that check too), and sees what the device took
+    // and the server received from when it first reached them on; the owner sees everything
     const reached = !share || owner || !isActive(share, now) ? null : reachedAt(share, ec.user.userId)
     if (!share || (!owner && reached == null)) return notFound()
     const view = owner ? ownerView(share, now) : viewerView(share, now)
     if (!owner) view.ownerName = (namesOf([share.ownerUserId])[share.ownerUserId] || {}).name || share.ownerUserId
     const latestRow = isActive(share, now) ? find(LATEST).condition("locationShareId", share.locationShareId).one() : null
-    const latest = owner ? positionOf(latestRow, now) : latestSince(receivedPositionOf(latestRow, now), reached)
+    const latest = owner ? positionOf(latestRow, now) : latestSince(share, receivedPositionOf(latestRow, now), reached)
     const pageSize = Math.max(1, Math.min(TRAIL_PAGE_MAX, Number(p.trailPageSize) || 500))
     const pageIndex = Math.max(0, Number(p.trailPageIndex) || 0)
     let trailList = []
     let trailCount = 0
     if (share.keepTrail === "Y") {
         let trail = find(TRAIL).condition("locationShareId", share.locationShareId)
-        if (!owner) trail = trail.condition("receivedDate", "greater-equals", new Date(reached))
+        if (!owner)
+            trail = trail
+                .condition("observedDate", "greater-equals", new Date(takenFrom(share, reached)))
+                .condition("receivedDate", "greater-equals", new Date(reached))
         trailCount = trail.count()
         trailList = Array.from(
             trail
@@ -2206,9 +2237,9 @@ function linkRead(p) {
     }
     row.lastViewedDate = new Date(now)
     row.update()
-    // the reach rule: what the server received from when the link was added on
+    // the reach rule: what was taken and received from when the link was added on
     const latestRow = find(LATEST).condition("locationShareId", share.locationShareId).one()
-    const latest = latestSince(receivedPositionOf(latestRow, now), millis(row.fromDate) ?? now)
+    const latest = latestSince(share, receivedPositionOf(latestRow, now), millis(row.fromDate) ?? now)
     return {
         statusCode: 200,
         share: {

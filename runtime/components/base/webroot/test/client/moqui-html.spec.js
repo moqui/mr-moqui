@@ -453,6 +453,30 @@ feature("a #mode link that needs a recent sign-in is followed once the user conf
     },
 })
 
+feature("a pushed notification's toast has its link when it is one a page may follow, else its title alone", {
+    when() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html><head><meta name="moqui-notify" content="/notws"><script>
+            window.WebSocket = class { constructor() { window.socket = this; } send() {} };</script><script src="/js/moqui-html.js"></script></head>
+            <body><div id="toasts"></div></body></html>`)
+        page.waitFor(() => window.socket && window.socket.onmessage)
+        const shown = (link) => page.evaluate((link) => {
+            window.socket.onmessage({ data: JSON.stringify({ title: "Ready", type: "info", showAlert: true, link }) })
+            const toast = document.querySelector("#toasts").lastElementChild
+            const anchor = toast.querySelector("a[href]")
+            return { said: toast.textContent.includes("Ready"), href: anchor ? anchor.getAttribute("href") : null }
+        }, link)
+        const out = { path: shown("/apps/x"), web: shown("https://example.com/a"), script: shown("javascript:void(0)") }
+        page.close()
+        return out
+    },
+    then({ path, web, script }) {
+        path.said && path.href == "/apps/x"
+        web.href == "https://example.com/a"
+        script.said && script.href == null
+    },
+})
+
 // A page's own request with `reauth` (moqui.request: the SQL Runner, the data grid, ETL, the conf editor), which no form asks for:
 // an answer refused for want of a recent sign-in asks, and the request is sent once more; a cancel gives the page the refusal.
 const qvtRequest = qvtForm.replace("take(init.body);", () => `sent.push(url);

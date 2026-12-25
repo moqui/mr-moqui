@@ -22,6 +22,7 @@ fn names_print_as_they_are_and_controls_escaped() {
     for name in ["Bank of Zürich", "銀行", "بنك", "🔑 keys"] {
         assert_eq!(shown(name), name);
     }
+    assert_eq!(shown("a\u{200F}b\u{061C}"), "a\\u{200f}b\\u{61c}");
     assert_eq!(shown("two\nlines\tand a bell\u{7}"), "two\\nlines\\tand a bell\\u{7}");
     assert_eq!(clipped("a long issuer name", 6), "a long");
 }

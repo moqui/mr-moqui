@@ -166,7 +166,7 @@ function known(number, users, askApps) {
     .some((entry) => entryHolds(entry.phoneNumber, number))) return true
   if (find(SETTING).condition('mobileNumber', number).count() > 0) return true
   if (!askApps) return false
-  const account = users.map((userId) => one('moqui.security.UserAccount', { userId })).find((row) => row && row.disabled !== 'Y')
+  const account = users.map((userId) => one('moqui.security.UserAccount', { userId })).find((row) => row && ec.user.accountOpen(row.username))
   if (!account) return false
   ec.message.pushErrors()
   try {

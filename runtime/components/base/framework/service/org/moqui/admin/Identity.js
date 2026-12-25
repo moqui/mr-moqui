@@ -202,27 +202,43 @@ function moments(proposed) {
         for (const date of [ms(row.fromDate), ms(row.thruDate)]) if (date != null && date > now) dates.add(date)
     return Array.from(dates).sort((a, b) => a - b)
 }
+// The later moments an administrator is one no more already: the end date of the account or of the ADMIN membership.
+function departures(proposed) {
+    const now = nowMs()
+    const dates = new Set()
+    for (const userId of candidates(proposed)) {
+        const ends = ms(one("moqui.security.UserAccount", {userId})?.terminateDate)
+        // the account works through its end date (unusable)
+        if (ends != null && ends >= now) dates.add(ends + 1)
+        for (const row of rows(MEMBER, {userGroupId: ADMIN_GROUP, userId})) if (ms(row.thruDate) > now) dates.add(ms(row.thruDate))
+    }
+    return Array.from(dates).sort((a, b) => a - b)
+}
 
 // Whether the change keeps a usable administration path: allowed, with the paths before and after (counts only, no names), or
-// refused with ADMINISTRATION_PATH and the reason. A change on an instance that had no path is not refused for it.
+// refused with ADMINISTRATION_PATH and the reason. A change on an instance that had no path is not refused for it. It keeps one
+// also after each administrator leaves whose end is set already, where there would be one without the change.
 function administrationPath(proposed = {}) {
     const context = {clientIp: String(ec.user.getClientIp() || ""), flows: enabledFlows(proposed), groups: new Map()}
-    const before = countPaths(nowMs(), {}, Object.assign({}, context, {flows: enabledFlows(), groups: new Map()}))
+    const stored = Object.assign({}, context, {flows: enabledFlows(), groups: new Map()})
+    const before = countPaths(nowMs(), {}, stored)
+    const refusal = at => ({
+        allowed: false,
+        reasonCode: "ADMINISTRATION_PATH",
+        reason:
+            "This change would leave no administrator who can sign in" +
+            (at > nowMs() ? " from " + new Date(at).toISOString() : "") +
+            ": keep another member of ADMIN who is enabled, can authenticate, meets the factor requirement and is admitted from your address",
+        pathsBefore: before,
+        pathsAfter: 0
+    })
     let after = before
     for (const at of moments(proposed)) {
         after = countPaths(at, proposed, context)
-        if (before > 0 && after === 0)
-            return {
-                allowed: false,
-                reasonCode: "ADMINISTRATION_PATH",
-                reason:
-                    "This change would leave no administrator who can sign in" +
-                    (at > nowMs() ? " from " + new Date(at).toISOString() : "") +
-                    ": keep another member of ADMIN who is enabled, can authenticate, meets the factor requirement and is admitted from your address",
-                pathsBefore: before,
-                pathsAfter: 0
-            }
+        if (before > 0 && after === 0) return refusal(at)
     }
+    for (const at of departures(proposed))
+        if (countPaths(at, proposed, context) === 0 && countPaths(at, {}, stored) > 0) return refusal(at)
     return {allowed: true, reasonCode: null, reason: null, pathsBefore: before, pathsAfter: after}
 }
 
@@ -673,9 +689,52 @@ function endedKeyCount(endedKeys, endedGrants) {
     return keys.size + endedGrants.filter(grant => !keys.has(grant.loginKey)).length
 }
 
+// The account's login keys. Its devices' that are in date are held for the transaction first, in the order a renewal holds
+// them (device_key_chain in user/login.rs): one under way is waited for, and the key it made is among them.
+function heldLoginKeys(userId) {
+    const held = new Set()
+    for (let more = true; more; ) {
+        const keys = Array.from(
+            find(LOGIN_KEY, {userId, scope: "account"})
+                .condition("thruDate", "greater-than", ec.user.nowTimestamp)
+                .orderBy("fromDate")
+                .forNoKeyUpdate(ec.transaction.transactionInPlace)
+                .list()
+        )
+        more = keys.some(row => !held.has(row.loginKey))
+        for (const row of keys) held.add(row.loginKey)
+    }
+    return rows(LOGIN_KEY, {userId})
+}
+
+// The stored hashes of the keys of the device whose key is loginKey, among keys (the account's rows): that key, those its
+// renewals replaced and those that replaced it.
+function keysOfDevice(keys, loginKey) {
+    const line = new Set(loginKey ? [loginKey] : [])
+    for (let size = 0; size !== line.size; ) {
+        size = line.size
+        for (const row of keys) {
+            if (!row.description?.startsWith(renewedMark)) continue
+            const pair = [row.loginKey, row.description.slice(renewedMark.length)]
+            if (pair.some(key => line.has(key))) pair.forEach(key => line.add(key))
+        }
+    }
+    return line
+}
+
+// The keys for one service made on the device whose key was loginKey that still sign in (UserLoginKey.madeByLoginKey), as
+// rows of leftOfAccount: one may be for another machine, so ending the device ends none.
+function leftOfDevice(userId, loginKey) {
+    const keys = rows(LOGIN_KEY, {userId})
+    const device = keysOfDevice(keys, loginKey)
+    return keys
+        .filter(row => row.madeByLoginKey && device.has(row.madeByLoginKey) && before("thruDate")(row))
+        .map(row => ({kind: "scopedKey", id: row.loginKey, name: row.deviceName || row.scope, where: row.scope}))
+}
+
 // End the account's login keys, all or the one credentialId (its stored hash): with the MCP OAuth grant the one belongs to
-// and every key of it, so its client cannot refresh, and with the keys a renewal of it replaced, still in their grace. All
-// but keptKey, when it is given.
+// and every key of it, so its client cannot refresh, and with the other keys of its device, those its renewals replaced and
+// those that replaced it. All but keptKey, when it is given.
 function endLoginKeys(userId, credentialId, keptKey = null) {
     const given = credentialId ? one(LOGIN_KEY, {loginKey: credentialId}) : null
     const grants = endMcpGrants(
@@ -683,17 +742,14 @@ function endLoginKeys(userId, credentialId, keptKey = null) {
         grant =>
             !credentialId || grant.loginKey === credentialId || given?.description === mcpGrantMark + grant.mcpOAuthGrantId
     )
-    const meant = new Set(credentialId ? [credentialId] : [])
     const marks = new Set(grants.map(grant => mcpGrantMark + grant.mcpOAuthGrantId))
+    // read again after the grants ended (endMcpGrants)
+    const keys = heldLoginKeys(userId)
+    const meant = keysOfDevice(keys, credentialId)
     const ended = []
-    // read again after the grants ended (endMcpGrants), newest first so a chain of renewals is followed in one pass
-    for (const row of rows(LOGIN_KEY, {userId}).sort((a, b) => (ms(b.fromDate) ?? 0) - (ms(a.fromDate) ?? 0))) {
-        const description = row.description || ""
-        const isMeant = !credentialId || meant.has(row.loginKey) || marks.has(description) ||
-            (description.startsWith(renewedMark) && meant.has(description.slice(renewedMark.length)))
-        if (!isMeant || (keptKey && row.loginKey === keptKey)) continue
-        meant.add(row.loginKey)
-        if ((ms(row.thruDate) ?? Infinity) <= nowMs()) continue
+    for (const row of keys) {
+        if (credentialId && !meant.has(row.loginKey) && !marks.has(row.description || "")) continue
+        if ((keptKey && row.loginKey === keptKey) || (ms(row.thruDate) ?? Infinity) <= nowMs()) continue
         row.set("thruDate", ec.user.nowTimestamp)
         row.update()
         ended.push(row.loginKey)
@@ -703,20 +759,32 @@ function endLoginKeys(userId, credentialId, keptKey = null) {
 }
 
 // The kinds that are rows an account holds and one write ends, for one account and for them all: each entity with the field
-// that names the account, which rows are current and what ends them. A shared device is its display account's, whoever
-// registered it.
+// that names the account, the fields read (the key, and what is asked of a row: a secret is read by none of it), which rows
+// are current and what ends them. A shared device is its display account's, whoever registered it.
 const unset = field => row => !row[field]
 const before = field => row => (ms(row[field]) ?? Infinity) > nowMs()
 const revokedNow = () => ({revokedDate: ec.user.nowTimestamp})
 const revokedByMe = () => ({revokedDate: ec.user.nowTimestamp, revokedByUserId: ec.user.userId})
 const heldRows = {
-    fastTokens: [["moqui.xmpp.XmppFastToken", "userId", before("expireDate"), () => ({expireDate: ec.user.nowTimestamp})]],
-    deviceCredentials: [["moqui.security.DeviceCredential", "displayUserId", unset("revokedDate"), revokedByMe]],
-    passDelegations: [["moqui.security.public.DelegatedSession", "userId", unset("revokedDate"), revokedNow]],
-    ingestKeys: [["moqui.monitor.IngestKey", "userId", row => row.revoked !== "Y", () => ({revoked: "Y"})]],
+    fastTokens: [
+        ["moqui.xmpp.XmppFastToken", "userId", "fastTokenId,userId,expireDate", before("expireDate"),
+            () => ({expireDate: ec.user.nowTimestamp})]
+    ],
+    deviceCredentials: [
+        ["moqui.security.DeviceCredential", "displayUserId", "deviceCredentialId,displayUserId,revokedDate", unset("revokedDate"),
+            revokedByMe]
+    ],
+    passDelegations: [
+        ["moqui.security.public.DelegatedSession", "userId", "delegatedSessionId,userId,revokedDate", unset("revokedDate"), revokedNow]
+    ],
+    ingestKeys: [
+        ["moqui.monitor.IngestKey", "userId", "ingestKeyId,userId,revoked", row => row.revoked !== "Y", () => ({revoked: "Y"})]
+    ],
     shareLinks: [
-        ["moqui.resource.ResourceShare", "createdByUserId", row => !!row.linkTokenHash && !row.revokedDate, revokedNow],
-        ["moqui.chat.ChatInviteLink", "createdByUserId", unset("revokedDate"), revokedByMe]
+        ["moqui.resource.ResourceShare", "createdByUserId", "resourceShareId,createdByUserId,linkTokenHash,revokedDate",
+            row => !!row.linkTokenHash && !row.revokedDate, revokedNow],
+        ["moqui.chat.ChatInviteLink", "createdByUserId", "chatInviteLinkId,createdByUserId,revokedDate", unset("revokedDate"),
+            revokedByMe]
     ]
 }
 
@@ -724,16 +792,18 @@ const heldRows = {
 // thrown. The number ended, or with countOnly how many it would end, writing nothing.
 function endHeldRows(kind, userId, onError, countOnly = false) {
     let ended = 0
-    for (const [entity, ownerField, live, set] of heldRows[kind])
-        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError, countOnly)
+    for (const [entity, ownerField, fields, live, set] of heldRows[kind])
+        ended += endRows(entity, userId ? {[ownerField]: userId} : {}, live, set(), onError, countOnly, fields)
     return ended
 }
 
 // Each row of entity under conditions that live() holds current gets the fields of set; one that cannot be written is given
-// to onError and the rest go on, or with none thrown. The number ended; with countOnly nothing is written.
-function endRows(entity, conditions, live, set, onError, countOnly = false) {
+// to onError and the rest go on, or with none thrown. The number ended; with countOnly nothing is written. fields are the ones
+// read, the key among them, or null for the whole row.
+function endRows(entity, conditions, live, set, onError, countOnly = false, fields = null) {
     let ended = 0
-    for (const row of rows(entity, conditions)) {
+    const read = fields ? Array.from(find(entity, conditions).selectFields(fields).list()) : rows(entity, conditions)
+    for (const row of read) {
         if (!live(row)) continue
         if (countOnly) {
             ended++
@@ -902,7 +972,7 @@ function revokeAccountAccess(p) {
         if (!recent) return {revokedCounts: {}, failedKinds: [], leftList: [], reasonCode: "reauthRequired"}
     }
     const {counts, failed} = endAccess(userId, kinds, single ? text(p.credentialId) || null : null, !single)
-    const leftList = single ? [] : leftOfAccount(userId)
+    const leftList = !single ? leftOfAccount(userId) : p.credentialId ? leftOfDevice(userId, text(p.credentialId)) : []
     // logged first, so what was ended leaves a trace when the audit row cannot be written
     ec.logger.warn(
         "Account access of " +
@@ -913,7 +983,7 @@ function revokeAccountAccess(p) {
             JSON.stringify(counts) +
             ")" +
             (failed.length ? ", not revoked: " + failed.join(", ") : "") +
-            (leftList.length ? ", left: " + JSON.stringify(leftList.map(row => row.kind + " " + row.id)) : "") +
+            (leftList.length ? ", left: " + JSON.stringify(leftList.map(row => row.kind + " " + (row.kind === "scopedKey" ? row.name : row.id))) : "") +
             (reason ? ": " + reason : "")
     )
     // the evidence of it (impl-admin P17): the kinds and how many of each, never a credential
@@ -1146,16 +1216,26 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
             notEnded("an MCP OAuth grant of " + grant.userId + " was not revoked", error)
         )
         const ended = []
-        for (const row of rows(LOGIN_KEY, {}).filter(before("thruDate"))) {
-            try {
-                row.set("thruDate", now)
-                row.update()
-                endKeyUses(row.loginKey, row.userId)
-                ended.push(row.loginKey)
-            } catch (error) {
-                notEnded("a login key of " + row.userId + " was not ended", error)
+        // read again until none is new: a renewal under way as its device's key was ended made one more. The devices' keys
+        // first, the oldest of them first, as a renewal takes them (heldLoginKeys)
+        const tried = new Set()
+        const devices = row => ((row.scope || "account") === "account" ? 0 : 1)
+        const left = () =>
+            rows(LOGIN_KEY, {})
+                .filter(row => before("thruDate")(row) && !tried.has(row.loginKey))
+                .sort((a, b) => devices(a) - devices(b) || (ms(a.fromDate) ?? 0) - (ms(b.fromDate) ?? 0))
+        for (let keys = left(); keys.length; keys = left())
+            for (const row of keys) {
+                tried.add(row.loginKey)
+                try {
+                    row.set("thruDate", now)
+                    row.update()
+                    endKeyUses(row.loginKey, row.userId)
+                    ended.push(row.loginKey)
+                } catch (error) {
+                    notEnded("a login key of " + row.userId + " was not ended", error)
+                }
             }
-        }
         return endedKeyCount(ended, grants)
     }
     if (kind === "appPasswords") return endAll(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})
@@ -1178,11 +1258,13 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         return ended
     }
     if (kind === "meshRadios") {
-        if (countOnly) return rows(MESH_ADDRESS, {thruDate: null}).filter(row => row.userId).length
+        // not the whole rows, which have the apps' command keys
+        const radios = Array.from(find(MESH_ADDRESS, {thruDate: null}).selectFields("chatAddressId,userId").list())
+        if (countOnly) return radios.filter(row => row.userId).length
         let ended = 0
         const mesh = ec.resource.script("component://framework/service/org/moqui/chat/Mesh.js")
         const users = new Set(
-            rows(MESH_ADDRESS, {thruDate: null})
+            radios
                 .concat(rows("moqui.chat.ChatAddressLinkCode", {usedDate: null}).filter(before("expireDate")))
                 .map(row => row.userId)
                 .filter(Boolean)
@@ -1213,7 +1295,7 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         )
     if (kind === "factorRecoveries") {
         const open = ["FrecRequested", "FrecReady"]
-        if (countOnly) return rows("moqui.security.FactorRecovery", {}).filter(row => open.includes(row.statusId)).length
+        if (countOnly) return find("moqui.security.FactorRecovery", {}).condition("statusId", "in", open).count()
         return cancelFactorRecoveries(null, logged)
     }
     if (kind === "callLinks")

@@ -127,6 +127,9 @@ fn fixture(name: &str) -> Fixture {
             <agent-tool name="party" authz-action="view"><in-parameters><parameter name="partyId"/><parameter name="storeId"/>
                 <parameter name="kind"/></in-parameters>
                 <actions><script>return {partyId, storeId, kind}</script></actions></agent-tool>
+            <agent-tool name="offer" authz-action="view"><in-parameters><parameter name="partyId"/></in-parameters>
+                <actions><service-call name="agenttools.Tools.get#Offer" in-map="context" out-map="context"/>
+                    <script>return {partyId, price, note: ec.context.get('note')}</script></actions></agent-tool>
             <widgets><label text="guarded"/></widgets></screen>"#,
     );
     // a parent that refuses a record, over a screen whose own always-actions clear the errors
@@ -214,7 +217,10 @@ fn fixture(name: &str) -> Fixture {
             <in-parameters><parameter name="id" required="true"/><parameter name="description"/></in-parameters>
             <out-parameters><parameter name="made"/><parameter name="as"/></out-parameters>
             <actions><set field="as" from="description"/><service-call name="create#moqui.basic.EnumerationType" in-map="{enumTypeId: id}"/><set field="made" from="id"/></actions>
-            </service></services>"#,
+            </service>
+            <service verb="get" noun="Offer" authz-action="view"><in-parameters><parameter name="partyId"/></in-parameters>
+                <out-parameters><parameter name="price"/><parameter name="note"/></out-parameters>
+                <actions><set field="price" value="12"/></actions></service></services>"#,
     );
     write(
         "screen-extend/agenttools/screen/Root/Board.xml",
@@ -633,6 +639,19 @@ fn a_guard_sees_what_a_call_gives_and_the_screens_own_values_stand() {
         }
         assert_eq!(run(json!({"partyId": "MINE"}), json!({})).unwrap()["partyId"], "MINE");
         assert_eq!(run(json!({}), json!({"storeId": "STORE"})).unwrap()["storeId"], "STORE");
+    });
+}
+
+/// What a service's answer leaves out is empty in a tool's actions, as in a transition's, whatever the page has under that
+/// name; what the call gives and the service takes stays.
+#[test]
+fn a_services_answer_stands_for_the_pages_value_of_its_name() {
+    let fixture = fixture("answer");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let page = json!({"price": "1", "note": "the page's"});
+        let answer = fixture.run("/Guarded", "offer", &page, &json!({"partyId": "MINE"}));
+        assert_eq!(answer.unwrap(), json!({"partyId": "MINE", "price": "12", "note": null}));
     });
 }
 

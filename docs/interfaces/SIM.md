@@ -59,6 +59,9 @@ left by their owner, archived, unmapped, and their texts removed by retention wi
 `chat@sim-sync` false refuses the check-in and every post (`syncOff`), and the client config's `features.simSync` is
 false, so the phone offers nothing.
 
+While an administrator keeps a user's SIM bridge disabled (System, Chat Bridges), its phone's check-in and that of a new
+install of the user's answer `syncOff`, and the phone's posts `bridgeDisabled`.
+
 ## Which threads
 
 Every thread of the phone's SIMs, once the sync is on: the import posts them all, a thread whole before the next, and

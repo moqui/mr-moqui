@@ -80,7 +80,9 @@ was still active, is finished by the next run. A version it replaces is never de
 
 **Emergency.** `moqui operator rotate PURPOSE --emergency`: the versions before stop verifying at once, on every member;
 one of `session` or `all` ends every session and the SSH connections signed in by a password, one of `xmpp-upload` revokes its addresses, and the command lists the
-outside credentials to change. An encryption key is never dropped by it, since the data still needs it.
+outside credentials to change. It says when some sessions were not ended (as Keys does); end those with
+`moqui operator end-links`, which with no option also ends every link, invitation and code that was handed out
+([Ending access](Credentials.md#ending-access)). An encryption key is never dropped by it, since the data still needs it.
 
 ## The other keys
 

@@ -97,8 +97,8 @@ pub(super) fn serving(factory: &Arc<ExecutionContextFactory>, ask: &Ask, uid: u3
 
 /// `body` on a thread with the stack scripts need: a command's own thread declares none.
 fn on_script_thread<T: Send + 'static>(body: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
-    script::spawn_script_thread("moqui-end-links".to_string(), STACK, body)
-        .map_err(|err| Error::new("could not start the thread of the command").with_source(err))?
+    script::spawn_script_thread("moqui-operator".to_string(), STACK, body)
+        .map_err(|err| Error::new("could not start the command's thread").with_source(err))?
         .join()
         .unwrap_or_else(|_| Err(Error::new("the command failed, see the log")))
 }
@@ -121,39 +121,33 @@ fn end(factory: &Arc<ExecutionContextFactory>, ask: &Ask, uid: u32) -> Result<Va
 ///
 /// The database is not there, is used by something else, or does not open; the seal is not open; or as [`serving`].
 pub(super) fn stopped(runtime: &Path, framework: &Path, ask: &Ask, uid: u32) -> Result<Value, Error> {
-    crate::logging::install();
-    let (runtime, framework, ask) = (runtime.to_path_buf(), framework.to_path_buf(), ask.clone());
-    // as a framework thread, leaving the context runs none of the calls that were queued
-    on_script_thread(framework_thread(move || {
-        on_stopped(&runtime, &framework, ask.dry_run, |factory, _| end(factory, &ask, uid))
-    }))
+    let ask = ask.clone();
+    with_stopped(runtime, framework, ask.dry_run, move |factory| end(factory, &ask, uid))
 }
 
-/// `moqui operator keyring-reset PURPOSE|all --accept` with no server running, as [`stopped`]: the way on where the server
-/// does not start, as the database's keys and stored secrets are of a seal that is lost.
+/// `work` with the database and the seal of the runtime at `runtime`, whose server is stopped, on a thread of its own;
+/// `reads` when it changes nothing, so no table is made either.
 ///
 /// # Errors
 ///
-/// As [`stopped`], or the reset is refused.
-pub(super) fn reset_stopped(runtime: &Path, framework: &Path, purpose: String) -> Result<Value, Error> {
+/// The database is not there, is used by something else, or does not open; the seal is not open; or as `work`.
+pub(super) fn with_stopped(
+    runtime: &Path,
+    framework: &Path,
+    reads: bool,
+    work: impl FnOnce(&Arc<ExecutionContextFactory>) -> Result<Value, Error> + Send + 'static,
+) -> Result<Value, Error> {
     crate::logging::install();
     let (runtime, framework) = (runtime.to_path_buf(), framework.to_path_buf());
-    on_script_thread(framework_thread(move || {
-        on_stopped(&runtime, &framework, false, |_, facade| {
-            let ring = moqui_core::seal::keyring::ring()
-                .filter(|ring| ring.keeper.is_unsealed())
-                .ok_or_else(|| Error::new("this runtime's seal is not open"))?;
-            super::commands::reset(&ring.keeper, facade, &purpose).map_err(|err| Error::new(err.to_string()))
-        })
-    }))
+    // as a framework thread, leaving the context runs none of the calls that were queued
+    on_script_thread(framework_thread(move || on_stopped(&runtime, &framework, reads, work)))
 }
 
-/// `work` on the database of a stopped server; with `reads` it only counts.
 fn on_stopped(
     runtime: &Path,
     framework: &Path,
     reads: bool,
-    work: impl FnOnce(&Arc<ExecutionContextFactory>, &EntityFacade) -> Result<Value, Error>,
+    work: impl FnOnce(&Arc<ExecutionContextFactory>) -> Result<Value, Error>,
 ) -> Result<Value, Error> {
     crate::embedded_checksum::verify(runtime)?;
     // no thread for calls or jobs; the seal opens as for `moqui load`: by itself, or asked for at the terminal
@@ -193,7 +187,7 @@ fn on_database(
     db: &entity_db::EntityDb,
     pool: moqui_core::transaction::PoolConfig,
     reads: bool,
-    work: impl FnOnce(&Arc<ExecutionContextFactory>, &EntityFacade) -> Result<Value, Error>,
+    work: impl FnOnce(&Arc<ExecutionContextFactory>) -> Result<Value, Error>,
 ) -> Result<Value, Error> {
     alone(db)?;
     let facade = entity_facade::open_entity_facade_for_db(factory, db, pool)?;
@@ -225,7 +219,7 @@ fn on_database(
             )));
         }
     }
-    work(factory, &facade)
+    work(factory)
 }
 
 /// The embedded cluster of a stopped server, kept to this process while it works on it: a server started meanwhile, another

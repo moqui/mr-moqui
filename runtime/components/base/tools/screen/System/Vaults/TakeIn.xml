@@ -18,6 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
     vault worker (js/vault/VaultClient.js, its worker and wasm module loaded with integrity hashes, as the lease dialog
     does): the key passphrase opens the personal key there, the vault key opens through the member-list chain, and each
     deposited item's key is unwrapped with the deposit key's private half and wrapped by the vault key (deposit_adopt);
+    the page says first when the server's lease key is not the one the user checked, with its fingerprint to compare, and
+    a deposit that key did not sign, or another than the one checked did, is taken in only when they say so;
     only that wrapped key comes back here (take#VaultDeposit, a member who may write). The passphrase and every key stay
     in the worker; no body crosses. TakeIn.tui.json: the terminal says where to do it. -->
 <!-- hemp: tools:outline/Vaults -->
@@ -54,11 +56,12 @@ along with this software (see the LICENSE.md file). If not, see
                 const deposited = Array.from(vault('list#VaultItems', {vaultId}).itemList || [])
                     .filter(item => item.itemKeyWrapEnumId === 'VwDeposit')
                     .map(item => ({vaultItemId: item.vaultItemId, revision: item.revision, keyVersion: item.keyVersion,
-                        wrappedItemKey: item.wrappedItemKey, vaultItemTypeId: item.vaultItemTypeId, bindingKey: item.bindingKey,
-                        itemName: item.itemName}))
+                        wrappedItemKey: item.wrappedItemKey, depositSignature: item.depositSignature, vaultItemTypeId: item.vaultItemTypeId, bindingKey: item.bindingKey,
+                        itemName: item.itemName, bodyHash: item.bodyHash}))
+                const leaseKey = vault('get#VaultLeaseKey')
                 ec.web.sendJsonResponse({vaultName: got.vault.vaultName, keyVersion: got.vault.keyVersion, roleEnumId: got.vault.roleEnumId,
                     entries: got.entries, wraps: got.wraps, depositWrappedPrivate: got.depositWrappedPrivate || null, deposited,
-                    keyChecks: vault('list#KeyChecks').keyCheckList, personal: vault('get#PersonalKey'),
+                    keyChecks: vault('list#KeyChecks').keyCheckList, leaseKey: leaseKey.leaseKey, leaseKeyFingerprint: leaseKey.fingerprint, personal: vault('get#PersonalKey'),
                     integrity: {client: sri('VaultClient.js'), worker: sri('VaultWorker.js'), wasm: sri('moqui_vault.wasm')}})
             } catch (err) {
                 ec.message.clearErrors()
@@ -76,11 +79,20 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- one item's key the worker wrapped by the vault key -->
+    <!-- a key check the worker signed (the lease key's, after its fingerprint was compared), JSON text -->
+    <transition name="storeCheck" method="post">
+        <actions><script><![CDATA[
+            ec.service.sync().name('org.moqui.security.VaultServices.store#KeyCheck').requireNewTransaction(true).parameter('check', JSON.parse(check || '{}')).call()
+            if (ec.message.hasError()) { const errors = ec.message.getErrorsString(); ec.message.clearErrors(); ec.web.sendJsonResponse({errors}) }
+            else ec.web.sendJsonResponse({keyChecks: ec.service.sync().name('org.moqui.security.VaultServices.list#KeyChecks').requireNewTransaction(true).call().keyCheckList})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- one item's key the worker wrapped by the vault key, and what the worker found of who deposited it -->
     <transition name="take" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.security.VaultServices.take#VaultDeposit').requireNewTransaction(true)
-                .parameters({vaultItemId, expectedRevision, keyVersion, wrappedItemKey}).call()
+                .parameters({vaultItemId, expectedRevision, keyVersion, wrappedItemKey, origin}).call()
             if (ec.message.hasError()) { const errors = ec.message.getErrorsString(); ec.message.clearErrors(); ec.web.sendJsonResponse({errors}) }
             else ec.web.sendJsonResponse({revision: out.revision})
         ]]></script></actions>

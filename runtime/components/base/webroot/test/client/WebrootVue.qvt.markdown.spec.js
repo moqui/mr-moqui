@@ -52,6 +52,115 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootVue.qvt.markdown.page.js",
 })
 
+// moqui.mermaid.run (m-mermaid, an m-markdown fence, the Assist canvas) with what a diagram may load: each kind with an
+// address of this site, which is shown, and with one of another host. The page's policy refuses what is not of this site
+// before a request is made, and says so in an event: none may come.
+feature("a diagram shows this site's images and asks nothing of another host while it is drawn", {
+    when() {
+        const page = browser.newPage()
+        page.allowProblems(/diagram|mermaid/i)
+        page.setContent(`<!doctype html><html><head><script>
+            window.asked = [];
+            document.addEventListener("securitypolicyviolation", (event) => window.asked.push(event.blockedURI));</script>
+            <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self'; frame-src 'none'; style-src 'self' 'unsafe-inline'">
+            </head><body><script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script></body></html>`)
+        page.evaluate(() => {
+            const own = "/files/component/webroot/screen/webroot/images/pwa-icon-192.png"
+            const far = "https://far.example/a.png"
+            const kinds = {
+                node: (at) => `flowchart LR\n  a@{ img: "${at}", label: "Picture", w: 60, h: 60, constraint: "on" } --> b`,
+                nodeLines: (at) => `flowchart LR\n  a@{\n    label: 'Picture'\n    img: ${at}\n  }\n  a --> b`,
+                label: (at) => `flowchart LR\n  a["<img src='${at}' alt='Picture' width='20' height='20'> words"] --> b`,
+                edge: (at) => `flowchart LR\n  a -- "<img src='${at}' alt='Picture' width='20' height='20'> words" --> b`,
+                participant: (at) => `sequenceDiagram\n  participant a\n  properties a: {"icon": "${at}"}\n  a->>b: hello`,
+                style: (at) => `stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(${at}),color:#ff0000\n  class a x`,
+                person: (at) => `C4Context\n  Person(a, "Words")\n  UpdateElementStyle(a, $bgColor="url(${at})", $borderColor="red")`,
+            }
+            // the same in the ways of writing an address that a text can hide it by; all of another host
+            const hidden = {
+                slashes: "flowchart LR\n  a@{ img: \"//far.example/a.png\", label: \"Picture\" } --> b",
+                escapedKey: "flowchart LR\n  a@{ \"\\x69mg\": \"https://far.example/a.png\", label: \"Picture\" } --> b",
+                escapedValue: "flowchart LR\n  a@{ img: \"\\x68ttps://far.example/a.png\", label: \"Picture\" } --> b",
+                entity: "flowchart LR\n  a[\"<img src='https#58;//far.example/a.png' alt='Picture'> words\"] --> b",
+                htmlEntity: "flowchart LR\n  a[\"<img src='&#104;ttps://far.example/a.png' alt='Picture'> words\"] --> b",
+                markdown: "flowchart LR\n  a[\"`![Picture](https://far.example/a.png) <img src=https://far.example/a.png alt=Picture>`\"] --> b",
+                labelStyle: "flowchart LR\n  a[\"<span style='background:url(https://far.example/a.png)'>words</span>\"] --> b",
+                media: "flowchart LR\n  a[\"<video src='https://far.example/v.mp4' poster='https://far.example/a.png'></video><audio src='https://far.example/a.mp3'></audio>\"] --> b",
+                svg: "flowchart LR\n  a[\"<svg width='9' height='9'><image href='https://far.example/a.png' width='9' height='9'></image></svg> words\"] --> b",
+                styleEscape: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:u\\72l(https://far.example/a.png),color:#ff0000\n  class a x",
+                styleEntity: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:#117;rl(https://far.example/a.png),color:#ff0000\n  class a x",
+                generic: "classDiagram\n  class A {\n    +List~img src=https://far.example/a.png~ x\n  }",
+                theme: "%%{init: {\"themeCSS\": \".node { background: url(https://far.example/a.png) }\"}}%%\nflowchart LR\n  a --> b",
+                font: "%%{init: {\"fontFamily\": \"x; background: url(https://far.example/a.png)\"}}%%\nflowchart LR\n  a --> b",
+                quoted: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(\"https://far.example/a)b.png\"),color:#ff0000\n  class a x",
+                quotedSingle: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url('https://far.example/a)b.png'),color:#ff0000\n  class a x",
+                imageSet: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:image-set(\"https://far.example/a)b.png\" 1x),color:#ff0000\n  class a x",
+                imageSetSingle: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:-webkit-image-set('https://far.example/a)b.png' 1x),color:#ff0000\n  class a x",
+                notClosed: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(\"https://far.example/a.png\n  class a x",
+                own: `stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(${own}),color:#ff0000\n  class a x`,
+                semicolon: "stateDiagram-v2\n  [*] --> a\n  classDef x color:#ff0000,background-image:u;rl(https://far.example/a.png)\n  class a x",
+                directive: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:u%%{wrap}%%rl(https://far.example/a.png)\n  class a x",
+                nodeEntity: "flowchart LR\n  a@{ img: \"https#58;//far.example/a.png\", label: \"Picture\" } --> b",
+                nodeMarks: "flowchart LR\n  a@{ img: \"https\uFB02\u00B0\u00B058\u00B6\u00DF//far.example/a.png\", label: \"Picture\" } --> b",
+                front: "---\nconfig:\n  themeVariables:\n    xyChart:\n      backgroundColor: \"url(https://far.example/a.png)\"\n---\nxychart-beta\n  x-axis [a, b]\n  bar [1, 2]",
+                purify: "%%{init: {\"dompurifyConfig\": {\"FORBID_TAGS\": []}}}%%\nflowchart LR\n  a[\"<img src='https://far.example/a.png'> words\"] --> b",
+            }
+            // diagrams with nothing to load, some with words that look like it
+            const plain = {
+                front: "\n---\ntitle: Orders\nconfig:\n  theme: forest\n---\nflowchart LR\n  a --> b",
+                theme: "%%{init: {\"theme\": \"base\", \"themeVariables\": {\"primaryColor\": \"#ffcc00\"}}}%%\nflowchart LR\n  a --> b",
+                click: "flowchart LR\n  a --> b\n  click a \"https://far.example/page\" \"Open\"",
+                address: "flowchart LR\n  a[\"see https://far.example/page?x=1 or upload image(s)\"] --> b\n  style a fill:#f9f,stroke:#333;",
+                fragment: "stateDiagram-v2\n  [*] --> a\n  classDef x fill:url(#shade),color:#ff0000\n  class a x",
+                fragmentQuoted: "%%{init: {\"themeCSS\": \".node rect { filter: url('#shade'); }\"}}%%\nflowchart LR\n  a --> b",
+                methods: "classDiagram\n  class A {\n    +url()\n    +image(String name)\n  }",
+                icon: "flowchart LR\n  a[\"fa:fa-truck Ship\"] --> b",
+                math: "flowchart LR\n  a[\"$$\\frac{1}{2}$$\"] --> b",
+            }
+            const draw = async (text) => {
+                const node = document.createElement("pre")
+                node.textContent = text
+                document.body.appendChild(node)
+                const before = window.asked.length
+                await moqui.mermaid.run([node], { theme: "default" }).catch(() => null)
+                await new Promise((done) => setTimeout(done, 60))
+                const images = Array.from(node.querySelectorAll("img, image")).map((el) => el.getAttribute("src") || el.getAttribute("href") || el.getAttribute("xlink:href"))
+                return { drawn: !!node.querySelector("svg"), images, asked: window.asked.slice(before),
+                    css: /url\([^)]*(far\.example|pwa-icon)/.test(node.innerHTML), words: Array.from(node.querySelectorAll("foreignObject"), (el) => el.textContent).join(" ") || node.textContent.trim() }
+            }
+            ;(async () => {
+                const out = { own: {}, far: {}, hidden: {}, plain: {} }
+                for (const [name, text] of Object.entries(kinds)) { out.own[name] = await draw(text(own)); out.far[name] = await draw(text(far)) }
+                for (const [name, text] of Object.entries(hidden)) out.hidden[name] = await draw(text)
+                for (const [name, text] of Object.entries(plain)) out.plain[name] = await draw(text)
+                // the policy does tell: a picture of another host the page itself shows
+                const before = window.asked.length
+                const image = new Image()
+                image.src = far
+                await new Promise((done) => setTimeout(done, 100))
+                out.told = window.asked.length - before
+                window.out = out
+            })()
+        })
+        const out = page.waitFor(() => window.out)
+        page.close()
+        return out
+    },
+    then({ own, far, hidden, plain, told }) {
+        told == 1
+        // a picture of this site is shown, one of another left out with its words kept; an address in CSS leaves the text as it is
+        const names = (of, test) => Object.keys(of).filter((name) => test(of[name])).join()
+        names(own, (one) => one.drawn && one.images.length && one.images.every((src) => src.endsWith("pwa-icon-192.png"))) == "edge,label,node,nodeLines,participant"
+        names(far, (one) => one.drawn && !one.images.length) == "edge,label,node,nodeLines,participant"
+        far.node.words.includes("Picture") && far.label.words.includes("[Picture] words") && far.edge.words.includes("[Picture] words")
+        names(own, (one) => !one.drawn) == "person,style" && names(far, (one) => !one.drawn) == "person,style"
+        names(far, (one) => one.asked.length) == "" && names(hidden, (one) => one.asked.length) == ""
+        names(hidden, (one) => one.drawn) == "entity,generic,htmlEntity,markdown,media,purify,slashes,svg"
+        names(plain, (one) => !one.drawn || one.asked.length) == ""
+        hidden.theme.words.startsWith("%%{init:")
+    },
+})
+
 // From WebrootCode.spec.js, merged here to share a spec run.
 // The code editor's helpers and the vendored CodeMirror bundle, in the page. Was js/WebrootCode.test.js.
 

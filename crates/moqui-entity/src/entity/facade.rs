@@ -673,10 +673,41 @@ impl EntityFacade {
         }
     }
 
-    /// Whether a data load may write the keyring row `row` ([`FieldKeySource::check_key_row`]); any, with no key source.
+    /// Whether a data load may write the keyring row `row` ([`FieldKeySource::check_key_row`]); any, with no key
+    /// source, and one that is here already with the same key: a server keeps the rows of another seal it was given,
+    /// and its own snapshots have them.
     pub(crate) fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error> {
         let source = read(&self.inner.field_key_source).clone();
-        source.map_or(Ok(()), |source| source.check_key_row(row))
+        source.map_or(Ok(()), |source| {
+            source
+                .check_key_row(row)
+                .or_else(|refused| if self.has_key_row(row)? { Ok(()) } else { Err(refused) })
+        })
+    }
+
+    /// Whether the keyring row `row` is in the database as it is given, but for what is no part of the key: its dates
+    /// and its count of writes.
+    fn has_key_row(&self, row: &super::value::EntityValue) -> Result<bool, Error> {
+        const KEY: [&str; 7] = [
+            "purpose",
+            "generation",
+            "stateCode",
+            "wrappedKey",
+            "verifyUntilMillis",
+            "previousUntilMillis",
+            "floorGeneration",
+        ];
+        let text = |row: &super::value::EntityValue, name: &str| {
+            row.get(name)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default()
+        };
+        let here = self
+            .find(super::data_writer::KEYRING_ENTITY)?
+            .eq("secretKeyringId", Value::string(text(row, "secretKeyringId")))
+            .use_cache(false)
+            .one()?;
+        Ok(here.is_some_and(|here| KEY.iter().all(|name| text(&here, name) == text(row, name))))
     }
 
     /// Whether a key source is set ([`Self::set_field_key_source`]).
@@ -1354,7 +1385,7 @@ pub trait FieldKeySource: Send + Sync {
     ///
     /// # Errors
     ///
-    /// It does not open here, and why: it is another instance's.
+    /// It does not open here, and why: it is another instance's, or from before a new root key.
     fn check_key_row(&self, row: &super::value::EntityValue) -> Result<(), Error>;
 }
 

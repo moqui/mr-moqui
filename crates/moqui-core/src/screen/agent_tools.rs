@@ -1258,9 +1258,7 @@ fn perform(
     let errors = OwnErrors::begin();
     let messages_before = ExecutionContext::with_current(|ec| ec.message().messages().len()).unwrap_or(0);
     let _context = IsolatedContext::push();
-    for (name, value) in page {
-        script::set_context_name(name, value.clone())?;
-    }
+    let _frames = render::push_request_values(page, info, None)?;
     let _web = crate::web::install_with(page.clone(), String::new());
     let facade = ScreenFacade::of(factory);
     let mode = render::DEFAULT_MODE.to_string();

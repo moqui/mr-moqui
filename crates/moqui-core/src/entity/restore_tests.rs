@@ -143,7 +143,7 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
     let refused = load_entity_data(&foreign, path.to_str().unwrap(), &LoadOptions::default()).unwrap_err();
     let reason = error_chain(&refused);
     assert!(
-        reason.contains("another instance's") && !reason.contains("keyring-reset"),
+        reason.contains("another instance's, or is from before a new root key") && !reason.contains("keyring-reset"),
         "{reason}"
     );
     assert_eq!(read_secret(&foreign, "R9").as_deref(), Some("its own"));
@@ -167,6 +167,27 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
     );
     assert_eq!(read_secret(&foreign, "R9").as_deref(), Some("its own"));
     assert_eq!(read_secret(&foreign, "R1"), None);
+
+    // a row of another seal that this database has already is no failure of its own snapshot, and a changed one is
+    let mut kept = foreign.make_value("moqui.security.SecretKeyring").unwrap();
+    kept.set("secretKeyringId", Value::string("field.other"));
+    kept.set("purpose", Value::string("field"));
+    kept.set("generation", Value::I64(1));
+    kept.set("stateCode", Value::string("decrypt-only"));
+    kept.set("wrappedKey", Value::string("a2VwdA=="));
+    kept.create(&foreign).unwrap();
+    let mut writer = EntityDataWriter::new(&foreign);
+    writer.entity_name("moqui.security.SecretKeyring");
+    writer.full(true);
+    let (own, _) = writer.text().unwrap();
+    assert!(own.contains("field.other"), "{own}");
+    std::fs::write(&path, &own).unwrap();
+    let loaded = load_entity_data(&foreign, path.to_str().unwrap(), &restore).unwrap();
+    assert!(loaded.failures.is_empty(), "{loaded:?}");
+    std::fs::write(&path, own.replace("a2VwdA==", "b3RoZXI=")).unwrap();
+    let loaded = load_entity_data(&foreign, path.to_str().unwrap(), &restore).unwrap();
+    assert_eq!(loaded.failures.len(), 1, "{loaded:?}");
+    assert_eq!(read_secret(&foreign, "R9").as_deref(), Some("its own"));
 
     let only_value = backup
         .lines()

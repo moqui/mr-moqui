@@ -766,6 +766,301 @@ fn a_renewed_device_is_listed_once_and_its_old_key_ends_with_the_new_one() {
         !live(&twice) && !live(&once) && !live(&phone),
         "each key the sign-out's key replaced ended"
     );
+
+    // signed out by a key it no longer uses (a device list read before the renewal): the key it has now ends too
+    let tablet = crate::user::issue_device_key("keys.renew", "Tablet").unwrap();
+    let now_used = renew(&renew(&tablet));
+    let (_, errors) = call_as(
+        "keys.renew",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&tablet)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(!live(&now_used) && !live(&tablet));
+    crate::user::internal_login_user("keys.renew").unwrap();
+    assert_eq!(
+        crate::user::renew_device_key(&now_used).unwrap(),
+        None,
+        "a device signed out is not renewed"
+    );
+    crate::user::logout().unwrap();
+}
+
+/// A client that did not get a renewal's answer renews again with the key it has: it is one device still, listed by the
+/// newest key, and the key of the first answer ends with the grace, or with the device's sign-out.
+#[test]
+fn a_device_that_renews_again_goes_on_with_one_key() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.again"));
+        row.set("username", Value::string("keys.again"));
+        row.create(&facade).unwrap();
+    }
+    let hash = |key: &str| crate::user::hash_login_key(key).unwrap();
+    let ends_at = |key: &str| {
+        let _authz = context.disable_authz();
+        let row = facade
+            .find("moqui.security.UserLoginKey")
+            .unwrap()
+            .eq("loginKey", Value::string(hash(key)))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap();
+        row.get("thruDate").and_then(crate::user::value_millis).unwrap()
+    };
+    let renew = |key: &str| {
+        crate::user::internal_login_user("keys.again").unwrap();
+        let (renewed, _) = crate::user::renew_device_key(key).unwrap().unwrap();
+        crate::user::logout().unwrap();
+        renewed
+    };
+    let key = crate::user::issue_device_key("keys.again", "Laptop").unwrap();
+    let unanswered = renew(&key);
+    let renewed = renew(&key);
+    let within_grace = crate::user::now_millis() + 11 * 60 * 1000;
+    assert!(ends_at(&key) < within_grace && ends_at(&unanswered) < within_grace);
+    assert!(ends_at(&renewed) > within_grace, "the new key has a full life");
+    let listed = call_as("keys.again", "get#UserDeviceKeys", &[]).0;
+    let devices = maps(&listed, "deviceList");
+    assert_eq!(devices.len(), 1, "one device: {devices:?}");
+    assert_eq!(devices[0]["loginKey"], hash(&renewed));
+    crate::user::internal_login_user("keys.again").unwrap();
+    assert!(crate::user::revoke_login_key(&key).unwrap());
+    crate::user::logout().unwrap();
+    let now = crate::user::now_millis();
+    assert!([&key, &unanswered, &renewed].iter().all(|key| ends_at(key) <= now));
+}
+
+/// A key for one service made on a device names it, through its renewals: signing the device out leaves the key, as it may
+/// be another machine's, and names it.
+#[test]
+fn a_device_signed_out_names_the_keys_made_on_it() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string("keys.maker"));
+        row.set("username", Value::string("keys.maker"));
+        row.create(&facade).unwrap();
+    }
+    let hash = |key: &str| crate::user::hash_login_key(key).unwrap();
+    let device = crate::user::issue_device_key("keys.maker", "Laptop").unwrap();
+    crate::user::login_user_key(&device).unwrap();
+    let made = crate::user::get_scoped_key("git", "Build host").unwrap();
+    let (renewed, _) = crate::user::renew_device_key(&device).unwrap().unwrap();
+    crate::user::logout().unwrap();
+    let (out, errors) = call_as(
+        "keys.maker",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&renewed)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    let keys = maps(&out, "madeKeyList");
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert_eq!(keys[0]["loginKey"], hash(&made));
+    assert_eq!(keys[0]["deviceName"], "Build host");
+    assert_eq!(keys[0]["scope"], "git");
+    // it goes on, listed under its own name, until it is ended itself
+    let listed = call_as("keys.maker", "get#UserDeviceKeys", &[]).0;
+    assert_eq!(maps(&listed, "deviceList").len(), 1);
+    let (out, errors) = call_as(
+        "keys.maker",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&made)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    assert!(maps(&out, "madeKeyList").is_empty());
+}
+
+/// The keys of the devices of one user in a test: a look at a key's row, and its end.
+struct Keys<'a> {
+    facade: &'a EntityFacade,
+    context: &'a ExecutionContext,
+}
+
+impl Keys<'_> {
+    fn user(&self, user_id: &str) {
+        let _authz = self.context.disable_authz();
+        let mut row = self.facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", Value::string(user_id));
+        row.set("username", Value::string(user_id));
+        row.create(self.facade).unwrap();
+    }
+
+    fn row(&self, key: &str) -> Option<crate::entity::EntityValue> {
+        let _authz = self.context.disable_authz();
+        self.facade
+            .find("moqui.security.UserLoginKey")
+            .unwrap()
+            .eq("loginKey", Value::string(crate::user::hash_login_key(key).unwrap()))
+            .use_cache(false)
+            .one()
+            .unwrap()
+    }
+
+    fn live(&self, key: &str) -> bool {
+        self.row(key)
+            .and_then(|row| row.get("thruDate").and_then(crate::user::value_millis))
+            .is_some_and(|thru| thru > crate::user::now_millis())
+    }
+
+    /// The key ended a second ago.
+    fn end(&self, key: &str) {
+        let mut row = self.row(key).unwrap();
+        let _authz = self.context.disable_authz();
+        row.set("thruDate", crate::user::stamp_value(crate::user::now_millis() - 1000));
+        row.update(self.facade).unwrap();
+    }
+}
+
+fn renewed(key: &str) -> String {
+    crate::user::renew_device_key(key).unwrap().unwrap().0
+}
+
+/// A key for one service made with a key that a renewal had replaced is still its device's once that key's row is gone.
+#[test]
+fn a_key_made_with_a_replaced_key_stays_its_devices() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    let keys = Keys {
+        facade: &facade,
+        context: &context,
+    };
+    keys.user("keys.late");
+    let first = crate::user::issue_device_key("keys.late", "Laptop").unwrap();
+    crate::user::login_user_key(&first).unwrap();
+    let second = renewed(&first);
+    let third = renewed(&second);
+    let made = crate::user::get_scoped_key("git", "Build host").unwrap();
+    keys.end(&first);
+    keys.end(&second);
+    // the next key made clears the rows that ended
+    crate::user::issue_device_key("keys.late", "Phone").unwrap();
+    assert!(keys.row(&first).is_none() && keys.row(&second).is_none());
+    crate::user::logout().unwrap();
+    let hash = |key: &str| crate::user::hash_login_key(key).unwrap();
+    let (out, errors) = call_as(
+        "keys.late",
+        "revoke#UserDeviceKey",
+        &[("loginKey", Value::string(hash(&third)))],
+    );
+    assert!(errors.is_empty(), "{errors}");
+    let named = maps(&out, "madeKeyList");
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0]["loginKey"], hash(&made));
+}
+
+/// A device whose newest key ended alone (a password change keeps the key it is made with, no other) goes on from the key
+/// it has. A renewal undone with its transaction leaves no key, and what the device registered names the key it had.
+#[test]
+fn a_device_left_with_a_replaced_key_renews_it() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    let keys = Keys {
+        facade: &facade,
+        context: &context,
+    };
+    keys.user("keys.kept");
+    let kept = crate::user::issue_device_key("keys.kept", "Phone").unwrap();
+    crate::user::login_user_key(&kept).unwrap();
+    let ended = renewed(&kept);
+    keys.end(&ended);
+    let next = renewed(&kept);
+    assert!(keys.live(&next) && !keys.live(&ended));
+    // the line goes on from there
+    let last = renewed(&next);
+    assert!(keys.live(&last));
+
+    // what the device registered names its key: after a renewal that is undone the one it had, then its new one
+    let registered = [
+        (
+            "moqui.security.user.WebPushSubscription",
+            "webPushSubscriptionId",
+            "loginKey",
+        ),
+        ("moqui.security.UserAppPassword", "appPasswordId", "deviceLoginKey"),
+    ];
+    for (entity, id, field) in registered {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value(entity).unwrap();
+        row.set(id, Value::string("KEPT"));
+        row.set("userId", Value::string("keys.kept"));
+        row.set(field, Value::string(crate::user::hash_login_key(&last).unwrap()));
+        row.create(&facade).unwrap();
+    }
+    let names = |key: &str| {
+        let _authz = context.disable_authz();
+        for (entity, id, field) in registered {
+            let row = facade.find(entity).unwrap().eq(id, Value::string("KEPT")).one();
+            let named = row.unwrap().unwrap().get(field).map(to_plain_string);
+            assert_eq!(named, Some(crate::user::hash_login_key(key).unwrap()), "{entity}");
+        }
+    };
+    let undone = std::cell::RefCell::new(String::new());
+    let tx = facade.transactions_for("moqui.security.UserLoginKey").unwrap();
+    let out = tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+        *undone.borrow_mut() = renewed(&last);
+        Err::<(), _>(crate::context::Error::new("undone").into())
+    });
+    assert!(out.is_err());
+    assert!(keys.row(&undone.borrow()).is_none());
+    assert!(keys.live(&last));
+    names(&last);
+    names(&renewed(&last));
+    crate::user::logout().unwrap();
+}
+
+/// A sign-out of the device while its key is renewed waits for the renewal and ends the key it made too.
+#[test]
+fn a_sign_out_waits_for_a_renewal_and_ends_its_key() {
+    let facade = crate::testing::open_with_row_locks(&[("user_login_key", "login_key")], 8);
+    let context = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    crate::service::load_definitions().unwrap();
+    let keys = Keys {
+        facade: &facade,
+        context: &context,
+    };
+    keys.user("keys.both");
+    let key = crate::user::issue_device_key("keys.both", "Phone").unwrap();
+    crate::user::login_user_key(&key).unwrap();
+    let factory = std::sync::Arc::clone(context.factory());
+    let given = key.clone();
+    let tx = facade.transactions_for("moqui.security.UserLoginKey").unwrap();
+    let (made, sign_out) = tx
+        .run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+            let made = renewed(&key);
+            let (tell, told) = std::sync::mpsc::channel();
+            let sign_out = std::thread::spawn(move || {
+                let context = factory.new_context();
+                let _entered = context.enter();
+                crate::user::internal_login_user("keys.both").unwrap();
+                tell.send(()).unwrap();
+                assert!(crate::user::revoke_login_key(&given).unwrap());
+            });
+            told.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!sign_out.is_finished(), "it waits for the renewal");
+            Ok((made, sign_out))
+        })
+        .unwrap();
+    sign_out.join().unwrap();
+    assert!(!keys.live(&made) && !keys.live(&key), "the device keeps no key");
+    crate::user::logout().unwrap();
 }
 
 /// A key made for one service alone is not a device's: an MCP access token is not renewed as one, and it names its

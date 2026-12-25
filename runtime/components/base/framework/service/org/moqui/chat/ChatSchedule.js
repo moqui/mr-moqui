@@ -673,7 +673,8 @@ function senderName(event) {
     return account ? account.userFullName || account.username || event.senderUserId : event.senderUserId
   }
   if (event.senderActorId) {
-    const actor = (ec.service.sync().name(CHAT + 'get#ActorNames').parameter('chatActorIdList', [event.senderActorId]).disableAuthz().call()?.actorMap || {})[event.senderActorId]
+    const actor = (ec.service.sync().name(CHAT + 'get#ActorNames').parameter('chatActorIdList', [event.senderActorId])
+      .parameter('chatRoomId', event.chatRoomId).disableAuthz().call()?.actorMap || {})[event.senderActorId]
     if (actor) return actor.name
   }
   return ''

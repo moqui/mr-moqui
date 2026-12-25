@@ -473,9 +473,14 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
         .ok_or_else(|| Error::new("the entity facade is not installed"))?;
     let instance_id = ensure_instance_id(factory)?;
     let fingerprints = configured_fingerprints().map_err(|err| {
-        // the certificate is a stored secret by default: with a seal from before a new root key none of them opens
+        // the certificate is a stored secret by default: with a seal from before a new root key none of them opens, and
+        // one a restored database holds from before is refused until an operator takes it
         crate::seal::keyring::ring()
-            .and_then(|ring| crate::seal::keyring::earlier_seal(&ring.keeper, &facade))
+            .and_then(|ring| {
+                crate::seal::keyring::earlier_seal(&ring.keeper, &facade)
+                    .or_else(|| crate::seal::secrets::refused(&ring.keeper, &facade, "cluster-member@tls-cert"))
+                    .or_else(|| crate::seal::secrets::refused(&ring.keeper, &facade, "cluster-member@tls-key"))
+            })
             .unwrap_or(err)
     })?;
     let base_url = cluster_base_url(factory)?;

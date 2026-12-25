@@ -800,9 +800,24 @@ const endings = {
         })
     }
 }
+// An end date that passed closed an account with no change of it: the managers of its person's vaults are told now. What goes
+// wrong is logged, and the reminders go on.
+function tellVaultManagers() {
+    ec.message.pushErrors()
+    try {
+        ec.service.sync().name("org.moqui.security.VaultServices.tell#VaultManagers").disableAuthz().call()
+        if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+    } catch (error) {
+        ec.logger.error("The vaults' managers were not told of closed accounts: " + firstLine(error))
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
 // send#ExpiryReminders, the daily job: each credential once at each of the times, the nearest when several passed. One that
 // was made for less than such a time is not reminded of at it.
 function remind() {
+    tellVaultManagers()
     const now = nowMillis()
     find(NOTICE).condition("toldDate", "<", time(now - KEEP_DAYS * DAY)).deleteAll()
     find(MAIL).condition("mailDate", "<", time(now - KEEP_DAYS * DAY)).deleteAll()

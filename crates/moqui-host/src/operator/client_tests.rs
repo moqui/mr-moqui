@@ -16,7 +16,128 @@ use serde_json::json;
 
 use super::{
     answer_lines, end_links_lines, end_links_request, listener_lines, listener_request, recovery_lines, surface_lines,
+    write_private,
 };
+
+/// An exported file is its owner's alone, also over an earlier one that others could read, and nothing is left beside
+/// it.
+#[test]
+fn an_exported_file_is_its_owners_alone_over_an_earlier_one_too() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-client-export").unwrap();
+    let file = dir.join("bundle.json");
+    let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    write_private(&file, "first").unwrap();
+    assert_eq!(
+        (std::fs::read_to_string(&file).unwrap().as_str(), mode()),
+        ("first\n", 0o600)
+    );
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    write_private(&file, "second").unwrap();
+    assert_eq!(
+        (std::fs::read_to_string(&file).unwrap().as_str(), mode()),
+        ("second\n", 0o600)
+    );
+    let link = dir.join("link.json");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(write_private(&link, "third")
+        .unwrap_err()
+        .to_string()
+        .contains("name the file itself"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "second\n");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+    // what a stopped export left goes with the next one; one that may be running, and other names, stay
+    let left = |name: &str, hours: u64| {
+        let made = dir.join(name);
+        std::fs::create_dir(&made).unwrap();
+        std::fs::write(made.join("new"), "half a bundle").unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        std::fs::File::open(&made).unwrap().set_modified(at).unwrap();
+        made
+    };
+    let stopped = left(".moqui-export-0123456789abcdef", 1);
+    let kept = [left(".moqui-export-0123456789abcde0", 0), left(".moqui-export-mine", 1)];
+    std::os::unix::fs::symlink(&kept[1], dir.join(".moqui-export-0123456789abcde1")).unwrap();
+    // a directory named by a link is looked at too
+    let named = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-client-export").unwrap();
+    std::os::unix::fs::symlink(&dir, named.join("backups")).unwrap();
+    write_private(&named.join("backups/bundle.json"), "fourth").unwrap();
+    assert!(!stopped.exists());
+    assert!(kept.iter().all(|kept| kept.join("new").exists()));
+    let _ = std::fs::remove_dir_all(named);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The commands that take a passphrase, a share or a vault's keys make no core dump, on Linux are closed to their
+/// user's other processes, and say on standard error what they could not close: from their start, before they ask for
+/// one.
+#[test]
+fn a_command_that_takes_a_passphrase_is_hardened_from_its_start() {
+    const CHILD: &str = "MOQUI_TEST_HARDENED_COMMAND";
+    if let Ok(command) = std::env::var(CHILD) {
+        // refused for its usage, once it has started
+        assert!(crate::dispatch([command.as_str()]).is_err());
+        println!(
+            "core {:?}",
+            rustix::process::getrlimit(rustix::process::Resource::Core).current
+        );
+        #[cfg(target_os = "linux")]
+        println!("{:?}", rustix::process::dumpable_behavior().unwrap());
+        return;
+    }
+    let this = "operator::client::tests::a_command_that_takes_a_passphrase_is_hardened_from_its_start";
+    for command in ["operator", "vault"] {
+        for agents in [false, true] {
+            // with a core limit above none, where the host allows one
+            let mut child = std::process::Command::new("/bin/sh");
+            child
+                .args(["-c", "ulimit -S -c \"$(ulimit -H -c)\"; exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", this, "--nocapture"])
+                .env(CHILD, command)
+                .env_remove(moqui_core::seal::memory::AGENT_RUN);
+            if agents {
+                child.env(moqui_core::seal::memory::AGENT_RUN, "1");
+            }
+            let out = child.output().unwrap();
+            let (said, warned) = (
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+            assert!(said.contains("core Some(0)"), "{command}: {said}{warned}");
+            assert!(
+                agents || !cfg!(target_os = "linux") || said.contains("NotDumpable"),
+                "{command}: {said}"
+            );
+            assert_eq!(warned.contains("MOQUI_AGENT_RUN is set"), agents, "{command}: {warned}");
+        }
+    }
+}
+
+/// What waits to be taken is shown with its generations, its date and a removal as one, and what to do about a secret
+/// that had leaked; with nothing that waits, nothing is asked.
+#[test]
+fn a_secret_accept_lists_what_waits_before_it_asks() {
+    assert!(super::accept_agreed(&json!([]), false));
+    let waiting = json!([
+        {"name": "ops-token", "held": 1, "recorded": 3, "written": "2026-12-01 08:00 UTC", "removed": false},
+        {"name": "old-token", "held": 2, "recorded": 4, "removed": true},
+    ]);
+    assert!(super::accept_agreed(&waiting, true));
+    let lines = super::waiting_lines(&waiting);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(
+        lines[1],
+        "  ops-token  generation 1 of 2026-12-01 08:00 UTC, seal.json names 3"
+    );
+    assert!(
+        lines[2].contains("generation 2, seal.json names 4: a removal"),
+        "{}",
+        lines[2]
+    );
+    assert!(lines[3].contains("leaked") && lines[3].contains("secret put NAME"));
+}
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
@@ -246,6 +367,23 @@ fn an_end_links_command_names_its_kinds_and_its_reason() {
 }
 
 #[test]
+fn an_emergency_rotation_says_which_sessions_it_did_not_end() {
+    use super::sessions_not_ended;
+    assert_eq!(sessions_not_ended(&json!({"ok": true})), None);
+    assert_eq!(
+        sessions_not_ended(&json!({"sessionsEnded": 4, "accountsNotEnded": 0})),
+        None
+    );
+    let some = sessions_not_ended(&json!({"sessionsEnded": 4, "accountsNotEnded": 2})).unwrap();
+    assert!(
+        some.starts_with("The sessions of 2 account(s) were not all ended"),
+        "{some}"
+    );
+    let none = sessions_not_ended(&json!({"sessionsNotEnded": true})).unwrap();
+    assert!(none.contains("end-links") && none.contains("invitation"), "{none}");
+}
+
+#[test]
 fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     let answer = json!({"ok": true, "dryRun": false, "ended": {
         "revokedCounts": {"issuedAccess": 2, "sessions": 5, "jobs": 1},
@@ -285,7 +423,34 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     );
     let counted = json!({"ok": true, "dryRun": true, "ended": {"revokedCounts": {"sessions": 0}, "failedKinds": []}});
     let (lines, failed) = end_links_lines(&counted);
-    assert_eq!(lines[..2], ["Would end (nothing was changed):", "  Sessions: 0"]);
+    assert_eq!(lines[..2], ["Would end (no record was changed):", "  Sessions: 0"]);
     assert_eq!(lines[7], "  not asked for, add --jobs: Service jobs");
     assert!(failed.is_empty());
+}
+
+/// A request that a server refused, or that no server took, was not done; one whose connection ended before the answer
+/// may have been.
+#[test]
+fn a_lost_answer_is_told_from_a_refusal() {
+    use std::io::{BufRead as _, Write as _};
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-ask").unwrap();
+    let socket = dir.join("s");
+    let ask = || super::Transport::Socket(socket.clone()).ask(json!({"command": "recovery-shares-keep"}));
+    assert!(matches!(ask(), Err(super::Failed::Refused(_))));
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        for answer in ["{\"ok\": false, \"error\": \"not kept\"}\n", ""] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+            (&stream).write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let Err(super::Failed::Refused(err)) = ask() else {
+        panic!("refused");
+    };
+    assert_eq!(err.to_string(), "not kept");
+    assert!(matches!(ask(), Err(super::Failed::Unanswered(_))));
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -527,7 +527,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="resetPasswordSetDate" from="null"/>
                 <field-map field-name="disabled" from="disabled"/>
             </service-call>
-            <iterate list="earlierResetList" entry="earlierReset"><entity-delete value-field="earlierReset"/></iterate>
+            <!-- by the account: an update that opens it again deleted them already (IssuedAccess.js) -->
+            <entity-delete-by-condition entity-name="moqui.security.UserResetPassword">
+                <econdition field-name="userId"/></entity-delete-by-condition>
             <!-- a new password ends the account's other sessions, on every server: one that knew or took the old password
                 does not stay signed in (SEC-WEB-06). Those begun by the old password before this is committed end once it
                 is. The session that changed it stays. The password stands if a session will not end; that is logged. -->
@@ -570,8 +572,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="end" noun="IssuedAccess" authenticate="false" allow-remote="false">
         <description>End what was mailed or handed out for an account and lets its holder in later: the reset passwords, the
             codes sent for its factors, the verification links of a registration, an app's or a client's one-use codes. The
-            UserAccountIssuedAccess rule calls it when the account is closed (disabled for good, or past its terminateDate) or
-            its email address changes; a service that revokes an account's access calls it too. An application's rule on this
+            UserAccountIssuedAccess rule calls it when the account is closed (disabled for good, or past its terminateDate),
+            when it opens again (without the invitations) and when its email address changes; a service that revokes an account's access calls it too. An application's rule on this
             service ends its own (Mantle's invitations). It decides no authority: the caller has. Each kind ends on its own; one
             that fails is logged and named in failedKinds.</description>
         <in-parameters>
@@ -580,6 +582,7 @@ along with this software (see the LICENSE.md file). If not, see
                 account's.</description></parameter>
             <parameter name="invitations" type="Boolean" default="true"><description>Also the invitations others sent to the
                 address, which an application ends.</description></parameter>
+            <parameter name="endedByUserId"><description>Who made the change, when this follows it as nobody.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="endedCounts" type="Map"/>
@@ -587,6 +590,15 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
             .end({userId}))</script></actions>
+    </service>
+    <service verb="follow" noun="AccountChange" authenticate="anonymous-all" transaction="ignore" allow-remote="false">
+        <description>What the UserAccountIssuedAccess rule asks in the transaction of a change that closes an account or opens
+            it again: the calls ({name, parameters}: end#IssuedAccess, end#OpenRegistration, the vaults' tell#VaultManagers)
+            run once it is committed, each in a transaction of its own; one that fails is logged and undoes nothing. It reads
+            and writes nothing itself.</description>
+        <in-parameters><parameter name="calls" type="List" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/impl/IssuedAccess.js')
+            .followChange({calls}))</script></actions>
     </service>
     <!-- hemp: framework:process/AccountRecovery -->
     <service verb="reset" noun="Password" authenticate="anonymous-all" allow-remote="true">
@@ -1607,16 +1619,22 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/SignInUser -->
     <service verb="revoke" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::revoke_device_key">
         <description>Sign one of the current user's devices out, by its loginKey (the stored hash): its next request is
-            refused, and its notification socket closes within a minute. An MCP OAuth client's key revokes its grant (the
-            one its key names, or grantId from the device row), so the client cannot refresh it.</description>
+            refused, and its notification socket closes within a minute. Every key its renewals gave it ends, whichever of
+            them is given. An MCP OAuth client's key revokes its grant (the
+            one its key names, or grantId from the device row), so the client cannot refresh it. The keys for one service
+            made on the device (create#UserScopedKey) that still sign in are not ended, as one may be for another machine:
+            madeKeyList names them, and each is ended by its own loginKey.</description>
         <in-parameters><parameter name="loginKey" required="true"/>
             <parameter name="grantId"><description>The MCP OAuth grant of the device row, when it has one</description></parameter></in-parameters>
+        <out-parameters><parameter name="madeKeyList" type="List"><description>loginKey (the stored hash), deviceName, scope,
+            fromDate and thruDate of each</description></parameter></out-parameters>
     </service>
     <!-- hemp: framework:process/SignInUser -->
     <service verb="renew" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::renew_device_key">
         <description>A new key for the device of this request's login_key header, with the same deviceName and a full
             login-key/@device-expire-hours, given once; the header's key ends ten minutes later, so requests already sent
-            with it still pass. An error when the request was not signed in by a device key of the user's.</description>
+            with it still pass. Renewed again in that time (an answer that did not arrive), the key of the first answer ends
+            with it. An error when the request was not signed in by a device key of the user's.</description>
         <out-parameters><parameter name="loginKey"/><parameter name="thruDate" type="Timestamp"/></out-parameters>
     </service>
 </services>

@@ -268,6 +268,15 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "failureLimit",
         "paused",
     ];
+    /// Those that say what is done and as whom; the others are when and how often.
+    const WORK: [&str; 6] = [
+        "agentId",
+        "runAsUserId",
+        "dataDocumentId",
+        "instructions",
+        "documentsJson",
+        "approvalHold",
+    ];
     let stored = quietly(|| {
         run::in_tx(facade, || {
             let trigger_id = param(parameters, "triggerId");
@@ -292,11 +301,15 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                     row
                 }
             };
+            // a browser posts its lines with another line end than they were stored with
+            let work = |row: &EntityValue| WORK.map(|field| text_of(row, field).map(|text| text.replace("\r\n", "\n")));
+            let before = work(&row);
             for field in FIELDS {
                 if let Some(value) = parameters.get(*field) {
                     row.set(*field, if is_empty(value) { Value::Null } else { value.clone() });
                 }
             }
+            let changes_work = creating || before != work(&row);
             if text_of(&row, "agentId").is_none() {
                 return Err(crate::refused(
                     moqui_core::context::ErrorKind::BadRequest,
@@ -317,6 +330,13 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                         moqui_core::context::ErrorKind::Unauthorized,
                         format!("a trigger runs as an agent's service user or as yourself, not as {run_as}"),
                     ));
+                }
+                // An account of another agent than the trigger's: who has a trigger work as it, or changes that work,
+                // needs what giving an agent the account needs. When and how often it runs, and a pause, do not.
+                if run_as != me && changes_work && !is_agents_own(facade, &row, &run_as)? {
+                    if let Some(problem) = crate::agent_admin::act_as_problem(&run_as)? {
+                        return Err(crate::refused(moqui_core::context::ErrorKind::Unauthorized, problem));
+                    }
                 }
             }
             if let Some(raw) = text_of(&row, "documentsJson") {
@@ -340,6 +360,23 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Ok(BTreeMap::new())
         }
     }
+}
+
+/// Whether `user_id` is an account of the trigger's own agent: its run-as or its chat user.
+fn is_agents_own(facade: &EntityFacade, trigger: &EntityValue, user_id: &str) -> Result<bool, Error> {
+    let agent = facade
+        .find("moqui.agent.AgentDefinition")?
+        .eq(
+            "agentId",
+            Value::string(text_of(trigger, "agentId").unwrap_or_default()),
+        )
+        .disable_authz()
+        .one()?;
+    Ok(agent.is_some_and(|agent| {
+        ["runAsUserId", "chatUserId"]
+            .into_iter()
+            .any(|field| text_of(&agent, field).as_deref() == Some(user_id))
+    }))
 }
 
 /// The cron job and the document link of a trigger, as its row says.

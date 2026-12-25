@@ -1168,3 +1168,20 @@ test("the Assist presenter: a browser stage is a share, its notice and Open in m
         reset();
     }
 });
+
+test("a guest asks for their recording notice once a recording, not again at each frame: what they are answered has no id", async () => {
+    const call = moqui.call;
+    const saved = { guest: call.guest, recordingOf: call.state.recordingOf };
+    const asked = [];
+    const answers = { state: "recording", pauseReason: null, ackRequired: true, kind: "mixed", period: 0 };
+    call.state.recordingOf = {};
+    call.guest = { recording: async (name) => { asked.push(name); return { enabled: true, ackRequired: true, recording: answers, myConsent: { noticed: true } }; } };
+    try {
+        for (const [callRecordingId, state] of [["R1", "recording"], ["R1", "paused"], ["R1", "recording"], ["R2", "recording"], ["R2", "recording"]]) {
+            call.recordingFrame({ callSessionId: "C1", callRecordingId, state });
+            await new Promise((done) => setTimeout(done));
+        }
+        assert.deepEqual(asked, ["recordingState", "recordingState"]);
+        assert.equal(call.state.recordingOf.C1.recording.state, "recording");
+    } finally { call.guest = saved.guest; call.state.recordingOf = saved.recordingOf; }
+});

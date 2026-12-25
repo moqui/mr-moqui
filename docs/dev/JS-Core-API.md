@@ -107,7 +107,7 @@ name, so read such a name with `context.get("size")`.
 | `popContext()` | Brings back the stack `pushContext()` set aside; returns the stack |
 | `getRootMap()` | The entries of the root map (also `ec.contextRoot`) |
 | `addRootMap(map)` | Adds a map below every other as the root map |
-| `clear()` | Empties the top map |
+| `clear()` | Empties the top map. In a screen's actions that is what they have set and the values of the declared `<parameter>`s; the request's other values are in the map below and stay |
 | `sharedMap`, `getSharedMap()` | One map for the execution context, whatever the stack holds, shared by every service call in it. A value is copied in and out, so change an object in it by assigning its key again |
 | `toString()` | `ContextStack[name, name, ...]` |
 

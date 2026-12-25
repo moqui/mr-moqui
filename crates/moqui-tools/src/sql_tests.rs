@@ -389,6 +389,53 @@ fn sql_runs_are_read_only_by_default_confirmed_audited_and_cancelled() {
         0,
         "the analyzed insert was rolled back"
     );
+    // a read that a read-only run refuses is not analyzed, and the attempt is audited as a read
+    let read = ExplainRequest {
+        run_id: "analyze-read-1".to_string(),
+        sql_text: "SELECT pg_read_file('PG_VERSION')".to_string(),
+        token: String::new(),
+        ..analyze.clone()
+    };
+    let refused = explain(&facade, &read, &ana, false).unwrap_err();
+    assert!(refused.0.contains("does not run read only"), "{}", refused.0);
+    let rows = audit_rows(&facade, "analyze-read-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "isChange"), "N");
+    assert_eq!(field(&rows[0], "errorText"), refused.0);
+    // a command over a mesh analyzes no change; its attempt is audited and the confirmation is still good after it
+    analyze.run_id = "analyze-mesh-1".to_string();
+    analyze.token = token(write, &ana);
+    {
+        let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        );
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        context.set_mesh_origin("S1");
+        let refused = explain(&facade, &analyze, &ana, false).unwrap_err();
+        assert!(refused.0.contains("over a mesh"), "{}", refused.0);
+    }
+    let rows = audit_rows(&facade, "analyze-mesh-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "isChange"), "Y");
+    analyze.run_id = String::new();
+    assert!(explain(&facade, &analyze, &ana, false).unwrap().analyzed);
+    // a confirmed one that lacks a parameter's value does not run, and that is audited too
+    let with_parameter = "INSERT INTO sql_note VALUES (:id, 'analyzed')";
+    let lacking = ExplainRequest {
+        run_id: "analyze-parameter-1".to_string(),
+        sql_text: with_parameter.to_string(),
+        token: token(with_parameter, &ana),
+        ..analyze.clone()
+    };
+    let refused = explain(&facade, &lacking, &ana, false).unwrap_err();
+    let rows = audit_rows(&facade, "analyze-parameter-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "isChange"), "Y");
+    assert_eq!(field(&rows[0], "errorText"), refused.0);
 
     // cancel stops a pg_sleep(30); another user may not cancel it
     let started = Instant::now();
@@ -509,6 +556,22 @@ fn sql_runs_are_read_only_by_default_confirmed_audited_and_cancelled() {
     drop(facade);
     drop(driver);
     drop(cluster);
+}
+
+/// Explain Analyze of a query needs no confirmation, so it takes what a read-only run takes.
+#[test]
+fn an_analyzed_read_is_one_that_runs_read_only() {
+    use super::refuse_analyzed_read;
+    for sql in [
+        "SELECT name FROM party WHERE party_id = 'A'",
+        "WITH p AS (SELECT 1 AS n) SELECT n FROM p",
+    ] {
+        for syntax in [SqlSyntax::Mysql, SqlSyntax::Postgres] {
+            assert!(refuse_analyzed_read(sql, syntax).is_ok(), "{sql}");
+        }
+    }
+    let refused = refuse_analyzed_read("SELECT get_lock('jobs', 5)", SqlSyntax::Mysql).unwrap_err();
+    assert!(refused.0.contains("does not run read only"), "{}", refused.0);
 }
 
 /// SEC-TLS-102: an `EXPLAIN` whose options name `ANALYZE` anywhere runs the statement, so it is not a plain read.

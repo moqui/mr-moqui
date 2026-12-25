@@ -166,9 +166,16 @@ feature("the codes of the last minutes are a member's own, newest first (the des
         })
         const member = as(B, PRIV + "get#RecentCodes", {})
         const stranger = as(C, PRIV + "get#RecentCodes", {})
-        return {codes: Array.from(member.codeList || []).map((one) => one.code), room: (member.codeList || [])[0], stranger}
+        // out of the member's sight (Spam), then back
+        const outOfSight = (filterEnumId) => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: shared.team, userId: B})
+            .updateAll({filterEnumId}))
+        outOfSight("CmfSpam")
+        const inSpam = Array.from(as(B, PRIV + "get#RecentCodes", {}).codeList || []).filter((one) => one.chatRoomId == shared.team)
+        outOfSight(null)
+        return {inSpam, codes: Array.from(member.codeList || []).map((one) => one.code), room: (member.codeList || [])[0], stranger}
     },
-    then({codes, room, stranger}) {
+    then({inSpam, codes, room, stranger}) {
+        inSpam.length == 0
         codes == ["4821", "663344", "551177"]
         room.roomName == "Otp team"
         room.chatRoomId == shared.team

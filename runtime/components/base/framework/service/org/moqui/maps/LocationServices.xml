@@ -215,7 +215,9 @@ along with this software (see the LICENSE.md file). If not, see
             BAD_BATCH. Each is checked as report#Position checks one and taken in the order of its time; one not later than
             the newest the share took is a duplicate (the same batch sent again after a lost answer is taken once), one
             out of range, before the share, ahead of the clock or with no time is dropped; neither stops the rest. Each
-            taken goes on the trail of a share that keeps one; the newest becomes its LocationLatest and is pushed once.
+            taken goes on the trail of a share that keeps one, but one nearer to the point before it than half of
+            location@min-interval-seconds; the newest becomes its LocationLatest and is pushed once, to those the share had
+            reached when it was taken.
             An approximate share's are rounded to its cells, each against the one before. A taken batch answers 200 with
             taken, duplicates, dropped, throughDate (the newest time it held: the device lets go of every position up to
             it) and thruDate, which an ongoing share's report moves forward as report#Position does.</description>
@@ -274,8 +276,8 @@ along with this software (see the LICENSE.md file). If not, see
             session/geoloc.rs), so a client that connects after a share's last report shows it
             (plans/archive/Location-Sharing.md §3.6): each active share of another owner with the user as an XMPP contact,
             its last stored position as its push had it. That is its LocationLatest, or an approximate share's cell from
-            the owner's XMPP app (LocationXmppLatest), the newer received, and only one received since the user's XMPP
-            entry was added. An exact position from the owner's XMPP app is never stored, so none of it is
+            the owner's XMPP app (LocationXmppLatest), the newer received, and only one taken and received since the
+            user's XMPP entry was added. An exact position from the owner's XMPP app is never stored, so none of it is
             sent.</description>
         <out-parameters>
             <parameter name="positionList" type="List"><description>Each a push's fields: shareId, ownerUserId, event
