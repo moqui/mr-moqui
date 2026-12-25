@@ -314,7 +314,7 @@ fn a_catch_up_pages_on_and_falls_back_to_the_time_when_the_cursor_is_unknown() {
         since: Some(since),
         by_cursor: true,
         pages: 1,
-        again: None,
+        ..CatchUp::default()
     };
     // the archive has more: the next page after the last id
     let more = parse(
@@ -341,15 +341,28 @@ fn a_catch_up_pages_on_and_falls_back_to_the_time_when_the_cursor_is_unknown() {
         since: Some(since),
         by_cursor: true,
         pages: 1,
-        again: None,
+        ..CatchUp::default()
     };
     let refused = parse(
         "<iq xmlns='jabber:client' type='error' id='i3'><error type='cancel'>\
          <item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>",
     );
-    let by_time = stale.next(&refused, None).expect("by the time");
+    let by_time = stale.next(&refused, Some("A-1")).expect("by the time");
     assert!(String::from(&by_time).contains("<field var=\"start\">") || String::from(&by_time).contains("var='start'"));
     assert!(!stale.by_cursor);
+    // the id it did not know is not asked for again: a busy archive is asked by the time once more
+    let busy = parse(
+        "<iq xmlns='jabber:client' type='error' id='i4'><error type='wait'>\
+         <resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>",
+    );
+    let later = std::time::Instant::now() + super::CATCH_UP_PAUSE * 9;
+    assert!(stale.next(&busy, Some("A-1")).is_none());
+    let again = String::from(&stale.resume(later).expect("asked again"));
+    assert!(!again.contains("A-1") && again.contains("start"), "{again}");
+    // from the first it gave, after that one
+    stale.has_taken = true;
+    assert!(stale.next(&busy, Some("B-1")).is_none());
+    assert!(String::from(&stale.resume(later).expect("asked again")).contains("B-1"));
 }
 
 #[test]
@@ -366,7 +379,7 @@ fn a_catch_up_pauses_after_its_pages_and_when_the_archive_asks_and_goes_on() {
         since: None,
         by_cursor: true,
         pages: super::CATCH_UP_PAGES,
-        again: None,
+        ..CatchUp::default()
     };
     assert!(catch_up.next(&more("i1", "A-9"), None).is_none(), "a pause");
     let now = std::time::Instant::now();

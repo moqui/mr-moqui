@@ -717,3 +717,22 @@ fn a_refused_text_fails_its_delivery_and_the_owners_own_text_is_theirs() {
     errors();
     assert_eq!(bed.messages(&room).len(), 5, "the unowned bridge's echo is not stored");
 }
+
+/// While what came since the stream dropped is still to come, the bridge's status keeps that time, over a reconnect and a
+/// failure too, so a restart in between catches up from there; an error has the time it came.
+#[test]
+fn a_status_keeps_the_time_the_stream_dropped_until_it_is_caught_up() {
+    use moqui_core::service::chat_bridge::{note_status, note_status_as_of};
+    let bed = bed("+15550001009");
+    let _entered = bed.ctx.enter();
+    let bridge = [("chatBridgeId", text("JMP1009"))];
+    let of = |name: &str| bed.field("moqui.chat.ChatBridge", &bridge, name);
+    let dropped = now() - 600_000;
+    for (connected, error) in [(false, Some("The stream ended")), (true, None)] {
+        note_status_as_of(&bed.facade, "JMP1009", connected, error, Some(dropped));
+        assert_eq!(of("lastStatusDate"), dropped.to_string());
+    }
+    assert!(of("lastErrorDate").parse::<i64>().unwrap() > dropped);
+    note_status(&bed.facade, "JMP1009", false, Some("The stream ended"));
+    assert!(of("lastStatusDate").parse::<i64>().unwrap() > dropped);
+}
