@@ -899,6 +899,29 @@ test("shell indicators: set, update, a note, remove, plain text only, and every 
     indicators.clear();
 });
 
+test("the browser's tabs share a user's session token, and a tab of another user is loaded anew", () => {
+    const sent = [];
+    const tab = (userId) => {
+        const vm = makeRoot({ sessionToken: "T1" }, { userId, reloads: 0, sessionTokenBc: { postMessage: (message) => sent.push(message) } });
+        vm.reloadForUser = () => { vm.reloads++; };
+        return vm;
+    };
+    const saved = moqui.sessionToken;
+    try {
+        const mine = tab("U1"), other = tab("U2"), nobody = tab("");
+        mine.getCsrfToken({ headers: { get: () => "T2" } });
+        nobody.shareSessionToken();
+        assert.deepEqual(sent, [{ token: "T2", userId: "U1" }], "a page nobody is signed in to tells nothing");
+        const again = tab("U1");
+        for (const vm of [again, other, nobody]) vm.receiveBcCsrfToken({ data: sent[0] });
+        assert.deepEqual([again.moquiSessionToken, again.reloads], ["T2", 0]);
+        assert.deepEqual([other.moquiSessionToken, other.reloads], ["T1", 1]);
+        assert.deepEqual([nobody.moquiSessionToken, nobody.reloads], ["T2", 0]);
+        for (const data of ["T3", null, { token: "T3" }]) again.receiveBcCsrfToken({ data });
+        assert.deepEqual([again.moquiSessionToken, again.reloads], ["T2", 0], "a token that does not say whose it is");
+    } finally { moqui.sessionToken = saved; }
+});
+
 // Runs work with a shell that signs out: what it told, where it went, and what of the user it ended (push, the crypto store, a hook).
 const signingOut = async (scope, work) => {
     const saved = { scope: moqui.storageScope, request: moqui.request, push: moqui.push, crypto: moqui.crypto };

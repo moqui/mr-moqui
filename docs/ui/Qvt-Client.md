@@ -41,7 +41,7 @@ inline script and no inline event handler, and the settings are a data block:
 
 | Key | Meaning |
 |---|---|
-| `sessionToken` | the CSRF token. `moqui.request` sends it as `X-CSRF-Token` on writes and a form adds `moquiSessionToken`. A response header `X-CSRF-Token` replaces it, and the other tabs are told through a `BroadcastChannel`. |
+| `sessionToken` | the CSRF token. `moqui.request` sends it as `X-CSRF-Token` on writes and a form adds `moquiSessionToken`. A response header `X-CSRF-Token` replaces it, and the other tabs are told through a `BroadcastChannel`, with whose session it is, as they are when a page loads: a tab of another user loads anew. |
 | `appHost`, `appRootPath` | host with port, and the context path (empty here) |
 | `basePath`, `linkBasePath` | `/apps` and `/qapps`: screens are fetched under the first and the address of the page is under the second. `getLinkPath` converts. |
 | `userId`, `username`, `userFullName` | the signed-in user |
@@ -1757,7 +1757,7 @@ the client shows it as a native notification instead and does not start Web Push
   messages (`moqui.unsentCount`). With no answer, or an error, it says so and nothing ends. A second click waits for the
   first one's answer.
 - The server's logout deletes the subscriptions the visit stored.
-- Once the server answered, the page ends the browser's push subscription (`moqui.push.endHere`), runs
+- Once the server answered, the page ends the browser's push subscription and closes the notifications it has shown (`moqui.push.endHere`), runs
   `moqui.beforeLogoutHooks`, closes the chat's crypto store and removes the drafts and unsent messages
   (`moqui.forgetUnsent`), each bounded at 2 seconds, and goes to the answer's address. The chat keys stay.
 - `moqui.beforeLogoutHooks` is a `Set` of functions, each called once and its promise waited on, a failing one passed over:

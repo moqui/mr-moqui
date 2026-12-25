@@ -13798,12 +13798,21 @@
             setSessionToken(token, share) {
                 this.moquiSessionToken = token;
                 moqui.sessionToken = token;
-                if (share && this.sessionTokenBc) this.sessionTokenBc.postMessage(token);
+                if (share) this.shareSessionToken();
             },
+            // the token with whose session it is, to the browser's other tabs
+            shareSessionToken() {
+                if (this.sessionTokenBc && this.userId) this.sessionTokenBc.postMessage({ token: this.moquiSessionToken, userId: this.userId });
+            },
+            // another user has signed in in this browser: a page of the user before is loaded anew, as the user of now, and
+            // sends nothing with their token
             receiveBcCsrfToken(event) {
-                const token = event.data;
-                if (token && token.length && this.moquiSessionToken !== token) this.setSessionToken(token, false);
+                const { token, userId } = event.data || {};
+                if (!token || !userId) return;
+                if (this.userId && this.userId !== userId) this.reloadForUser();
+                else if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
             },
+            reloadForUser() { root.location.reload(); },
             // a session that expired or that the server ended (a 401): the walk of [ and ] is dropped, as a sign-out drops it
             reLoginCheckShow() {
                 this.recordWalk = null;
@@ -14219,10 +14228,11 @@
                 // before the first request, which says the tab it is of
                 if (moqui.watch) moqui.watch.begin(config);
             }
-            // the session token is shared between the tabs and windows of the site
+            // the session token and its user are shared between the tabs and windows of the site, from a page's load on
             if (root.BroadcastChannel) {
                 this.sessionTokenBc = new root.BroadcastChannel(moqui.scopedKey("SessionToken"));
                 this.sessionTokenBc.onmessage = this.receiveBcCsrfToken;
+                this.shareSessionToken();
             }
             this.addPluginsWait(this.navPlugins, config.navPlugins, 0);
             this.addPluginsWait(this.accountPlugins, config.accountPlugins, 0);
