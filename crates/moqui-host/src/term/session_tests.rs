@@ -250,6 +250,7 @@ fn account(id: &str) -> Account {
     Account {
         id: id.to_string(),
         name: format!("{id}-name"),
+        scope: None,
     }
 }
 
@@ -389,6 +390,7 @@ async fn a_session_and_its_shares_are_an_accounts_whatever_its_username() {
         user: Account {
             id: id.to_string(),
             name: name.to_string(),
+            scope: None,
         },
         max_history: None,
     };

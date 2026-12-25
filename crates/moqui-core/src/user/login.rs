@@ -46,8 +46,8 @@ const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
 /// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope is taken by none of them.
 pub const APP_PASSWORD_SCOPES: [&str; 6] = ["dav", "ssh", "git", "xmpp", "ai", "carddav"];
-/// The scope of an XMPP sign-in ([`login_verified_app_password`]).
-const XMPP_SCOPE: &str = "xmpp";
+/// The scope of an XMPP sign-in ([`login_verified_app_password`]), and of every call its session makes after it.
+pub const XMPP_SCOPE: &str = "xmpp";
 
 /// Whether an app password's row may be used where `scope` is asked (none: anywhere, for a check before the login that
 /// asks its own): a row with no scope is refused everywhere, and a `dav` row is taken where `carddav` is asked too (the
@@ -1214,6 +1214,23 @@ fn failures_counted(username: &str) -> Option<i64> {
     let _authz = without_authz();
     let account = find_username(&entity_facade().ok()?, username).ok().flatten()?;
     field_i64(&account, "successiveFailedLogins")
+}
+
+/// [`internal_login_user`] for one piece of work of a session or connection that signed in earlier by a narrow
+/// credential of `scope` (an XMPP session, a channel opened with an app password, a terminal session opened with a key
+/// made for it): what the work may do is what that credential may, and the async, queued and agent work it starts
+/// carries the scope ([`session::set_narrow_scope`]). `None` or empty: the sign-in was whole, and so is the login.
+///
+/// # Errors
+///
+/// As [`internal_login_user`].
+pub fn internal_login_scoped(username: &str, scope: Option<&str>) -> Result<(), Error> {
+    internal_login_user(username)?;
+    if let Some(scope) = scope.filter(|scope| !scope.is_empty()) {
+        session::set_app_password_login(true);
+        session::set_narrow_scope(Some(scope));
+    }
+    Ok(())
 }
 
 /// [`internal_login_user`] for work a request of the user queued and a worker now runs as them (an async service call, a

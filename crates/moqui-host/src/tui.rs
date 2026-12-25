@@ -263,6 +263,8 @@ pub struct InProcess {
     /// What the user turned off for agents, set on each call's context after its login: an agent's screen session of
     /// a drawer or terminal run ([`HostLink::set_withheld`]). None for a person's own terminal.
     withheld: Arc<Mutex<Option<Arc<moqui_core::user::withhold::Withheld>>>>,
+    /// The scope of the narrow credential the link's session was opened with ([`Account::scope`]), which each call keeps.
+    scope: Option<String>,
 }
 
 impl<T: Transport> Link<T> {
@@ -416,6 +418,7 @@ impl HostLink {
             standing: Arc::new(Mutex::new(None)),
             code_attempt: Arc::new(Mutex::new(None)),
             withheld: Arc::new(Mutex::new(None)),
+            scope: None,
         })
     }
 
@@ -513,7 +516,8 @@ impl HostLink {
     /// [`Self::weak_as_user`] of an account the caller knows by its id too: each call, the first as well, is that
     /// account's or is refused.
     pub(crate) fn weak_as_account(factory: Weak<ExecutionContextFactory>, account: &Account) -> Self {
-        let link = Self::weak_as_user(factory, account.name.clone());
+        let mut link = Self::weak_as_user(factory, account.name.clone());
+        link.transport.scope.clone_from(&account.scope);
         *lock(&link.transport.user_id) = Some(account.id.clone());
         link
     }
@@ -522,7 +526,11 @@ impl HostLink {
     pub(crate) fn account(&self) -> Option<Account> {
         let name = lock(&self.transport.user).clone()?;
         let id = lock(&self.transport.user_id).clone()?;
-        Some(Account { id, name })
+        Some(Account {
+            id,
+            name,
+            scope: self.transport.scope.clone(),
+        })
     }
 }
 
@@ -583,11 +591,12 @@ impl InProcess {
         let user_id = Arc::clone(&self.user_id);
         let listener = self.listener.get();
         let withheld = lock(&self.withheld).clone();
+        let scope = self.scope.clone();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
-                moqui_core::user::internal_login_user(&username)?;
+                moqui_core::user::internal_login_scoped(&username, scope.as_deref())?;
                 // after the login and before the render's frames
                 if withheld.is_some() {
                     moqui_core::user::withhold::set_withheld(withheld);

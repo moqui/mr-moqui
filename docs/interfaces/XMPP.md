@@ -315,6 +315,10 @@ with a second factor signs in with an app password, which is made after it.
   app password the client signed in with when it asked: revoking that app password refuses the token.
 - **Revocation.** A session remembers its app password and checks every minute (`check#Credential`) that it is not
   revoked and the account may still sign in; when either fails the session ends (`not-authorized`).
+- **Scope.** Each service a session calls runs as the user with the scope of an app password for XMPP, and so does the
+  work it starts: a line to the node, a command, or an agent's run has no sealed permission
+  ([sealed permissions](../security/Attack-Surface-Admin.md#privileged-groups-and-sealed-permissions)), whatever the
+  user holds in the browser.
 - **Failures** count against the source address, as the SIP engine counts failed digests (moqui-lib
   `source_guard.rs`): 5 in 10 minutes block the address (an IPv6 /64) for an hour. The account is never locked.
   A sign-in started and never finished (the client starts another, or the connection ends in the middle) counts apart: 50

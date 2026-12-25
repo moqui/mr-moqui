@@ -143,7 +143,11 @@ pub(super) fn usernames_of(facade: &EntityFacade, user_ids: &[String]) -> BTreeM
 pub(super) fn account() -> Result<Account, Out> {
     let name = username()?;
     match moqui_core::user::current_user_id() {
-        Ok(Some(id)) if !id.is_empty() => Ok(Account { id, name }),
+        Ok(Some(id)) if !id.is_empty() => Ok(Account {
+            id,
+            name,
+            scope: moqui_core::user::withhold::floor_scope(),
+        }),
         _ => Err(refuse("notSignedIn", "Sign in to use the terminal")),
     }
 }

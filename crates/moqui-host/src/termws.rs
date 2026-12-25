@@ -494,6 +494,8 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     let user = Account {
         id: user_id.clone(),
         name: username,
+        // a session's cookie, a signed-in session's key or a device's: whole sign-ins
+        scope: None,
     };
     let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
@@ -721,6 +723,8 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
     let user = Account {
         id: user_id.clone(),
         name: username,
+        // a session's cookie, a signed-in session's key or a device's: whole sign-ins
+        scope: None,
     };
     let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
