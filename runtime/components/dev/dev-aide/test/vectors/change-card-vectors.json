@@ -76,8 +76,8 @@
             "file": "component://my-site/service/mysite/DueServices.xml"
           },
           {
-            "artifact": "Things.xml",
-            "change": "+1 −1",
+            "artifact": "Screen Things",
+            "change": "its content changed",
             "file": "component://upstream-app/screen/UpApp/Things.xml"
           }
         ],

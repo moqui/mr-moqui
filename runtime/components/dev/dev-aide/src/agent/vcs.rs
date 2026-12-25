@@ -226,6 +226,10 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 .root(&root)
                 .map(|root| super::act_place::of_commit(&context, root))
                 .unwrap_or_default();
+            let staged = context
+                .root(&root)
+                .map(|root| staged_beside(&context, root, &files))
+                .unwrap_or_default();
             let mut facts = Json::Null;
             if approval::mode::judging(ctx) && place != ActPlace::Worktree {
                 facts = commit_facts(&context, &root, &files);
@@ -235,11 +239,29 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 }
             }
             // git commits all that is staged, not the files named alone
-            let others = facts["alsoStaged"].as_array().map_or(0, Vec::len);
-            let asks = (others > 0).then(|| {
-                let files = title::counted(others, "file");
-                format!("it also commits {files} staged before, which the call does not name")
-            });
+            let others = title::counted(staged.len(), "file");
+            let asks = (!staged.is_empty() && place != ActPlace::Worktree)
+                .then(|| format!("it also commits {others} staged before, which the call does not name"));
+            let row = |file: &String, does: &str| ChangeRow {
+                field: file.clone(),
+                label: file.clone(),
+                current: String::new(),
+                proposed: does.into(),
+                ..ChangeRow::default()
+            };
+            let mut changes: Vec<ChangeRow> = files.iter().map(|file| row(file, "commit")).collect();
+            let shown = staged.iter().take(STAGED_NAMED);
+            changes.extend(shown.map(|file| row(file, "commit, as it was staged before")));
+            if let Some(more @ 1..) = staged.len().checked_sub(STAGED_NAMED) {
+                changes.push(row(
+                    &title::counted(more, "more file"),
+                    "commit, as they were staged before",
+                ));
+            }
+            let mut said = format!("Commit {} files in {root}: {summary}", files.len());
+            if !staged.is_empty() {
+                said.push_str(&format!(" (and {others} staged before)"));
+            }
             let request = ApprovalRequest {
                 place,
                 asks,
@@ -249,17 +271,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 classification: Classification::Write,
                 args: json!({"action": "commit", "root": root, "files": files, "summary": summary,
                     "body": arg(args, "body").unwrap_or("")}),
-                summary: format!("Commit {} files in {root}: {summary}", files.len()),
-                changes: files
-                    .iter()
-                    .map(|file| ChangeRow {
-                        field: file.clone(),
-                        label: file.clone(),
-                        current: String::new(),
-                        proposed: "commit".into(),
-                        ..ChangeRow::default()
-                    })
-                    .collect(),
+                summary: said,
+                changes,
                 ..ApprovalRequest::default()
             };
             Ok(ask(ctx, &request))
@@ -416,6 +429,26 @@ fn main_of(context: &crate::workspace::Context, id: &str) -> Result<String, Tool
     Ok(main.map_or(root, |(main, _)| main.clone()))
 }
 
+/// The most files staged before that a commit's approval names.
+const STAGED_NAMED: usize = 200;
+
+/// The files that are staged in `root` beside `files`, which a commit takes too.
+fn staged_beside(context: &crate::workspace::Context, root: &crate::roots::Root, files: &[String]) -> Vec<String> {
+    let staged = context
+        .git()
+        .read(&root.path, &["diff", "--cached", "--name-only", "-z"])
+        .unwrap_or_default();
+    // a folder that is named has its files in it
+    let named = |file: &str| {
+        files.iter().any(|one| {
+            let one = one.trim_start_matches("./").trim_end_matches('/');
+            matches!(one, "" | ".") || file == one || file.strip_prefix(one).is_some_and(|rest| rest.starts_with('/'))
+        })
+    };
+    let others = staged.split('\0').filter(|file| !file.is_empty() && !named(file));
+    others.map(str::to_string).collect()
+}
+
 /// What the server knows of a commit, for Auto-approve: the state of each file named, what is staged beside them, and the
 /// size of the change.
 fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String]) -> Json {
@@ -423,8 +456,6 @@ fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String
         return Json::Null;
     };
     let read = |args: &[&str]| context.git().read(&root.path, args).unwrap_or_default();
-    let named = |file: &str| files.iter().any(|one| one.trim_start_matches("./") == file);
-    let staged = read(&["diff", "--cached", "--name-only"]);
     let mut args = vec!["--"];
     args.extend(files.iter().map(String::as_str));
     let status = match context.git().status(&root.path, &args) {
@@ -448,7 +479,7 @@ fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String
     args.extend(files.iter().map(String::as_str));
     json!({
         "status": status,
-        "alsoStaged": staged.lines().filter(|file| !named(file)).take(200).collect::<Vec<_>>(),
+        "alsoStaged": staged_beside(context, root, files).into_iter().take(STAGED_NAMED).collect::<Vec<_>>(),
         "size": read(&args).trim(),
     })
 }

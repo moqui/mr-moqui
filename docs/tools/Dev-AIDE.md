@@ -752,7 +752,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   long answer comes in parts that fit the model's result cap. Plain Assist has none of these tools, and its `discover`
   names Dev Assist for them.
 - **`propose_edit`** is the one write: a **change set** of files (XML operations, exact replacements, a whole text, or the
-  file deleted, whose text the card shows), each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`"),
+  file deleted, whose text the card shows), each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`",
+  "service update#Order: its script changed"): of an XML file each part that differs, of another file its count of lines,
   with titles you may reword, and **Preview** (the app page rendered with the proposal in place, under a read fence),
   **Accept all**, **Review** and **Reject**. Review opens the change set in the Workspace, each file a merge of the
   disk's text and the proposal with Accept and Reject on each chunk; Save accepted saves them. An upstream edit while

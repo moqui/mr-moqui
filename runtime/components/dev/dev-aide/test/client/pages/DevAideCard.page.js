@@ -44,7 +44,7 @@ const EXPECTED_ROWS = [
     "DueServices.xml: + service update#DueDate (inline)",
     "DueServices.xml: + parameter exampleId (in String, required=true)",
     "DueServices.xml: + parameter dueDate (in Date, required=false)",
-    "Things.xml: +1 −1",
+    "Screen Things: its content changed",
 ];
 const EXPECTED_FILES = [
     "my-site/entity/SiteEntities.xml +1 −0",

@@ -41,6 +41,7 @@ use moqui_llm::tools::{caps, title, AgentTool, Classification, Pause, ToolInput,
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use super::card_parts::{self, Change, Part};
 use super::check::{problems_of, upstream_problem};
 use super::{act_place, plan_files};
 use super::{file, owned, session_context, NamedFile};
@@ -905,7 +906,18 @@ pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
             || describe(file),
             |words| vec![json!({"file": file.named.shown, "artifact": short_file(&file.named.shown), "change": words})],
         );
-        if described.is_empty() {
+        // the parts of an XML file name all that changes in it; of another file only some of it may have a name
+        let whole = matches!(
+            file.kind,
+            moqui_devkit::ArtifactKind::Entity
+                | moqui_devkit::ArtifactKind::Service
+                | moqui_devkit::ArtifactKind::Seca
+                | moqui_devkit::ArtifactKind::Eeca
+                | moqui_devkit::ArtifactKind::Rest
+                | moqui_devkit::ArtifactKind::Screen
+                | moqui_devkit::ArtifactKind::ScreenExtend
+        );
+        if described.is_empty() || !(whole || file.drawn.is_some()) {
             rows.push(
                 json!({"file": file.named.shown, "artifact": short_file(&file.named.shown),
                 "change": format!("+{} −{}", diff.stats.insertions, diff.stats.deletions)}),
@@ -931,7 +943,8 @@ fn short_file(shown: &str) -> String {
 }
 
 /// The rows of one file: what it adds, removes or extends, as artifacts ("Entity `Example`: + field `dueDate`
-/// (date)"); a screen-extend's fields by the form they join.
+/// (date)"), a screen-extend's fields by the form they join, then every other part of it that is not as it was
+/// ([`card_parts`]).
 fn describe(file: &Prepared<'_>) -> Vec<Json> {
     let read = |text: &str| -> Option<extract::FileIndex> {
         let path = file.named.path.display().to_string();
@@ -953,10 +966,12 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
     };
     let shown = file.named.shown.as_str();
     let mut rows = Vec::new();
+    let parts = card_parts::changed(file.current.as_deref(), &file.new_text).unwrap_or_default();
     if file.kind == moqui_devkit::ArtifactKind::ScreenExtend {
         let base = extract::extended_location(&file.location);
         let screen = short_file(&base).trim_end_matches(".xml").to_string();
         let before = form_fields(file.current.as_deref().unwrap_or(""));
+        let mut named: Vec<(String, String)> = Vec::new();
         for FormField {
             form,
             name,
@@ -967,7 +982,7 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
             if before.iter().any(|old| old.form == form && old.name == name) {
                 continue;
             }
-            let label = if title.is_empty() { name } else { title };
+            let label = if title.is_empty() { &name } else { &title };
             let place = if after.is_empty() {
                 String::new()
             } else {
@@ -975,6 +990,14 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
             };
             rows.push(json!({"file": shown, "artifact": format!("Screen {screen}"),
                 "change": format!("+ field {label} in {form}{place}")}));
+            named.push((form, name));
+        }
+        for part in &parts {
+            let form = part.parent.as_ref().map_or("", |(_, form)| form.as_str());
+            let there = named.iter().any(|(of, name)| of == form && *name == part.name);
+            if !(there && part.kind == "field" && part.change == Change::Added) {
+                rows.push(json!({"file": shown, "artifact": format!("Screen {screen}"), "change": part.said()}));
+            }
         }
         if rows.is_empty() {
             rows.push(json!({"file": shown, "artifact": format!("Screen {screen}"), "change": "extended"}));
@@ -989,15 +1012,14 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
         before.artifacts.iter().map(|artifact| artifact.id.as_str()).collect();
     let new_ids: std::collections::BTreeSet<&str> =
         after.artifacts.iter().map(|artifact| artifact.id.as_str()).collect();
+    let screen = format!("Screen {}", short_file(&file.location).trim_end_matches(".xml"));
     let owner = |artifact: &extract::ArtifactRow| -> String {
         match artifact.kind.as_str() {
             "field" => {
                 let entity = artifact.parent.as_deref().unwrap_or("").trim_start_matches("entity:");
                 format!("Entity {}", entity.rsplit('.').next().unwrap_or(entity))
             }
-            "transition" | "form" | "anchor" => {
-                format!("Screen {}", short_file(&file.location).trim_end_matches(".xml"))
-            }
+            "transition" | "form" | "anchor" => screen.clone(),
             _ => short_file(shown),
         }
     };
@@ -1024,6 +1046,35 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
         rows.push(json!({"file": shown, "artifact": owner(artifact),
             "change": format!("− {} {}", artifact.kind, artifact.short_name)}));
     }
+    // the index names what came and went by its id
+    let known = |part: &Part| {
+        let (rows, other) = match part.change {
+            Change::Added => (&after.artifacts, &old_ids),
+            Change::Removed => (&before.artifacts, &new_ids),
+            Change::Changed { .. } => return false,
+        };
+        let in_form = part.parent.as_ref().is_some_and(|(kind, _)| *kind == "form");
+        let kind = if part.kind == "field" && in_form {
+            "form-field"
+        } else {
+            part.kind
+        };
+        rows.iter().any(|row| {
+            row.kind == kind
+                && row.kind != "extend-entity"
+                && !other.contains(row.id.as_str())
+                && (row.short_name == part.name || (kind.ends_with("eca") && row.name.contains(&part.name)))
+        })
+    };
+    let named = parts.iter().filter(|part| !known(part));
+    rows.extend(named.map(|part| {
+        let artifact = match part.entity() {
+            Some(entity) => format!("Entity {entity}"),
+            None if file.kind == moqui_devkit::ArtifactKind::Screen => screen.clone(),
+            None => short_file(shown),
+        };
+        json!({"file": shown, "artifact": artifact, "change": part.said()})
+    }));
     rows
 }
 

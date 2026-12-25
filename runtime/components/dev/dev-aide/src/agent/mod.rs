@@ -23,6 +23,7 @@ mod act_place;
 pub(crate) mod agents_file;
 pub mod artifact;
 mod builds;
+mod card_parts;
 pub mod check;
 pub mod clean_build;
 pub mod container;
