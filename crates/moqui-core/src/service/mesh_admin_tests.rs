@@ -870,7 +870,7 @@ fn a_command_key_ends_with_the_device_that_made_it() {
         )
         .unwrap();
     }
-    move_device_key(&facade, "PHONE", "PHONE_RENEWED");
+    move_device_key(&facade, "PHONE", "PHONE_RENEWED").unwrap();
     let kept = load_address(&facade, "CA1").unwrap().unwrap();
     assert!(
         matches!(kept.key, Key::Good(_)) && kept.admin_enabled,

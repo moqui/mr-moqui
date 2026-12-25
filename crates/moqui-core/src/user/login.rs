@@ -1938,24 +1938,13 @@ fn revoke_key_app_passwords(facade: &EntityFacade, hashed: &str) {
 }
 
 /// Move the app passwords made for the device key `old_key` to its renewal `new_key` (both stored hashes), so the
-/// phone's contacts sync outlives the old key. In a transaction of its own, after the new key is made, as
-/// `web_push::move_device_key`. Logged: when it fails, the password ends with the old key and the phone's sync asks
-/// to be turned on again.
-fn move_key_app_passwords(facade: &EntityFacade, old_key: &str, new_key: &str) {
-    if old_key.is_empty() || new_key.is_empty() {
-        return;
-    }
-    let moved = facade.transactions_for(USER_APP_PASSWORD).and_then(|tx| {
-        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(USER_APP_PASSWORD)?
-                .eq("deviceLoginKey", Value::string(old_key))
-                .update_all([("deviceLoginKey".to_string(), Value::string(new_key))])
-        })
-    });
-    if let Err(err) = moved {
-        tracing::warn!(error = %err, "the app passwords of a renewed device key were not moved");
-    }
+/// phone's contacts sync outlives the old key. In the renewal's transaction ([`renew_locked`]).
+fn move_key_app_passwords(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), Error> {
+    facade
+        .find(USER_APP_PASSWORD)?
+        .eq("deviceLoginKey", Value::string(old_key))
+        .update_all([("deviceLoginKey".to_string(), Value::string(new_key))])?;
+    Ok(())
 }
 
 /// Write an app password's `lastUsedDate`, at most once a minute, in a transaction of its own; the login stands
@@ -2438,19 +2427,21 @@ fn renew_locked(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<Op
     let line = chain.iter().map(|row| Value::string(text_field(row, "loginKey")));
     move_made_keys(facade, user_id, line.collect(), &renewed_hash)?;
     clear_ended_keys(facade, user_id, now)?;
-    // what the device registered by any of its keys goes on by the new one
+    // what the device registered by any of its keys goes on by the new one, in this transaction: another connection sees
+    // it name the new key once that key is there. A move that fails fails the renewal, as a failed statement ends a
+    // transaction on Postgres and a deadlock does on MySQL: the device keeps the key it has and renews again
     for row in &chain {
         let replaced = text_field(row, "loginKey");
         // its push registration (plans/archive/Mobile-Desktop.md §5, native push)
-        crate::service::web_push::move_device_key(facade, &replaced, &renewed_hash);
+        crate::service::web_push::move_device_key(facade, &replaced, &renewed_hash)?;
         // the command key it made for a mesh radio, which ends with it
-        crate::service::mesh_admin::move_device_key(facade, &replaced, &renewed_hash);
+        crate::service::mesh_admin::move_device_key(facade, &replaced, &renewed_hash)?;
         // the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
-        move_location_shares(facade, &replaced, &renewed_hash);
+        move_location_shares(facade, &replaced, &renewed_hash)?;
         // the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
-        move_key_app_passwords(facade, &replaced, &renewed_hash);
+        move_key_app_passwords(facade, &replaced, &renewed_hash)?;
         // and the record of the offline maps it downloaded, which the account's Devices list shows by the device's key
-        move_map_package_downloads(facade, &replaced, &renewed_hash);
+        move_map_package_downloads(facade, &replaced, &renewed_hash)?;
     }
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
@@ -2496,50 +2487,34 @@ fn stop_key_location_shares(hashed: &str, owner_user_id: &str) {
 }
 
 /// The location shares sent from the device key `old_key` (`LocationShare.userLoginKeyId`, a stored hash) go with its
-/// renewal `new_key`, so the device goes on sending them past the old key's end (plans/archive/Location-Sharing.md §3.4). In a
-/// transaction of its own, as the push registrations' move; a failure is logged, and the device's next report is then
-/// refused as another device's until the owner sends it from this device again.
-fn move_location_shares(facade: &EntityFacade, old_key: &str, new_key: &str) {
+/// renewal `new_key`, so the device goes on sending them past the old key's end (plans/archive/Location-Sharing.md §3.4). In
+/// the renewal's transaction ([`renew_locked`]).
+fn move_location_shares(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), Error> {
     const SHARE: &str = "moqui.maps.LocationShare";
-    if old_key.is_empty() || new_key.is_empty() || !crate::entity::info::is_entity_defined(facade, SHARE) {
-        return;
+    if crate::entity::info::is_entity_defined(facade, SHARE) {
+        facade
+            .find(SHARE)?
+            .eq("userLoginKeyId", Value::string(old_key))
+            .update_all([
+                ("userLoginKeyId".to_string(), Value::string(new_key)),
+                ("renewedFromKeyId".to_string(), Value::string(old_key)),
+            ])?;
     }
-    let moved = facade.transactions_for(SHARE).and_then(|tx| {
-        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(SHARE)?
-                .eq("userLoginKeyId", Value::string(old_key))
-                .update_all([
-                    ("userLoginKeyId".to_string(), Value::string(new_key)),
-                    ("renewedFromKeyId".to_string(), Value::string(old_key)),
-                ])
-        })
-    });
-    if let Err(err) = moved {
-        tracing::warn!(error = %err, "the location shares of a renewed device key were not moved");
-    }
+    Ok(())
 }
 
 /// The offline map packages the device key `old_key` downloaded (`MapPackageDownload.userLoginKey`, a stored hash) go
 /// with its renewal `new_key`, so the account's Devices list (`get#DevicePackages`) goes on showing them on the device
-/// (plans/archive/Maps-Offline.md §4). In a transaction of its own, as the location shares' move; a failure is logged,
-/// and the device then shows the packages it downloads from then on.
-fn move_map_package_downloads(facade: &EntityFacade, old_key: &str, new_key: &str) {
+/// (plans/archive/Maps-Offline.md §4). In the renewal's transaction ([`renew_locked`]).
+fn move_map_package_downloads(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), Error> {
     const DOWNLOAD: &str = "moqui.maps.MapPackageDownload";
-    if old_key.is_empty() || new_key.is_empty() || !crate::entity::info::is_entity_defined(facade, DOWNLOAD) {
-        return;
+    if crate::entity::info::is_entity_defined(facade, DOWNLOAD) {
+        facade
+            .find(DOWNLOAD)?
+            .eq("userLoginKey", Value::string(old_key))
+            .update_all([("userLoginKey".to_string(), Value::string(new_key))])?;
     }
-    let moved = facade.transactions_for(DOWNLOAD).and_then(|tx| {
-        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(DOWNLOAD)?
-                .eq("userLoginKey", Value::string(old_key))
-                .update_all([("userLoginKey".to_string(), Value::string(new_key))])
-        })
-    });
-    if let Err(err) = moved {
-        tracing::warn!(error = %err, "the offline map downloads of a renewed device key were not moved");
-    }
+    Ok(())
 }
 
 /// A device key for the user `user_id`, made with no session of theirs: an installed app's SSO hand-back

@@ -959,7 +959,7 @@ fn a_key_made_with_a_replaced_key_stays_its_devices() {
 }
 
 /// A device whose newest key ended alone (a password change keeps the key it is made with, no other) goes on from the key
-/// it has. A renewal undone with its transaction leaves no key.
+/// it has. A renewal undone with its transaction leaves no key, and what the device registered names the key it had.
 #[test]
 fn a_device_left_with_a_replaced_key_renews_it() {
     let (facade, context) = entered();
@@ -980,6 +980,31 @@ fn a_device_left_with_a_replaced_key_renews_it() {
     let last = renewed(&next);
     assert!(keys.live(&last));
 
+    // what the device registered names its key: after a renewal that is undone the one it had, then its new one
+    let registered = [
+        (
+            "moqui.security.user.WebPushSubscription",
+            "webPushSubscriptionId",
+            "loginKey",
+        ),
+        ("moqui.security.UserAppPassword", "appPasswordId", "deviceLoginKey"),
+    ];
+    for (entity, id, field) in registered {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value(entity).unwrap();
+        row.set(id, Value::string("KEPT"));
+        row.set("userId", Value::string("keys.kept"));
+        row.set(field, Value::string(crate::user::hash_login_key(&last).unwrap()));
+        row.create(&facade).unwrap();
+    }
+    let names = |key: &str| {
+        let _authz = context.disable_authz();
+        for (entity, id, field) in registered {
+            let row = facade.find(entity).unwrap().eq(id, Value::string("KEPT")).one();
+            let named = row.unwrap().unwrap().get(field).map(to_plain_string);
+            assert_eq!(named, Some(crate::user::hash_login_key(key).unwrap()), "{entity}");
+        }
+    };
     let undone = std::cell::RefCell::new(String::new());
     let tx = facade.transactions_for("moqui.security.UserLoginKey").unwrap();
     let out = tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
@@ -989,6 +1014,8 @@ fn a_device_left_with_a_replaced_key_renews_it() {
     assert!(out.is_err());
     assert!(keys.row(&undone.borrow()).is_none());
     assert!(keys.live(&last));
+    names(&last);
+    names(&renewed(&last));
     crate::user::logout().unwrap();
 }
 

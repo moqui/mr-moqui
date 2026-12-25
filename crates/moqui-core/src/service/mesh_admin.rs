@@ -2427,22 +2427,21 @@ pub(crate) fn forget_device_key(facade: &EntityFacade, hashed: &str) {
 }
 
 /// Move the command keys the device key `old_key` made to its renewal `new_key` (both stored hashes), so they end with
-/// it. In a transaction of its own, logged.
-pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) {
-    if old_key.is_empty() || new_key.is_empty() || !crate::entity::info::is_entity_defined(facade, ADDRESS) {
-        return;
+/// it. In the renewal's transaction.
+///
+/// # Errors
+///
+/// Returns an error when a row cannot be read or written; the renewal then fails.
+pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), LibError> {
+    if !crate::entity::info::is_entity_defined(facade, ADDRESS) {
+        return Ok(());
     }
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let moved = super::chat_bridge::force_new(facade, ADDRESS, || {
-        facade
-            .find(ADDRESS)?
-            .eq("commandLoginKey", Value::string(old_key))
-            .disable_authz()
-            .update_all([("commandLoginKey".to_string(), Value::string(new_key))])
-    });
-    if let Err(error) = moved {
-        tracing::error!("mesh admin: the command keys of a renewed device key were not moved: {error}");
-    }
+    facade
+        .find(ADDRESS)?
+        .eq("commandLoginKey", Value::string(old_key))
+        .disable_authz()
+        .update_all([("commandLoginKey".to_string(), Value::string(new_key))])?;
+    Ok(())
 }
 
 /// `end#DeviceCommandKey` (internal): [`forget_device_key`] for an administrator's end of a device key (Identity.js).
