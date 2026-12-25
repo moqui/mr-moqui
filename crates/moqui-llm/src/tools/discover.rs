@@ -336,11 +336,23 @@ impl Access {
         match self {
             Access::Permitted => (Status::Ready, String::new()),
             Access::Off(what) => (Status::Off, format!("{what} turned off in Assist settings")),
-            Access::Denied(why) => (Status::Needs, why.clone()),
-            Access::Needs(grants) if grants.is_empty() => (Status::Needs, "the user lacks access".to_string()),
-            Access::Needs(grants) => (Status::Needs, format!("needs {grants}")),
+            Access::Denied(why) => (Status::Needs, format!("{why}{}", key_note())),
+            Access::Needs(grants) if grants.is_empty() => {
+                (Status::Needs, format!("the user lacks access{}", key_note()))
+            }
+            Access::Needs(grants) => (Status::Needs, format!("needs {grants}{}", key_note())),
         }
     }
+}
+
+/// What a refusal says besides, where the run took input under a key made for one service: it holds no more than that key
+/// does, whatever the user's groups grant. Empty for any other run.
+pub(crate) fn key_note() -> &'static str {
+    if withhold::floor_scope().is_none() {
+        return "";
+    }
+    "; this run took input under a key made for one service and keeps to what that key may do: a new message after this \
+     run has the user's full rights"
 }
 
 /// An artifact a refusal may be granted through: its type and name. The refusing frame comes first, then the ones above

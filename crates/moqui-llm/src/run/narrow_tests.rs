@@ -867,6 +867,53 @@ fn a_message_under_a_narrow_credential_holds_the_run_to_its_scope() {
     assert!(result.contains("conf=false gateway=true"), "{result}");
 }
 
+/// What a person writes with a decision drives the run as a message does; an approval alone gives it nothing.
+#[test]
+fn a_decision_with_words_under_a_narrow_credential_holds_the_run_to_its_scope() {
+    use crate::approval::Decision;
+    let bed = bed("scopeddecision", "", "");
+    let _entered = bed.ctx.enter();
+    let scoped = || {
+        bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+            mesh_session: None,
+            agent_id: String::new(),
+            run_id: None,
+            withheld: None,
+            floor_scope: Some("ai".to_string()),
+        }));
+    };
+    let edited = Decision::Approve {
+        arguments: Some(json!({"key": "narrow-edited"})),
+    };
+    let told = Decision::Reject {
+        feedback: "Take the other one".to_string(),
+        pasted: Vec::new(),
+    };
+    for (decision, scope) in [
+        (Decision::Approve { arguments: None }, None),
+        (edited, Some("ai")),
+        (told, Some("ai")),
+    ] {
+        bed.ctx.set_agent_origin(None);
+        let (run_id, approval_id) = paused(&bed, "test_approve", json!({"key": "narrow-decided"}));
+        {
+            let _authz = bed.ctx.disable_authz();
+            moqui_core::user::internal_login_user(USER).unwrap();
+        }
+        scoped();
+        decided(&bed, &run_id, &approval_id, &decision);
+        let run = load_run(&bed.facade, &run_id).unwrap().unwrap();
+        assert_eq!(run.narrow_scope.as_deref(), scope, "{decision:?}");
+    }
+    // and a refusal says so
+    let note = crate::tools::discover::key_note();
+    assert!(
+        note.contains("a key made for one service") && note.contains("a new message"),
+        "{note}"
+    );
+    bed.ctx.set_agent_origin(None);
+}
+
 #[test]
 fn the_scopes_of_a_run_are_kept_once_each() {
     assert_eq!(join_scopes(None, "ai"), "ai");

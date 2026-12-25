@@ -2341,6 +2341,7 @@ fn decide_in(
         Decision::Reject { feedback, .. } => Some(feedback.trim().to_string()).filter(|text| !text.is_empty()),
         _ => None,
     };
+    let fields_edited = fields.iter().any(|(name, _)| *name == "argumentsJson");
     in_tx(facade, || {
         if move_status(facade, approval_id, &[ApprovalStatus::Pending], to, fields)?.is_none() {
             return Ok(false);
@@ -2352,6 +2353,10 @@ fn decide_in(
         let edited = matches!(decision, Decision::Approve { arguments: Some(edited) } if *edited != view.args);
         if to == ApprovalStatus::Approved && !member && !edited && view.snapshot["grants"] == json!(true) {
             grant::give(facade, &view, &run.conversation_id)?;
+        }
+        // what they wrote with it drives the run as a message does
+        if feedback.is_some() || (!member && fields_edited) {
+            run::narrow::narrow_by_input(facade, &view.run_id, &view.user_id)?;
         }
         run::add_input(
             facade,
