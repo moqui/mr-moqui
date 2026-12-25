@@ -600,7 +600,8 @@ fn get_status(
     Ok(out)
 }
 
-/// The text of `spec` (`HEAD:path`, `:path` for the index), empty when it is not there.
+/// The text of `spec` (`HEAD:path`, `:0:path` for the index), empty when it is not there. The index's always names its stage:
+/// git would take a stage from the start of the path else.
 pub(crate) fn show(context: &Context, root: &Root, spec: &str) -> String {
     context.git().read(&root.path, &["show", spec]).unwrap_or_default()
 }
@@ -628,12 +629,12 @@ fn get_diff(
     } else if flag(parameters, "staged") {
         (
             show(&context, root, &format!("HEAD:{path}")),
-            show(&context, root, &format!(":{path}")),
+            show(&context, root, &format!(":0:{path}")),
         )
     } else {
         let index = context
             .git()
-            .run(&root.path, Mode::Read, &["show", &format!(":{path}")], &[], None)?;
+            .run(&root.path, Mode::Read, &["show", &format!(":0:{path}")], &[], None)?;
         let original = if index.success() {
             index.stdout
         } else {
