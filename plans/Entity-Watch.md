@@ -228,7 +228,8 @@ makes, bound to that person's grant, and a POST that has the watch's id and posi
 - **Notices and people:** the terminal sends a tab id and its parts, checks quietly as the browser does, and shows "Changed by Ana, F5 reads it" and who else is here on its title line, with no dialog,
   as every one takes the keys. A typed field whose value changed underneath asks first: before, a reload kept the text and the next save overwrote the other's.
 - **What stands for a session:** over HTTP the login key, as for any client. A terminal in the server's process (SSH, the browser terminal) has neither a session nor a key: its link does, and what it watches ends with it.
-- **What a terminal compares** is the document of a part without what no one sees: hidden values, messages, parameters. So a stamp alone that others changed is not told, and a save is refused until F5. The browser renews it without a word.
+- **What a terminal compares** is the document of a part without what no one sees: hidden values, messages, parameters. A look asks with the size the part was loaded with, and the document has
+  the words for a time ago in the user's language (`ago`) when a tab loads it. So a stamp alone that others changed is not told, and a save is refused until F5. The browser renews it without a word.
 - **Forms together** with the browser's room and messages, and a Knowledge page read live, then edited, through the services of section 12.
 - **In a form together** the terminal has the browser's part (`together.rs`, `session/together.rs`): `ScreenTui.js` names the same forms and the same kinds of values as `ScreenQvt.js`, which a test holds
   them to. Alt+E begins, joins and stops. What another typed is no edit of the user's: leaving the screen asks about their own alone. A formatted text is left out, as the terminal does not edit it.
@@ -256,8 +257,8 @@ One commit each on master, with the specs of what it touched. Each is usable alo
 | P10 Outside agents | `watch` over MCP, `moqui watch`, `events/list` and `events/poll` ([MCP](../docs/ai/MCP.md#watching-for-changes)) | Done 2026-12-24 |
 | P10b A cloud agent woken | the endpoint of a person's cloud agent: a POST with the watch's id and position | Planned |
 | P11 Pages for agents | `page_read`, `page_edit`, the guard in `update#WikiPage`, sections taken, agents among the people ([Assist](../docs/ai/Assist.md#pages-edited-together)) | Done 2026-12-24 |
-| P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24 |
-| P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Forms done 2026-12-24; Knowledge pages planned |
+| P12 Terminal notices | the tab id and parts of the terminal client (`session/watch.rs`), in this process by its link (`watch::of_link`, `notws/link.rs`), the check, the title line, the questions for a typed field and for a save ([Entity-Watch](../docs/logic/Entity-Watch.md#the-terminal)) | Done 2026-12-24, with the fixes of a review |
+| P13 Terminal together | forms edited together: `coEdit` of the `tui` document, the room, Alt+E. Knowledge pages live | Forms done 2026-12-24, with the fixes of a review; Knowledge pages planned |
 
 ## Measured
 

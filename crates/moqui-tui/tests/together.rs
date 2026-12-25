@@ -20,8 +20,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use moqui_tui::{
-    Choice, ConfirmKind, Key, KeyPress, KeyScheme, LinkCall, LinkError, Look, Mark, Overlay, Push, Reply, ScreenLink,
-    ScreenModel, Session, ShellInfo, TabAsk, TransitionOutcome, Watched, WATCH_TOPIC,
+    Choice, ConfirmKind, Key, KeyPress, KeyScheme, LinkCall, LinkError, Locale, Look, Mark, Overlay, Push, Reply,
+    ScreenLink, ScreenModel, Session, ShellInfo, TabAsk, Timer, TransitionOutcome, Watched, Window, WATCH_TOPIC,
 };
 use serde_json::{json, Value};
 
@@ -39,6 +39,8 @@ struct Server {
     saved: Mutex<Vec<(String, BTreeMap<String, String>)>>,
     /// The screen a save answers with.
     goes_to: Mutex<&'static str>,
+    /// The screens asked for, by path, but not the looks.
+    screens: Mutex<Vec<String>>,
 }
 
 impl Server {
@@ -48,11 +50,14 @@ impl Server {
                 ("memo", "One".to_string()),
                 ("name", "Fence".to_string()),
                 ("due", String::new()),
+                ("at", "2026-01-01 08:00".to_string()),
+                ("customer", "C1".to_string()),
             ])),
             items: Mutex::new(vec![("A", "1"), ("B", "2"), ("C", "3")]),
             asked: Mutex::default(),
             saved: Mutex::default(),
             goes_to: Mutex::new(""),
+            screens: Mutex::default(),
         }
     }
 
@@ -82,7 +87,10 @@ impl Server {
             "c": [
                 { "t": "form", "id": "F", "name": "F", "transitionUrl": "/apps/app/Task/update", "writes": true, "coEdit": "k1 Task T1", "c": [
                     line("F", "memo", "Memo", "textArea", json!({ "editorType": "md" })), line("F", "name", "Name", "textLine", json!({})),
-                    line("F", "due", "Due", "dateTime", json!({ "type": "date", "format": "yyyy-MM-dd" })), button("F")] },
+                    line("F", "due", "Due", "dateTime", json!({ "type": "date", "format": "yyyy-MM-dd" })),
+                    line("F", "at", "At", "dateTime", json!({ "type": "date-time", "format": "yyyy-MM-dd HH:mm" })),
+                    line("F", "customer", "Customer", "dropDown", json!({ "optionsUrl": "/customers", "serverSearch": true, "allowEmpty": true,
+                        "options": [{ "value": "C1", "label": "Customer 1" }] })), button("F")] },
                 { "t": "form", "id": "G", "name": "G", "transitionUrl": "/apps/app/Task/comment", "writes": true,
                     "c": [line("G", "comment", "Comment", "textLine", json!({})), button("G")] },
                 { "t": "dialog", "id": "Edit", "title": "Edit", "button": "Edit", "c": [
@@ -98,8 +106,14 @@ impl Server {
 }
 
 impl ScreenLink for Server {
-    fn level(&self, _path: &str, _parameters: &BTreeMap<String, String>) -> Result<ScreenModel, LinkError> {
-        let text = self.text();
+    fn level(&self, path: &str, _parameters: &BTreeMap<String, String>) -> Result<ScreenModel, LinkError> {
+        self.screens.lock().unwrap().push(path.to_string());
+        let mut text = self.text();
+        if path.contains("Other") {
+            text = json!({ "v": 1, "screen": { "path": "/apps/app/Other", "pathList": ["apps", "app", "Other"], "title": "Other" },
+                "c": [{ "t": "text", "id": "other", "text": "Other" }] })
+            .to_string();
+        }
         let mut model = ScreenModel::from_json(&text).map_err(LinkError::Model)?;
         model.watched = Some(Box::new(Watched {
             mark: Mark::Watched,
@@ -129,13 +143,23 @@ impl ScreenLink for Server {
         Ok(json!({ "recordList": [] }))
     }
 
-    fn options(&self, _url: &str, _parameters: &BTreeMap<String, String>) -> Result<Vec<Choice>, LinkError> {
-        Ok(Vec::new())
+    fn options(&self, _url: &str, parameters: &BTreeMap<String, String>) -> Result<Vec<Choice>, LinkError> {
+        // the search finds an id too
+        let number = parameters.get("term").and_then(|term| term.strip_prefix('C'));
+        let found = number.map(|number| Choice {
+            value: format!("C{number}"),
+            label: format!("Customer {number}"),
+        });
+        Ok(found.into_iter().collect())
     }
 
     fn shell(&self, _path: &str) -> Result<ShellInfo, LinkError> {
         Ok(ShellInfo {
             entity_watch: Some(true),
+            locale: Locale {
+                zone: Some(jiff::tz::TimeZone::UTC),
+                ..Locale::default()
+            },
             ..ShellInfo::default()
         })
     }
@@ -212,6 +236,13 @@ impl Ben {
         self.session.buffer(field)
     }
 
+    /// The label of the choice a drop-down shows; empty for one it does not know.
+    fn label(&self, field: &str) -> &str {
+        let choices = self.session.index().choices(field);
+        let shown = choices.iter().find(|choice| choice.value == self.shows(field));
+        shown.map_or("", |choice| choice.label.as_str())
+    }
+
     /// What goes to the others by `millis` from now, but the field the user is in.
     fn sent(&mut self, millis: u64) -> Vec<Value> {
         self.sent_of("k1", millis)
@@ -258,7 +289,7 @@ impl Ben {
     }
 
     fn joined_of(&mut self, form: &str, values: Value, saved: &[&str]) {
-        let fields = json!({ "memo": "long", "name": "text", "due": "date YYYY-MM-DD" });
+        let fields = json!({ "memo": "long", "name": "text", "due": "date YYYY-MM-DD", "at": "instant YYYY-MM-DD HH:mm", "customer": "choice" });
         self.told_of(
             form,
             json!({ "form": "joined", "fields": fields, "values": values, "saved": saved, "peers": [["m2", ""]], "saving": null, "had": null }),
@@ -696,4 +727,129 @@ fn save_on_leaving_is_of_the_users_own_form() {
         (saved[0].0.as_str(), saved[0].1["comment"].as_str()),
         ("/apps/app/Task/comment", "Seen")
     );
+}
+
+/// What the user typed on during their own save is not someone else's change of it.
+#[test]
+fn typing_on_during_ones_own_save_asks_nothing() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.memo", " two");
+    let sent = ben.sent(300);
+    ben.acked(&sent[0], "2-1");
+    ben.session.focus_key("F.save");
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    // the save is on its way
+    let requests = ben.session.take_requests();
+    assert_eq!(requests.len(), 1);
+    ben.session.focus_key("F.memo");
+    ben.session.on_key(&KeyPress::plain(Key::End));
+    for ch in " three".chars() {
+        ben.session.on_key(&KeyPress::plain(Key::Char(ch)));
+    }
+    let reply = ben.server.answer(&requests[0]);
+    ben.session.on_reply(requests[0].id, reply);
+    ben.session.run_now(&ben.server);
+    assert_eq!(ben.server.screens.lock().unwrap().len(), 2, "the screen is read again");
+    assert_eq!(ben.question(), None);
+    assert_eq!(ben.shows("F.memo"), "One two three");
+    assert!(ben.session.is_dirty("F.memo"));
+}
+
+/// A date with no time is one at midnight, as when it is saved: it goes to the others, and a question about it shows it.
+#[test]
+fn a_date_alone_is_the_users_answer() {
+    let mut ben = Ben::new();
+    ben.cleared("F.at");
+    ben.typed("F.at", "2026-01-05");
+    ben.alt_e();
+    ben.sent(0);
+    ben.joined(json!({ "at": [1_767_776_400_000_i64, "1-2"] }), &[]);
+    assert_eq!(
+        ben.question(),
+        Some(("2026-01-05".to_string(), "2026-01-07 09:00".to_string()))
+    );
+    ben.press(Key::Enter);
+    assert_eq!(ben.shows("F.at"), "2026-01-05");
+    let sent = ben.sent(300);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (&sent[0]["field"], &sent[0]["value"]),
+        (&json!("at"), &json!(1_767_571_200_000_i64))
+    );
+}
+
+/// Another's save does not take the user back from the screen they are going to.
+#[test]
+fn anothers_save_leaves_a_screen_on_its_way_alone() {
+    let mut ben = Ben::together(json!({ "name": ["Wall", "1-2"] }));
+    ben.session.focus_key("Next");
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    let requests = ben.session.take_requests();
+    assert_eq!(requests.len(), 1);
+    ben.ana_saved(json!({ "name": "1-2" }));
+    ben.sent(300);
+    let reply = ben.server.answer(&requests[0]);
+    ben.session.on_reply(requests[0].id, reply);
+    ben.sent(300);
+    ben.session.run_now(&ben.server);
+    assert_eq!(ben.session.path(), "/apps/app/Other");
+    let screens = ben.server.screens.lock().unwrap();
+    assert_eq!(screens.len(), 2, "each is read once: {screens:?}");
+}
+
+/// What another chooses in a drop-down that searches at the server is shown by its label, as is what the question about it says.
+#[test]
+fn anothers_choice_of_a_searched_value_shows_its_label() {
+    let mut ben = Ben::together(json!({}));
+    assert_eq!(ben.label("F.customer"), "Customer 1");
+    ben.ana("customer", "C7", "1-2");
+    ben.session.run_now(&ben.server);
+    assert_eq!((ben.shows("F.customer"), ben.label("F.customer")), ("C7", "Customer 7"));
+    // also after the screen was read again
+    ben.press(Key::F(5));
+    assert_eq!((ben.shows("F.customer"), ben.label("F.customer")), ("C7", "Customer 7"));
+    assert!(ben.sent(300).is_empty());
+
+    let mut ben = Ben::new();
+    ben.session.set_buffer("F.customer", "C1x".to_string());
+    ben.alt_e();
+    ben.sent(0);
+    ben.joined(json!({ "customer": ["C8", "1-2"] }), &[]);
+    ben.session.run_now(&ben.server);
+    assert_eq!(ben.question().map(|(_, theirs)| theirs), Some("Customer 8".to_string()));
+}
+
+/// A terminal whose page was closed is not at the record: it leaves the others with what was typed, and comes back with the
+/// page. In a page that is only out of view the user is not among the people, and the form goes on.
+#[test]
+fn a_terminal_in_no_window_is_not_there() {
+    let visible = |ben: &mut Ben| {
+        let said = ben.session.take_frames().into_iter().rev();
+        said.filter(|frame| frame["watch"] == "live")
+            .find_map(|frame| frame["visible"].as_bool())
+    };
+    let mut ben = Ben::together(json!({}));
+    ben.session.set_window(Window::Hidden);
+    assert_eq!(visible(&mut ben), Some(false));
+    ben.ana("name", "Wall", "1-2");
+    assert_eq!(ben.shows("F.name"), "Wall");
+    ben.session.set_window(Window::Shown);
+    assert_eq!(visible(&mut ben), Some(true));
+
+    ben.typed("F.memo", " two");
+    ben.session.set_window(Window::Gone);
+    let sent = ben.sent(0);
+    assert_eq!(
+        (sent.len(), &sent[0]["field"], &sent[1]),
+        (2, &json!("memo"), &json!({ "form": "leave" }))
+    );
+    assert!(ben.sent(60_000).is_empty(), "it does not come back by itself");
+    assert!(ben.session.timer(&Timer::Together).is_none());
+    ben.session.set_window(Window::Shown);
+    assert_eq!(ben.sent(400), [json!({ "form": "join" })]);
+    ben.told(json!({ "form": "joined", "fields": { "memo": "long", "name": "text" }, "values": { "memo": ["One two", "3-1"], "name": ["Gate", "4-2"] },
+        "saved": [], "peers": [["m2", ""]], "saving": null, "had": sent[0]["no"] }));
+    assert_eq!((ben.shows("F.memo"), ben.shows("F.name")), ("One two", "Gate"));
+    assert_eq!(ben.question(), None);
+    assert!(ben.sent(300).is_empty());
 }

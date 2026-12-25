@@ -15,6 +15,7 @@
 //! docs/logic/Entity-Watch.md, "The terminal"): the tab a request is of, what the server says of its answer, and what an
 //! answer shows, to compare it with the one before. The session's side is `session/watch.rs`.
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
@@ -27,6 +28,18 @@ pub struct TabAsk {
     pub header: String,
     /// The request only looks whether a part changed ([`crate::ScreenLink::call_at`] answers [`crate::Reply::Looked`]).
     pub check: bool,
+}
+
+/// Whether the user can see the session: a kept one of a browser terminal goes on while its page is out of view, or closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Window {
+    /// It is on a screen, as far as anyone knows.
+    #[default]
+    Shown,
+    /// The page it is in is out of view.
+    Hidden,
+    /// It is in no page.
+    Gone,
 }
 
 /// What the server says of an answer (`X-Moqui-Watch`).
@@ -84,7 +97,8 @@ const UNSEEN: [&str; 6] = [
     "moquiSessionToken",
 ];
 
-/// "3 min ago", and the instants and keys in a url made anew.
+/// "3 min ago", and the instants and keys in a url made anew. The words in another language come with the document
+/// ([`ago_words`]).
 static LOOSE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b\d+\s*(?:s|min|h|d|seconds?|minutes?|hours?|days?) ago\b|\bjust now\b|\b(?:operationKey|moquiSessionToken)=[^&\s]*|\basOfDate=\d{12,14}",
@@ -107,9 +121,14 @@ impl Look {
 
     fn made_at(text: &str, made: u8) -> Option<Self> {
         let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
+        let ago = value.as_object_mut().and_then(|document| document.remove("ago"));
         leave_unseen(&mut value);
         let shown = value.to_string();
         let shown = LOOSE.replace_all(&shown, "~");
+        let shown = match ago.as_ref().and_then(ago_words) {
+            Some(words) => Cow::Owned(words.replace_all(&shown, "~").into_owned()),
+            None => shown,
+        };
         let mut times = Vec::new();
         let rest = CLOCK.replace_all(&shown, |found: &regex::Captures<'_>| {
             times.push((hash_of(&found[0]), found[1].parse().unwrap_or(0)));
@@ -136,6 +155,19 @@ impl Look {
     }
 }
 
+/// How long ago something was in the user's language, by the words the document says it in: "5 min atrás", "刚刚".
+fn ago_words(words: &serde_json::Value) -> Option<Regex> {
+    let words = words.as_array()?.iter().filter_map(serde_json::Value::as_str);
+    let mut words: Vec<String> = words.filter(|word| !word.is_empty()).map(regex::escape).collect();
+    // the longest first, as one may begin as another does
+    words.sort_by_key(|word| std::cmp::Reverse(word.len()));
+    words.truncate(40);
+    if words.is_empty() {
+        return None;
+    }
+    Regex::new(&format!(r"(?i)(?:\d+\s*)?(?:{})", words.join("|"))).ok()
+}
+
 fn hash_of(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
@@ -146,6 +178,10 @@ fn hash_of(text: &str) -> u64 {
 fn leave_unseen(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
+            // the view of a list the user chose last, which this list need not show
+            if let Some(views) = map.get_mut("views").and_then(serde_json::Value::as_object_mut) {
+                views.remove("chosen");
+            }
             map.retain(|key, value| {
                 !UNSEEN.contains(&key.as_str())
                     && value.get("kind").and_then(serde_json::Value::as_str) != Some("hidden")

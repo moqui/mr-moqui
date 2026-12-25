@@ -33,6 +33,7 @@ use crate::link::{row_link_target, LinkCall, LinkError, MenuItem, RawBody, Reply
 use crate::model::{clean_text, Cell, Choice, FormList, Node, ScreenModel, Widget};
 use crate::nav::{level_path, Kept, Location, Nav};
 use crate::state::{Confirm, Edits, Finished, Lanes, Purpose, Request, Then};
+use crate::watch::Window;
 
 mod assist;
 mod assist_auto;
@@ -478,6 +479,10 @@ pub struct Session {
     together: together::Together,
     /// What was typed in rows of lists that are not shown now, by the keys of the edits.
     rows_apart: BTreeMap<String, rows::Apart>,
+    /// The dates and times that came as the present time, by field: a form that starts with "now".
+    present: BTreeMap<String, String>,
+    /// Whether the user can see it, which the others at a record are told.
+    window: Window,
 }
 
 impl Session {
@@ -573,6 +578,8 @@ impl Session {
             watch: watch::Watch::default(),
             together: together::Together::default(),
             rows_apart: BTreeMap::new(),
+            present: BTreeMap::new(),
+            window: Window::default(),
         };
         session.reindex(false);
         session.show_model_messages();
@@ -643,6 +650,7 @@ impl Session {
                 // A parent that does not load leaves the leaf as it is: the header is extra.
                 if let Ok(model) = result {
                     self.nav.set_parent(model, parameters);
+                    self.put_fragments();
                     self.reindex(true);
                     self.note_recent_record();
                 }
@@ -2625,6 +2633,7 @@ impl Session {
         if keep {
             self.ask_typed_over(&fresh);
         }
+        self.note_present(&fresh);
         self.edits.load(fresh, keep);
         if keep {
             self.together_reread_values();

@@ -29,6 +29,7 @@ use crate::keys::Action;
 use crate::model::Widget;
 use crate::state::{Confirm, Purpose, Save, TypedOver};
 use crate::together::{moved, Kind, Room, Values, Written};
+use crate::watch::Window;
 
 /// The people named on the title line.
 const NAMED: usize = 3;
@@ -38,6 +39,8 @@ const AGAIN: Duration = Duration::from_millis(300);
 const SETTLES: Duration = Duration::from_millis(1500);
 /// The bytes of a message on a form that the server reads (`MAX_FRAME` of moqui-host's notws/form.rs).
 const MOST_SENT: usize = 128 * 1024;
+/// A time so many milliseconds from now is the present one: it has no seconds, and the server's clock is not this one.
+const PRESENT: i64 = 3 * 60 * 1000;
 
 /// A form others may fill in with the user, by the key the server gave it.
 #[derive(Clone, Debug, Default)]
@@ -111,7 +114,7 @@ impl Session {
                 let form = self.index.forms.get(&share.form);
                 let within = form.is_some_and(|form| form.fields.contains(&focus.0));
                 say.extend(share.room.focus(if within { &focus.1 } else { "" }));
-            } else {
+            } else if self.window != Window::Gone {
                 share.room.join(now);
                 if let Some(join) = share.room.joins(now) {
                     // the server takes a screen's word on what its user may edit for a few minutes
@@ -134,7 +137,13 @@ impl Session {
             .collect();
         self.watch_share(&joined);
         self.together_reread();
-        let due = self.together.shares.values().filter_map(|share| share.room.due());
+        let here = self.window != Window::Gone;
+        let due = self
+            .together
+            .shares
+            .values()
+            .filter(|_| here)
+            .filter_map(|share| share.room.due());
         let waits = self.together.waiting.as_ref().map(|waiting| waiting.until);
         match due.chain(waits).min() {
             Some(at) => self.set_timer(Timer::Together, at),
@@ -241,9 +250,31 @@ impl Session {
         }
     }
 
+    /// The session is in no window any more: the rooms are left, with all that was typed. Or it is in one again, and comes
+    /// back to them.
+    pub(super) fn together_window(&mut self, now: Instant) {
+        if self.window != Window::Gone {
+            self.together_lost(now);
+            return;
+        }
+        for key in self.together.shares.keys().cloned().collect::<Vec<_>>() {
+            let Some(mut share) = self.together.shares.remove(&key) else {
+                continue;
+            };
+            let values = self.together_values(&share, &share.room.kinds());
+            let out = share.room.away(&values, now);
+            self.together.shares.insert(key.clone(), share);
+            for mut message in out {
+                message["key"] = Json::from(key.as_str());
+                self.together_say(message);
+            }
+        }
+    }
+
     /// The fields begin anew with the values of a screen gone to: what they show is not typed, and the draft comes again.
     pub(super) fn together_remade(&mut self) {
         let now = Instant::now();
+        self.together.reread.clear();
         for share in self.together.shares.values_mut() {
             share.room.remade(now);
         }
@@ -320,10 +351,12 @@ impl Session {
         self.together_go(now);
     }
 
-    /// Read the forms that another saved again, when no list of choices is open that the screen would close.
+    /// Read the forms that another saved again, when no list of choices is open that the screen would close, and no other
+    /// screen is on its way, which would not come then.
     fn together_reread(&mut self) {
         if self.together.reread.is_empty()
             || matches!(self.overlays.last(), Some(Overlay::DropDown(_) | Overlay::Find(_)))
+            || self.lanes.busy(&Purpose::Level)
         {
             return;
         }
@@ -354,6 +387,19 @@ impl Session {
             },
             options,
         }
+    }
+
+    /// Whether a date and time a field shows is the present one, give or take what clocks differ.
+    pub(super) fn is_present(&self, field: &FieldInfo, value: &str) -> bool {
+        let timed =
+            matches!(&field.widget, Widget::DateTime { date_type, .. } if date_type != "date" && date_type != "time");
+        let at = if timed && !value.is_empty() {
+            self.written(field, Kind::Instant).out(value)
+        } else {
+            None
+        };
+        at.and_then(|at| at.as_i64())
+            .is_some_and(|at| (jiff::Timestamp::now().as_millisecond() - at).abs() <= PRESENT)
     }
 
     /// The fields of a form that are shared, with their kinds.
@@ -462,6 +508,7 @@ impl Session {
         }
         self.edits.set(id, shown);
         self.after_edit(id);
+        self.search_label(id);
         let asked = |field: &&String| {
             self.lanes.busy(&Purpose::Options((*field).clone()))
                 || self.lanes.busy(&Purpose::ValueUrl((*field).clone()))
@@ -485,6 +532,11 @@ impl Session {
         if self.focus_id() == id {
             self.follow_area_cursor(id);
         }
+    }
+
+    /// The answer that comes for a field leaves its value alone.
+    pub(super) fn together_keep(&mut self, field: &str) {
+        self.together.kept.insert(field.to_string());
     }
 
     /// Whether the answer that came for a field leaves its value alone, as another's choice asked for it.

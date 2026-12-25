@@ -474,6 +474,11 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
     // off once a write failed or stalled: later frames are dropped while the session ends
     let mut writing = true;
     let redraw = start.redraw.clone();
+    let mut window = start.window.clone();
+    if let Some(window) = &mut window {
+        // `apps` typed at a kept command line starts in the window that is there
+        let _ = events.send(SessionEvent::Window(*window.borrow_and_update()));
+    }
     loop {
         tokio::select! {
             read = stream.read(&mut buffer), if reading && queued.load(Ordering::Acquire) < INPUT_QUEUED => match read {
@@ -524,6 +529,18 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, sta
             }, if reading => {
                 let _ = events.send(SessionEvent::Reattach);
             }
+            now = async {
+                match &mut window {
+                    Some(window) => window.changed().await.map(|()| *window.borrow_and_update()),
+                    None => std::future::pending().await,
+                }
+            } => match now {
+                Ok(now) => {
+                    let _ = events.send(SessionEvent::Window(now));
+                }
+                // the session let go of it
+                Err(_) => window = None,
+            },
             changed = start.size.changed(), if sizing => {
                 if changed.is_ok() {
                     let (columns, rows) = *start.size.borrow_and_update();

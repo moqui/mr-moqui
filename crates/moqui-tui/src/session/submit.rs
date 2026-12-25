@@ -492,12 +492,15 @@ impl Session {
             })
         );
         let known = choices.iter().any(|choice| choice.value == value);
-        // A search's answer is the matches for what was typed: the value chosen before stays, with its label.
+        // A search's answer is the matches for what was typed: the value chosen before stays, with its label. The answer
+        // for another's choice has only that, and the user may go back to what the field came with.
         let mut choices = choices;
         if search {
-            if let Some(current) = self.index.choices(field).iter().find(|choice| choice.value == value) {
-                if !value.is_empty() && !known {
-                    choices.insert(0, current.clone());
+            let original = kept.then(|| self.edits.original(field).to_string());
+            for stays in original.into_iter().chain([value]).filter(|value| !value.is_empty()) {
+                let choice = self.index.choices(field).iter().find(|choice| choice.value == stays);
+                if let Some(choice) = choice.filter(|_| !choices.iter().any(|choice| choice.value == stays)) {
+                    choices.insert(0, choice.clone());
                 }
             }
         } else if !value.is_empty() && !combo && !multiple && !known && !kept {
@@ -521,6 +524,7 @@ impl Session {
             kept.clone_from(&choices);
         }
         self.index.set_choices(field, choices);
+        self.relabel_typed_over(field);
         if let Some(first) = first {
             if self.edits.is_dirty(field) {
                 self.edits.set(field, first);

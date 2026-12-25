@@ -1041,21 +1041,21 @@ impl Session {
     /// A dialog of another screen's render: it opens at once, and its body comes when the server answers.
     pub(super) fn open_extra(&mut self, id: &str, title: &str, url: &str) {
         self.set_extra(id, title, Vec::new());
-        self.lanes.push(
-            Purpose::Fragment(id.to_string()),
-            LinkCall::Fragment {
-                url: terminal_url(url),
-                parameters: BTreeMap::new(),
-            },
-        );
+        let url = terminal_url(url);
+        if let Some(extra) = self.extras.last_mut() {
+            extra.url.clone_from(&url);
+        }
+        self.request_fragment(id, &url);
         self.show_extra(id);
     }
 
     pub(super) fn set_extra(&mut self, id: &str, title: &str, c: Vec<Node>) {
-        self.extras.retain(|extra| extra.id != id);
+        let shown = self.extras.iter().position(|extra| extra.id == id);
+        let url = shown.map(|at| self.extras.remove(at).url).unwrap_or_default();
         self.extras.push(Extra {
             id: id.to_string(),
             title: title.to_string(),
+            url,
             c,
         });
         self.reindex(true);

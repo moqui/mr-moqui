@@ -297,10 +297,20 @@ fn a_page_looking_for_changes_leaves_nothing_behind() {
 }
 
 /// A terminal client in this process has neither a session nor a login key: its link stands for them, for its own renders
-/// alone. A look of it writes nothing, and what it watched ends with the link.
+/// alone. A look of it writes nothing, what a screen renders within itself is not what the terminal shows, and what it
+/// watched ends with the link.
 #[test]
 fn a_terminal_in_this_process_watches_by_its_link() {
     let page = Page::open("link");
+    // a screen of one record that renders the screen of another
+    let home = format!(
+        "<screen require-authentication=\"false\"><actions><script>ec.entity.find(\"{JOB}\").condition(\"printJobId\", \"P2\").disableAuthz().one();\
+         context.inner = ec.screen.render({{ rootScreen: \"{}\", screenPath: \"Point.qvt\", parameters: {{ id: \"P1\" }} }}).text;\
+         </script></actions><widgets><label text=\"with ${{inner}}\"/></widgets></screen>",
+        page.root
+    );
+    let root = std::path::Path::new(&page.root).with_file_name("Root");
+    std::fs::write(root.join("Home.xml"), home).unwrap();
     let link: Arc<str> = Arc::from("7");
     let send = |path: &str, tab: &str, origin: RenderOrigin, checks: bool| {
         let context = page.world.factory.new_context();
@@ -335,12 +345,49 @@ fn a_terminal_in_this_process_watches_by_its_link() {
     assert!(send("/Writes.qvt", "tab1;;t2;3", RenderOrigin::Terminal, true).1);
     let name = page.get("/Point/read", "tab2").body_text();
     assert!(name.contains("name1"), "{name}");
+    // what the screen within it shows is not of its tab
+    let shown = page.get("/Home.qvt", "").body_text();
+    assert!(shown.contains("with ") && shown.contains("x&lt;"), "{shown}");
+    assert_eq!(send("/Home.qvt", "tab3;;t1;1", RenderOrigin::Terminal, false), watched);
+    page.save("P1", "tab2");
+    let news = || {
+        let news = page.news("tab3", "t1", 1).into_iter();
+        news.filter(|news| &*news.tab == "tab3").count()
+    };
+    assert_eq!(news(), 0, "P1 is not on the screen");
+    page.save("P2", "tab2");
+    assert_eq!(news(), 1);
     // a render after it is of no link
     let context = page.world.factory.new_context();
     let _entered = context.enter();
     assert!(!crate::watch::link_request());
     let watches = page.world.facade.watches();
     assert_eq!((watches.clear_link("8"), watches.clear_link("7")), (0, 1));
+}
+
+/// A terminal client is told how its user's language says how long ago something was, which is another at each look.
+#[test]
+fn a_watched_terminal_document_has_the_words_of_a_time_ago() {
+    let page = Page::open("ago");
+    let document = |tab: &str| {
+        let body = page.get("/Notes.tui", tab).body_text();
+        serde_json::from_str::<serde_json::Value>(&body).expect("a document")
+    };
+    assert!(
+        document("tab1;;t1;1").get("ago").is_none(),
+        "the client knows the English words"
+    );
+    let mut words = page.world.facade.make_value("moqui.basic.LocalizedMessage").unwrap();
+    for (name, value) in [
+        ("original", "min ago"),
+        ("locale", "default"),
+        ("localized", "min atrás"),
+    ] {
+        words.set(name, Value::string(value));
+    }
+    words.create(&page.world.facade).unwrap();
+    assert_eq!(document("tab1;;t1;2")["ago"], serde_json::json!(["min atrás"]));
+    assert!(document("").get("ago").is_none());
 }
 
 /// The watches of a session end with it.

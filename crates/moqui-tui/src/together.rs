@@ -648,6 +648,19 @@ impl Room {
         out
     }
 
+    /// Leave for a while: what was typed goes out before, and all is told apart when the draft comes again.
+    pub fn away(&mut self, values: &Values, now: Instant) -> Vec<Json> {
+        let mut out = Vec::new();
+        if self.joined {
+            self.notice(values, now);
+            out = self.flush(values);
+            out.append(&mut self.say);
+            out.push(json!({ "form": "leave" }));
+        }
+        self.lost(now);
+        out
+    }
+
     /// Leave with nothing more to say: the form is to show other values than those of the draft, which stays as it is.
     pub fn quit(&mut self) -> Option<Json> {
         let joined = self.joined;

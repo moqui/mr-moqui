@@ -311,6 +311,8 @@ pub(crate) struct Start {
     pub admission: Admission,
     /// Notified when a client attaches again to a kept session: the session writes its whole screen again.
     pub redraw: Option<Arc<tokio::sync::Notify>>,
+    /// Whether the user can see a kept session; none for one that ends with its window.
+    pub window: Option<watch::Receiver<moqui_tui::Window>>,
     /// The listener the session's calls came over, which they say ([`Origin`]).
     pub listener: Origin,
 }
@@ -354,6 +356,7 @@ impl Start {
                 Admission::Take | Admission::Held(_) => Admission::Take,
             },
             redraw: self.redraw.clone(),
+            window: self.window.clone(),
             listener: self.listener.clone(),
         }
     }

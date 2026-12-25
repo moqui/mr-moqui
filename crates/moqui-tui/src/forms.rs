@@ -306,6 +306,8 @@ struct At {
 pub struct Extra {
     pub id: String,
     pub title: String,
+    /// Where its body was read; empty for one the session makes itself.
+    pub url: String,
     pub c: Vec<Node>,
 }
 

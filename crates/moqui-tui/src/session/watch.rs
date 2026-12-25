@@ -32,8 +32,8 @@ use crate::keys::Action;
 use crate::link::{LinkCall, LinkError, Reply};
 use crate::model::Node;
 use crate::nav::level_path;
-use crate::state::{Confirm, Purpose, Request, Save, TypedOver};
-use crate::watch::{Look, Mark, TabAsk, Watched};
+use crate::state::{Confirm, ConfirmKind, Purpose, Request, Save, TypedOver};
+use crate::watch::{Look, Mark, TabAsk, Watched, Window};
 
 /// The seconds before a part is looked at again while changes to it go on.
 const WAITS: [u64; 4] = [0, 5, 15, 60];
@@ -53,6 +53,8 @@ const RETRIES: u8 = 3;
 const RETRY: Duration = Duration::from_secs(15);
 /// The server takes a part's word on what its user may edit in a form for a little over three minutes.
 const RENEW_SHARED: Duration = Duration::from_secs(110);
+/// The parameters of a level's request that are of the terminal's size (`Session::level_call`).
+const SIZED: [&str; 2] = ["pageSize", "_uiType"];
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -119,13 +121,17 @@ struct Part {
     restless: bool,
     /// What waits for F5.
     changed: Option<Told>,
+    /// What the terminal's size added to the request ([`SIZED`]).
+    sized: BTreeMap<String, String>,
 }
 
 impl Part {
-    fn new(scope: String, load: u64, watched: Watched, now: Instant) -> Self {
+    fn new(flown: Flown, watched: Watched, now: Instant) -> Self {
+        let Flown { scope, load, sized, .. } = flown;
         Self {
             scope,
             load,
+            sized,
             mark: watched.mark,
             look: watched.look,
             at: now,
@@ -166,6 +172,7 @@ struct Flown {
     load: u64,
     /// For a look, the load the part showed as it was asked.
     looks: Option<u64>,
+    sized: BTreeMap<String, String>,
 }
 
 /// One of the others at a record.
@@ -366,11 +373,17 @@ impl Watch {
             header: self.header(Some((&scope, load))),
             check,
         });
+        let mut sized = BTreeMap::new();
+        if let LinkCall::Level { parameters, .. } = &request.call {
+            sized.clone_from(parameters);
+            sized.retain(|name, _| SIZED.contains(&name.as_str()));
+        }
         let flown = Flown {
             key,
             scope,
             load,
             looks,
+            sized,
         };
         self.flying.insert(request.id, flown);
     }
@@ -492,6 +505,7 @@ impl Session {
             .map(|part| json!([part.scope, part.load]))
             .collect();
         let mut message = watch.nothing();
+        message["visible"] = Json::Bool(self.window == Window::Shown);
         message["editing"] = Json::Bool(editing);
         message["scopes"] = Json::Array(scopes);
         if watch.said.as_ref() == Some(&message) {
@@ -553,8 +567,8 @@ impl Session {
             return;
         };
         let now = Instant::now();
-        let part = Part::new(flown.scope, flown.load, watched, now);
-        self.watch.parts.insert(flown.key, part);
+        let key = flown.key.clone();
+        self.watch.parts.insert(key, Part::new(flown, watched, now));
         self.watch_keep_shown();
         self.watch_name_changer();
         self.watch_schedule();
@@ -652,6 +666,16 @@ impl Session {
         }
     }
 
+    /// The page the session is in was hidden, closed or shown again. The user is among the people at a record while they see
+    /// it, and fills in a form with others while there is a window to do it in. What is watched is watched on, so that a
+    /// window that comes back is up to date.
+    pub fn set_window(&mut self, window: Window) {
+        let before = std::mem::replace(&mut self.window, window);
+        if before != window && (before == Window::Gone || window == Window::Gone) {
+            self.together_window(Instant::now());
+        }
+    }
+
     // ---- the looks ----
 
     /// A key was pressed, text pasted or the mouse used.
@@ -715,8 +739,15 @@ impl Session {
     fn watch_call(&self, key: &Key) -> Option<LinkCall> {
         match key {
             Key::Leaf => {
-                let location = self.nav.location();
-                Some(self.level_call(&location.path, &location.parameters))
+                let mut location = self.nav.location();
+                // of the size it was loaded for, which the terminal may not have any more
+                if let Some(part) = self.watch.parts.get(key) {
+                    location.parameters.extend(part.sized.clone());
+                }
+                Some(LinkCall::Level {
+                    path: super::shell::terminal_url(&location.path),
+                    parameters: location.parameters,
+                })
             }
             Key::Parent(path) => {
                 let level = self
@@ -731,12 +762,7 @@ impl Session {
                 })
             }
             Key::Fragment(id) => Some(LinkCall::Fragment {
-                url: self
-                    .index
-                    .dynamic
-                    .get(id)
-                    .map(|info| info.url.clone())
-                    .filter(|url| !url.is_empty())?,
+                url: self.body_url(id)?,
                 parameters: BTreeMap::new(),
             }),
         }
@@ -797,6 +823,7 @@ impl Session {
             part.doubt = None;
             // someone took it back
             part.changed = None;
+            self.watch_name_changer();
             return;
         }
         if let Some(changed) = &mut part.changed {
@@ -1016,7 +1043,10 @@ impl Session {
             .edits
             .changed_under(fresh)
             .into_iter()
-            .filter(|key| !self.together_settled(key, fresh.get(key).map_or("", String::as_str)))
+            .filter(|key| {
+                let now = fresh.get(key).map_or("", String::as_str);
+                !self.together_settled(key, now) && !self.was_present(key, now)
+            })
             .map(|key| {
                 let theirs = fresh.get(&key).map(String::as_str).unwrap_or_default();
                 self.typed_over(&key, self.edits.get(&key), theirs, false)
@@ -1026,6 +1056,33 @@ impl Session {
         for field in asked.into_iter().rev() {
             self.ask_typed(field);
         }
+    }
+
+    /// Whether a field that came with the time it was made at comes with the present time again, which nobody set.
+    fn was_present(&self, key: &str, now: &str) -> bool {
+        let was = self
+            .present
+            .get(key)
+            .is_some_and(|came| came == self.edits.original(key));
+        was && self
+            .index
+            .fields
+            .get(key)
+            .is_some_and(|field| self.is_present(field, now))
+    }
+
+    /// Note which of the dates and times in `fresh`, about to be taken, are the present time.
+    pub(super) fn note_present(&mut self, fresh: &BTreeMap<String, String>) {
+        let mut present = std::mem::take(&mut self.present);
+        present.retain(|key, came| fresh.get(key) == Some(came));
+        for field in self.index.fields.values() {
+            let Some(value) = fresh.get(&field.id) else { continue };
+            // one that is what it was before is as old as that
+            if self.edits.original(&field.id) != value && self.is_present(field, value) {
+                present.insert(field.id.clone(), value.clone());
+            }
+        }
+        self.present = present;
     }
 
     /// The question about the field `key`, in which the user typed `mine` and another `theirs`. `draft`: it shows the
@@ -1053,6 +1110,28 @@ impl Session {
             mine: shown(mine),
             theirs: shown(theirs),
             draft: draft.then(|| mine.to_string()),
+        }
+    }
+
+    /// The labels of a field's values came: a question that is open about it says them.
+    pub(super) fn relabel_typed_over(&mut self, key: &str) {
+        let asked = self.overlays.iter().position(|overlay| match overlay {
+            Overlay::Confirm(confirm) => confirm.is_about(key),
+            _ => false,
+        });
+        let Some(Overlay::Confirm(confirm)) = asked.map(|at| &self.overlays[at]) else {
+            return;
+        };
+        let ConfirmKind::Changed(field) = &confirm.kind else {
+            return;
+        };
+        let shown = self.edits.get(key);
+        let field = match &field.draft {
+            Some(mine) => self.typed_over(key, mine, shown, true),
+            None => self.typed_over(key, shown, self.edits.original(key), false),
+        };
+        if let Some(Overlay::Confirm(confirm)) = asked.and_then(|at| self.overlays.get_mut(at)) {
+            confirm.kind = ConfirmKind::Changed(field);
         }
     }
 

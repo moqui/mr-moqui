@@ -50,6 +50,7 @@ fn earlier_program(path: PathBuf, id: String) -> Program {
         input: Box::pin(tokio::io::sink()),
         resize: Box::new(|_, _| {}),
         redraw: None,
+        window: None,
         hang_up: Some(Box::new(move || {
             let _ = end.send(());
         })),
@@ -233,6 +234,7 @@ impl Holder {
                 resize.request(serde_json::json!({"op": "resize", "id": id_resize, "cols": cols, "rows": rows}));
             }),
             redraw: None,
+            window: None,
             hang_up: Some(Box::new(move || {
                 hang_up.request(serde_json::json!({"op": "signal", "id": id_hup, "signal": "HUP"}));
             })),

@@ -123,10 +123,15 @@ of its dialogs takes the keys, so it opens none: the title line says **Changed b
 user's own change in another tab, or only "Changed". Where there is little room that is **Changed (F5)**. Next to it stands who else has the
 record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded before the user presses F5 (or clicks the notice).
 
+- F5 reads the dialog that is open too, also a quick create and the tray.
 - What was typed stays over F5 as before. A field that was typed in and whose value others changed meanwhile is asked about, one
-  by one: **Keep mine** (Enter or Esc) or **Take theirs**.
+  by one: **Keep mine** (Enter or Esc) or **Take theirs**. A date and time that a form starts with as the present one is no such change.
 - A save on a screen that is said to have changed asks first: **Read it first**, **Save anyway** or Cancel.
 - A stamp alone that others changed shows nothing, so nothing is said. A save is then refused as before, and goes through after F5.
+  The size of the terminal, the view of a list, and the words for how long ago something was (in the user's language too) are no
+  change either.
+- A browser terminal goes on for a while when its page is closed or its user logs out. The user is then not among the people at a
+  record, nor with a page out of view, and a form filled in with others is left until the page is there again.
 - **Forms filled in together.** With others at the record Alt+E is **Edit together**, or joins those who already do, whether they
   are at a browser or a terminal; Alt+E again stops. The title line says **Editing with Ana**, and a name stands after the field its
   user is in. It works as [above](#editing-a-form-together): one draft, one save, and what each types in a text area is kept. A

@@ -87,4 +87,4 @@ pub use ui::{
     AppView, ChangedField, Hit, Hits, LocalOptions, Screen, Selection, SessionEvent, SessionOptions, AGENT_HELP, ENTER,
     LEAVE, MAX_SIDE, MOUSE_OFF, MOUSE_ON,
 };
-pub use watch::{Look, Mark, TabAsk, Watched};
+pub use watch::{Look, Mark, TabAsk, Watched, Window};

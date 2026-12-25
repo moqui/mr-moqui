@@ -305,6 +305,37 @@ pub(crate) struct Reading {
     reader: read::Reader,
 }
 
+/// The words that say how long ago something was, as screens write them; `WebrootWatch.js` has the same.
+const AGO: [&str; 12] = [
+    "min ago",
+    "h ago",
+    "d ago",
+    "minutes ago",
+    "minute ago",
+    "hours ago",
+    "hour ago",
+    "days ago",
+    "day ago",
+    "seconds ago",
+    "s ago",
+    "just now",
+];
+
+/// For a terminal client that watches what this request loads, the words of a time ago in the user's language: they are
+/// others at each look, and no change. None where they are the English ones, which the client knows.
+pub(crate) fn ago_words() -> Option<serde_json::Value> {
+    let request = web::current_request()?;
+    Tab::parse(request.header(TAB_HEADER)?)?.part?;
+    let mut words = Vec::new();
+    for word in AGO {
+        let localized = crate::l10n::localize(word).ok()?;
+        if localized != word {
+            words.push(serde_json::Value::from(localized));
+        }
+    }
+    (!words.is_empty()).then(|| words.into())
+}
+
 /// Note what the request on this thread reads from now on, when it loads a part of a tab's page for a signed-in user at
 /// a browser or a terminal client: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
 pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -> Option<Reading> {
