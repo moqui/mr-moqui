@@ -34,7 +34,8 @@ use crate::link::Identity;
 pub enum KeyStore {
     /// The seed itself, mode 0600.
     File,
-    /// A credential of `systemd-creds encrypt --with-key=tpm2`, run as `command` (empty: the first there is).
+    /// A credential of `systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs=7`, run as `command` (empty: the first there
+    /// is).
     SystemdCreds { command: String },
 }
 
@@ -52,6 +53,18 @@ impl KeyStore {
             )),
         }
     }
+}
+
+/// Why the credential in `file` is of no use, and what to do.
+fn not_opened(file: &Path, err: &moqui_core::context::Error) -> String {
+    format!(
+        "the manager link key {} does not open: {err}. If Secure Boot, the firmware or the boot loader changed since it \
+         was made, remove it to make a new one, and pair again. {}: remove it, set manage@key-store=\"file\" and pair \
+         again. If none of these changed: {}",
+        file.display(),
+        moqui_core::seal::methods::tpm::NEW_SYSTEMD,
+        moqui_core::seal::methods::tpm::ACCESS
+    )
 }
 
 /// The name `systemd-creds` binds into the credential.
@@ -99,7 +112,7 @@ impl LinkKey {
                     KeyStore::File => Zeroizing::new(kept.to_vec()),
                     KeyStore::SystemdCreds { command } => {
                         moqui_core::seal::methods::tpm::decrypt_credential(command, CREDENTIAL_NAME, &kept)
-                            .map_err(|err| format!("the manager link key {} does not open: {err}", file.display()))?
+                            .map_err(|err| not_opened(file, &err))?
                     }
                 };
                 let seed: [u8; 32] = seed.as_slice().try_into().map_err(|_| {
@@ -118,6 +131,8 @@ impl LinkKey {
                         command,
                         CREDENTIAL_NAME,
                         key.seed.as_slice(),
+                        "Keep the link key in a file with manage@key-store=\"file\", or run the instance where the TPM \
+                         takes it",
                     )
                     .map_err(|err| format!("the manager link key was not made: {err}"))?,
                 };

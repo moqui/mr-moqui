@@ -27,8 +27,8 @@
         say, on the socket itself. shares and threshold: the recovery shares made at init, threshold of shares recover
         the root key, and the shamir method's shares. systemd-creds-command: the tpm method's program, an absolute path,
         empty for /usr/bin/systemd-creds or /bin/systemd-creds. unseal-max-delay-seconds: the longest wait after wrong
-        passphrases or shares, which doubles from one second. socket, systemd-creds-command and
-        unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
+        passphrases or shares, which doubles from one second. socket, shares, threshold,
+        systemd-creds-command and unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
         is ignored. kms-*: the kms method (plans/archive/Sealed-Secrets.md S11): kms-provider aws, gcp or azure; kms-key the key
         (an AWS key id, ARN or alias, a GCP projects/.../cryptoKeys/... name, an Azure key URL); kms-region AWS's;
         kms-endpoint and kms-token-endpoint the API's and the tokens' addresses in place of the provider's;
@@ -2172,7 +2172,7 @@
         url is its manager's HTTPS address and pin the SHA-256 fingerprint of the manager's link key, which a provision
         sets in the container's settings (neither is a secret); token-file is the one-time pairing token a provision gives
         it as a file; key-store is where its link key is kept, file (runtime/db/manage_link_key, mode 0600) or
-        systemd-creds (bound to the host's TPM2, with seal@systemd-creds-command); bootstrap-wait-seconds is how long a
+        systemd-creds (bound to the host's TPM2 and Secure Boot state, with seal@systemd-creds-command); bootstrap-wait-seconds is how long a
         first start waits for its bootstrap bundle once unsealed. On a manager: link-url is the address its instances
         dial (its HTTPS listener), which a provision gives them; ssh-command is the ssh program of the SSH transport;
         address-change-wait-seconds is how long after an instance's link went down a link of it from another address is

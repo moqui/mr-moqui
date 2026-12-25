@@ -83,6 +83,8 @@ one is refused.";
 
 /// `moqui vault ...`.
 pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
+    // the key passphrase, the personal key and what it opens are in this process
+    moqui_core::seal::memory::harden_process();
     let mut server = String::new();
     let mut user = String::new();
     let mut item = String::new();

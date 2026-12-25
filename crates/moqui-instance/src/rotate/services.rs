@@ -282,8 +282,9 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
             let (due, changed) = super::split_changed(facade, &environment_id, due)?;
             for group in &changed {
                 match ask_changed(&factory, facade, &registry, &environment_id, &vault_id, group, since) {
-                    Ok(true) => asked += 1,
-                    Ok(false) => waiting += 1,
+                    Ok(Asked::Now) => asked += 1,
+                    Ok(Asked::Before) => waiting += 1,
+                    Ok(Asked::UnderWay) => {}
                     Err(err) => {
                         failed += 1;
                         tracing::error!(
@@ -324,9 +325,19 @@ pub(crate) fn rotate_due_credentials(_params: &Params, facade: &EntityFacade) ->
     ]))
 }
 
-/// Asks a lease for the due bindings of a login that would go elsewhere than before, and tells the administrators; false,
-/// with a warning in the log, when both were done after `since`, or while one of them is being rotated or waits. Noted as
-/// told only once the message is sent.
+/// What [`ask_changed`] did for a login's due bindings.
+enum Asked {
+    /// Asked a lease, for an approver.
+    Now,
+    /// Nothing: they wait for one asked before.
+    Before,
+    /// Nothing: each of them is being rotated now.
+    UnderWay,
+}
+
+/// Asks a lease for the due bindings of a login that would go elsewhere than before, and tells the administrators; not
+/// when both were done after `since`, or while one of them is being rotated or waits, with a warning in the log of
+/// those that wait. Noted as told only once the message is sent.
 fn ask_changed(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
@@ -335,18 +346,25 @@ fn ask_changed(
     vault_id: &str,
     super::Waiting { changed, bindings }: &super::Waiting,
     since: i64,
-) -> Result<bool, LibError> {
+) -> Result<Asked, LibError> {
     let (mut told, mut free) = (true, true);
+    let mut waiting: Vec<&str> = Vec::new();
     for binding in bindings {
         free &= super::claim::check_free(facade, vault_id, binding).is_ok();
         told &= super::claim::waits_for(facade, vault_id, binding, changed, since)?;
+        if !super::claim::under_way(facade, vault_id, binding)? {
+            waiting.push(binding);
+        }
+    }
+    if waiting.is_empty() {
+        return Ok(Asked::UnderWay);
     }
     if told || !free {
         tracing::warn!(
             "Instances: the due rotation of {} in environment {environment_id} still waits for one approval: {changed}",
-            bindings.join(", ")
+            waiting.join(", ")
         );
-        return Ok(false);
+        return Ok(Asked::Before);
     }
     let (requested, _) = super::request(factory, facade, registry, environment_id, bindings)?;
     if let Some(lease_id) = &requested.lease_id {
@@ -356,7 +374,7 @@ fn ask_changed(
             }
         }
     }
-    Ok(true)
+    Ok(Asked::Now)
 }
 
 /// Tells the administrators that a rotation waits for one approval because of what `changed`; whether that was sent.

@@ -1006,6 +1006,9 @@ fn echo_allowed(node: &str) -> bool {
 fn mta_ready() -> (bool, String) {
     let setting = crate::context::conf_env::setting;
     if setting("mail-delivery@mta") == "moqui" {
+        if let Err(err) = crate::context::conf_env::try_secret("mail-delivery/dkim@key") {
+            return (false, format!("The edge node's DKIM key could not be read: {err}"));
+        }
         if crate::context::conf_env::secret_set("mail-delivery/dkim@key").is_none() {
             return (
                 false,

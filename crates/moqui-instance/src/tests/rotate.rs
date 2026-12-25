@@ -1046,6 +1046,21 @@ fn only_the_rotation_whose_docker_host_changed_waits() {
     assert_eq!(leases(), leases_before + 1);
     assert_eq!(told(), 1);
 
+    // one that is rotated by hand meanwhile does not wait, and the other does until it is rotated too
+    let until = moqui_core::user::now_millis() + 60_000;
+    let under_way = |binding: &str| sys(|| rotate::claim::under_way(&facade, &vault_id, binding)).unwrap();
+    for binding in &moves {
+        assert!(!under_way(binding));
+        assert_eq!(job(), (Value::I64(0), Value::I64(1)));
+        sys(|| rotate::claim::claim(&facade, &vault_id, binding, "by hand", until)).unwrap();
+        assert!(under_way(binding));
+    }
+    assert_eq!(job(), (Value::I64(0), Value::I64(0)));
+    assert_eq!(leases(), leases_before + 1);
+    for binding in &moves {
+        sys(|| rotate::claim::release(&facade, &vault_id, binding, "by hand", None));
+    }
+
     // one approval of either lets both go on
     let one = planned(&moves[..1]);
     let lease_id = approved(&mut fleet.vault, &facade, &registry, &one);

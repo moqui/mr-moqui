@@ -23,12 +23,13 @@
 //! services carried on one (§3.8): the way back to a server with no listener open, since the socket needs none.
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 
 use moqui_lib::error::Error;
+use rustix::fs::{Mode, OFlags};
 use serde_json::{json, Value};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -65,6 +66,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             return bind_and_exec(path, rest);
         }
     }
+    // it reads passphrases and shares, and with no server holds the root key
+    moqui_core::seal::memory::harden_process();
     let mut socket: Option<PathBuf> = None;
     let mut on_files = false;
     let mut rest = Vec::new();
@@ -164,6 +167,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["secret", "put", name, options @ ..] => {
+            // before the value is asked for
+            moqui_core::seal::secrets::given_name(name).map_err(|err| Error::new(err.message()))?;
             to.needs_server("secret-put")?;
             let force = options.contains(&"--force");
             let options: Vec<&str> = options.iter().copied().filter(|option| *option != "--force").collect();
@@ -181,6 +186,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 "Kept the secret {} (its value is never shown).",
                 answer["name"].as_str().unwrap_or(name)
             );
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
             Ok(())
         }
         ["secret", "list"] => {
@@ -192,6 +200,59 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                     listed["kind"].as_str().unwrap_or_default(),
                     listed["generation"]
                 );
+                if listed["missing"] == Value::Bool(true) {
+                    println!(
+                        "    missing: seal.json names this generation, and the database has no row of it. Put it again, or \
+                         restore the database from a backup"
+                    );
+                }
+                if let Some(recorded) = listed["recorded"].as_u64() {
+                    println!(
+                        "    not used: seal.json names generation {recorded}. Put it again, or after a restored backup take \
+                         this one with `moqui operator secret accept`"
+                    );
+                }
+            }
+            Ok(())
+        }
+        ["secret", "accept", name, options @ ..] => {
+            let yes = match options {
+                [] => false,
+                ["--yes"] => true,
+                _ => return Err(crate::usage::command_usage("operator")),
+            };
+            // on the files, this asks what the answer below asks while it has their database open
+            let mut answer = to.call(json!({"command": "secret-accept", "name": name, "yes": yes}))?;
+            if answer["waiting"].is_array() {
+                let waiting = answer["waiting"].take();
+                answer = if accept_agreed(&waiting, yes) {
+                    to.call(json!({"command": "secret-accept", "name": name, "listed": waiting}))?
+                } else {
+                    json!({"declined": true})
+                };
+            }
+            if answer["declined"] == Value::Bool(true) {
+                return Err(Error::new(
+                    "nothing was taken: the stored secrets listed are not used until one is put again or accepted",
+                ));
+            }
+            let names =
+                |field: &str| -> Vec<String> { answer[field].as_array().into_iter().flatten().map(text_of).collect() };
+            let (accepted, failed) = (names("accepted"), names("failed"));
+            for name in &accepted {
+                println!("In use as the database holds it: {name}");
+            }
+            for failure in &failed {
+                eprintln!("Not taken: {failure}");
+            }
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
+            if !failed.is_empty() {
+                return Err(Error::new("some stored secrets were not taken"));
+            }
+            if accepted.is_empty() {
+                println!("No stored secret of the database waits to be taken.");
             }
             Ok(())
         }
@@ -201,6 +262,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 println!("Removed the secret {name}.");
             } else {
                 println!("There is no secret {name}.");
+            }
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
             }
             Ok(())
         }
@@ -391,6 +455,44 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                     failed.join(", ")
                 )))
             }
+        }
+        ["recovery-shares"] => {
+            to.needs_server("recovery-shares")?;
+            let mut request = json!({"command": "recovery-shares"});
+            let status = to.call(json!({"command": "status"}))?;
+            match status["status"]["method"].as_str().unwrap_or("") {
+                "passphrase" => {
+                    request["current_passphrase"] = Value::String(read_secret("Current passphrase: ")?.to_string());
+                }
+                "shamir" => {
+                    println!("Enter the shares that unseal this server, an empty line after the last.");
+                    let mut shares = Vec::new();
+                    while let Ok(share) = read_secret(&format!("Share {}: ", shares.len() + 1)) {
+                        shares.push(Value::String(share.to_string()));
+                    }
+                    request["shares"] = Value::Array(shares);
+                }
+                _ => {}
+            }
+            let mut answer = to.call(request)?;
+            print_shares(&answer);
+            let keep = json!({"command": "recovery-shares-keep", "name": answer["keep"]});
+            scrub(&mut answer);
+            if !agreed(
+                "They replace the shares from before only now: with a yes these open the seal, and the old ones do not. \
+                 Are all of them written down",
+            ) {
+                return Err(Error::new(
+                    "not kept: the recovery shares from before still open the seal, and the ones shown here open \
+                     nothing: throw them away",
+                ));
+            }
+            to.ask(keep).map_err(|failed| match failed {
+                Failed::Refused(err) => err,
+                Failed::Unanswered(err) => Error::new(format!("{SHARES_UNKNOWN} ({err})")),
+            })?;
+            println!("{NEW_SHARES}");
+            Ok(())
         }
         ["export-seal", path] => {
             let answer = to.call(json!({"command": "export-seal"}))?;
@@ -865,9 +967,18 @@ impl Transport {
 
     /// Send `request` and read its answer: the answer when `ok`, else its error.
     fn call(&self, request: Value) -> Result<Value, Error> {
+        self.ask(request).map_err(Failed::into_error)
+    }
+
+    /// [`Self::call`], with a request whose answer did not come told from one that was refused.
+    fn ask(&self, mut request: Value) -> Result<Value, Failed> {
         match self {
-            Self::Socket(socket) => call(socket, request),
-            Self::Files(files) => files.call(request),
+            Self::Socket(socket) => {
+                let answer = send(socket, &request);
+                scrub(&mut request);
+                answer
+            }
+            Self::Files(files) => files.call(request).map_err(Failed::Refused),
         }
     }
 
@@ -962,6 +1073,23 @@ fn resolve_group(name: &str) -> Option<u32> {
     })
 }
 
+/// Why a request has no answer to go on with.
+#[derive(Debug)]
+enum Failed {
+    /// Refused, or no server was there to take it: what it asks for was not done.
+    Refused(Error),
+    /// Sent, and the connection ended before an answer: it may have been done.
+    Unanswered(Error),
+}
+
+impl Failed {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Refused(err) | Self::Unanswered(err) => err,
+        }
+    }
+}
+
 /// Send one request to the socket at `socket` and read its answer: the answer when `ok`, else its error. The request's
 /// texts are cleared once sent.
 ///
@@ -971,32 +1099,41 @@ fn resolve_group(name: &str) -> Option<u32> {
 pub fn call(socket: &Path, mut request: Value) -> Result<Value, Error> {
     let answer = send(socket, &request);
     scrub(&mut request);
-    answer
+    answer.map_err(Failed::into_error)
 }
 
-fn send(socket: &Path, request: &Value) -> Result<Value, Error> {
+fn send(socket: &Path, request: &Value) -> Result<Value, Failed> {
     let mut stream = std::os::unix::net::UnixStream::connect(socket).map_err(|err| {
-        Error::new(format!(
-            "no server answers on the operator socket {} (--socket names another)",
-            socket.display()
-        ))
-        .with_source(err)
+        Failed::Refused(
+            Error::new(format!(
+                "no server answers on the operator socket {} (--socket names another)",
+                socket.display()
+            ))
+            .with_source(err),
+        )
     })?;
+    let unanswered = |message: &str, err: std::io::Error| Failed::Unanswered(Error::new(message).with_source(err));
     let mut text = Zeroizing::new(request.to_string());
     text.push('\n');
     stream
         .write_all(text.as_bytes())
-        .map_err(|err| Error::new("could not send to the operator socket").with_source(err))?;
+        .map_err(|err| unanswered("could not send to the operator socket", err))?;
     let mut line = Zeroizing::new(String::new());
     BufReader::new(&stream)
         .read_line(&mut line)
-        .map_err(|err| Error::new("could not read the operator socket's answer").with_source(err))?;
+        .map_err(|err| unanswered("could not read the operator socket's answer", err))?;
+    if line.is_empty() {
+        return Err(Failed::Unanswered(Error::new(
+            "the server ended the connection to its operator socket before it answered",
+        )));
+    }
     let answer: Value = serde_json::from_str(&line)
-        .map_err(|err| Error::new(format!("the operator socket's answer is not JSON: {err}")))?;
+        .map_err(|err| Failed::Unanswered(Error::new(format!("the operator socket's answer is not JSON: {err}"))))?;
     if answer["ok"] == Value::Bool(true) {
         Ok(answer)
     } else {
-        Err(Error::new(answer["error"].as_str().unwrap_or("refused").to_string()))
+        let refused = answer["error"].as_str().unwrap_or("refused");
+        Err(Failed::Refused(Error::new(refused.to_string())))
     }
 }
 
@@ -1040,6 +1177,18 @@ fn init(to: &Transport, options: &[&str]) -> Result<(), Error> {
     let mut answer = to.call(request)?;
     print_shares(&answer);
     print_status(&answer["status"]);
+    if let Some(created) = answer["bundle_created"].as_str() {
+        println!(
+            "The bundle was made {created:?} for the database {:?}.",
+            answer["bundle_database"].as_str().unwrap_or_default()
+        );
+    }
+    if answer["other_database"] == Value::Bool(true) {
+        println!(
+            "Warning: this runtime's conf names another database. Check that it holds the rows of the bundle's: this \
+             seal opens no other's."
+        );
+    }
     scrub(&mut answer);
     if before == "dev" {
         println!("{OFF_DEV}");
@@ -1099,19 +1248,155 @@ fn with_recovery_shares(to: &Transport, request: &mut Value) -> Result<(), Error
     Ok(())
 }
 
-/// Write `text` to `path`, readable by its owner only.
+/// Write `text` to `path`, readable by its owner only: a new file beside it, renamed over the one there, whose mode and
+/// owner it does not take. A link, or anything there that is not a file, is refused.
 fn write_private(path: &Path, text: &str) -> Result<(), Error> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut out = std::fs::OpenOptions::new()
+    if std::fs::symlink_metadata(path).is_ok_and(|there| !there.is_file()) {
+        return Err(Error::new(format!(
+            "{} is a link or no file: name the file itself, or a new one",
+            path.display()
+        )));
+    }
+    let failed = |err: std::io::Error| Error::new(format!("could not write {}", path.display())).with_source(err);
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    remove_left_exports(dir);
+    // a directory of this user's alone, so nobody else changes what is renamed
+    let beside = moqui_lib::private_fs::new_dir_in(dir, EXPORT_DIR).map_err(failed)?;
+    let new = beside.join("new");
+    let written = moqui_lib::private_fs::file_options()
         .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|err| Error::new(format!("could not write {}", path.display())).with_source(err))?;
-    out.write_all(text.as_bytes())
-        .and_then(|()| out.write_all(b"\n"))
-        .map_err(|err| Error::new(format!("could not write {}", path.display())).with_source(err))
+        .create_new(true)
+        .open(&new)
+        .and_then(|mut out| {
+            out.write_all(text.as_bytes())?;
+            out.write_all(b"\n")?;
+            out.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&new, path));
+    let _ = std::fs::remove_dir_all(&beside);
+    written.map_err(failed)
+}
+
+/// What the operator does once new recovery shares are kept.
+const NEW_SHARES: &str = "\
+Kept: these recovery shares open the seal from now on. The ones from before do not, but they still open each recovery
+bundle made before, and the root key in it is the one in use: export the bundle again (moqui operator export-seal FILE)
+and destroy the old ones. Where an old bundle may be in other hands with old shares, only a new root key ends them:
+moqui operator rotate-root. A member of a cluster that was restored from another one's bundle has that one's shares: run
+this on each member.";
+
+/// What the operator does when the server's answer to the yes did not come.
+const SHARES_UNKNOWN: &str = "\
+the server did not say whether it kept the new recovery shares: they may open the seal now, or the ones from before may \
+still. Keep both sets until you know which: `moqui operator unseal --recovery` with one of them, the next time the server \
+is sealed, takes only shares that open it. Or run `moqui operator recovery-shares` again, and with its yes answered only \
+the set it shows opens the seal";
+
+/// Show the stored secrets that wait to be taken as the database holds them, and ask whether to (not with `yes`).
+pub(super) fn accept_agreed(waiting: &Value, yes: bool) -> bool {
+    let lines = waiting_lines(waiting);
+    if lines.is_empty() {
+        return true;
+    }
+    println!("{}", lines.join("\n"));
+    yes || agreed("Use them as the database holds them")
+}
+
+/// What [`accept_agreed`] shows, a line each: nothing when none waits.
+fn waiting_lines(waiting: &Value) -> Vec<String> {
+    let waiting = waiting.as_array().map_or(&[][..], Vec::as_slice);
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["The database holds these stored secrets from before the ones seal.json names:".to_string()];
+    for one in waiting {
+        lines.push(format!(
+            "  {}  generation {}{}, seal.json names {}{}",
+            text_of(&one["name"]),
+            one["held"],
+            one["written"]
+                .as_str()
+                .map(|at| format!(" of {at}"))
+                .unwrap_or_default(),
+            one["recorded"],
+            if one["removed"] == Value::Bool(true) {
+                ": a removal, taken it is removed again"
+            } else {
+                ""
+            }
+        ));
+    }
+    lines.push(
+        "Take them only after you restored this database from a backup. One that was changed since then because it had \
+         leaked comes back as it was: change it again after this (moqui operator secret put NAME), at its provider too."
+            .to_string(),
+    );
+    lines
+}
+
+/// Whether the operator answers `question` with a yes, at the terminal or by a line of standard input.
+fn agreed(question: &str) -> bool {
+    eprint!("{question}? (yes/no) ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).is_ok() && line.trim().eq_ignore_ascii_case("yes")
+}
+
+/// The name of the directories [`write_private`] writes in, before the `-` and their 16 hex characters.
+const EXPORT_DIR: &str = ".moqui-export";
+
+/// Remove from `dir` what an earlier export of this user's left when it was stopped: it may hold a whole bundle. One
+/// that was made within the last minute may be an export that runs now, and stays; one that is not removed is named.
+/// `dir` and what was left are opened, following no link, and all of it is removed relative to them, so a name that
+/// somebody exchanges meanwhile leads nowhere else.
+fn remove_left_exports(dir: &Path) {
+    use rustix::fs::AtFlags;
+    use std::os::unix::fs::MetadataExt as _;
+    let open = |at: rustix::fd::BorrowedFd<'_>, name: &Path| {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        rustix::fs::openat(at, name, flags, Mode::empty())
+    };
+    // the directory a link names, and then that one and no other
+    let Some(parent) = std::fs::canonicalize(dir)
+        .ok()
+        .and_then(|real| open(rustix::fs::CWD, &real).ok())
+    else {
+        return;
+    };
+    let me = rustix::process::geteuid().as_raw();
+    for entry in rustix::fs::Dir::read_from(&parent).into_iter().flatten().flatten() {
+        let Some(name) = entry.file_name().to_str().ok().filter(|name| {
+            name.strip_prefix(EXPORT_DIR)
+                .and_then(|rest| rest.strip_prefix('-'))
+                .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        }) else {
+            continue;
+        };
+        let Ok(left) = open(parent.as_fd(), Path::new(name)).map(std::fs::File::from) else {
+            continue;
+        };
+        let stopped = left.metadata().is_ok_and(|meta| {
+            let old = |at: std::time::SystemTime| at.elapsed().is_ok_and(|age| age.as_secs() >= 60);
+            meta.uid() == me && meta.modified().is_ok_and(old)
+        });
+        if !stopped {
+            continue;
+        }
+        let path = dir.join(name);
+        // the one file it can hold, and then the directory, which goes only when it is empty: never a tree
+        let _ = rustix::fs::unlinkat(&left, "new", AtFlags::empty());
+        match rustix::fs::unlinkat(&parent, name, AtFlags::REMOVEDIR) {
+            Ok(()) => eprintln!("Removed {}, which an export that was stopped had left", path.display()),
+            Err(err) => eprintln!(
+                "An export that was stopped left {}, which could not be removed ({err}): remove it, as it may hold a \
+                 recovery bundle",
+                path.display()
+            ),
+        }
+    }
 }
 
 /// A new passphrase, entered twice.

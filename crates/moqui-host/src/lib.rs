@@ -888,6 +888,9 @@ pub fn main() {
     if let Some(status) = terminal_helper(&args) {
         std::process::exit(status);
     }
+    // a command that opens a seal, with an operator or none, is no more open to its user's other processes than a
+    // server (plans/archive/Sealed-Secrets.md §3.5)
+    moqui_core::seal::memory::harden_at_open();
     // at a terminal, a boot asks there for what the seal needs instead of stopping (plans/archive/Sealed-Secrets.md §3.3)
     #[cfg(unix)]
     operator::terminal::install();
