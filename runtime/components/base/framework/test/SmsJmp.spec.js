@@ -413,8 +413,11 @@ feature("a number that goes to another person takes no JMP bridge along: the fir
         // saved again for the same person: all as it was
         const same = route(OWNER)
         const kept = {number: numberRow(NUM_MINE).messagingBridgeId, statusId: bridgeRow(first).statusId, mappings: mappings(first)}
+        ec.message.clearAll()
         const passed = route(OTHER_USER)
-        const ended = {number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(first), mappings: mappings(first)}
+        const ended = {number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(first), mappings: mappings(first),
+            told: String(ec.message.messagesString || "")}
+        ec.message.clearAll()
         const next = xmpp(() => as(OTHER_USER, JMPS + "connect#MyJmp", {phoneNumber: NUM_MINE})).chatBridgeId
         const nextBridge = bridgeRow(next)
         // back to the first person, for the features after this
@@ -430,6 +433,7 @@ feature("a number that goes to another person takes no JMP bridge along: the fir
         passed.errors == ""
         !ended.number && ended.bridge.statusId == "CbsDisabled" && ended.mappings == 0
         JSON.parse(ended.bridge.configJson).password == null
+        ended.told.includes("its next person connects theirs")
         next && next != first && nextBridge.ownerUserId == OTHER_USER
     }
 })
@@ -439,14 +443,19 @@ feature("a person's own JMP bridge ends when an administrator has the number tex
         const store = (messagingBridgeId) => admin(VOICE + "store#PhoneNumber", {phoneNumber: NUM_MINE, routeTypeEnumId: "PnrUser", routeId: OWNER,
             messagingBridgeId, roomTextsEnabled: "N"})
         const own = as(OWNER, JMPS + "connect#MyJmpElsewhere", {phoneNumber: NUM_MINE, jid: "person@example.org", password: "pw-1"}).chatBridgeId
+        ec.message.clearAll()
         const moved = store(SMS)
-        const out = {own, moved, number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(own),
+        const told = String(ec.message.messagesString || "")
+        ec.message.clearAll()
+        const out = {own, moved, told, number: numberRow(NUM_MINE).messagingBridgeId, bridge: bridgeRow(own),
             commands: as(OWNER, JMPS + "list#Commands", {chatBridgeId: own})}
         store("")
         return out
     },
-    then({own, moved, number, bridge, commands}) {
+    then({own, moved, told, number, bridge, commands}) {
         own && moved.errors == "" && number == SMS
+        // the number stays with its person: they are not told of a next one
+        told.includes("the number keeps its route") && !told.includes("next person")
         bridge.statusId == "CbsDisabled" && JSON.parse(bridge.configJson).password == null
         commands.reasonCode == "bridgeDisabled"
     }
