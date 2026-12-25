@@ -183,6 +183,33 @@ object SimCallRules {
         else -> withheld
     }
 
+    /** The longest name of the network's shown. */
+    const val NETWORK_NAME_MAX = 60
+
+    /**
+     * The name the network gave for a call (caller name delivery, a SIP display name), which the caller may have chosen,
+     * on one line with no control or format character, at most [NETWORK_NAME_MAX]; null for none, or for one the network
+     * says is not to be shown ([presentation], TelecomManager's).
+     */
+    fun networkName(name: String?, presentation: Int): String? {
+        if (name == null || presentation == PRESENTATION_RESTRICTED) return null
+        val line = name.map { if (it.isISOControl()) ' ' else it }.filter { Character.getType(it) != Character.FORMAT.toInt() }
+        return line.joinToString("").replace(Regex("\\s+"), " ").trim().take(NETWORK_NAME_MAX).trim().ifEmpty { null }
+    }
+
+    /** TelecomManager.PRESENTATION_RESTRICTED. */
+    const val PRESENTATION_RESTRICTED = 2
+
+    /**
+     * Who the call is with where one line says it: the contact, else the number with the network's name after it, marked
+     * as such ([marked]: `ACME (name from the network)`), else [withheld].
+     */
+    fun who(contact: String?, network: String?, number: String, withheld: String, marked: (String) -> String): String {
+        if (!contact.isNullOrBlank()) return contact.trim()
+        val shown = shown(null, number, withheld)
+        return if (network == null) shown else "$shown · ${marked(network)}"
+    }
+
     /**
      * Whether a long 1 on the keypad calls voicemail: only with nothing typed, as Android's own dialer; after digits
      * (9, 1, then the last 1 held) the hold is a press of 1, so an emergency number is never turned into voicemail.

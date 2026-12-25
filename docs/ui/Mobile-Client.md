@@ -1158,7 +1158,9 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 `crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/archive/Comms-Messaging2.md)): `SimInCallService` (managed
 calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
 ask every time offers the SIMs, `phoneAccountSelected`; after Merge it shows Telecom's conference, the parent call with
-its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities); `SimCalls.place` checks `isEmergencyNumber` first and places an
+its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities; a caller is named
+by the phone's contacts, else by the number with the name the network gives beside it, marked as the network's);
+`SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
 the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`

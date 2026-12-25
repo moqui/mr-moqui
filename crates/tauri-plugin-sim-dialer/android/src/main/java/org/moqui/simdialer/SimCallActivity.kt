@@ -165,15 +165,16 @@ class SimCallActivity : Activity() {
         }
         val statusText = if (emergency) getString(R.string.simdialer_emergency_call) + (if (status.isEmpty()) "" else " · $status") else status
         val name = if (conference) null else SimCallStore.name(this, call)
+        val network = if (conference || !name.isNullOrBlank()) null else SimCallStore.networkName(call)
         val number = SimCallStore.number(call)
         val otherShown = other?.let { "${SimCallStore.state(it)}:${SimCallStore.who(this, it)}" }
         val parts = if (conference) SimCallStore.parts(call) else emptyList()
-        val partsShown = parts.map { "${SimCallStore.state(it)}:${SimCallStore.name(this, it)}:${SimCallStore.number(it)}" }
+        val partsShown = parts.map { "${SimCallStore.state(it)}:${SimCallStore.who(this, it)}" }
         // the screen is made again only when something on it but the call's time changed: made each second, its views were
         // new each second, so TalkBack lost its place and uiautomator never found the screen idle
         // (the SIMs offered when Telecom asks which: a late suggestion makes it again)
         val offered = if (controls.pickSim) accountsOf(call) else emptyList()
-        val shape = listOf(call, state, emergency, callback, controls, keypad, tones, SimAudio.muted, SimAudio.route, SimAudio.routes, name, number, otherShown, partsShown, offered)
+        val shape = listOf(call, state, emergency, callback, controls, keypad, tones, SimAudio.muted, SimAudio.route, SimAudio.routes, name, network, number, otherShown, partsShown, offered)
             .joinToString("|")
         val shown = statusView
         if (shape == lastShape && shown != null) {
@@ -186,9 +187,10 @@ class SimCallActivity : Activity() {
         val title = if (conference) getString(R.string.simdialer_conference) else SimCallRules.shown(name, number, getString(R.string.simdialer_withheld))
         column.addView(text(title, 32f, Color.WHITE, true).apply { setPadding(0, dp(16), 0, dp(4)) })
         if (!name.isNullOrBlank() && number.isNotEmpty()) column.addView(text(number, 16f, Color.rgb(170, 184, 200)))
+        if (network != null) column.addView(text(getString(R.string.simdialer_network_name, network), 16f, Color.rgb(170, 184, 200)))
         // the conference's parts, each on its line
         for (part in parts) {
-            val partName = SimCallRules.shown(SimCallStore.name(this, part), SimCallStore.number(part), getString(R.string.simdialer_withheld))
+            val partName = SimCallStore.who(this, part)
             val held = SimCallStore.state(part) == SimCallRules.STATE_HOLDING
             column.addView(text(if (held) "$partName · ${getString(R.string.simdialer_on_hold)}" else partName, 18f, Color.WHITE).apply { setPadding(0, dp(4), 0, 0) })
         }

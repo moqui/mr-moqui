@@ -148,6 +148,15 @@ class SimCallRulesTest {
         assertEquals("Ana", SimCallRules.shown(" Ana ", "+18015550142", "Unknown"))
         assertEquals("+18015550142", SimCallRules.shown("", "+18015550142", "Unknown"))
         assertEquals("Unknown", SimCallRules.shown(null, null, "Unknown"))
+        // a contact by name; else the number, with the network's name marked as the network's
+        val marked = { name: String -> "$name (network)" }
+        assertEquals("Ana", SimCallRules.who("Ana", "Bank", "+18015550142", "Unknown", marked))
+        assertEquals("+18015550142 · Bank (network)", SimCallRules.who(null, "Bank", "+18015550142", "Unknown", marked))
+        assertEquals("+18015550142", SimCallRules.who("", null, "+18015550142", "Unknown", marked))
+        assertEquals("Unknown · ACME (network)", SimCallRules.who(null, "ACME", "", "Unknown", marked))
+        assertEquals("AC ME", SimCallRules.networkName(" AC\n \u202eME ", 1))
+        assertEquals(null, SimCallRules.networkName("ACME", SimCallRules.PRESENTATION_RESTRICTED))
+        assertEquals(null, SimCallRules.networkName("  ", 1))
         assertTrue(SimCallRules.dtmf('#') && SimCallRules.dtmf('7'))
         assertFalse(SimCallRules.dtmf('+'))
     }

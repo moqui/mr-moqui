@@ -141,17 +141,22 @@ object SimCallStore {
     fun parts(call: Call): List<Call> = call.children.filter { !SimCallRules.ended(state(it)) }
 
     /**
-     * Who [call] is with, as the screen and the notification show it: the name, else the number, else [withheld]; for a
-     * conference, its parts' (`Ana, +18015550142`), else [conference].
+     * Who [call] is with, as the notification and the shell's bar show it ([SimCallRules.who]); for a conference, its
+     * parts' (`Ana, +18015550142`), else [conference].
      */
     fun who(context: Context, call: Call): String {
         val withheld = context.getString(R.string.simdialer_withheld)
         if (conference(call)) {
-            val names = parts(call).map { SimCallRules.shown(name(context, it), number(it), withheld) }
+            val names = parts(call).map { one(context, it, withheld) }
             return if (names.isEmpty()) context.getString(R.string.simdialer_conference) else names.joinToString(", ")
         }
-        return SimCallRules.shown(name(context, call), number(call), withheld)
+        return one(context, call, withheld)
     }
+
+    private fun one(context: Context, call: Call, withheld: String): String =
+        SimCallRules.who(name(context, call), networkName(call), number(call), withheld) {
+            context.getString(R.string.simdialer_network_name, it)
+        }
 
     /** The other side's number of [call]; empty when withheld. */
     fun number(call: Call): String {
@@ -186,10 +191,14 @@ object SimCallStore {
         return app?.let { SimCalls.inEmergencyWindow(it) } == true
     }
 
-    /** The other side's name: Telecom's, else the phone's contacts' (cached per number); null for none. */
+    /** The name the network gave for [call] ([SimCallRules.networkName]), shown only where no contact has the number. */
+    fun networkName(call: Call): String? = call.details?.let {
+        SimCallRules.networkName(it.callerDisplayName, it.callerDisplayNamePresentation)
+    }
+
+    /** The other side's name in the phone's contacts: Telecom's look-up, else ours (cached per number); null for none. */
     fun name(context: Context, call: Call): String? {
         val details = call.details ?: return null
-        details.callerDisplayName?.takeIf { it.isNotBlank() }?.let { return it }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) details.contactDisplayName?.takeIf { it.isNotBlank() }?.let { return it }
         val number = number(call)
         if (number.isEmpty()) return null
@@ -273,7 +282,7 @@ object SimCallStore {
         } else {
             json.put("state", SimCallRules.stateWord(state(call)))
                 .put("startedMs", call.details?.connectTimeMillis ?: 0L)
-                .put("name", if (conference(call)) who(context, call) else name(context, call) ?: "")
+                .put("name", if (conference(call) || networkName(call) != null) who(context, call) else name(context, call) ?: "")
                 .put("number", number(call))
                 .put("count", count())
                 .put("emergency", false)
