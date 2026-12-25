@@ -1036,7 +1036,17 @@ fn make_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 fn unexpected(body: &Body) -> String {
     match body {
         Body::Error { message } => format!("the ML helper: {message}"),
-        other => format!("the ML helper answered {other:?}"),
+        // which message it is, with none of what it holds
+        other => {
+            let said = serde_json::to_value(other).unwrap_or_default();
+            let name = said
+                .as_str()
+                .or_else(|| said.as_object()?.keys().next().map(String::as_str));
+            format!(
+                "the ML helper answered with a message of the kind {}",
+                name.unwrap_or("unknown")
+            )
+        }
     }
 }
 

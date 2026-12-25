@@ -251,6 +251,7 @@ impl Shared {
                 "speedText",
                 Value::string(self.speeds.get(id).map(|s| s.join("; ")).unwrap_or_default()),
             ),
+            ("failureText", opt(super::super::engine::last_failure(id))),
         ]
     }
 }

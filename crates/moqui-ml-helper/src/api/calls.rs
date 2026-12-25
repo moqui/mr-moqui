@@ -348,7 +348,7 @@ fn engine_error(error: &SessionError) -> ApiError {
     if error.to_string().contains(image::BUSY) {
         return ApiError::new(503, "server_error", Some("model_busy"), None, image::BUSY);
     }
-    tracing::warn!(model = %error.model, "a call failed: {error:?}");
+    tracing::warn!(model = %error.model, "a call failed: {error}");
     let model = &error.model;
     match &error.kind {
         ErrorKind::Busy(why) => ApiError::new(
@@ -475,8 +475,12 @@ pub(super) fn chat_info(model: &Offered, session: &Session) -> ChatInfo {
             *super::lock(&model.info) = Some(info.clone());
             info
         }
-        other => {
-            tracing::warn!(model = %model.spec.id, "the chat script's info did not answer: {other:?}");
+        Ok(other) => {
+            tracing::warn!(model = %model.spec.id, "the chat script's info answered with {}", other.kind());
+            ChatInfo::default()
+        }
+        Err(error) => {
+            tracing::warn!(model = %model.spec.id, "the chat script's info did not answer: {error}");
             ChatInfo::default()
         }
     }
@@ -679,7 +683,7 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
 }
 
 fn unexpected(model: &Offered, response: &Response) -> ApiError {
-    tracing::warn!(model = %model.spec.id, "the model answered {response:?}");
+    tracing::warn!(model = %model.spec.id, "the model answered with {}", response.kind());
     server_error(&format!("model {} gave an answer of another kind", model.spec.id))
 }
 

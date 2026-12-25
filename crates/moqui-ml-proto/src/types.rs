@@ -197,6 +197,26 @@ pub enum Response {
     },
 }
 
+impl Response {
+    /// Which answer it is, with none of what it holds: for an error or the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Response::Embeddings { .. } => "embeddings",
+            Response::Classification(_) => "a classification",
+            Response::Labels(_) => "labels",
+            Response::Transcript(_) => "a transcript",
+            Response::StreamOpened => "a stream",
+            Response::Speech(_) => "speech events",
+            Response::Voices(_) => "voices",
+            Response::Spoken { .. } => "speech",
+            Response::Info(_) => "its info",
+            Response::Generated { .. } => "a text",
+            Response::Image { .. } => "an image",
+            Response::Video { .. } => "a video",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Classification {
     pub label: Value,

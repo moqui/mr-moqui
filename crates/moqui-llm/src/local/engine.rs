@@ -68,7 +68,7 @@
 //!   takes its place. An engine that does not start, or `ml@enabled` false, is logged, and local models answer
 //!   [`LocalError::NotBuiltIn`] with why.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -117,6 +117,9 @@ const REAP_EVERY: Duration = Duration::from_secs(30);
 const INFO_RETRY: Duration = Duration::from_secs(30);
 /// The working memory of a model added by hand whose settings name none (`working_memory_mb`), as a catalog entry's.
 const HAND_WORKING_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The most of a failure's detail kept for the Built-in page ([`last_failure`]).
+const FAILURE_CHARS: usize = 1000;
 
 /// How long `calls/agent@local-legs` `auto` waits for the helper to say what GPU it has.
 const AUTO_WAIT: Duration = Duration::from_secs(10);
@@ -1251,9 +1254,13 @@ impl BuiltIn {
             }
         }
         let mut specs = lock(&self.specs);
-        let spec = self
-            .catalog_spec(entry, row.as_ref())
-            .map_err(|why| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id)))?;
+        let spec = self.catalog_spec(entry, row.as_ref()).map_err(|why| {
+            note_failure(&entry.id, &format!("model {} ({}): {why}", model.id, entry.id));
+            LocalError::Failed(format!(
+                "model {} is not set up as it should be on this server",
+                entry.id
+            ))
+        })?;
         specs.insert(entry.id.clone(), (fingerprint, spec.clone()));
         Ok(spec)
     }
@@ -2715,8 +2722,9 @@ impl TranscribeStream for Stream {
                 Ok((!text.is_empty()).then_some(text))
             }
             other => Err(LocalError::Failed(format!(
-                "model {}'s stream answered {other:?} to a push",
-                self.model
+                "model {}'s stream answered with {} to a push",
+                self.model,
+                other.kind()
             ))),
         }
     }
@@ -2727,8 +2735,9 @@ impl TranscribeStream for Stream {
         match run(&self.session, &self.stopping, Request::Finish, call, &mut |_| true)? {
             Response::Transcript(transcript) => Ok(local_transcript(transcript)),
             other => Err(LocalError::Failed(format!(
-                "model {}'s stream answered {other:?} to its finish",
-                self.model
+                "model {}'s stream answered with {} to its finish",
+                self.model,
+                other.kind()
             ))),
         }
     }
@@ -3102,30 +3111,72 @@ fn run(
 /// does not try again; the helper ending, killed as hung or not started in time is a failure, which a caller may try
 /// again (the helper is started again for its next open); an interrupt is the call's timeout or cancel, and so is a
 /// wait for a thread past the call's deadline; the rest are the engine's failures.
+///
+/// What it says reaches the caller's user, so it is this server's own sentence: a script's stack, a file's path and the
+/// helper's log lines are in the log and on the Built-in page ([`last_failure`]). A model's own refusal of an image
+/// (`moqui_ml_proto::image`), a full queue and a model that does not fit are said as they are.
 fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalError {
     if call.cancel.is_some_and(CancelToken::is_canceled) {
-        return LocalError::Canceled(format!("the built-in engine's call was canceled: {error}"));
+        return LocalError::Canceled("the built-in engine's call was canceled".to_string());
     }
     if stopping {
-        return LocalError::NotBuiltIn(format!(
-            "the built-in engine stopped (a restart or a shutdown) during the call: {error}"
-        ));
+        return LocalError::NotBuiltIn(
+            "the built-in engine stopped (a restart or a shutdown) during the call".to_string(),
+        );
     }
-    match &error.kind {
-        ErrorKind::Config(_) => LocalError::NotBuiltIn(format!("the built-in engine is not available: {error}")),
-        ErrorKind::Closed(_) => LocalError::Failed(format!(
-            "the built-in engine's helper ended, or is starting again; try again: {error}"
-        )),
-        ErrorKind::Interrupted(_) => LocalError::Timeout(error.to_string()),
-        _ if call.deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
-            LocalError::Timeout(format!("the built-in engine's call ran out of time: {error}"))
+    let detail = error.to_string();
+    if let Some(refused) = refusal_line(&detail) {
+        return LocalError::Failed(refused.to_string());
+    }
+    let model = &error.model;
+    let late = call.deadline.is_some_and(|deadline| Instant::now() >= deadline);
+    let said = match &error.kind {
+        ErrorKind::Config(_) => {
+            LocalError::NotBuiltIn("the built-in engine is not available on this server now".to_string())
         }
-        _ => LocalError::Failed(error.to_string()),
-    }
+        ErrorKind::Closed(_) => LocalError::Failed(
+            "the built-in engine's helper ended, or is starting again; try again in a moment".to_string(),
+        ),
+        ErrorKind::Interrupted(_) => LocalError::Timeout(format!("model {model} did not answer in time")),
+        _ if late => LocalError::Timeout("the built-in engine's call ran out of time".to_string()),
+        ErrorKind::Busy(_) | ErrorKind::Admission(_) => return LocalError::Failed(detail),
+        ErrorKind::Load(_) => LocalError::Failed(format!("model {model} did not load")),
+        ErrorKind::Script(_) | ErrorKind::Panic(_) | ErrorKind::Contract(_) => {
+            LocalError::Failed(format!("model {model} failed"))
+        }
+    };
+    note_failure(model, &detail);
+    said
+}
+
+/// The line of a session's error in which a model or its script refuses the images it was asked about or for, with what
+/// names it so (`moqui_ml_proto::image`); a caller finds the reason by that.
+fn refusal_line(detail: &str) -> Option<&str> {
+    use moqui_ml_proto::image::{BUSY, MAKING_REFUSED, REFUSED};
+    let at = [REFUSED, MAKING_REFUSED, BUSY]
+        .iter()
+        .find_map(|mark| detail.find(mark))?;
+    detail[at..].lines().next()
+}
+
+/// The last failure of each model since this server started, with its detail, for the Built-in page.
+static FAILURES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Logs why a call of `model` failed, and keeps it for the Built-in page.
+fn note_failure(model: &str, detail: &str) {
+    tracing::warn!("the built-in engine: {detail}");
+    let at = jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M UTC");
+    let kept = format!("{at}: {}", detail.chars().take(FAILURE_CHARS).collect::<String>());
+    lock(&FAILURES).insert(model.to_string(), kept);
+}
+
+/// Why the last failed call of the built-in model `id` failed, and when; `None` when none did since this server started.
+pub fn last_failure(id: &str) -> Option<String> {
+    lock(&FAILURES).get(id).cloned()
 }
 
 fn unexpected(model: &ModelConf, response: &Response) -> LocalError {
-    LocalError::Failed(format!("model {} answered {response:?}", model.id))
+    LocalError::Failed(format!("model {} answered with {}", model.id, response.kind()))
 }
 
 fn local_transcript(transcript: ml::Transcript) -> Transcript {
