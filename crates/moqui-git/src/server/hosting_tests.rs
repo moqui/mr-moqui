@@ -1351,8 +1351,12 @@ fn an_approval_of_who_pushed_counts_once_another_covers_the_commits() {
         let noted = fixture.entity.find("moqui.resource.GitCommitPush").unwrap();
         assert!(noted.eq("userId", s(APPROVER)).delete_all().unwrap() > 0);
     }
-    assert_eq!(counted(), (vec![APPROVER.to_string()], none.clone()));
-    change(&[("pushersLeftOut", s("Y"))]);
+    // the note was whole, whatever became of the rules after it
+    let not_theirs = (vec![APPROVER.to_string()], none.clone());
+    assert_eq!(counted(), not_theirs);
+    change(&[("ecaStatus", s("failed"))]);
+    assert_eq!(counted(), not_theirs);
+    change(&[("ecaStatus", s("done")), ("pushersLeftOut", s("Y"))]);
     assert_eq!(counted(), left_out);
     change(&[("pushersLeftOut", Value::Null), ("ecaStatus", s("failed"))]);
     assert_eq!(counted(), left_out);

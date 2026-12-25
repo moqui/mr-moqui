@@ -1375,9 +1375,9 @@ are kept for all repositories. `import#GitRepository` and `export#GitRepository`
 `gc#GitRepositories` (the `gc_GitRepositories_daily` job, 03:30) collects each `db` repository, holding its lease
 (`gcLeaseOwner`) so only one run rewrites its rows:
 
-1. It marks what the refs reach, and what may still be needed: the tips of a change whose gitECA events have not run,
-   the old and new ids of the changes of the last `git-server` `gc-reflog-days` (30) days (a force push can be undone), and every
-   row written or referenced again in the last `git-server` `gc-prune-days` (14) days. A ref that reaches a missing object stops
+1. It marks what the refs reach, and what may still be needed: the tips of a change whose gitECA events have not run
+   or whose pushers are read from them (`pushersLeftOut`), the old and new ids of the changes of the last `git-server` `gc-reflog-days`
+   (30) days (a force push can be undone), and every row written or referenced again in the last `git-server` `gc-prune-days` (14) days. A ref that reaches a missing object stops
    the run: a damaged repository is never swept (`fsck#GitRepository` names what is wrong).
 2. It deletes the other rows, deepest delta first, each only while it is still that old: a push that reuses an old
    object while the run goes refreshes its stamp, and keeps it.

@@ -2261,8 +2261,8 @@ fn uncovered_pushers(
 }
 
 /// Who pushed each of `commits` to one of `repositories` (`GitCommitPush`). One with nobody noted is of a mirror or an
-/// import, or of a change whose note is not whole: its events have still to run or failed, or it brought more commits
-/// than are noted (`GitUpdate.pushersLeftOut`). Of such changes by one of `users` what each brought is read from its refs.
+/// import, or of a change whose note is not whole ([`crate::events::pushers_not_noted`]). Of such changes by one of
+/// `users` what each brought is read from its refs.
 fn pushers_of(
     provider: &GitProvider,
     facade: &EntityFacade,
@@ -2297,15 +2297,7 @@ fn pushers_of(
                 "userId",
                 users.iter().copied().map(Value::string).collect(),
             ))
-            .condition(Condition::or(vec![
-                Condition::is_in(
-                    "ecaStatus",
-                    ["recording", "pending", "running", "failed"]
-                        .map(Value::string)
-                        .to_vec(),
-                ),
-                Condition::equals("pushersLeftOut", Value::string("Y")),
-            ]))
+            .condition(crate::events::pushers_not_noted())
             .list()?
     };
     let unknown: HashSet<&String> = commits.iter().filter(|commit| !pushed.contains_key(*commit)).collect();

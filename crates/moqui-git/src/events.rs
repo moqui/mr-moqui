@@ -135,6 +135,27 @@ fn prior_tips(update: &EntityValue) -> Vec<ObjectId> {
         .collect()
 }
 
+/// The changes a user made whose note of who pushed what (`GitCommitPush`) is not whole, so who pushed is read from
+/// their refs, which [`GitProvider::gc_roots`] keeps for it: more commits than are noted, or the note failed
+/// (`pushersLeftOut` Y), or its events have not come to it, or failed before (no `pushersLeftOut` yet).
+pub(crate) fn pushers_not_noted() -> Condition {
+    Condition::and(vec![
+        Condition::is_not_null("userId"),
+        Condition::or(vec![
+            Condition::equals("pushersLeftOut", Value::string("Y")),
+            Condition::and(vec![
+                Condition::is_null("pushersLeftOut"),
+                Condition::is_in(
+                    "ecaStatus",
+                    ["recording", "pending", "running", "failed"]
+                        .map(Value::string)
+                        .to_vec(),
+                ),
+            ]),
+        ]),
+    ])
+}
+
 /// The commits `update` was the first to bring to its repository, however many, from its refs that were made or are being
 /// made.
 ///
@@ -383,13 +404,12 @@ impl GitProvider {
         const GIT_COMMIT_PUSH: &str = "moqui.resource.GitCommitPush";
         let entity = self.entity()?;
         if !entity.table_ready(GIT_COMMIT_PUSH) {
-            return Ok(true);
+            return Ok(false);
         }
-        let tips: Vec<ObjectId> = made
-            .iter()
-            .filter_map(|reference| reference.new)
-            .filter_map(|id| peel_to_commit(store, &id).ok().flatten())
-            .collect();
+        let mut tips: Vec<ObjectId> = Vec::new();
+        for id in made.iter().filter_map(|reference| reference.new) {
+            tips.extend(peel_to_commit(store, &id)?);
+        }
         if tips.is_empty() {
             return Ok(true);
         }
@@ -875,19 +895,20 @@ impl GitProvider {
                 change_type: text(row.get("changeType")).unwrap_or_default(),
             })
             .collect();
-        // who brought the new commits, whatever rules listen: one that fails is logged and the events still run
-        if let Some(user_id) = text(update.get("userId")) {
+        // who brought the new commits, whatever rules listen: one that fails is logged and the events still run. Once
+        // each is noted that stands: the tips may be collected before the events are run again
+        let noted = text(update.get("pushersLeftOut")).as_deref() == Some("N");
+        if let Some(user_id) = text(update.get("userId")).filter(|_| !noted) {
             let kept = self.record_pushers(update, &repository_id, &user_id, store, &made);
             if let Err(err) = &kept {
                 tracing::error!(repository = %repository_id, "the pushers of new commits were not kept: {err}");
             }
-            if !matches!(kept, Ok(true)) {
-                let _rows = rows_guard();
-                self.entity()?
-                    .find(GIT_UPDATE)?
-                    .eq("updateId", update.get("updateId").cloned().unwrap_or(Value::Null))
-                    .update_all([("pushersLeftOut".to_string(), Value::string("Y"))])?;
-            }
+            let left_out = if matches!(kept, Ok(true)) { "N" } else { "Y" };
+            let _rows = rows_guard();
+            self.entity()?
+                .find(GIT_UPDATE)?
+                .eq("updateId", update.get("updateId").cloned().unwrap_or(Value::Null))
+                .update_all([("pushersLeftOut".to_string(), Value::string(left_out))])?;
         }
         let entity = self.entity()?;
         let transactions = entity.transactions_for(GIT_UPDATE)?;

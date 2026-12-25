@@ -335,6 +335,21 @@ fn ssh_of(repo: &gix::Repository) -> Result<String, Error> {
     ssh_command_of(command, program, variant.as_deref())
 }
 
+/// [`ssh_of`] for what the server itself fetches: where the operator set no command, the system's `ssh` asks nothing
+/// (`BatchMode`). A server started from a terminal has one, where a password, a passphrase or an unknown host key would
+/// be asked for, and nobody may be there to answer.
+fn server_ssh(repo: &gix::Repository) -> Result<String, Error> {
+    let command = ssh_of(repo)?;
+    let own = repo
+        .ssh_connect_options()
+        .is_ok_and(|options| options.command.is_none());
+    Ok(if own {
+        format!("{command} -o BatchMode=yes")
+    } else {
+        command
+    })
+}
+
 fn ssh_command_of(command: Option<String>, program: Option<String>, variant: Option<&str>) -> Result<String, Error> {
     if let Some(variant) =
         variant.filter(|variant| !matches!(variant.to_ascii_lowercase().as_str(), "ssh" | "auto" | ""))
@@ -429,7 +444,7 @@ fn pin_ssh(repo: &mut gix::Repository, remote: &RemoteUrl, public: bool) -> Resu
     let Some(address) = addresses.first() else {
         return Err(Error::new(format!("the ssh host {host} was not found")));
     };
-    let command = pinned_ssh_command(&ssh_of(repo)?, host, remote.port(), address.ip())?;
+    let command = pinned_ssh_command(&server_ssh(repo)?, host, remote.port(), address.ip())?;
     let mut config = repo.config_snapshot_mut();
     config
         .set_value(&gix::config::tree::Core::SSH_COMMAND, command.as_str())
@@ -780,7 +795,7 @@ fn watched_transport(
         .map_err(|err| Error::new(format!("the remote's address was not taken: {err}")))?;
     match url.scheme {
         gix::url::Scheme::Git => Ok(Some(crate::watched::git_transport(&url, version, stop)?)),
-        gix::url::Scheme::Ssh => Ok(ssh_of(repo)
+        gix::url::Scheme::Ssh => Ok(server_ssh(repo)
             .ok()
             .map(|command| Box::new(crate::watched::SshTransport::new(url, command, version, stop)) as Box<_>)),
         _ => Ok(None),

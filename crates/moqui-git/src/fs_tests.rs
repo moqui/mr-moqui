@@ -74,7 +74,7 @@ fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() 
         .map(|value| value.to_string());
     assert_eq!(
         command.as_deref(),
-        Some("ssh -o HostName=93.184.216.34 -o 'HostKeyAlias=93.184.216.34' -o CheckHostIP=no")
+        Some("ssh -o BatchMode=yes -o HostName=93.184.216.34 -o 'HostKeyAlias=93.184.216.34' -o CheckHostIP=no")
     );
     assert!(
         pin_ssh(&mut repo, &remote("git@127.0.0.1:org/r.git"), true).is_err(),
