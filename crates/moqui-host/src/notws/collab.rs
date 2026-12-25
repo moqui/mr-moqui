@@ -593,6 +593,17 @@ fn refuse_rate(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client
     leave(factory, slot.id, doc, None);
 }
 
+/// An update that the document refused: told why, and past [`REFUSED_A_MINUTE`] by its rules the one frame says to join
+/// again, as a client goes by the first it gets, and the socket's clients leave.
+fn refused(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &str, refusal: &moqui_collab::Refusal) {
+    if !matches!(refusal.code, 400 | 413 | 422) || may_be_refused(slot.id) {
+        return error(slot, doc, client, refusal.code, &refusal.message);
+    }
+    let why = "too many updates were refused; join the page again";
+    error(slot, doc, client, 429, why);
+    leave(factory, slot.id, doc, None);
+}
+
 fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &str, message: &Json) {
     let Some(member) = member(doc, client, slot.id) else {
         return error(slot, doc, client, 409, "join the document first");
@@ -610,18 +621,7 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
         return error(slot, doc, client, 400, "update is not base64");
     };
     if let Err(refusal) = moqui_collab::apply(doc, &member.actor_key(), &update) {
-        error(slot, doc, client, refusal.code, &refusal.message);
-        if matches!(refusal.code, 400 | 413 | 422) && !may_be_refused(slot.id) {
-            error(
-                slot,
-                doc,
-                client,
-                429,
-                "too many updates were refused; join the page again",
-            );
-            leave(factory, slot.id, doc, None);
-        }
-        return;
+        return refused(factory, slot, doc, client, &refusal);
     }
     if let Some(facade) = factory.entity() {
         moqui_core::watch::document_changed(&facade, doc, &member.actor_key());
@@ -1128,6 +1128,50 @@ mod tests {
         let small = remote_message(json!({"doc":"document", "frame":{"type":"update", "update":"AAAA"}})).unwrap();
         assert!(small.body.get("update").is_none(), "the update is carried once");
         assert_eq!(small.body["frame"]["update"], "AAAA");
+    }
+
+    /// Each update that the document refuses is answered with why; the one past those of a minute is answered with one frame,
+    /// that the page is to be joined again, and the socket's clients have left.
+    #[test]
+    fn the_update_refused_past_a_minutes_count_gets_one_frame_that_says_to_join_again() {
+        let context = ExecutionContextFactory::test_context();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let slot = Arc::new(Slot {
+            id: super::super::NEXT_SOCKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            user_id: "editor".into(),
+            session_id: "session".into(),
+            topics: Mutex::new(Default::default()),
+            tx,
+            overflow: tokio::sync::Notify::new(),
+        });
+        let doc = "refused-often-regression";
+        let member = Member {
+            slot: Arc::downgrade(&slot),
+            slot_id: slot.id,
+            client: "client".into(),
+            user_id: "editor".into(),
+            name: "Editor".into(),
+            awareness: Json::Null,
+            can_edit: true,
+            follows: false,
+            meeting: None,
+        };
+        lock(members()).insert(doc.into(), vec![member]);
+        let refusal = moqui_collab::Refusal {
+            code: 413,
+            message: "too large".into(),
+        };
+        let mut codes = Vec::new();
+        for _ in 0..=REFUSED_A_MINUTE {
+            refused(context.factory(), &slot, doc, "client", &refusal);
+            while let Ok(push) = rx.try_recv() {
+                codes.push(serde_json::from_str::<Json>(&push.text).unwrap()["code"].clone());
+            }
+        }
+        let mut expected = vec![json!(413); REFUSED_A_MINUTE as usize];
+        expected.push(json!(429));
+        assert_eq!(codes, expected);
+        assert!(!lock(members()).contains_key(doc));
     }
 
     /// A co-edited file's room is one server's: another server's frame of one is neither applied nor passed on, and
