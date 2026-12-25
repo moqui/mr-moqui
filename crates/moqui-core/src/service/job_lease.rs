@@ -27,7 +27,7 @@
 //! Lease times are the database's clock, as member liveness is ([`crate::cluster::db_now`]), so members whose clocks
 //! differ agree on when a lease lapsed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -87,6 +87,7 @@ pub(crate) struct LocalRuns(Mutex<HashMap<String, LocalRun>>);
 /// One claimed run: parked until a worker starts it.
 #[derive(Default)]
 pub(crate) struct LocalRun {
+    generation: i64,
     started: Option<Started>,
 }
 
@@ -114,6 +115,18 @@ impl LocalRuns {
         ago: Duration,
         limit: Option<Duration>,
     ) -> Arc<AtomicBool> {
+        self.insert_started_with_generation(run_id, job_name, ago, limit, 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_started_with_generation(
+        &self,
+        run_id: &str,
+        job_name: &str,
+        ago: Duration,
+        limit: Option<Duration>,
+        generation: i64,
+    ) -> Arc<AtomicBool> {
         let interrupt = Arc::new(AtomicBool::new(false));
         let started = Started {
             job_name: job_name.to_string(),
@@ -121,7 +134,13 @@ impl LocalRuns {
             limit,
             interrupt: Arc::clone(&interrupt),
         };
-        lock(&self.0).insert(run_id.to_string(), LocalRun { started: Some(started) });
+        lock(&self.0).insert(
+            run_id.to_string(),
+            LocalRun {
+                generation,
+                started: Some(started),
+            },
+        );
         interrupt
     }
 }
@@ -130,15 +149,39 @@ impl LocalRuns {
 pub(crate) struct LocalClaim {
     runs: Arc<LocalRuns>,
     run_id: String,
+    generation: i64,
 }
 
 impl LocalClaim {
+    #[cfg(test)]
     pub(crate) fn new(factory: &ExecutionContextFactory, run_id: &str) -> Self {
+        Self::with_generation(factory, run_id, 0)
+    }
+
+    pub(crate) fn with_generation(factory: &ExecutionContextFactory, run_id: &str, generation: i64) -> Self {
         let runs = factory.extension(|_| LocalRuns::default());
-        lock(&runs.0).insert(run_id.to_string(), LocalRun::default());
+        lock(&runs.0).insert(
+            run_id.to_string(),
+            LocalRun {
+                generation,
+                started: None,
+            },
+        );
         Self {
             runs,
             run_id: run_id.to_string(),
+            generation,
+        }
+    }
+
+    pub(crate) const fn generation(&self) -> i64 {
+        self.generation
+    }
+
+    pub(crate) fn set_generation(&mut self, generation: i64) {
+        self.generation = generation;
+        if let Some(run) = lock(&self.runs.0).get_mut(&self.run_id) {
+            run.generation = generation;
         }
     }
 
@@ -254,7 +297,7 @@ pub(crate) fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error>
     if started.is_empty() {
         return Ok(renewal);
     }
-    let held: HashSet<String> = facade
+    let held: HashMap<String, Option<i64>> = facade
         .find(JOB_LOCK)?
         .condition(Condition::is_in(
             "jobRunId",
@@ -263,20 +306,73 @@ pub(crate) fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error>
         .list()?
         .values()
         .iter()
-        .map(|row| field_text(row, "jobRunId"))
+        .map(|row| {
+            let gen = match row.get("leaseGeneration") {
+                Some(Value::I64(n)) => Some(*n),
+                Some(Value::I32(n)) => Some(i64::from(*n)),
+                _ => None,
+            };
+            (field_text(row, "jobRunId"), gen)
+        })
         .collect();
     let table = lock(&runs.0);
-    for run_id in started.into_iter().filter(|run_id| !held.contains(run_id)) {
+    for run_id in started {
         // Still started: one that ended since released its lock itself.
-        let Some(running) = table.get(&run_id).and_then(|run| run.started.as_ref()) else {
+        let Some(run) = table.get(&run_id) else {
             continue;
         };
+        let Some(running) = run.started.as_ref() else {
+            continue;
+        };
+        let still_held = held
+            .get(&run_id)
+            .is_some_and(|row_gen| run.generation <= 0 || *row_gen == Some(run.generation));
+        if still_held {
+            continue;
+        }
         if !running.interrupt.swap(true, Ordering::SeqCst) {
             tracing::warn!(job = %running.job_name, run = %run_id, "the job run's lock was taken over; its scripts end");
         }
         renewal.lost.push(run_id);
     }
     Ok(renewal)
+}
+
+/// Verify in the database that `(job_name, run_id, owner, generation)` still holds an unexpired lease
+/// (`crates/moqui-code/formal/Lease.tla` `Commit(w)`).
+///
+/// # Errors
+///
+/// Returns an error when the lock row cannot be read.
+pub(crate) fn verify_lease(
+    facade: &crate::entity::EntityFacade,
+    job_name: &str,
+    run_id: &str,
+    owner: Option<&str>,
+    generation: i64,
+) -> Result<bool, Error> {
+    let now = crate::cluster::db_now(facade);
+    let row = facade
+        .find(JOB_LOCK)?
+        .eq("jobName", Value::string(job_name))
+        .use_cache(false)
+        .one()?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let row_gen = match row.get("leaseGeneration") {
+        Some(Value::I64(n)) => Some(*n),
+        Some(Value::I32(n)) => Some(i64::from(*n)),
+        _ => None,
+    };
+    let unexpired = match row.get("leaseExpireDate") {
+        Some(Value::Timestamp(at)) => at.as_millisecond() > now,
+        _ => false,
+    };
+    Ok(field_text(&row, "jobRunId") == run_id
+        && owner.is_none_or(|expected| field_text(&row, "leaseOwner") == expected)
+        && (generation <= 0 || row_gen == Some(generation))
+        && unexpired)
 }
 
 /// Start the keeper thread for `factory`, once: [`renew`] every [`LeaseTiming::renew_every`] until the factory is

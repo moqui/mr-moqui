@@ -169,6 +169,9 @@ along with this software (see the LICENSE.md file). If not, see
             run ends or goes on past its job timeout; a lock whose lease lapsed is taken over, even from a live
             instance. Empty for a lock held with no lease (a backup run started by hand), which only a gone instance or
             expireLockTime frees.</description></field>
+        <field name="leaseGeneration" type="number-integer"><description>Monotonic fencing generation advanced on each
+            claim or takeover and preserved across releases (crates/moqui-code/formal/Lease.tla). A stale worker commits
+            only when its generation matches the current row.</description></field>
         <field name="runCount" type="number-integer"><description>How many runs have been started when the job's
             errorHistoryOnly is Y, including runs whose success row was removed. repeatCount uses this instead of
             counting ServiceJobRun rows. Empty until the first such run, or until older rows are counted once.</description></field>

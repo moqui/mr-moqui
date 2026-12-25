@@ -494,6 +494,8 @@ pub(crate) fn discover(facade: &EntityFacade, slots: i64) -> Result<Vec<EntityVa
 struct Ready {
     expect: Expect,
     last_run_time: Value,
+    /// Monotonic lease generation to write on claim (`Lease.tla`).
+    generation: i64,
     /// The run whose lock is taken over because its instance is gone.
     reclaimed: Option<String>,
 }
@@ -577,9 +579,14 @@ fn readiness(
             }
         }
     }
+    let generation = lock
+        .and_then(|lock| number(lock, "leaseGeneration"))
+        .unwrap_or(0)
+        .saturating_add(1);
     Ok(Due::Ready(Ready {
         expect,
         last_run_time,
+        generation,
         reclaimed,
     }))
 }
@@ -659,7 +666,7 @@ fn dispatch(
     let history_on_error = error_history_only(job);
     let run_id = create_run(facade, &job_name, None, &BTreeMap::new())?;
     // Counted as this process's before the claim, so a pass never takes it for one an earlier process left.
-    let claim = LocalClaim::new(factory, &run_id);
+    let claim = LocalClaim::with_generation(factory, &run_id, ready.generation);
     let lease = super::job_lease::stamp(
         clock
             .now(facade)
@@ -670,6 +677,7 @@ fn dispatch(
         &run_id,
         now_stamp,
         &lease,
+        ready.generation,
         &ready.expect,
         &own_instance(factory),
     )? {
@@ -1282,6 +1290,11 @@ fn take_lock_now(
         .as_ref()
         .and_then(|row| row.get("lastRunTime").cloned())
         .unwrap_or(Value::Null);
+    let mut generation = lock_row
+        .as_ref()
+        .and_then(|row| number(row, "leaseGeneration"))
+        .unwrap_or(0)
+        .saturating_add(1);
     let mut reclaimed = None;
     let expect = match &lock_row {
         None => {
@@ -1314,7 +1327,7 @@ fn take_lock_now(
     let claimed = tx.run(TransactionAttribute::UseOrBegin, None, || {
         let run_id = create_run(facade, &job_name, user_id.clone(), parameters)?;
         // Counted as this process's before the claim, so a pass never takes it for one an earlier process left.
-        let claim = LocalClaim::new(factory, &run_id);
+        let mut claim = LocalClaim::with_generation(factory, &run_id, generation);
         let lease = super::job_lease::stamp(
             clock
                 .now(facade)
@@ -1327,6 +1340,7 @@ fn take_lock_now(
             &run_id,
             &now_stamp,
             &lease,
+            &mut generation,
             &expect,
             &own_instance(factory),
             &mut last_run_time,
@@ -1335,7 +1349,10 @@ fn take_lock_now(
                 delete_run(facade, &run_id);
                 Ok(None)
             }
-            how => Ok(Some((run_id, claim, how))),
+            how => {
+                claim.set_generation(generation);
+                Ok(Some((run_id, claim, how)))
+            }
         }
     })?;
     let Some((run_id, claim, how)) = claimed else {
@@ -1387,23 +1404,29 @@ fn claim_or_free(
     run_id: &str,
     now: &Value,
     lease: &Value,
+    generation: &mut i64,
     expect: &Expect,
     instance: &str,
     last_run_time: &mut Value,
 ) -> Result<NowClaim, Error> {
-    if plan.claim_in_transaction(job, run_id, now, lease, expect, instance)? {
+    if plan.claim_in_transaction(job, run_id, now, lease, *generation, expect, instance)? {
         return Ok(NowClaim::AsRead);
     }
     if !matches!(expect, Expect::Run(_)) {
         return Ok(NowClaim::Held);
     }
-    let released = facade
-        .find(JOB_LOCK)?
-        .eq("jobName", Value::string(job))
-        .one()?
+    let released_row = facade.find(JOB_LOCK)?.eq("jobName", Value::string(job)).one()?;
+    let released = released_row
+        .as_ref()
         .and_then(|row| row.get("lastRunTime").cloned())
         .unwrap_or(Value::Null);
-    if plan.claim_in_transaction(job, run_id, now, lease, &Expect::Free, instance)? {
+    let next_gen = released_row
+        .as_ref()
+        .and_then(|row| number(row, "leaseGeneration"))
+        .unwrap_or(0)
+        .saturating_add(1);
+    if plan.claim_in_transaction(job, run_id, now, lease, next_gen, &Expect::Free, instance)? {
+        *generation = next_gen;
         *last_run_time = released;
         return Ok(NowClaim::Freed);
     }
@@ -1872,11 +1895,9 @@ pub(crate) fn abandon(job: JobRun) {
 
 /// Whether `job`'s run still holds its lock. A lock that cannot be read counts as held: it was this run's when claimed.
 fn holds_lock(facade: &EntityFacade, job: &JobRun) -> bool {
-    match facade
-        .find(JOB_LOCK)
-        .and_then(|find| find.eq("jobName", Value::string(&job.job_name)).one())
-    {
-        Ok(row) => row.is_some_and(|row| field_text(&row, "jobRunId") == job.job_run_id),
+    let expected_gen = job.claim.as_ref().map_or(0, LocalClaim::generation);
+    match super::job_lease::verify_lease(facade, &job.job_name, &job.job_run_id, None, expected_gen) {
+        Ok(held) => held,
         Err(err) => {
             tracing::warn!(job = %job.job_name, run = %job.job_run_id, error = %err, "could not recheck the job lock");
             true
@@ -1905,10 +1926,27 @@ fn finish_records(
     tx.run(TransactionAttribute::ForceCache, None, || {
         if job.delete_when_done {
             // The lock row refers to this run and to the job: it goes first, or the foreign keys refuse the deletes.
-            facade
+            let held = facade
                 .find(JOB_LOCK)?
                 .eq("jobName", Value::string(&job.job_name))
-                .delete_all()?;
+                .use_cache(false)
+                .for_update(true)
+                .one()?;
+            let expected_gen = job.claim.as_ref().map_or(0, LocalClaim::generation);
+            let Some(held) = held.filter(|row| {
+                field_text(row, "jobRunId") == job.job_run_id
+                    && (expected_gen <= 0 || number(row, "leaseGeneration") == Some(expected_gen))
+            }) else {
+                return Err(moqui_lib::error::Error::new("queued job lost its claim"));
+            };
+            if held
+                .get("leaseExpireDate")
+                .and_then(millis_of)
+                .is_some_and(|expiry| expiry <= crate::cluster::db_now(facade))
+            {
+                return Err(moqui_lib::error::Error::new("queued job lease expired"));
+            }
+            held.delete(facade)?;
             // A queued call is one call: its runs go with it, this one too (as `delete_queued`). A run row left behind
             // refers to the job and, where the foreign key holds, keeps it from being removed.
             facade
@@ -2245,7 +2283,14 @@ impl LockPlan {
                 let by_job = Condition::bound("jobName", CompareOp::Equals);
                 let free = Condition::and(vec![by_job.clone(), Condition::is_null("jobRunId")]);
                 let held = Condition::and(vec![by_job.clone(), Condition::bound("jobRunId", CompareOp::Equals)]);
-                let set = ["jobRunId", "lastRunTime", "leaseOwner", "leaseExpireDate"];
+                let claim_set = [
+                    "jobRunId",
+                    "lastRunTime",
+                    "leaseOwner",
+                    "leaseExpireDate",
+                    "leaseGeneration",
+                ];
+                let release_set = ["jobRunId", "lastRunTime", "leaseOwner", "leaseExpireDate"];
                 let seed = Condition::and(vec![by_job.clone(), Condition::is_null("runCount")]);
                 let step = Condition::and(vec![by_job.clone(), Condition::bound("runCount", CompareOp::Equals)]);
                 Ok(Self {
@@ -2253,11 +2298,18 @@ impl LockPlan {
                     insert_sql: insert(
                         entity,
                         dialect,
-                        &["jobName", "jobRunId", "lastRunTime", "leaseOwner", "leaseExpireDate"],
+                        &[
+                            "jobName",
+                            "jobRunId",
+                            "lastRunTime",
+                            "leaseOwner",
+                            "leaseExpireDate",
+                            "leaseGeneration",
+                        ],
                     )?,
-                    claim_free_sql: update(entity, dialect, &set, Some(&free))?.sql,
-                    claim_run_sql: update(entity, dialect, &set, Some(&held))?.sql,
-                    release_sql: update(entity, dialect, &set, Some(&held))?.sql,
+                    claim_free_sql: update(entity, dialect, &claim_set, Some(&free))?.sql,
+                    claim_run_sql: update(entity, dialect, &claim_set, Some(&held))?.sql,
+                    release_sql: update(entity, dialect, &release_set, Some(&held))?.sql,
                     delete_sql: moqui_db::sql::delete(entity, dialect, Some(&by_job))?.sql,
                     count_seed_sql: update(entity, dialect, &["runCount"], Some(&seed))?.sql,
                     count_step_sql: update(entity, dialect, &["runCount"], Some(&step))?.sql,
@@ -2270,25 +2322,42 @@ impl LockPlan {
 
     /// True when this call took the lock for `instance`, with its lease until `lease`. Every path is a conditional
     /// write, so only one caller wins.
+    #[allow(clippy::too_many_arguments)]
     fn claim(
         &self,
         job: &str,
         run_id: &str,
         now: &Value,
         lease: &Value,
+        generation: i64,
         expect: &Expect,
         instance: &str,
     ) -> Result<bool, Error> {
         let job_value = Value::string(job);
         let owner = Value::string(instance);
+        let gen_value = Value::I64(generation);
         reserve(&self.tx, |conn| match expect {
             Expect::Absent => {
-                let params = [job_value, Value::string(run_id), now.clone(), owner, lease.clone()];
+                let params = [
+                    job_value,
+                    Value::string(run_id),
+                    now.clone(),
+                    owner,
+                    lease.clone(),
+                    gen_value,
+                ];
                 // A lost insert race is a held lock.
                 Ok(conn.execute(&self.insert_sql, &params).is_ok())
             }
             Expect::Free => {
-                let params = [Value::string(run_id), now.clone(), owner, lease.clone(), job_value];
+                let params = [
+                    Value::string(run_id),
+                    now.clone(),
+                    owner,
+                    lease.clone(),
+                    gen_value,
+                    job_value,
+                ];
                 Ok(conn.execute(&self.claim_free_sql, &params)? > 0)
             }
             Expect::Run(old) => {
@@ -2297,6 +2366,7 @@ impl LockPlan {
                     now.clone(),
                     owner,
                     lease.clone(),
+                    gen_value,
                     job_value,
                     Value::string(old),
                 ];
@@ -2307,12 +2377,14 @@ impl LockPlan {
 
     /// [`Self::claim`] of a lock row that exists (`expect` is [`Expect::Free`] or [`Expect::Run`]), in the transaction
     /// in place when there is one: a rollback of it gives the lock back. True when this call took it.
+    #[allow(clippy::too_many_arguments)]
     fn claim_in_transaction(
         &self,
         job: &str,
         run_id: &str,
         now: &Value,
         lease: &Value,
+        generation: i64,
         expect: &Expect,
         instance: &str,
     ) -> Result<bool, Error> {
@@ -2326,6 +2398,7 @@ impl LockPlan {
             now.clone(),
             Value::string(instance),
             lease.clone(),
+            Value::I64(generation),
             Value::string(job),
         ];
         params.splice(0..0, set);
