@@ -255,7 +255,7 @@ wrap_with_args! {
       browser: Option<&mut Browser>,
       frame: Option<&mut Frame>,
       request: Option<&mut Request>,
-      _user_gesture: ::std::os::raw::c_int,
+      user_gesture: ::std::os::raw::c_int,
       _is_redirect: ::std::os::raw::c_int,
     ) -> ::std::os::raw::c_int {
       let _ = (&self.context, self.window_id, self.webview_id);
@@ -279,8 +279,12 @@ wrap_with_args! {
 
       // Preserve the portable main-frame policy. Native observers receive only
       // admitted navigations, so a denied navigation cannot strand their barrier.
+      // MR Moqui patch: the handler can ask whether the user did it (by_user_gesture)
       if frame.is_main() != 0
-        && self.navigation_handler.as_ref().is_some_and(|handler| !handler(&url))
+        && self
+          .navigation_handler
+          .as_ref()
+          .is_some_and(|handler| !crate::web_hooks::deciding_by(user_gesture != 0, || handler(&url)))
       {
         return 1;
       }

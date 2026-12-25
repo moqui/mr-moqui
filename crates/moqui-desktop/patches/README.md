@@ -116,6 +116,14 @@ answer at once, and no HTTP authentication callback.
 - `src/cef_impl/request_handler.rs`: `auth_credentials` hands the auth hook the ask; with none it cancels, as
   published.
 
+A web tab opens a new window, or hands a `mailto:` or `tel:` link to the app, by what the person did in the page. CEF says
+whether a navigation or a new window comes of a gesture; Tauri's handlers of both are told the address alone.
+
+- `src/web_hooks.rs`: `by_user_gesture()` is CEF's word for the navigation or new window the application's handler is
+  deciding, held on that thread while it decides, `false` outside it.
+- `src/cef_impl/request_handler.rs` (`on_before_browse`), `src/cef_impl/client/life_span.rs` (`on_before_popup`): both
+  handlers run within it.
+
 On Linux the runtime is on X11 (XWayland under a Wayland session), where GDK scales by a whole number only, so on a
 desktop at 125% the published runtime's scale factor was GDK's 1 while Chromium's device scale was 1.25 (it folds the
 font DPI, `Xft.dpi` as GTK reads it into `gtk-xft-dpi`, into its scale on X11). A window asked for 1280 logical pixels
