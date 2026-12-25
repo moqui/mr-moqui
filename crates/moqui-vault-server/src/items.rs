@@ -634,6 +634,10 @@ pub(crate) fn keep_history(
             history.set(name, given);
         }
     }
+    if field(row, "bodyBytes").is_empty() {
+        // a row loaded by hand with no size: its earlier revision has one
+        set_body(&mut history, field(row, "bodyCipher"));
+    }
     history.set("changedDate", now());
     if let Some(by) = by {
         history.set("changedByUserId", Value::string(by));
