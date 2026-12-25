@@ -1127,10 +1127,11 @@ async fn shares_step(
         };
         let checked = super::shares::checked_holders(&holders, &state.approver_set());
         let due = why != Due::Replaced
-            || state
-                .share_set
-                .as_ref()
-                .is_some_and(|set| set.refused || super::shares::holder_replaced(set, &checked));
+            || state.share_set.as_ref().is_some_and(|set| {
+                set.refused
+                    || super::shares::link_changed(set, config.key.fingerprint())
+                    || super::shares::holder_replaced(set, &checked)
+            });
         if due && checked.len() < count {
             // once a link where nothing waits for the holders on the operator socket
             if why != Due::NeverSent || check_holders {

@@ -1055,14 +1055,15 @@ impl Session {
         if share.instance_id != sent.sender_id {
             return Err(Error::Refused("the share names another instance than its sender"));
         }
+        share.check_link(&link)?;
         let confirmation = managed::confirm_share(me.key.signing_key(), &share);
         let answer = json!({
             "delivery_id": sent.delivery_id, "value": text, "item_name": share.item_name(),
             "instance_id": share.instance_id, "set_id": share.set_id, "index": share.index,
             "confirmation": hex(&confirmation),
             // filed with the share: the holder's own anchor of the instance's link key, which `seal-share` checks a
-            // sealed instance's unseal key against (never the fingerprint a manager hands over then)
-            "link_fingerprint": fingerprint.to_ascii_lowercase(),
+            // sealed instance's unseal key against (never a fingerprint a manager hands over)
+            "link_fingerprint": share.link_fingerprint,
         });
         if !self.filed.first_time(&sent) {
             return Err(Error::Refused("that delivery was opened already"));

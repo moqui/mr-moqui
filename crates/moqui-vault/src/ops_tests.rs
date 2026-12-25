@@ -1151,3 +1151,54 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
     assert_args["sealed_body"] = resealed["sealed_body"].clone();
     assert!(call(&mut session, &mut rng, assert_args).is_ok());
 }
+
+/// An instance's recovery share opens under the link key the instance named in the sealed value; a delivery signed again
+/// under another key, with the manager naming that one as the instance's, is refused.
+#[test]
+fn a_recovery_share_opens_only_under_the_link_key_the_instance_sealed_with_it() {
+    use crate::managed;
+    let mut rng = TestRng::new("ops-instance-share");
+    let mut bob = Session::default();
+    let made = make(&mut bob, &mut rng, "bob");
+    let public = public_of(&made, "public").unwrap();
+    let (instance, manager) = (SigningKey::random(&mut rng), SigningKey::random(&mut rng));
+    let fingerprint = |key: &SigningKey| managed::link_fingerprint(key.verifying_key().as_bytes());
+    let value = managed::ShareValue {
+        instance_id: "prod-1".to_string(),
+        instance_name: String::new(),
+        link_fingerprint: fingerprint(&instance),
+        set_id: "s".to_string(),
+        index: 1,
+        of: 3,
+        threshold: 2,
+        share: zeroize::Zeroizing::new("share-one".to_string()),
+    };
+    let mut open = |signed_by: &SigningKey| {
+        let sent = delivery::send(
+            "s-1",
+            To {
+                user_id: "bob",
+                key_id: "pk-bob",
+                public: &public,
+            },
+            managed::SHARE_PURPOSE,
+            value.to_text().as_bytes(),
+            crate::delivery::Sender {
+                kind: "instance",
+                id: "prod-1",
+                key: signed_by,
+            },
+            &mut rng,
+        )
+        .unwrap();
+        let request = json!({ "op": "instance_share_open", "delivery": delivery_json(&sent),
+                              "link_public": hex(signed_by.verifying_key().as_bytes()),
+                              "link_fingerprint": fingerprint(signed_by) });
+        call(&mut bob, &mut rng, request)
+    };
+    assert!(open(&manager).unwrap_err().contains("names another link key"));
+    assert_eq!(
+        open(&instance).unwrap()["link_fingerprint"],
+        json!(fingerprint(&instance))
+    );
+}
