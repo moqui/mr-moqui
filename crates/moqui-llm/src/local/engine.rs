@@ -434,6 +434,42 @@ enum Named<'a> {
     Hand(LocalModelRow),
 }
 
+/// Why a model has no session here: in full, for the log and the Built-in page, and as the user of a call is told, who
+/// is not told where the server's files are.
+struct Told {
+    full: LocalError,
+    said: String,
+}
+
+impl Told {
+    fn of(full: LocalError, said: String) -> Told {
+        Told { full, said }
+    }
+
+    /// The error for the user of a call of the model `id`, the rest of it noted ([`note_failure`]).
+    fn noted(self, id: &str) -> LocalError {
+        if self.said == self.full.message() {
+            return self.full;
+        }
+        note_failure(id, self.full.message());
+        match self.full {
+            LocalError::NotBuiltIn(_) => LocalError::NotBuiltIn(self.said),
+            LocalError::NotDownloaded(_) => LocalError::NotDownloaded(self.said),
+            LocalError::Invalid(_) => LocalError::Invalid(self.said),
+            LocalError::Timeout(_) => LocalError::Timeout(self.said),
+            LocalError::Canceled(_) => LocalError::Canceled(self.said),
+            LocalError::Failed(_) => LocalError::Failed(self.said),
+        }
+    }
+}
+
+impl From<LocalError> for Told {
+    fn from(full: LocalError) -> Told {
+        let said = full.message().to_string();
+        Told { full, said }
+    }
+}
+
 /// The wait before the next try after `failures` failed ones: [`FETCH_RETRY`] doubling, at most [`FETCH_RETRY_MAX`].
 fn retry_after(failures: u32) -> Duration {
     let doublings = failures.saturating_sub(1).min(16);
@@ -1226,10 +1262,9 @@ impl BuiltIn {
         }
         if let Some(why) = self.store.files_refused(&entry.id) {
             // never the store's in its place, nor a download there
-            return Err(LocalError::NotDownloaded(format!(
-                "model {} ({}) has no files to read: {why}",
-                model.id, entry.id
-            )));
+            let what = format!("model {} ({}) has no files to read", model.id, entry.id);
+            let full = LocalError::NotDownloaded(format!("{what}: {why}"));
+            return Err(Told::of(full, format!("{what} on this server now")).noted(&entry.id));
         }
         match self.store.status(entry) {
             Status::Present => {}
@@ -1297,7 +1332,9 @@ impl BuiltIn {
                 return Ok(spec.clone());
             }
         }
-        let spec = self.hand_spec(model, row, Some(mode))?;
+        let spec = self
+            .hand_spec(model, row, Some(mode))
+            .map_err(|told| told.noted(&row.id))?;
         lock(&self.specs).insert(row.id.clone(), (key, spec.clone()));
         Ok(spec)
     }
@@ -1305,7 +1342,7 @@ impl BuiltIn {
     /// What a session of a model added by hand runs (D13): its directory or file held to the store's roots, its files
     /// found there, and its script, a component's or a confirmed one of its own directory pinned to its hash. With
     /// `mode`, the row's mode must be it.
-    fn hand_spec(&self, model: &ModelConf, row: &LocalModelRow, mode: Option<Mode>) -> Result<ModelSpec, LocalError> {
+    fn hand_spec(&self, model: &ModelConf, row: &LocalModelRow, mode: Option<Mode>) -> Result<ModelSpec, Told> {
         let what = format!("model {} ({}, added from disk)", model.id, row.id);
         let row_mode = row
             .mode
@@ -1313,13 +1350,13 @@ impl BuiltIn {
             .and_then(Mode::parse)
             .ok_or_else(|| LocalError::NotBuiltIn(format!("{what} has no mode")))?;
         if let Some(mode) = mode.filter(|mode| *mode != row_mode) {
-            return Err(LocalError::Invalid(format!("{what} is a {row_mode} model, not {mode}")));
+            return Err(LocalError::Invalid(format!("{what} is a {row_mode} model, not {mode}")).into());
         }
         let location = row.location.as_deref().unwrap_or_default();
-        let found = self
-            .store
-            .inspect_hand_model(Path::new(location))
-            .map_err(|error| LocalError::NotDownloaded(format!("{what}: {error}")))?;
+        let found = self.store.inspect_hand_model(Path::new(location)).map_err(|error| {
+            let full = LocalError::NotDownloaded(format!("{what}: {error}"));
+            Told::of(full, format!("{what} has no files to read on this server now"))
+        })?;
         let (script, script_sha256) = self.hand_script(&what, row, &found.dir)?;
         let device = device_of(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
         let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
@@ -1330,7 +1367,10 @@ impl BuiltIn {
             quantizes(&settings),
             working_bytes(row, &found.weights),
         )
-        .map_err(|error| LocalError::Failed(format!("{what}: {error}")))?;
+        .map_err(|error| {
+            let full = LocalError::Failed(format!("{what}: {error}"));
+            Told::of(full, format!("the files of {what} could not be measured"))
+        })?;
         let given_file = (found.path != found.dir).then_some(found.path.as_path());
         Ok(ModelSpec {
             id: row.id.clone(),
@@ -1351,40 +1391,44 @@ impl BuiltIn {
 
     /// The script of a model added by hand: a component's, or a `.js` file directly in its directory, confirmed, and
     /// still the file it was confirmed as.
-    fn hand_script(
-        &self,
-        what: &str,
-        row: &LocalModelRow,
-        dir: &Path,
-    ) -> Result<(PathBuf, Option<String>), LocalError> {
+    fn hand_script(&self, what: &str, row: &LocalModelRow, dir: &Path) -> Result<(PathBuf, Option<String>), Told> {
         let location = row
             .script_location
             .as_deref()
             .ok_or_else(|| LocalError::NotBuiltIn(format!("{what} has no script")))?;
         if location.starts_with("component://") {
-            let script = self
-                .sources
-                .script(location)
-                .map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
+            let script = self.sources.script(location).map_err(|why| {
+                Told::of(
+                    LocalError::Failed(format!("{what}: {why}")),
+                    format!("{what} has no script here"),
+                )
+            })?;
             return Ok((script, None));
         }
+        let unread = format!("the script of {what} may not run or cannot be read");
         let path = own_script_path(&self.store, dir, location)
-            .map_err(|why| LocalError::NotBuiltIn(format!("{what}: {why}")))?;
+            .map_err(|why| Told::of(LocalError::NotBuiltIn(format!("{what}: {why}")), unread.clone()))?;
         let (true, Some(sha256)) = (row.confirmed(), row.script_sha256.as_deref()) else {
-            return Err(LocalError::NotBuiltIn(format!(
-                "{what}: its script {} is not confirmed; a holder of ML_MODEL_ADMIN confirms it in System › LLM and \
-                 Agents › Models › Built-in",
-                path.display()
-            )));
+            let confirms =
+                "is not confirmed; a holder of ML_MODEL_ADMIN confirms it in System › LLM and Agents › Models › \
+                            Built-in";
+            let full = LocalError::NotBuiltIn(format!("{what}: its script {} {confirms}", path.display()));
+            return Err(Told::of(full, format!("{what}: its script {confirms}")));
         };
         match self.store.check_confirmed(&path, sha256) {
             Ok(()) => Ok((path, Some(sha256.to_string()))),
-            Err(StoreError::Unconfirmed { actual, .. }) => Err(LocalError::NotBuiltIn(format!(
-                "{what}: its script {} changed since it was confirmed (SHA-256 {actual}, confirmed as {sha256}); it does \
-                 not run until it is confirmed again",
-                path.display()
-            ))),
-            Err(error) => Err(LocalError::NotBuiltIn(format!("{what}: {error}"))),
+            Err(StoreError::Unconfirmed { actual, .. }) => {
+                let again = "it does not run until it is confirmed again";
+                let full = LocalError::NotBuiltIn(format!(
+                    "{what}: its script {} changed since it was confirmed (SHA-256 {actual}, confirmed as {sha256}); {again}",
+                    path.display()
+                ));
+                Err(Told::of(
+                    full,
+                    format!("{what}: its script changed since it was confirmed; {again}"),
+                ))
+            }
+            Err(error) => Err(Told::of(LocalError::NotBuiltIn(format!("{what}: {error}")), unread)),
         }
     }
 
@@ -1403,13 +1447,12 @@ impl BuiltIn {
         LocalError::NotDownloaded(match self.download {
             // `moqui models fetch` reads no database, so it writes the store, not a files location of the model's own
             DownloadPolicy::Ask => match self.store.files_location(&entry.id) {
-                Some(dir) => format!(
-                    "{what}: an administrator downloads it ({}, its licence {} / {}) into its files location {} with \
+                Some(_) => format!(
+                    "{what}: an administrator downloads it ({}, its licence {} / {}) into its files location with \
                      Download on System's Built-in page",
                     mib(entry.download_bytes()),
                     entry.licence.code,
-                    entry.licence.weights,
-                    dir.display()
+                    entry.licence.weights
                 ),
                 None => format!(
                     "{what}: an administrator downloads it ({}, its licence {} / {}) with `moqui models fetch {}`",
@@ -1419,13 +1462,9 @@ impl BuiltIn {
                     entry.id
                 ),
             },
-            DownloadPolicy::Never => format!(
-                "{what}, and ml@download is never: copy its files into {}",
-                self.store
-                    .model_dir(&entry.id)
-                    .unwrap_or_else(|_| self.store.location().join(&entry.id))
-                    .display()
-            ),
+            DownloadPolicy::Never => {
+                format!("{what}, and ml@download is never: an administrator copies its files into its files location")
+            }
             DownloadPolicy::Auto => format!("{what}: {}", self.fetch_in_background(entry, &entry.id)),
         })
     }
@@ -1437,24 +1476,22 @@ impl BuiltIn {
         let mut failures = 0;
         match fetches.get(key) {
             Some(Fetching::Running(progress)) => return describe(progress.as_ref(), entry),
-            Some(Fetching::Failed {
-                message, retry: None, ..
-            }) => {
+            Some(Fetching::Failed { retry: None, .. }) => {
                 return format!(
-                    "its download failed ({message}); it is not tried again until the server starts again or an \
+                    "its download failed (the Built-in page says why); it is not tried again until the server starts again or an \
                      administrator fetches it (`moqui models fetch {}`)",
                     entry.id
                 );
             }
             Some(Fetching::Failed {
-                message,
                 at,
                 failures: before,
                 retry: Some(retry),
+                ..
             }) => {
                 if at.elapsed() < *retry {
                     return format!(
-                        "its download failed ({message}); it is tried again in {} s",
+                        "its download failed (the Built-in page says why); it is tried again in {} s",
                         retry.saturating_sub(at.elapsed()).as_secs().max(1)
                     );
                 }
@@ -3114,7 +3151,7 @@ fn run(
 ///
 /// What it says reaches the caller's user, so it is this server's own sentence: a script's stack, a file's path and the
 /// helper's log lines are in the log and on the Built-in page ([`last_failure`]). A model's own refusal of an image
-/// (`moqui_ml_proto::image`), a full queue and a model that does not fit are said as they are.
+/// (`moqui_ml_proto::image`) or of another thing the request asks for ([`SessionError::refusal_line`]), a full queue and a model that does not fit are said as they are.
 fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalError {
     if call.cancel.is_some_and(CancelToken::is_canceled) {
         return LocalError::Canceled("the built-in engine's call was canceled".to_string());
@@ -3125,7 +3162,10 @@ fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalEr
         );
     }
     let detail = error.to_string();
-    if let Some(refused) = refusal_line(&detail) {
+    if let Some(why) = error.request_refusal() {
+        return LocalError::Invalid(why.to_string());
+    }
+    if let Some(refused) = error.refusal_line() {
         return LocalError::Failed(refused.to_string());
     }
     let model = &error.model;
@@ -3147,16 +3187,6 @@ fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalEr
     };
     note_failure(model, &detail);
     said
-}
-
-/// The line of a session's error in which a model or its script refuses the images it was asked about or for, with what
-/// names it so (`moqui_ml_proto::image`); a caller finds the reason by that.
-fn refusal_line(detail: &str) -> Option<&str> {
-    use moqui_ml_proto::image::{BUSY, MAKING_REFUSED, REFUSED};
-    let at = [REFUSED, MAKING_REFUSED, BUSY]
-        .iter()
-        .find_map(|mark| detail.find(mark))?;
-    detail[at..].lines().next()
 }
 
 /// The last failure of each model since this server started, with its detail, for the Built-in page.

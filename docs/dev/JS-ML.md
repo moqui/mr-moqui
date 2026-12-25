@@ -537,6 +537,10 @@ and dtypes, and why: `matmul (input [2, 3] f32, other [4, 5] f32): shape mismatc
 `TypeError` (`add: expected a Tensor or a number`) or a `RangeError` (`transpose: dim 5 is out of range for a tensor
 of rank 2`). The session's interrupt and the heap cap are the engine's own (`out of memory` is catchable).
 
+The user of a call is told only that the model failed; the error is in the log and on System's Built-in page. A script that
+refuses what the request asks for (a voice the model lacks, a text too long) throws an error that begins with
+`request refused: `, and an image one with `image refused: `: the caller is then told the rest of that line.
+
 ## Differences from PyTorch
 
 - Nested JavaScript arrays give float32 unless a `dtype` says: JavaScript does not tell `1` from `1.0`. `arange` with

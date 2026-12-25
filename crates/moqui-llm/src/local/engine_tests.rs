@@ -985,6 +985,27 @@ fn a_models_failure_is_a_plain_sentence_for_its_caller_and_its_detail_is_kept_fo
     assert_eq!(moqui_ml_proto::image::refusal(&refused), Some("not a PNG"));
     assert!(of("told-busy", ErrorKind::Busy("4 calls wait".into())).contains("4 calls wait"));
     assert_eq!(last_failure("told-image"), None);
+    let refused = format!(
+        "Error: {}the model has no voice 'x' (the voices are a, b)\n    at a.js:1",
+        moqui_ml_proto::types::REQUEST_REFUSED
+    );
+    let error = |kind| SessionError {
+        model: "told-voice".to_string(),
+        mode: Mode::Tts,
+        kind,
+    };
+    let told = local_error(&error(ErrorKind::Script(refused.clone())), &call, false);
+    assert_eq!(
+        (told.code(), told.message()),
+        ("invalid", "the model has no voice 'x' (the voices are a, b)")
+    );
+    assert_eq!(last_failure("told-voice"), None);
+    // the same words among the last lines of a helper's log are no refusal
+    let ended = local_error(&error(ErrorKind::Closed(format!("it ended: {refused}"))), &call, false);
+    assert!(
+        ended.message().contains("the built-in engine's helper ended"),
+        "{ended}"
+    );
 }
 
 #[test]
