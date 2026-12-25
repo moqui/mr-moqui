@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! How much a user keeps in vaults: the `vault` conf element's `max-` attributes, read at each write.
+//! How much a user keeps in vaults, and has waiting there: the `vault` conf element's `max-` attributes, read at each
+//! write.
 //!
 //! - A personal vault, its items and their earlier revisions count for the vault's owner, whoever wrote them. An
 //!   operational vault counts for nobody: `VAULT_ADMIN` makes it, and only its managers and the server write it.
@@ -25,7 +26,9 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
-use crate::common::{fail, field, find, int_field, DELIVERY, ITEM_HISTORY, OPERATIONAL, PERSONAL, VAULT};
+use crate::common::{
+    fail, field, find, int_field, now_millis, DELIVERY, ITEM_HISTORY, LEASE, OPERATIONAL, PERSONAL, VAULT,
+};
 
 const OWNER_ITEMS: &str = "moqui.security.vault.VaultOwnerItems";
 const OWNER_HISTORY: &str = "moqui.security.vault.VaultOwnerHistory";
@@ -138,6 +141,31 @@ pub(crate) fn check_deliveries(facade: &EntityFacade, sender: &str, recipient: &
         return Err(fail(format!(
             "{waiting} of your deliveries wait there unfiled, the most one person has with another: ask them to file \
              those first"
+        )));
+    }
+    Ok(())
+}
+
+/// Before a person asks for a lease: refuses when that many of theirs (`vault@max-waiting-leases`) wait for an approval,
+/// in any vault. One that was answered, revoked or ran out does not count; nor does a lease of machine access, which
+/// waits for nobody, or one the server asks for with nobody signed in.
+pub(crate) fn check_waiting_leases(facade: &EntityFacade, user_id: &str) -> Result<(), LibError> {
+    let Some(most) = limit("max-waiting-leases", 20).filter(|_| !user_id.is_empty()) else {
+        return Ok(());
+    };
+    let now = now_millis();
+    let waiting = find(facade, LEASE)?
+        .eq("requestedByUserId", Value::string(user_id))
+        .eq("statusId", Value::string(crate::lease::REQUESTED))
+        .select_field("leaseId,expireMillis")
+        .list()?
+        .iter()
+        .filter(|row| int_field(row, "expireMillis") > now)
+        .count();
+    if i64::try_from(waiting).unwrap_or(i64::MAX) >= most {
+        return Err(fail(format!(
+            "{waiting} leases you asked for wait for an approval, the most one person has at once: revoke those you no \
+             longer need, or ask an approver to answer them"
         )));
     }
     Ok(())

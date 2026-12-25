@@ -288,8 +288,9 @@ impl LeaseRegistry {
     }
 
     fn ask_in_tx(&self, facade: &EntityFacade, ask: &Ask) -> Result<Lease, LibError> {
-        let (lease, secret) = self.statement(facade, ask)?;
         let requested_by = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+        crate::limits::check_waiting_leases(facade, &requested_by)?;
+        let (lease, secret) = self.statement(facade, ask)?;
         let mut row = facade.make_value(LEASE)?;
         fill_statement(&mut row, &lease);
         row.set("statusId", Value::string(REQUESTED));

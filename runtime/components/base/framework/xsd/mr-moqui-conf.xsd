@@ -4400,6 +4400,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-unfiled-deliveries" type="xs:string" default="20"><xs:annotation><xs:documentation>The
                 most deliveries of one sender that wait unfiled with one recipient; 0 is no limit. Read at each
                 send#VaultDelivery.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-waiting-leases" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most leases one user asked for that wait for an approval at once, in all vaults, a deploy's and a
+                rotation's too; 0 is no limit. A lease of machine access waits for nobody and is not counted. Read at each
+                lease asked for.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-names" type="xs:string" default="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys">
                 <xs:annotation><xs:documentation>The screen names, comma-separated, of the vault screens: a request whose
                 path resolves to one (not an extra-path name) gets screen-policy, and the /qapps shell loads a vault screen

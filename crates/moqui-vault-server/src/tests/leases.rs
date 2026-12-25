@@ -614,6 +614,28 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     assert!(!text(&listed["accessList"][0], "staleDate").is_empty());
 }
 
+/// A person has at most `vault@max-waiting-leases` leases waiting for an approval; one answered or revoked makes room.
+#[test]
+fn a_persons_waiting_leases_are_limited() {
+    let (ctx, facade) = super::setup_with(r#"<moqui-conf><vault max-waiting-leases="1"/></moqui-conf>"#);
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "waiting");
+    let registry = lease::registry(ctx.factory());
+    let first = ask(&registry, &facade, &fixture, &[PASSWORD]);
+    let bindings = [PASSWORD.to_string()];
+    let more = lease::Ask {
+        vault_id: &fixture.vault_id,
+        bindings: &bindings,
+        operation: "one more",
+        ..Default::default()
+    };
+    let over = registry.ask(&facade, &more).unwrap_err().to_string();
+    assert!(over.contains("wait for an approval"), "{over}");
+    approve(&mut fixture, &first).unwrap();
+    super::login(&fixture.maker.user);
+    ask(&registry, &facade, &fixture, &[PASSWORD]);
+}
+
 /// Deleting an item, or its vault, ends the leases that name it and deletes the machine access to it, and names the items
 /// whose keys the server held, to rotate at their source.
 #[test]
