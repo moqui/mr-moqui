@@ -48,10 +48,10 @@ const PCRS: &str = "--tpm2-pcrs=7";
 /// The PCR mask of [`PCRS`], as a credential's header states it.
 const PCR_MASK: u64 = 1 << 7;
 
-/// The kinds of credential, by the id each starts with (systemd's `src/shared/creds-util.h`, from version 250 on),
-/// whose key is the TPM2's, or the TPM2's and the host's file together, bound to the PCRs of its header and to nothing
-/// more.
-const TPM2_KINDS: [[u8; 16]; 2] = [
+/// The kinds of credential, by the id each starts with (systemd's `src/shared/creds-util.h`: the first two from version
+/// 250 on, the two with a pinned SRK in its main branch), whose key is the TPM2's, or the TPM2's and the host's file
+/// together, bound to the PCRs of its header and to nothing more. The header of a pinned SRK is after the TPM2's.
+const TPM2_KINDS: [[u8; 16]; 4] = [
     // CRED_AES256_GCM_BY_TPM2_HMAC
     [
         0x0c, 0x7c, 0xc0, 0x7b, 0x11, 0x76, 0x45, 0x91, 0x9c, 0x4b, 0x0b, 0xea, 0x08, 0xbc, 0x20, 0xfe,
@@ -59,6 +59,14 @@ const TPM2_KINDS: [[u8; 16]; 2] = [
     // CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC
     [
         0x93, 0xa8, 0x94, 0x09, 0x48, 0x74, 0x44, 0x90, 0x90, 0xca, 0xf2, 0xfc, 0x93, 0xca, 0xb5, 0x53,
+    ],
+    // CRED_AES256_GCM_BY_TPM2_HMAC_PINNED_SRK
+    [
+        0xd4, 0x06, 0x2d, 0xfb, 0x71, 0xad, 0x4c, 0x86, 0x80, 0x4b, 0x40, 0xef, 0x11, 0x80, 0xf1, 0xfc,
+    ],
+    // CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC_PINNED_SRK
+    [
+        0x14, 0x14, 0x25, 0x88, 0x18, 0xa2, 0x40, 0xcd, 0x90, 0x0b, 0xce, 0x86, 0x2d, 0xb5, 0xc7, 0xb9,
     ],
 ];
 
