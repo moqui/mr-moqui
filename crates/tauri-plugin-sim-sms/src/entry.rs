@@ -951,7 +951,7 @@ pub fn on_mms_push(pdu_bytes: &[u8]) -> Value {
             json!({ "type": "read", "messageId": read.message_id, "read": read.read_status == pdu::READ_STATUS_READ })
         }
         Ok(other) => {
-            log::info!("SIM texts: an MMS push of another type: {other:?}");
+            log::info!("SIM texts: an MMS push of another type: {}", other.name());
             json!({ "type": "other" })
         }
         Err(err) => {
@@ -974,7 +974,10 @@ pub(crate) fn downloaded_into(pdu_bytes: &[u8], dir: Option<&std::path::Path>, s
     let message = match pdu::decode(pdu_bytes) {
         Ok(pdu::Pdu::RetrieveConf(message)) => message,
         Ok(other) => {
-            log::warn!("SIM texts: a fetched MMS is not an m-retrieve-conf: {other:?}");
+            log::warn!(
+                "SIM texts: a fetched MMS is not an m-retrieve-conf but {}",
+                other.name()
+            );
             return json!({ "ok": false, "status": "notRetrieveConf" });
         }
         Err(err) => {
