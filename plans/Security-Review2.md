@@ -1,9 +1,9 @@
 # Security review, round 2
 
-> **Status 2026-12-24: under way.** Done: phase 0's threat model, phase 1, the scripted parts of units E1 to E5 and E7
+> **Status 2026-12-25: under way.** Done: phase 0's threat model, phase 1, the scripted parts of units E1 to E5 and E7
 > and of passes P1, P2, P4, P5 and P6, the reading of the anonymous surface, and the reading units with passes P3, P8
-> and P9 ([Coverage](#coverage)). Every finding of this review that is above Low after its check is fixed. The Low
-> ones that are open are given as counts by area ([Open Low findings](#open-low-findings)). The organization filter
+> and P9 ([Coverage](#coverage)). Every finding of this review is fixed, or accepted
+> or closed with its reason; none is open. The organization filter
 > rules that the owner asked for are built ([Organization filter rules](#organization-filter-rules)). Not done: pass
 > P7, and the final pin with the check of every entry against it ([What is left](#what-is-left)).
 >
