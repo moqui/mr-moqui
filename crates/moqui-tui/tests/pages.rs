@@ -34,6 +34,8 @@ struct Server {
     /// Words beside the text, which are no text that others write.
     note: Mutex<String>,
     refuses: Mutex<bool>,
+    /// Why there is no form to edit it with.
+    gone: Mutex<Option<String>>,
     asked: Mutex<Vec<(String, TabAsk)>>,
     saved: Mutex<Vec<BTreeMap<String, String>>>,
 }
@@ -49,6 +51,7 @@ impl Server {
             text: Mutex::new(text.to_string()),
             note: Mutex::default(),
             refuses: Mutex::new(false),
+            gone: Mutex::default(),
             asked: Mutex::default(),
             saved: Mutex::default(),
         }
@@ -56,7 +59,11 @@ impl Server {
 
     fn body(&self, call: &LinkCall) -> String {
         let text = self.text.lock().unwrap().clone();
+        let gone = self.gone.lock().unwrap().clone();
         let nodes = match call {
+            LinkCall::Fragment { url, .. } if url == "/edit" && gone.is_some() => {
+                json!([{ "t": "error", "text": gone }])
+            }
             LinkCall::Fragment { url, .. } if url == "/edit" => json!([
                 { "t": "text", "id": "said", "text": *self.note.lock().unwrap() },
                 { "t": "form", "id": "E", "name": "E", "transitionUrl": "/apps/app/Page/save", "writes": true, "c": [
@@ -297,4 +304,69 @@ fn a_text_that_is_merged_goes_with_what_it_was_made_of() {
             (mine.as_str(), "One.")
         );
     }
+}
+
+/// A body that has no field any more for a text typed in it does not take its place: the text stays, with what the server says,
+/// and can still be saved.
+#[test]
+fn a_typed_text_stays_when_its_body_has_no_place_for_it() {
+    let server = Arc::new(Server::new("One."));
+    let mut view = open(&server);
+    let field = "Body/Edit/E.pageText";
+    let edit = |view: &mut AppView<Arc<Server>>| {
+        view.session_mut().focus_key("Body/Edit");
+        press(view, &server, Key::Enter);
+        assert!(view.session_mut().focus_key(field));
+    };
+    edit(&mut view);
+    press(&mut view, &server, Key::Char('x'));
+    let mine = view.session().buffer(field).to_string();
+    let why = "Someone took this section out of the page.";
+    *server.gone.lock().unwrap() = Some(why.to_string());
+    tell(&mut view, "/edit");
+    wait(&mut view, &server, Duration::from_secs(90));
+    assert_ne!(notice(&view), "");
+    press(&mut view, &server, Key::F(5));
+    assert_eq!(view.session().buffer(field), mine);
+    let shown = view.screen_text(80, 24);
+    assert!(shown.contains(&mine) && shown.contains(why), "{shown}");
+    // left and opened again too
+    press(&mut view, &server, Key::Escape);
+    assert!(view.session().dialogs_open().is_empty());
+    edit(&mut view);
+    assert_eq!(view.session().buffer(field), mine);
+    view.session_mut().focus_key("Body/Edit/E.save");
+    press(&mut view, &server, Key::Enter);
+    assert_eq!(server.saved.lock().unwrap()[0]["pageText"], mine);
+}
+
+/// The focus stays on the link of a followed text that it was on, whatever number that has by now, and is on none when the link
+/// is gone.
+#[test]
+fn the_focus_stays_on_the_link_of_a_followed_text() {
+    let link = |name: &str| format!("[{name}](/apps/app/{name})\n\n");
+    let server = Arc::new(Server::new(&["A", "B", "C"].map(link).concat()));
+    let mut view = open(&server);
+    let focused = |view: &AppView<Arc<Server>>| view.session().focus_id().to_string();
+    let mut seconds = 0;
+    let mut write = |view: &mut AppView<Arc<Server>>, names: &[&str]| {
+        *server.text.lock().unwrap() = names.iter().map(|name| link(name)).collect();
+        tell(view, "/body");
+        seconds += 10;
+        wait(view, &server, Duration::from_secs(seconds));
+    };
+    assert!(view.session_mut().focus_key("Body/text#ref2"));
+    write(&mut view, &["New", "A", "B", "C"]);
+    assert_eq!(focused(&view), "Body/text#ref3");
+    // the nearest of several
+    write(&mut view, &["B", "New", "A", "B", "C"]);
+    assert_eq!(focused(&view), "Body/text#ref4");
+    write(&mut view, &["New", "A", "C"]);
+    assert_eq!(focused(&view), "");
+    press(&mut view, &server, Key::Enter);
+    assert_eq!(view.session().path(), PATH);
+    write(&mut view, &["A", "C"]);
+    assert_eq!(focused(&view), "");
+    press(&mut view, &server, Key::Tab);
+    assert_eq!(focused(&view), "Body/text#ref1");
 }

@@ -430,7 +430,7 @@ fn access(page_id: &str, user_id: &str) -> Result<Access, Refusal> {
 fn forget_pages_read() -> Result<(), Error> {
     let facade = entity()?;
     moqui_core::entity::cache::forget_frame_reads(&facade, "moqui.resource.wiki.WikiPage");
-    moqui_core::entity::forget_resource_reads(&facade);
+    facade.forget_files_read();
     Ok(())
 }
 

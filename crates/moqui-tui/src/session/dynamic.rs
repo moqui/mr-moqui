@@ -19,7 +19,7 @@
 //! screen's. It goes into the screen's node, and is kept by the container's id, so a reload of the screen (a page, a
 //! sort, a save) shows the old body until the new one comes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use super::{shell, Overlay, Session, Timer, SEARCH_MILLIS};
@@ -76,6 +76,24 @@ impl Session {
             }],
         };
         crate::model::prefix_ids(&mut nodes, &format!("{id}/"));
+        if self.loses_typed(id, &nodes) {
+            // the text stays where it is, to be saved, copied or left; what the server says instead is said
+            let mut said = Vec::new();
+            crate::model::walk(&nodes, &mut |node| {
+                if let Node::Error { text, .. } = node {
+                    said.push(text.clone());
+                }
+            });
+            if said.is_empty() {
+                said.push("What you typed has no place in this part now: it is shown as it was.".to_string());
+            }
+            self.set_message(super::distinct_join(&said), true);
+            if !again && self.dialogs_open().last() == Some(&id) {
+                self.rebuild_focus();
+                self.focus_first_in_scope();
+            }
+            return;
+        }
         if self.extras.iter().any(|extra| extra.id == id) {
             let title = self
                 .extras
@@ -103,6 +121,33 @@ impl Session {
         }
         // A body's own containers, trees and components load as the screen's do.
         self.load_parts(false, Some(id));
+    }
+
+    /// Whether `nodes`, as the body `id`, would have no field any more for a text that is typed in one which is merged as it is
+    /// saved, in the body or in a dialog of it.
+    pub(super) fn loses_typed(&self, id: &str, nodes: &[Node]) -> bool {
+        let within = |key: &str, id: &str| key.strip_prefix(id).is_some_and(|rest| rest.starts_with('/'));
+        let is_merged = |key: &str| self.index.fields.get(key).is_some_and(crate::forms::is_merged);
+        let typed: Vec<&String> = self
+            .edits
+            .dirty_keys()
+            .filter(|key| within(key, id) && is_merged(key))
+            .collect();
+        if typed.is_empty() {
+            return false;
+        }
+        let mut ids = BTreeSet::new();
+        crate::model::walk(nodes, &mut |node| {
+            let has_place = matches!(
+                node,
+                Node::Field { .. } | Node::DynamicDialog { .. } | Node::DynamicContainer { .. }
+            );
+            if has_place {
+                ids.insert(node.id());
+            }
+        });
+        let has_place = |key: &&&String| ids.iter().any(|id| *id == key.as_str() || within(key, id));
+        !typed.iter().all(|key| has_place(&key))
     }
 
     /// The kept bodies go into their nodes of the levels on screen.

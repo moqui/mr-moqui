@@ -611,7 +611,6 @@ fn without_those_of(
         *count += usize::from(!line.trim().is_empty());
         Some(*count)
     }));
-    let said = |lines: &[&'_ str]| -> Vec<String> { that_say(lines).iter().map(|at| lines[*at].to_string()).collect() };
     let has = |(was, now): &Change| {
         let put_in = said(&text[now.clone()]);
         let beside = |(of, by): &Change| {
@@ -626,6 +625,16 @@ fn without_those_of(
         was.is_empty() && !put_in.is_empty() && others.iter().any(beside)
     };
     changes.into_iter().filter(|change| !has(change)).collect()
+}
+
+/// The lines of `lines` that say something.
+fn said<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    that_say(lines).iter().map(|at| lines[*at]).collect()
+}
+
+/// Whether `changes`, which made `text`, only took lines out.
+fn only_out(changes: &[Change], text: &[&str]) -> bool {
+    changes.iter().all(|(_, now)| that_say(&text[now.clone()]).is_empty())
 }
 
 /// Whether `lines` have what `changes` made of `base` in `text`, and nothing that it took out. Of lines that were only taken out
@@ -683,6 +692,19 @@ fn merge_lines<'a>((base, ours, theirs): Three<'_, 'a>, both: bool) -> Merged {
             let (mine, others) = (&mine[first..next], &others[second..other]);
             let as_ours = stretch(base, &all, mine, ours);
             let as_theirs = stretch(base, &all, others, theirs);
+            // the same made of it by both
+            if said(&as_ours) == said(&as_theirs) {
+                put(&mut out, &as_ours);
+                continue;
+            }
+            // both only took lines out of it: what either did
+            if only_out(mine, ours) && only_out(others, theirs) {
+                let blank = |lines: &[&str]| lines.last().is_some_and(|line| line.trim().is_empty());
+                if (blank(&as_ours) || blank(&as_theirs)) && out.last().is_some_and(|last| !last.trim().is_empty()) {
+                    out.push(Cow::Borrowed(""));
+                }
+                continue;
+            }
             // the one that has what the other changed was made from it
             if has_all(&as_ours, others, (base, theirs)) {
                 put(&mut out, &as_ours);

@@ -117,10 +117,10 @@ along with this software (see the LICENSE.md file). If not, see
                 nothing</description></parameter>
             <parameter name="takeBack" type="Map" allow-html="any"><description>In place of changeList: before and after, the texts of an
                 edit to undo; what someone changed since stays (leftList)</description></parameter>
-            <parameter name="rewrite" type="Map" allow-html="any"><description>In place of changeList: from and to, the whole text the
-                user had, or that of section when it is given (as sectionList has it), and what they made of it. What others changed
-                meanwhile stays; where they changed the same lines nothing is written (movedList says why, leftList has these lines
-                as they are now), or with mine true they are as to has them</description></parameter>
+            <parameter name="rewrite" type="Map" allow-html="any"><description>In place of changeList: from and to, both needed: the whole
+                text the user had, or with section that of one section with its heading, by which it is found again, and what they
+                made of it. What others changed meanwhile stays; where they changed the same lines nothing is written (movedList says
+                why, leftList has these lines as they are now), or with mine true they are as to has them</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="text"/>

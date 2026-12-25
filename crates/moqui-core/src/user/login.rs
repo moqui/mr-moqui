@@ -3749,7 +3749,8 @@ fn link_visit(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
 
 /// Ask where the address of the visit that signed in is, on a service worker, as Java's `MoquiShiroRealm` after a login:
 /// with `server-stats@visit-ip-info-on-login`, and only for a visit not known to be anywhere yet. The service the
-/// framework has asks nobody; a component's of the same name may. Not in a look for changes, which writes and starts nothing.
+/// framework has asks nobody; a component's of the same name may. A look for changes signs in by its key too, asked by
+/// nobody, and may start nothing.
 fn look_up_visit_address(facade: &EntityFacade) -> Result<(), Error> {
     if crate::watch::check::checking() {
         return Ok(());

@@ -402,40 +402,41 @@ pub struct Rewrite<'a> {
 ///
 /// As [`edit_page`].
 pub fn put_together(key: &str, user_id: &str, made: Rewrite<'_>) -> Result<(PageEdit, Vec<String>), Refusal> {
-    let section = made.section;
     let (from, to) = (markdown::normal(made.from), markdown::normal(made.to));
-    let mut both_changed = Vec::new();
-    let edit = edit_with(key, user_id, None, &mut |text| {
-        let moved = |why: &str| {
-            vec![Moved {
-                change: 1,
-                section: section.unwrap_or_default().to_string(),
-                why: why.to_string(),
-            }]
-        };
-        let at = match section {
+    // where that is in `text`, and what comes of both there; none when its section is there no more
+    let merged = |text: &str| -> Option<(Range<usize>, markdown::Merged)> {
+        let at = match made.section {
             None => 0..text.len(),
-            Some(name) => {
-                let parts = named(text);
-                let Some(at) = part_of(&parts, name) else {
-                    return Ok(Err(moved(
-                        "Someone took this section out of the page, or gave it another heading.",
-                    )));
-                };
-                parts[at].start..parts[at].end
-            }
+            Some(_) => place_of(text, &from)?,
         };
         let now = markdown::normal(&text[at.clone()]);
+        let (from, to) = (with_marks(&from, &now), with_marks(&to, &now));
         let both = if made.mine {
             markdown::merge(&from, &to, &now)
         } else {
             markdown::merge(&from, &now, &to)
         };
+        Some((at, both))
+    };
+    let mut both_changed = Vec::new();
+    let edit = edit_with(key, user_id, None, &mut |text| {
+        let moved = |why: &str| {
+            vec![Moved {
+                change: 1,
+                section: made.section.unwrap_or_default().to_string(),
+                why: why.to_string(),
+            }]
+        };
+        let Some((at, both)) = merged(text) else {
+            return Ok(Err(moved(
+                "Someone took this section out of the page, or gave it another heading.",
+            )));
+        };
         both_changed = both.refused;
         if !both_changed.is_empty() && !made.mine {
             return Ok(Err(moved("")));
         }
-        if section.is_none() {
+        if made.section.is_none() {
             return Ok(Ok(both.text));
         }
         let (at, with) = put_in(text, at, &both.text);
@@ -453,13 +454,19 @@ pub fn put_together(key: &str, user_id: &str, made: Rewrite<'_>) -> Result<(Page
             }
         }
         PageEdit::Moved { text, mut moved } => {
-            // who, as far as it is in no version yet, is asked once the page is let go
-            let mut others = being_edited_by(key)?;
-            others.retain(|editor| editor != user_id);
-            let why = if others.is_empty() {
-                said("Someone changed the same lines of this page.")
+            // who, once the page is let go, where that is certain: one other alone has changes in no version yet, and the
+            // last version is not of these lines
+            let editors = being_edited_by(key)?;
+            let one_other = editors.len() == 1 && !editors.contains(user_id);
+            let is_theirs = one_other && {
+                let page_id = wiki_page_id(key)?;
+                let (_, file, _) = read_page(page_id, access(page_id, user_id)?.on_database)?;
+                merged(&markdown::normal(&file)).is_some_and(|(_, both)| both.refused.is_empty())
+            };
+            let why = if is_theirs {
+                said("${names} changed the same lines of this page.").replace("${names}", &called(user_id, &editors))
             } else {
-                said("${names} changed the same lines of this page.").replace("${names}", &called(user_id, &others))
+                said("Someone changed the same lines of this page.")
             };
             moved.iter_mut().for_each(|one| one.why.clone_from(&why));
             PageEdit::Moved { text, moved }
@@ -467,6 +474,62 @@ pub fn put_together(key: &str, user_id: &str, made: Rewrite<'_>) -> Result<(Page
         written => written,
     };
     Ok((edit, both_changed))
+}
+
+/// Where the section `from`, as it was read, is in `text` now: of the sections with its heading the one that has the most of its
+/// lines. None when no one alone is it: the names of [`named`] go by their order, which is another when one alike is put in.
+fn place_of(text: &str, from: &str) -> Option<Range<usize>> {
+    let read = named(from).into_iter().find(|part| part.level > 0)?;
+    // of lines that say something, how often each is there
+    let lines = |text: &str| {
+        let mut lines: HashMap<String, usize> = HashMap::new();
+        for line in text.lines().filter(|line| line.contains(char::is_alphanumeric)) {
+            *lines.entry(without_marks(line.trim())).or_default() += 1;
+        }
+        lines
+    };
+    let under = lines(&from[read.body..]);
+    let heading = without_marks(&read.heading);
+    let shared = |part: &Named| -> usize {
+        let there = lines(&text[part.body..part.end]);
+        let both = under
+            .iter()
+            .map(|(line, count)| there.get(line).map_or(0, |now| *now.min(count)));
+        both.sum()
+    };
+    let parts = named(text).into_iter();
+    let alike = parts.filter(|part| part.level == read.level && without_marks(&part.heading) == heading);
+    let alike: Vec<(usize, Named)> = alike.map(|part| (shared(&part), part)).collect();
+    let most = alike.iter().map(|(count, _)| *count).max()?;
+    if most == 0 && !under.is_empty() {
+        return None;
+    }
+    let mut best = alike.into_iter().filter(|(count, _)| *count == most);
+    let (_, part) = best.next()?;
+    best.next().is_none().then_some(part.start..part.end)
+}
+
+/// Marks of the direction of a text, which a terminal is not given (`moqui-tui`, `clean_text`).
+fn is_direction_mark(ch: char) -> bool {
+    matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+fn without_marks(line: &str) -> String {
+    line.replace(is_direction_mark, "")
+}
+
+/// `text`, with each line that is one of `page` but for such marks as the page has it.
+fn with_marks(text: &str, page: &str) -> String {
+    let marked = page.lines().filter(|line| line.contains(is_direction_mark));
+    let mut marked: HashMap<String, &str> = marked.map(|line| (without_marks(line), line)).collect();
+    if marked.is_empty() {
+        return text.to_string();
+    }
+    page.lines().for_each(|line| {
+        marked.remove(line);
+    });
+    let lines = text.split('\n').map(|line| marked.get(line).copied().unwrap_or(line));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Whose changes of the page of `key` are in no version yet.

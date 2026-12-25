@@ -641,8 +641,6 @@ fn a_script_compares_the_hash_of_a_secret_with_secret_equals() {
 fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
     let listed: std::collections::BTreeMap<&str, usize> = [
         // ids and transaction or frame tokens, not secrets
-        // a piece of parsed Markdown
-        ("crates/moqui-collab/src/markdown.rs", 1),
         ("crates/moqui-core/src/edge/signal.rs", 1),
         ("crates/moqui-core/src/service/call.rs", 1),
         ("crates/moqui-core/src/service/user_keys.rs", 1),

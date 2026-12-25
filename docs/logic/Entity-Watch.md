@@ -147,11 +147,17 @@ the text of a Knowledge page or a note.
 - **A Knowledge page or a note** that someone writes shows their text as they write it, under a line that says who: **Being edited by
   Ana**. The screen follows them without F5, at most every two seconds, and the lines the reader has before them stay where they are. It
   asks when the server says that the page's document was stored, a second or two after an edit; a page nobody writes is not asked for.
+  The focus stays on the link it is on, also when links come before it; when that link is gone it is on the text.
 - **Edit** and **Edit a section** open the page's Markdown in a dialog, for a user who may change the page; anyone else is refused with the
   browser's words. **Save** puts the text into the page as it is then: what others wrote meanwhile stays, those who have the page open
   see the change at once, and it is saved as a version with the note given. Where someone changed the same lines nothing is written: the
-  screen says who and what is there now, and the text stays in the dialog, to be changed, or saved with **Keep mine where someone changed
-  the same lines**. Esc or closing the dialog changes nothing. Carets, formatted editing, history, reviews and files are the browser's.
+  screen says what is there now, and who changed them where only one other person can have, and the text stays in the dialog, to be
+  changed, or saved with **Keep mine where someone changed the same lines**. Lines that both took out, or changed alike, are no
+  question. A section is found again by its heading and the lines under it, not by its place; when that tells no one section, nothing is
+  written. Esc or closing the dialog changes nothing, and the text typed is there when it is opened again, also when the section is gone
+  from the page by then. Carets, formatted editing, history, reviews and files are the browser's.
+- A page that is not edited together (a file that Knowledge keeps no record of, or one that is not Markdown) is saved whole. When it is
+  not as the user read it any more nothing is written, whatever its version, and the choice is **Replace the whole page with mine**.
 - **Rows of a list** that move as the screen is read again take what was typed in them along, and an open editor. A row is known by the
   key fields of its record, or, where a script made the rows, by what tells it from the others: an id that nobody else has there and
   that is not a status or a kind, which others may change. Text of a row that is not shown any more, or that cannot be told from another,
