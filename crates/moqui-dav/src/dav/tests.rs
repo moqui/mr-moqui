@@ -1073,3 +1073,17 @@ fn a_propfind_answers_a_bounded_list_of_properties_in_a_bounded_body() {
     let past = super::multistatus_of(&["x".repeat(super::MAX_MULTISTATUS)]);
     assert_eq!(past.status, 507);
 }
+
+/// What the file services refuse a user is 403 to a client, so it does not take the write for a conflict to try again.
+#[test]
+fn a_refusal_of_the_file_services_is_a_403() {
+    for (error, status) in [
+        ("You may not change this file", 403),
+        ("Only a manager of the drive changes this folder", 403),
+        ("File not found", 404),
+        ("already exists", 412),
+        ("something else", 409),
+    ] {
+        assert_eq!(super::status_of_error(error), status, "{error}");
+    }
+}
