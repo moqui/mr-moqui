@@ -1126,19 +1126,35 @@ fn with_recovery_shares(to: &Transport, request: &mut Value) -> Result<(), Error
     Ok(())
 }
 
-/// Write `text` to `path`, readable by its owner only.
+/// Write `text` to `path`, readable by its owner only: a new file beside it, renamed over the one there, whose mode and
+/// owner it does not take. A link, or anything there that is not a file, is refused.
 fn write_private(path: &Path, text: &str) -> Result<(), Error> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut out = std::fs::OpenOptions::new()
+    if std::fs::symlink_metadata(path).is_ok_and(|there| !there.is_file()) {
+        return Err(Error::new(format!(
+            "{} is a link or no file: name the file itself, or a new one",
+            path.display()
+        )));
+    }
+    let failed = |err: std::io::Error| Error::new(format!("could not write {}", path.display())).with_source(err);
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    // a directory of this user's alone, so nobody else changes what is renamed
+    let beside = moqui_lib::private_fs::new_dir_in(dir, ".moqui-export").map_err(failed)?;
+    let new = beside.join("new");
+    let written = moqui_lib::private_fs::file_options()
         .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|err| Error::new(format!("could not write {}", path.display())).with_source(err))?;
-    out.write_all(text.as_bytes())
-        .and_then(|()| out.write_all(b"\n"))
-        .map_err(|err| Error::new(format!("could not write {}", path.display())).with_source(err))
+        .create_new(true)
+        .open(&new)
+        .and_then(|mut out| {
+            out.write_all(text.as_bytes())?;
+            out.write_all(b"\n")?;
+            out.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&new, path));
+    let _ = std::fs::remove_dir_all(&beside);
+    written.map_err(failed)
 }
 
 /// A new passphrase, entered twice.

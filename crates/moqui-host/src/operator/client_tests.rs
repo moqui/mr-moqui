@@ -16,7 +16,38 @@ use serde_json::json;
 
 use super::{
     answer_lines, end_links_lines, end_links_request, listener_lines, listener_request, recovery_lines, surface_lines,
+    write_private,
 };
+
+/// An exported file is its owner's alone, also over an earlier one that others could read, and nothing is left beside
+/// it.
+#[test]
+fn an_exported_file_is_its_owners_alone_over_an_earlier_one_too() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-client-export").unwrap();
+    let file = dir.join("bundle.json");
+    let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    write_private(&file, "first").unwrap();
+    assert_eq!(
+        (std::fs::read_to_string(&file).unwrap().as_str(), mode()),
+        ("first\n", 0o600)
+    );
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    write_private(&file, "second").unwrap();
+    assert_eq!(
+        (std::fs::read_to_string(&file).unwrap().as_str(), mode()),
+        ("second\n", 0o600)
+    );
+    let link = dir.join("link.json");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(write_private(&link, "third")
+        .unwrap_err()
+        .to_string()
+        .contains("name the file itself"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "second\n");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
 
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
