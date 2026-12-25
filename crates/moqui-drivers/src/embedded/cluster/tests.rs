@@ -815,6 +815,40 @@ fn a_postmaster_of_an_earlier_image_is_taken_over_and_stopped() {
     assert!(!process_live(pid), "the taken-over postmaster {pid} was not stopped");
 }
 
+/// A postmaster a short command started (`moqui save-db` of a stopped server) is a server's that starts before the command
+/// ends: the command leaves it running, and the server stops it. Another command takes none over.
+#[test]
+fn a_commands_postmaster_is_a_servers_that_starts_meanwhile() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let mut options = StartOptions::new(20);
+    options.command = true;
+    let (command, driver) = EmbeddedCluster::start_with(&dir, &options).unwrap();
+    let data_dir = command.data_dir().to_path_buf();
+    drop(driver);
+    let pid = postmaster_pid(&data_dir);
+    let _kill = KillGuard(pid);
+    let (second, driver) = EmbeddedCluster::start_with(&dir, &options).unwrap();
+    drop((second, driver));
+    assert!(process_live(pid), "a second command stops nothing");
+
+    let (server, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    assert_eq!(postmaster_pid(&data_dir), pid, "taken over, not restarted");
+    drop(command);
+    assert!(process_live(pid), "the command stopped the server's postmaster {pid}");
+    driver.connect_postgres().unwrap();
+    drop(driver);
+    drop(server);
+    assert!(!process_live(pid), "the server did not stop postmaster {pid}");
+
+    // with no server meanwhile the command stops its own
+    let (command, driver) = EmbeddedCluster::start_with(&dir, &options).unwrap();
+    let pid = postmaster_pid(&data_dir);
+    drop(driver);
+    drop(command);
+    assert!(!process_live(pid), "the command left postmaster {pid}");
+}
+
 #[test]
 fn only_a_gone_owner_hands_its_postmaster_over() {
     let live = |pid: u32| pid == 100 || pid == 200;
@@ -822,6 +856,7 @@ fn only_a_gone_owner_hands_its_postmaster_over() {
         pid,
         image: image.map(str::to_string),
         namespace: namespace.map(str::to_string),
+        command: false,
     };
     let me = owner(100, Some("a"), Some("pid:[1]"));
     assert!(!takes_over(None, &me, live), "no owner file: adopted as before");
@@ -869,15 +904,15 @@ fn the_owner_file_round_trips() {
     let _guard = DirGuard(dir.clone());
     std::fs::create_dir_all(&dir).unwrap();
     assert_eq!(owner_pid(&dir), None);
-    write_owner(&dir);
-    assert_eq!(owner_of(&dir), Some(Owner::this_image()));
+    write_owner(&dir, false);
+    assert_eq!(owner_of(&dir), Some(Owner::this_image(false)));
     #[cfg(target_os = "linux")]
     assert!(
-        Owner::this_image()
+        Owner::this_image(false)
             .namespace
             .is_some_and(|namespace| namespace.starts_with("pid:[")),
         "{:?}",
-        Owner::this_image()
+        Owner::this_image(false)
     );
     // the image token: time and a random part, never empty or the clock alone
     let token = image_token();
@@ -890,10 +925,12 @@ fn the_owner_file_round_trips() {
         Some(Owner {
             pid: 1234,
             image: None,
-            namespace: None
+            namespace: None,
+            command: false
         })
     );
-    write_owner(&dir);
+    write_owner(&dir, true);
+    assert_eq!(owner_of(&dir), Some(Owner::this_image(true)));
     assert_eq!(owner_pid(&dir), Some(std::process::id()));
     remove_owner(&dir);
     assert_eq!(owner_pid(&dir), None);

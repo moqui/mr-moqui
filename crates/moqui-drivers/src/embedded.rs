@@ -68,6 +68,8 @@ mod cluster {
         stopped: bool,
         /// A postmaster another live process started. This handle never stops it.
         adopted: bool,
+        /// A short command's ([`StartOptions::command`]): a server that starts meanwhile takes the postmaster over.
+        command: bool,
         /// The passwords of the application's role and the replication role, which [`roles::prepare`] sets.
         app_password: String,
         replication_password: String,
@@ -88,6 +90,10 @@ mod cluster {
     /// ([`lock_offline`]). The system lets go of the lock when the process that holds it ends, however it ends, so the
     /// file itself says nothing and stays.
     const OFFLINE_FILE: &str = ".snapshot-lock";
+
+    /// The file in a cluster directory that is locked while a start finds out whose the postmaster is, or a short command
+    /// stops the one it started: so none is stopped under a server that has just taken it over.
+    const OWNER_LOCK: &str = ".owner-lock";
 
     /// The cluster directories this process holds an [`OfflineLock`] of, whose own starts go on.
     static OFFLINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -171,6 +177,21 @@ mod cluster {
         }
     }
 
+    /// Hold [`OWNER_LOCK`] of the cluster in `dir`, once whoever holds it is done. None, logged, where the file cannot be
+    /// locked: that alone keeps no server from starting or stopping.
+    fn owner_turn(dir: &Path) -> Option<std::fs::File> {
+        let locked = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(OWNER_LOCK))
+            .and_then(|file| file.lock().map(|()| file));
+        locked
+            .inspect_err(|err| tracing::warn!("could not lock {}: {err}", dir.join(OWNER_LOCK).display()))
+            .ok()
+    }
+
     struct PostmasterLock {
         pid: u32,
         port: u16,
@@ -208,6 +229,9 @@ mod cluster {
         /// removed once it ran. Each one left out is kept in a file beside the data (`pgpass`, `pgpass-app`,
         /// `pgpass-replication`), for a test or a tool that opens a cluster with no seal.
         pub passwords: ClusterPasswords,
+        /// A command that ends soon (`save-db`, `load-save`), not a server: the postmaster it starts is a server's that
+        /// starts before it ends, and goes on after it.
+        pub command: bool,
     }
 
     impl StartOptions {
@@ -220,6 +244,7 @@ mod cluster {
                 pg_stat_statements: false,
                 settings: moqui_core::entity::datasource::EmbeddedSettings::default(),
                 passwords: ClusterPasswords::default(),
+                command: false,
             }
         }
     }
@@ -235,9 +260,10 @@ mod cluster {
         ///
         /// A live postmaster is adopted when `PG_VERSION` matches this theseus major, and refused
         /// with that pid when it does not. An adopted postmaster keeps running after this handle,
-        /// unless the process that owned it is gone: then it is taken over and stopped as one
-        /// started here. A dead pid is not live. A stopped data directory whose
-        /// major differs is an error: this build ships theseus 18.6.0 and does not run `pg_upgrade`.
+        /// unless the process that owned it is gone, or is a short command and this one is not
+        /// ([`StartOptions::command`]): then it is taken over and stopped as one started here. A dead pid is not live.
+        /// A stopped data directory whose major differs is an error: this build ships theseus 18.6.0 and does not run
+        /// `pg_upgrade`.
         /// A second start reloads the passwords' files (those not given in the options) and makes only the roles and
         /// databases that are missing.
         ///
@@ -267,6 +293,7 @@ mod cluster {
             );
             let data_dir = dir.join("data");
             let _starting = starting(&dir)?;
+            let turn = owner_turn(&dir);
             let mut cluster = match postmaster_lock(&data_dir)? {
                 Some(lock) if process_live(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
                 _ => {
@@ -275,6 +302,7 @@ mod cluster {
                     launch(&dir, &data_dir, options, None)?
                 }
             };
+            drop(turn);
             let passwords = roles::prepare(&cluster, &dir, &options.passwords)?;
             cluster.app_password = passwords.app;
             cluster.replication_password = passwords.replication;
@@ -460,13 +488,23 @@ mod cluster {
             Ok(databases)
         }
 
-        /// Stop the postmaster. A second call is a no-op, and so is a call on an adopted postmaster.
+        /// Stop the postmaster. A second call is a no-op, and so is a call on an adopted postmaster, and a command's on one
+        /// that a server took over since.
         ///
         /// # Errors
         ///
         /// Returns an error when `pg_ctl stop` fails.
         pub fn stop(&mut self) -> Result<(), Error> {
             if self.stopped || self.adopted {
+                return Ok(());
+            }
+            let _turn = self.command.then(|| self.data_dir.parent().and_then(owner_turn));
+            if self.command && owner_of(&self.data_dir).is_some_and(|owner| owner != Owner::this_image(true)) {
+                tracing::info!(
+                    "The postmaster of {} is a server's now, which started meanwhile: it keeps running",
+                    self.data_dir.display()
+                );
+                self.adopted = true;
                 return Ok(());
             }
             self.server
@@ -797,6 +835,7 @@ mod cluster {
         let mut options = StartOptions::new(CLI_MAX_CONNECTIONS);
         options.install_dir = Some(shared_install_dir(runtime_dir, &dir));
         options.passwords = sealed_passwords(runtime_dir, &dir)?;
+        options.command = true;
         Ok(options)
     }
 
@@ -923,7 +962,15 @@ mod cluster {
         }
         let mut cluster = launch(dir, data_dir, options, Some(lock.port))?;
         let owner = owner_of(data_dir);
-        if takes_over(owner.as_ref(), &Owner::this_image(), process_live) {
+        if !options.command && owner.as_ref().is_some_and(|owner| owner.command) {
+            tracing::info!(
+                "Postmaster {} of {} was started by a command: this server takes it over and stops it",
+                lock.pid,
+                data_dir.display()
+            );
+            cluster.adopted = false;
+            write_owner(&cluster.data_dir, false);
+        } else if takes_over(owner.as_ref(), &Owner::this_image(options.command), process_live) {
             tracing::warn!(
                 "Postmaster {} of {} was started by process {} (image {}), which is gone; this process takes it over \
                  and stops it",
@@ -936,15 +983,16 @@ mod cluster {
                     .unwrap_or("unknown")
             );
             cluster.adopted = false;
-            write_owner(&cluster.data_dir);
+            write_owner(&cluster.data_dir, options.command);
         }
         Ok(cluster)
     }
 
-    /// What the owner file records: the process that owns the postmaster, the image of it that does, and (on Linux) its
-    /// PID namespace. An exec (a restart from the app, `run_again` in the host) keeps the process id and starts a new
-    /// image, which must take the postmaster over to stop it, so the id alone does not name the owner; and the same id
-    /// in another namespace (two containers sharing a runtime volume, each its pid 1) is another process.
+    /// What the owner file records: the process that owns the postmaster, the image of it that does, (on Linux) its PID
+    /// namespace, and whether it is a short command, whose postmaster a server that starts takes over. An exec (a
+    /// restart from the app, `run_again` in the host) keeps the process id and starts a new image, which must take the
+    /// postmaster over to stop it, so the id alone does not name the owner; and the same id in another namespace (two
+    /// containers sharing a runtime volume, each its pid 1) is another process.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub(crate) struct Owner {
         pub pid: u32,
@@ -952,15 +1000,18 @@ mod cluster {
         pub image: Option<String>,
         /// The `/proc/self/ns/pid` link of the writer (`pid:[4026531836]`); none off Linux or from an older build.
         pub namespace: Option<String>,
+        /// [`StartOptions::command`] of the start that made or took over the postmaster.
+        pub command: bool,
     }
 
     impl Owner {
-        /// This image of this process.
-        pub(crate) fn this_image() -> Self {
+        /// This image of this process, as a short command or not.
+        pub(crate) fn this_image(command: bool) -> Self {
             Self {
                 pid: std::process::id(),
                 image: Some(image_token().to_string()),
                 namespace: pid_namespace(),
+                command,
             }
         }
     }
@@ -1016,16 +1067,19 @@ mod cluster {
         owner.image != me.image
     }
 
-    /// The owner named in `data_dir`'s owner file (`<pid> <image> [<namespace>]`, or `<pid>` from an older build), if
-    /// it reads.
+    /// The owner named in `data_dir`'s owner file (`<pid> <image> [<namespace>] [command]`, or `<pid>` from an older
+    /// build), if it reads.
     pub(crate) fn owner_of(data_dir: &Path) -> Option<Owner> {
         let text = std::fs::read_to_string(data_dir.join(OWNER_FILE)).ok()?;
         let mut fields = text.split_whitespace();
         let pid = fields.next()?.parse().ok()?;
+        let image = fields.next().map(str::to_string);
+        let (command, namespace): (Vec<&str>, Vec<&str>) = fields.partition(|field| *field == COMMAND);
         Some(Owner {
             pid,
-            image: fields.next().map(str::to_string),
-            namespace: fields.next().map(str::to_string),
+            image,
+            namespace: namespace.first().map(|namespace| (*namespace).to_string()),
+            command: !command.is_empty(),
         })
     }
 
@@ -1035,11 +1089,15 @@ mod cluster {
         owner_of(data_dir).map(|owner| owner.pid)
     }
 
-    /// Name this image of this process the owner of the postmaster of `data_dir`. Without the file a postmaster this
-    /// process leaves behind is only adopted by the next start, so a failure is logged and the start goes on.
-    pub(crate) fn write_owner(data_dir: &Path) {
+    /// The owner file's word for [`Owner::command`].
+    const COMMAND: &str = "command";
+
+    /// Name this image of this process the owner of the postmaster of `data_dir`, as a short command or not. Without
+    /// the file a postmaster this process leaves behind is only adopted by the next start, so a failure is logged and
+    /// the start goes on.
+    pub(crate) fn write_owner(data_dir: &Path, command: bool) {
         let path = data_dir.join(OWNER_FILE);
-        let me = Owner::this_image();
+        let me = Owner::this_image(command);
         let mut line = format!("{} {}", me.pid, me.image.unwrap_or_default());
         if let Some(namespace) = me
             .namespace
@@ -1047,6 +1105,10 @@ mod cluster {
         {
             line.push(' ');
             line.push_str(&namespace);
+        }
+        if me.command {
+            line.push(' ');
+            line.push_str(COMMAND);
         }
         line.push('\n');
         if let Err(err) = std::fs::write(&path, line) {
@@ -1147,6 +1209,7 @@ mod cluster {
             server: std::mem::ManuallyDrop::new(PostgreSQL::new(settings)),
             stopped: adopt_port.is_none(),
             adopted: adopt_port.is_some(),
+            command: options.command,
             app_password: String::new(),
             replication_password: String::new(),
         };
@@ -1176,7 +1239,7 @@ mod cluster {
                 .start()
                 .map_err(|err| embedded("start embedded postgres", data_dir, err))?;
             cluster.stopped = false;
-            write_owner(&server.settings().data_dir);
+            write_owner(&server.settings().data_dir, options.command);
         }
         Ok(cluster)
     }
@@ -1387,6 +1450,7 @@ mod cluster {
                 superuser: ref password,
                 ..
             },
+            command: _,
         } = *options;
         let mut settings = Settings::new();
         // The unpacked install of this build's version (`install`), trusted as it is: nothing is looked up or
@@ -1859,7 +1923,8 @@ mod cluster {
     /// [`stop_postmaster`] of a postmaster this process owns, cleanly, as its cluster's drop does: for a process that
     /// ends by a signal. One another process owns keeps running.
     pub fn stop_own_postmaster(data_dir: &Path, install_dir: &Path) {
-        if owner_of(data_dir) == Some(Owner::this_image()) && stop_postmaster(data_dir, install_dir, "fast") {
+        let own = owner_of(data_dir).is_some_and(|owner| owner == Owner::this_image(owner.command));
+        if own && stop_postmaster(data_dir, install_dir, "fast") {
             remove_owner(data_dir);
         }
     }
