@@ -683,7 +683,6 @@ pub fn note_status(facade: &EntityFacade, bridge_id: &str, connected: bool, erro
     set_status(facade, bridge_id, status, error, now_millis());
 }
 
-/// The adapter of a bridge: its `adapterName`, else its network's enumeration code.
 /// What the adapter of bridge `bridge_id` supports, for a caller that has the bridge's id only (a chat command's
 /// origin): None when there is no such bridge or no adapter of it in this build.
 ///
@@ -707,6 +706,7 @@ pub(super) fn capabilities_of(
     Ok(adapter_of(factory, facade, &info).map(|adapter| adapter.capabilities(&info)))
 }
 
+/// The adapter of a bridge: its `adapterName`, else its network's enumeration code.
 fn adapter_of(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
@@ -2694,8 +2694,8 @@ fn push_state(room_id: &str, seq: i64) {
 mod web;
 pub use web::{
     bridge_media_left, count_media_day, delivery_file, media, media_answer, media_at, media_token_valid, media_url,
-    replay_finish, replay_take, replay_window_ms, webhook, webhook_public_url, FetchedMedia, MediaAnswer, MediaFile,
-    Replay, WebhookRequest, WebhookResponse, QUERY_DIGEST_HEADER, WEBHOOK_MARK,
+    replay_finish, replay_take, replay_window_ms, webhook, webhook_public_url, webhook_refused, FetchedMedia,
+    MediaAnswer, MediaFile, Replay, WebhookRequest, WebhookResponse, QUERY_DIGEST_HEADER, WEBHOOK_MARK,
 };
 
 #[path = "chat_bridge_edge.rs"]

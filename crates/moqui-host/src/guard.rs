@@ -314,7 +314,7 @@ impl Guard {
     }
 
     /// The table key of `address`: itself for IPv4, its `client-ipv6-prefix` for IPv6.
-    fn key(&self, address: IpAddr) -> IpAddr {
+    pub(crate) fn key(&self, address: IpAddr) -> IpAddr {
         let address = address.to_canonical();
         if address.is_ipv6() {
             masked(address, self.conf().ipv6_prefix)

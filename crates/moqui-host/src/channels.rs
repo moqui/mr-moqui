@@ -27,18 +27,21 @@
 //!   fetch (an MMS picture); the token is signed and runs out ([`moqui_core::service::chat_bridge::media`]).
 //!
 //! A bridge has at most [`AT_ONCE`] webhooks worked at once and [`WAITING`] that wait for their turn, so a busy network,
-//! or a person's own server, leaves the request workers to the rest; past them it is told to try again.
+//! or a person's own server, leaves the request workers to the rest; past them it is told to try again. A webhook takes
+//! its turn once its signature is good ([`moqui_core::service::chat_bridge::webhook_refused`]); before that it is one of
+//! its sender's, of whose requests to a bridge [`CHECKED_AT_ONCE`] are checked at once.
 //!
 //! No session, cookie or CSRF token is read: a network is no user. The adapters are the `channels` feature's
 //! (crates/moqui-channels); without it every bridge answers as an unsigned request.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::response::Response;
 use axum::Router;
+use moqui_core::context::ExecutionContextFactory;
 use moqui_core::service::chat_bridge::{WebhookRequest, WebhookResponse};
 use moqui_lib::sync::lock;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -51,10 +54,13 @@ const MAX_BYTES_PROPERTY: &str = "channels@webhook-max-bytes";
 const DEFAULT_MAX_BYTES: usize = 256 * 1024;
 /// The webhooks of one bridge worked at once, a quarter of the request workers' default.
 const AT_ONCE: usize = 4;
-/// The webhooks of one bridge that wait for one of those to end.
+/// The signatures of one sender's webhooks to one bridge checked at once.
+const CHECKED_AT_ONCE: usize = 2;
+/// The webhooks of one bridge, or of one sender to it, that wait for one of those to end.
 const WAITING: usize = 64;
 
-/// The bridges with webhooks in hand.
+/// The bridges with webhooks in hand, and the senders whose signatures are checked (the bridge and the sender's key in
+/// the guard's table).
 #[derive(Default)]
 struct Lines(Mutex<HashMap<String, Line>>);
 
@@ -64,23 +70,33 @@ struct Line {
     requests: usize,
 }
 
-/// A webhook's place among its bridge's, given back when dropped.
+/// A webhook's place in its line, given back when dropped.
 struct Turn {
     lines: Arc<Lines>,
-    bridge: String,
+    line: String,
     _held: Option<OwnedSemaphorePermit>,
 }
 
 impl Lines {
-    /// The turn of a webhook of `bridge`, waited for; none when too many wait already.
+    /// The turn of a webhook of `bridge`, whose signature is good, waited for; none when too many wait already.
     async fn turn(self: &Arc<Self>, bridge: &str) -> Option<Turn> {
+        self.turn_of(bridge.to_string(), AT_ONCE).await
+    }
+
+    /// The turn of a webhook from `sender` to `bridge` to have its signature checked; none when too many of theirs wait.
+    async fn check(self: &Arc<Self>, bridge: &str, sender: IpAddr) -> Option<Turn> {
+        // a space is in no bridge's id
+        self.turn_of(format!("{bridge} {sender}"), CHECKED_AT_ONCE).await
+    }
+
+    async fn turn_of(self: &Arc<Self>, name: String, at_once: usize) -> Option<Turn> {
         let places = {
             let mut lines = lock(&self.0);
-            let line = lines.entry(bridge.to_string()).or_insert_with(|| Line {
-                places: Arc::new(Semaphore::new(AT_ONCE)),
+            let line = lines.entry(name.clone()).or_insert_with(|| Line {
+                places: Arc::new(Semaphore::new(at_once)),
                 requests: 0,
             });
-            if line.requests >= AT_ONCE + WAITING {
+            if line.requests >= at_once + WAITING {
                 return None;
             }
             line.requests += 1;
@@ -89,7 +105,7 @@ impl Lines {
         // counted from here on, also when the caller goes away while it waits
         let mut turn = Turn {
             lines: Arc::clone(self),
-            bridge: bridge.to_string(),
+            line: name,
             _held: None,
         };
         turn._held = places.acquire_owned().await.ok();
@@ -100,10 +116,10 @@ impl Lines {
 impl Drop for Turn {
     fn drop(&mut self) {
         let mut lines = lock(&self.lines.0);
-        if let Some(line) = lines.get_mut(&self.bridge) {
+        if let Some(line) = lines.get_mut(&self.line) {
             line.requests -= 1;
             if line.requests == 0 {
-                lines.remove(&self.bridge);
+                lines.remove(&self.line);
             }
         }
     }
@@ -116,7 +132,7 @@ pub(crate) fn routes(app: Router<Arc<HttpState>>) -> Router<Arc<HttpState>> {
 }
 
 /// The webhooks' row in the startup report, as their switch turns on or off (at the start and while the server runs).
-pub(crate) fn record(factory: &moqui_core::context::ExecutionContextFactory, on: bool) {
+pub(crate) fn record(factory: &ExecutionContextFactory, on: bool) {
     use moqui_core::startup::{integration, State};
     let state = if on {
         State::on("/channels/{chatBridgeId}/webhook and /media/")
@@ -210,31 +226,63 @@ async fn webhook(
         client_ip: client.to_string(),
         now_millis: jiff::Timestamp::now().as_millisecond(),
     };
-    let factory = Arc::clone(&state.factory);
-    let Some(turn) = factory.extension(|_| Lines::default()).turn(&bridge).await else {
+    let lines = state.factory.extension(|_| Lines::default());
+    let (bridge, request) = (Arc::new(bridge), Arc::new(request));
+    let Some(turn) = lines.check(&bridge, state.guard.key(client)).await else {
         return state.guard.unavailable("the bridge is busy; try again");
     };
-    let job_factory = Arc::clone(&factory);
-    let (done, answer) = tokio::sync::oneshot::channel::<WebhookResponse>();
-    let submitted = factory.request_pool().try_submit(Arc::clone(&factory), move || {
-        let _turn = turn;
-        let _ = done.send(moqui_core::service::chat_bridge::webhook(
-            &job_factory,
-            &bridge,
-            &request,
-        ));
-        Ok(())
+    let (id, sent) = (Arc::clone(&bridge), Arc::clone(&request));
+    let refused = worked(&state, turn, move |factory| {
+        moqui_core::service::chat_bridge::webhook_refused(factory, &id, &sent)
     });
-    if submitted.is_err() {
-        return state.guard.unavailable("the server is busy; try again");
-    }
-    let Ok(answer) = answer.await else {
-        return plain(500, "the webhook ended without a response");
+    let answer = match refused.await {
+        Err(response) => return response,
+        Ok(Some(refused)) => refused,
+        Ok(None) => {
+            let Some(turn) = lines.turn(&bridge).await else {
+                return state.guard.unavailable("the bridge is busy; try again");
+            };
+            let answer = worked(&state, turn, move |factory| {
+                moqui_core::service::chat_bridge::webhook(factory, &bridge, &request)
+            });
+            match answer.await {
+                Ok(answer) => answer,
+                Err(response) => return response,
+            }
+        }
     };
     if answer.auth_failure {
         state.guard.record(client, Event::AuthFailure);
     }
     response_of(answer)
+}
+
+/// `work` on a request worker, which holds `turn` until it is done.
+///
+/// # Errors
+///
+/// The answer when no worker takes it, or it ends with no result.
+async fn worked<T: Send + 'static>(
+    state: &HttpState,
+    turn: Turn,
+    work: impl FnOnce(&Arc<ExecutionContextFactory>) -> T + Send + 'static,
+) -> Result<T, Response> {
+    let factory = Arc::clone(&state.factory);
+    let (done, answer) = tokio::sync::oneshot::channel();
+    let submitted = state
+        .factory
+        .request_pool()
+        .try_submit(Arc::clone(&state.factory), move || {
+            let _turn = turn;
+            let _ = done.send(work(&factory));
+            Ok(())
+        });
+    if submitted.is_err() {
+        return Err(state.guard.unavailable("the server is busy; try again"));
+    }
+    answer
+        .await
+        .map_err(|_| plain(500, "the webhook ended without a response"))
 }
 
 async fn media(
@@ -294,7 +342,7 @@ async fn media(
 mod tests {
     use std::sync::Arc;
 
-    use super::{Lines, AT_ONCE};
+    use super::{Lines, AT_ONCE, CHECKED_AT_ONCE};
 
     /// A bridge's webhooks take turns, a few at once, and another bridge's go on beside them.
     #[tokio::test]
@@ -314,6 +362,30 @@ mod tests {
         turns.pop();
         assert!(next.await.unwrap());
         drop(turns);
+        assert!(super::lock(&lines.0).is_empty());
+    }
+
+    /// The checks of one sender's signatures wait for each other; the bridge's places and another sender's are free.
+    #[tokio::test]
+    async fn a_senders_checks_take_none_of_the_bridges_places() {
+        let lines = Arc::new(Lines::default());
+        let [one, other] = ["192.0.2.1", "192.0.2.2"].map(|ip| ip.parse().unwrap());
+        let mut checks = Vec::new();
+        for _ in 0..CHECKED_AT_ONCE {
+            checks.push(lines.check("A", one).await.unwrap());
+        }
+        let next = tokio::spawn({
+            let lines = Arc::clone(&lines);
+            async move { lines.check("A", one).await.is_some() }
+        });
+        tokio::task::yield_now().await;
+        assert!(!next.is_finished(), "it waits");
+        assert!(lines.check("A", other).await.is_some());
+        for _ in 0..AT_ONCE {
+            checks.push(lines.turn("A").await.unwrap());
+        }
+        drop(checks);
+        assert!(next.await.unwrap());
         assert!(super::lock(&lines.0).is_empty());
     }
 }

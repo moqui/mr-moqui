@@ -923,7 +923,9 @@ webhook has no signature: its proof is a secret in the URL's query.
   `ChatEventExternal` row; a STOP or START keyword is applied before that, by the provider's message time:
   `SmsOptOut.keywordDate` holds the time of the last one applied, and an older STOP or START is stale (a HELP, or a STOP
   noted from a provider's refusal, sets no `keywordDate`). The host works a few webhooks of a bridge at once and lets a
-  bounded number wait (`AT_ONCE` and `WAITING` in `channels.rs`), so one bridge's do not hold up another's; an iMessage webhook, once its secret and a repeat of its event are checked, is answered before
+  bounded number wait (`AT_ONCE` and `WAITING` in `channels.rs`), so one bridge's do not hold up another's. A request
+  takes such a place once its signature is good (`webhook_refused`); before that it waits among its sender's own, two of
+  which are checked at once (`CHECKED_AT_ONCE`), except one whose signature only a paired local node checks; an iMessage webhook, once its secret and a repeat of its event are checked, is answered before
   the message it names is read, which the bridge's own thread does, one after the other (`bluebubbles/named.rs`). Its once-only mark is a `ChatBridgeInbound` row with status
   done; the batch clean-up deletes other done rows after 30 days and keeps the `signal:` marks. On an edge node (or an all-in-one
   node for a paired node's bridge) the Twilio and Sinch adapters' signatures cannot be checked, so
