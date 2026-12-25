@@ -2478,7 +2478,7 @@ impl Engine {
         if emergency && !trunk.emergency {
             return refuse(self, "the trunk does not take emergency calls");
         }
-        if !emergency && self.max_concurrent > 0 && self.legs.len() >= self.max_concurrent {
+        if !emergency && self.max_concurrent > 0 && self.legs.len() + self.routing.dials() >= self.max_concurrent {
             return refuse(self, "tooManyCalls");
         }
         let from = text(body, "fromNumber");
