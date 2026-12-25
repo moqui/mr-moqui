@@ -149,8 +149,8 @@ struct Acted {
     /// The entity and the key its audit row is of; the seal's own are the keyring's `seal`.
     entity: &'static str,
     subject: String,
-    /// A command that writes the rows of what it did itself, one a key (`rotate`, `retire`), and whose record says why it
-    /// failed: the reasons name purposes and keys.
+    /// A command that writes the rows of what it did itself, one a key (`rotate`, `retire`), and whose record says why
+    /// it failed: the reasons name purposes and keys.
     own_rows: bool,
 }
 
@@ -158,24 +158,23 @@ impl Acted {
     /// None for a command that changes nothing here, or keeps a record of its own (`listener`, `end-links`,
     /// `factor-recovery`).
     fn of(request: &Request) -> Option<Self> {
-        let given = |text: &Option<String>| -> String {
-            text.as_deref().unwrap_or_default().trim().chars().take(200).collect()
-        };
         let of_seal = |what: String| Self {
             what,
             entity: moqui_core::seal::keyring::ENTITY,
             subject: "seal".to_string(),
             own_rows: false,
         };
+        let name = Self::name_of(request);
         let named = |command: &str, entity: &'static str| Self {
-            what: format!("{command} {}", given(&request.name)),
+            what: format!("{command} {name}"),
             entity,
-            subject: given(&request.name),
+            subject: name.clone(),
             own_rows: false,
         };
-        let method = || match given(&request.method).as_str() {
-            "" => String::new(),
-            method => format!(" --method {method}"),
+        let method = || match request.method.as_deref().map(MethodKind::parse) {
+            None => String::new(),
+            Some(Ok(method)) => format!(" --method {}", method.name()),
+            Some(Err(_)) => format!(" --method {REFUSED_NAME}"),
         };
         let forced = if request.force { " --force" } else { "" };
         let emergency = if request.emergency { " --emergency" } else { "" };
@@ -188,12 +187,12 @@ impl Acted {
             "rekey" => of_seal(format!("rekey{}", method())),
             "rotate-root" => of_seal(format!("rotate-root{forced}")),
             command @ ("secret-put" | "secret-rm" | "secret-accept") => Self {
-                subject: secrets::canonical(&given(&request.name)),
+                subject: secrets::canonical(&name),
                 ..named(&command.replace('-', " "), secrets::ENTITY)
             },
             "keyring-reset" => named("keyring-reset", moqui_core::seal::keyring::ENTITY),
             "rotate" => Self {
-                what: format!("rotate {}{emergency}{forced}", given(&request.name)),
+                what: format!("rotate {name}{emergency}{forced}"),
                 own_rows: true,
                 ..named("rotate", moqui_core::seal::keyring::ENTITY)
             },
@@ -201,12 +200,29 @@ impl Acted {
                 own_rows: true,
                 ..named("retire", moqui_core::seal::keyring::ENTITY)
             },
-            "ssh-host-key" if !matches!(given(&request.name).as_str(), "" | "status") => Self {
+            "ssh-host-key" if !matches!(request.name.as_deref().map_or("", str::trim), "" | "status") => Self {
                 subject: SSH_HOST_KEY.to_string(),
                 ..named("ssh-host-key", secrets::ENTITY)
             },
             _ => return None,
         })
+    }
+
+    /// The name `request` acts on, where the command takes it: one that is refused is not written down, as it may be
+    /// something else, a value given in the name's place.
+    fn name_of(request: &Request) -> String {
+        use moqui_core::seal::keyring::purpose;
+        let name = request.name.as_deref().unwrap_or_default().trim();
+        let taken = match request.command.as_str() {
+            "rotate" => name == "all" || purpose(name).is_ok(),
+            "keyring-reset" => purpose(name).is_ok(),
+            "retire" => name
+                .rsplit_once('.')
+                .is_some_and(|(of, generation)| purpose(of).is_ok() && generation.parse::<u64>().is_ok()),
+            "ssh-host-key" => matches!(name, "next" | "switch"),
+            _ => secrets::given_name(name).is_ok(),
+        };
+        if taken { name } else { REFUSED_NAME }.to_string()
     }
 
     /// Record how it ended, for the peer `uid`: a line of the audit log, and a row of the audit table with `facade`,
@@ -252,7 +268,7 @@ impl Acted {
     /// How the command that gave `answer` ended. Why another than a rotation failed is in the operator's answer alone.
     fn outcome(&self, answer: &Result<Value, Error>) -> String {
         match answer {
-            Err(err) if self.own_rows => format!("failed: {}", err.message()),
+            Err(err) if self.own_rows && self.subject != REFUSED_NAME => format!("failed: {}", err.message()),
             Err(_) => "failed".to_string(),
             Ok(answer) if answer["removed"] == Value::Bool(false) => "done, there was none".to_string(),
             Ok(answer) => match answer["failed"].as_array().map_or(0, Vec::len) {
@@ -262,6 +278,9 @@ impl Acted {
         }
     }
 }
+
+/// What the record of a command has in the place of a name, or a method, that was not taken.
+const REFUSED_NAME: &str = "(a name that is not taken)";
 
 /// How long the audit row of a seal may keep the operator waiting for the answer.
 const SEAL_ROW: std::time::Duration = std::time::Duration::from_secs(3);
@@ -519,8 +538,8 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
             let purpose = purpose.trim();
-            // an audit row for each rotation, and each that failed among all, with no value, as the Keys screen writes; a
-            // rotation refused as a whole has the command's own record
+            // an audit row for each rotation, and each that failed among all, with no value, as the Keys screen writes;
+            // a rotation refused as a whole has the command's own record
             let by = format!(" by moqui operator (uid {uid})");
             let audit = |name: &str, summary: String| {
                 moqui_core::service::keys::audit_rotation(&facade, name, &format!("{summary}{by}"));
@@ -887,14 +906,15 @@ fn settled(keeper: &Keeper) -> Option<String> {
     answer
 }
 
-/// [`accept`] on the database `facade` of a server that is stopped, recorded for the user `uid` as [`run`] does.
+/// [`accept`] of `name` ([`secrets::given_name`]) on the database `facade` of a server that is stopped, recorded for
+/// the user `uid` as [`run`] does.
 pub(super) fn accept_stopped(
     keeper: &Keeper,
     facade: Option<EntityFacade>,
     name: &str,
     uid: u32,
 ) -> Result<Value, Error> {
-    let answer = secret_name(Some(name.to_string())).and_then(|name| accept(keeper, facade.clone(), &name));
+    let answer = accept(keeper, facade.clone(), name);
     let acted = Acted {
         what: format!("secret accept {name}"),
         entity: secrets::ENTITY,
@@ -914,9 +934,7 @@ fn accept(keeper: &Keeper, facade: Option<EntityFacade>, name: &str) -> Result<V
 
 /// The name a `secret` command gives.
 fn secret_name(name: Option<String>) -> Result<String, Error> {
-    name.map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| Error::new("name the secret: secret put|rm|accept <name>"))
+    secrets::given_name(name.as_deref().unwrap_or_default()).map(str::to_string)
 }
 
 /// The entity facade of the server this keeper's runtime runs, once its database is open: where a SecretValue is kept.

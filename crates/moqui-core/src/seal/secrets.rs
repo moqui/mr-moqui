@@ -175,6 +175,26 @@ pub fn canonical(name: &str) -> String {
     name.to_string()
 }
 
+/// The name an operator gives a secret, trimmed: one with an `=` or white space in it, as `NAME=VALUE` or a value in
+/// the name's place has, is refused, by a text that does not repeat it.
+///
+/// # Errors
+///
+/// No name, or such a one.
+pub fn given_name(name: &str) -> Result<&str, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::new("name the secret: secret put|rm|accept <name>"));
+    }
+    if name.contains(|ch: char| ch == '=' || ch.is_whitespace() || ch.is_control()) {
+        return Err(Error::new(
+            "a secret's name has no \"=\" and no white space: give the name alone; its value is asked for, or read from \
+             the standard input or with --file, never from the command line",
+        ));
+    }
+    Ok(name)
+}
+
 /// Whether `name` is a bootstrap secret, kept in `seal.json` (§6 "What the root key wraps before S1"): the crypt
 /// passes, a datasource's password (the embedded cluster's superuser's is the transactional one's), the passwords of
 /// the embedded clusters' other roles and the edge member key.

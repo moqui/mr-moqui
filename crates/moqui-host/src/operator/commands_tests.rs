@@ -126,8 +126,20 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
         ran(8, json!({"command": "unseal", "passphrase": "another passphrase"}));
         ran(
             8,
-            json!({"command": "secret-put", "name": "ops-token\nx", "value": "the token's value"}),
+            json!({"command": "secret-put", "name": "ops-token", "value": "the token's value"}),
         );
+        for (command, name) in [
+            ("secret-put", "ops-token=the-value"),
+            ("secret-rm", "the value"),
+            ("rotate", "x"),
+        ] {
+            let refused = ran(8, json!({"command": command, "name": name, "value": "x"}));
+            assert!(
+                refused["ok"] == false && !refused.to_string().contains("the-value"),
+                "{refused}"
+            );
+        }
+        ran(8, json!({"command": "rekey", "method": "another"}));
         run(&keeper, Access::Status, 9, r#"{"command":"export-seal"}"#);
         ran(8, json!({"command": "rotate", "name": "all", "emergency": true}));
         ran(8, json!({"command": "retire", "name": "field.1"}));
@@ -143,7 +155,11 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
             r#"Operator command "seal" by uid 8: asked"#,
             r#"Operator command "seal" by uid 8: done"#,
             r#"Operator command "unseal" by uid 8: failed"#,
-            r#"Operator command "secret put ops-token\nx" by uid 8: failed"#,
+            r#"Operator command "secret put ops-token" by uid 8: failed"#,
+            r#"Operator command "secret put (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "secret rm (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "rotate (a name that is not taken)" by uid 8: failed"#,
+            r#"Operator command "rekey --method (a name that is not taken)" by uid 8: failed"#,
             r#"Operator command "export-seal" by uid 9: refused, this user may run only status"#,
             r#"Operator command "rotate all --emergency" by uid 8: failed: this server does not serve yet"#,
             r#"Operator command "retire field.1" by uid 8: failed: this server does not serve yet"#,

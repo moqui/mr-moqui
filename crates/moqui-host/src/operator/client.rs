@@ -166,6 +166,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             Ok(())
         }
         ["secret", "put", name, options @ ..] => {
+            // before the value is asked for
+            moqui_core::seal::secrets::given_name(name).map_err(|err| Error::new(err.message()))?;
             to.needs_server("secret-put")?;
             let force = options.contains(&"--force");
             let options: Vec<&str> = options.iter().copied().filter(|option| *option != "--force").collect();

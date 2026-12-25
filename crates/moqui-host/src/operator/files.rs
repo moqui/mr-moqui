@@ -143,7 +143,9 @@ impl Files {
             return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
         }
         if command == "secret-accept" {
-            let name = request["name"].as_str().unwrap_or_default().trim().to_string();
+            let name = moqui_core::seal::secrets::given_name(request["name"].as_str().unwrap_or_default())
+                .map_err(|err| Error::new(err.message()))?
+                .to_string();
             self.check_owner()?;
             self.log(true);
             // a server that does not start for a secret its restored database holds from before is helped here
