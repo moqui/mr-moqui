@@ -818,11 +818,12 @@ function openFollowedRoom(p) {
     let chatRoomId = null
     let tagNum = null
     if (p.kind === "node") {
+        // who may have it, by open#NodeRoom's own rule: that they may not is the answer, any other failure is this call's
+        // (the line that asked for the room was not taken then, and may come again)
+        if (!ec.user.hasPermission("CHAT_COMMAND") && !ec.user.hasPermission("SSH_SHELL")) return {reasonCode: "notAllowed"}
         const opened = ec.service.sync().name("org.moqui.chat.ChatCommandServices.open#NodeRoom").disableAuthz().call() || {}
-        if (ec.message.hasError() || !opened.chatRoomId) {
-            ec.message.clearErrors()
-            return {reasonCode: opened.reasonCode || "notAllowed"}
-        }
+        if (!opened.chatRoomId && !ec.message.hasError()) ec.message.addError("The room with the node was not opened")
+        if (ec.message.hasError()) return {}
         chatRoomId = opened.chatRoomId
         tagNum = 0
     } else {

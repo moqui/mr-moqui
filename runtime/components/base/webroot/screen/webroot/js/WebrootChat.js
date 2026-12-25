@@ -811,7 +811,8 @@
         // where a mention, a reply to the user and a reply in the user's thread count at the mentions level; a missed call
         // to the user and a voicemail as messages unless the level is none (rule 6); not on do not disturb (quiet), not
         // while its room shows in a window the user sees (seen); no text for an encrypted room or with previews off; a
-        // group room's name (roomNames) is its title, with the sender before the text. {title, body, tag, link}, or null.
+        // group room's name (roomNames) is its title, with the sender before the text; none for a bridge's old message
+        // (backfill), as the server pushes none. {title, body, tag, link}, or null.
         notification(event, roomId, options) {
             const given = options || {};
             if (!event || given.quiet || given.seen) return null;
@@ -829,7 +830,7 @@
                 return { title: String(roomName || event.senderName || tr("Missed call")), body: missed ? tr("Missed call") : tr("Voicemail"),
                     tag: "chat-" + roomId, link };
             }
-            if (event.type !== "message" || !event.senderUserId && !event.senderActorId) return null;
+            if (event.type !== "message" || event.backfill || !event.senderUserId && !event.senderActorId) return null;
             if (event.senderUserId && event.senderUserId === given.me) return null;
             if (level === "mentions" && !chat.mentionsOrRepliesTo(event, given.me)) return null;
             const text = event.encrypted ? null : String(event.bodyText || "").replace(/\s+/g, " ").trim();

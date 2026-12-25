@@ -274,10 +274,11 @@ impl Incoming<'_> {
 
     /// The user's room with the node, for a line to it: the replay checks first, under the id the line is posted as, so
     /// the node finds it accepted. None when it is not, which is answered here. Both are one transaction, so a line whose
-    /// room could not be opened was not seen yet and may come again.
+    /// room could not be opened for an error was not seen yet and may come again; one whose user may not have the room
+    /// (`reasonCode`, which they are told) was seen.
     fn open_node(&self) -> Option<Result<Json, String>> {
         let event_id = self.event_id();
-        let (mut checked, mut refused) = (None, None);
+        let mut checked = None;
         let opened = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity())
             .flatten()
             .ok_or_else(|| LibError::new("no database"))
@@ -290,13 +291,9 @@ impl Incoming<'_> {
                         return Ok(None);
                     }
                     let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"});
-                    let room = self.call_as_user("open#FollowedRoom", values).map_err(LibError::new)?;
-                    if let Some(reason) = word(&room, "reasonCode") {
-                        let error = LibError::new(reason);
-                        refused = Some(room);
-                        return Err(error);
-                    }
-                    Ok(Some(room))
+                    self.call_as_user("open#FollowedRoom", values)
+                        .map(Some)
+                        .map_err(LibError::new)
                 })
             });
         match opened {
@@ -305,7 +302,7 @@ impl Incoming<'_> {
                 checked.map(|line| self.is_accepted(&line));
                 None
             }
-            Err(error) => Some(refused.ok_or_else(|| error.to_string())),
+            Err(error) => Some(Err(error.to_string())),
         }
     }
 

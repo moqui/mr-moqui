@@ -471,6 +471,57 @@ feature("a room its owner opens to other servers takes joins with a free nicknam
     }
 })
 
+feature("a change that is applied while a stanza of another room is worked is not that room's", {
+    when() {
+        const make = (roomName) => {
+            const id = sys(() => {
+                ec.user.internalLoginUser("fed.spec.a")
+                return ec.service.sync().name("org.moqui.chat.ChatServices.create#Room").parameters({roomTypeEnumId: "CrtPrivate", roomName}).call()
+            }).chatRoomId
+            sys(() => {
+                ec.user.internalLoginUser("fed.spec.a")
+                ec.service.sync().name("org.moqui.chat.ChatServices.update#Room").parameters({chatRoomId: id, federationEnabled: true}).call()
+            })
+            const roomJid = id + "@rooms.moqui.local"
+            const from = "guest@remote.test/phone"
+            const remote = (fields) => as(null, "receive#RemoteStanza", Object.assign({domain: "remote.test", from, chatRoomId: id, roomJid}, fields))
+            remote({to: roomJid + "/Guest", stanza: "presence", type: "", nick: "Guest"})
+            return {
+                say: (msgId, body, change) => remote(Object.assign({to: roomJid, stanza: "message", type: "groupchat", id: msgId, body}, change)),
+                // a message whose files are here now, worked with what waits
+                store: (msgId) => sys(() => ec.entity.makeValue("moqui.chat.ChatBridgeInbound").setAll({chatBridgeId: "XMPP_FEDERATION",
+                    transactionId: "fed-spec-" + id + msgId, statusId: "CbiWaiting", receivedDate: new Date(1000), itemCount: 1, waitingCount: 1, outcomesJson: "{}",
+                    batchJson: JSON.stringify([{itemId: "m", type: "message", externalRoomId: roomJid, externalEventId: msgId,
+                        externalUserId: "guest@remote.test", displayName: "Guest", text: "Stored " + msgId}])}).create()),
+                texts: () => sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: id, eventTypeEnumId: "CetMessage"})
+                    .orderBy("eventSeq").list()).map((row) => row.bodyText))
+            }
+        }
+        const one = make("Fed one"), two = make("Fed two")
+        // both rooms have a change that waits for a message of the same id, and the message of one is worked with that of the other
+        const waiting = [one.say("c1", "One changed", {replaceId: "m1"}), two.say("d1", "Two changed", {replaceId: "m1"})]
+        two.store("m1")
+        const first = one.say("m1", "One")
+        const afterFirst = [one.texts(), two.texts()]
+        one.say("c2", "One again", {replaceId: "m2"})
+        one.store("m2")
+        const second = two.say("m3", "Two more")
+        one.say("c4", "One last", {replaceId: "m4"})
+        one.store("m4")
+        const change = two.say("c3", "Two more changed", {replaceId: "m3"})
+        return {waiting, first, afterFirst, second, change, after: [one.texts(), two.texts()]}
+    },
+    then({waiting, first, afterFirst, second, change, after}) {
+        waiting.every((answer) => answer.outcome == "accepted")
+        first.outcome == "reflect" && first.changeList.length == 1
+        first.changeList[0].id == "c1" && first.changeList[0].body == "One changed"
+        afterFirst == [["One changed"], ["Two changed"]]
+        second.outcome == "reflect" && second.changeList.length == 0
+        change.outcome == "reflect" && change.body == "Two more changed" && change.changeList.length == 0
+        after == [["One changed", "One again", "One last"], ["Two changed", "Two more changed"]]
+    }
+})
+
 feature("of a bridge's waiting batches those never worked come first, and it has what the other bridges leave of theirs", {
     when() {
         const rows = (chatBridgeId) => sys(() => Array.from(ec.entity.find("moqui.chat.ChatBridgeInbound").condition({chatBridgeId}).list()))

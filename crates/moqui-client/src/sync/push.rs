@@ -483,7 +483,8 @@ fn write_event(store: &Store, kept: &ChatEvent, item: &Value) -> Result<(), Stri
         .map_err(|err| err.to_string())
 }
 
-/// A new message on the room's row: its last message and date, and an unread (and a mention) for another user's.
+/// A new message on the room's row: its last message and date, and an unread (and a mention) for another user's. One a
+/// bridge brought late with its own time (`late`) counts too, but a newer message of the room stays its last.
 fn new_message(store: &Store, me: &str, room: &str, seq: i64, event: &Value) -> Result<(), String> {
     let Some(mut kept) = store.chat_room(room) else {
         return Ok(());
@@ -491,12 +492,20 @@ fn new_message(store: &Store, me: &str, room: &str, seq: i64, event: &Value) -> 
     let Ok(mut row) = serde_json::from_str::<Value>(&kept.row) else {
         return Ok(());
     };
-    if seq <= number(&row["lastMessage"]["eventSeq"]).unwrap_or(0) {
+    // the row as the server gave it has every event up to its lastEventSeq, a late one under a newer last message too
+    if [&row["lastMessage"]["eventSeq"], &row["lastEventSeq"]]
+        .into_iter()
+        .any(|last| number(last).is_some_and(|last| seq <= last))
+    {
         return Ok(());
     }
     let sender = event["senderUserId"].as_str();
-    row["lastMessage"] = json!({ "eventSeq": seq, "senderUserId": event["senderUserId"], "sentDate": event["sentDate"],
-        "snippet": event["bodyText"], "encrypted": event["encrypted"] });
+    let sent = number(&event["sentDate"]);
+    let is_older = event["late"].as_bool() == Some(true) && sent < number(&row["lastMessage"]["sentDate"]);
+    if !is_older {
+        row["lastMessage"] = json!({ "eventSeq": seq, "senderUserId": event["senderUserId"], "sentDate": event["sentDate"],
+            "snippet": event["bodyText"], "encrypted": event["encrypted"] });
+    }
     if sender != Some(me) && event["threadRootEventSeq"].is_null() {
         row["unreadCount"] = json!(number(&row["unreadCount"]).unwrap_or(0) + 1);
         let mentioned = event["mentions"]
@@ -507,8 +516,8 @@ fn new_message(store: &Store, me: &str, room: &str, seq: i64, event: &Value) -> 
         }
     }
     kept.last_seq = kept.last_seq.max(seq);
-    if let Some(sent) = number(&event["sentDate"]) {
-        kept.sort_ms = sent;
+    if let Some(sent) = sent {
+        kept.sort_ms = kept.sort_ms.max(sent);
     }
     kept.row = row.to_string();
     store.put_chat_room(&kept).map_err(|err| err.to_string())
