@@ -838,7 +838,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="ExternalUserAuthcFactorInfo" authenticate="anonymous-view">
         <description>What the sign-in or the password change whose password this session proved takes as its second factor,
             or what a signed-in user's own forms take. Before the sign-in an address in factorOption is masked
-            (a•••@example.com, •••23): enough for its owner to know it by. A code is sent by its factorId.</description>
+            (a•••@example.com, •••23): enough for its owner to know it by, and two that read the same are told apart. A code is sent by its factorId.</description>
         <out-parameters>
             <parameter name="secondFactorRequired" type="Boolean"/>
             <parameter name="factorTypeEnumIds" type="Set"/>
@@ -860,9 +860,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="userId" from="userAccount.get('userId')"/></service-call>
             <script><![CDATA[
                 if (ec.user.userId !== userAccount.userId) {
-                    const {maskedAddress} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
-                    sendableFactors = Array.from(sendableFactors || []).map(factor => ({factorId: factor.factorId,
-                        factorTypeEnumId: factor.factorTypeEnumId, factorOption: maskedAddress(factor.factorOption)}))
+                    const factors = Array.from(sendableFactors || [])
+                    const masked = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+                        .maskedAddresses(factors.map(factor => factor.factorOption))
+                    sendableFactors = factors.map((factor, index) => ({factorId: factor.factorId,
+                        factorTypeEnumId: factor.factorTypeEnumId, factorOption: masked[index]}))
                 }
             ]]></script>
         </actions>
@@ -1241,7 +1243,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="bodyParameters" from="{code: createSuFactorOut.code,
                         thruDateString: ec.l10n.format(createSuFactorOut.thruDate, null)}"/>
             </service-call>
-            <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
+            <set field="authCodeSentTo" from="ec.user.userId === userId ? emailAddress
+                    : ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(emailAddress)"/>
+            <message>Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent;
                 the first code to one just added needs none where that it was added is told by mail (AccountNotice.js) -->
@@ -1288,7 +1292,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="bodyParameters" from="{code: createSuFactorOut.code,
                         thruDateString: ec.l10n.format(createSuFactorOut.thruDate, null)}"/>
             </service-call>
-            <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
+            <set field="authCodeSentTo" from="ec.user.userId === userId ? emailAddress
+                    : ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(emailAddress)"/>
+            <message>Authentication code sent to ${authCodeSentTo}</message>
         </actions>
     </service>
     <service verb="send" noun="AuthcCodeSms">
@@ -1324,7 +1330,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- NOTE: uses LocalizedMessage with original=UserAuthcOtpMessage, defined in CommonL10nData.xml -->
                 <field-map field-name="message" from="ec.resource.expand('UserAuthcOtpMessage', null, {code: createSuFactorOut.code})"/>
             </service-call>
-            <set field="authCodeSentTo" from="contactNumber"/><message public="true" type="success">Authentication code sent to ${authCodeSentTo}</message>
+            <set field="authCodeSentTo" from="ec.user.userId === userId ? contactNumber
+                    : ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(contactNumber)"/>
+            <message public="true" type="success">Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- TODO consider always sending email to account address to let them know a code was sent, need variation in email text for SMS
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">

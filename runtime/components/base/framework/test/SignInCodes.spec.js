@@ -5,6 +5,8 @@
 // In-process proofs of OWASP ASVS 5.0.0 v5.0.0-6.5.2, 6.5.5, 6.6.1, 6.6.2 and 6.6.3 (docs/security/proofs/V6-Authentication.md).
 // Run: ./moq test framework --spec SignInCodes
 const USER = "SIGNINCODES_SPEC"
+// one whose sign-in has a code sent, counted apart from the other's
+const SENT = "SIGNINCODES_SPEC_SENT"
 const FACTOR = "moqui.security.UserAuthcFactor"
 const PASSWORD = "Spec-sign-in-codes-7!"
 const SERVICES = "org.moqui.impl.UserServices."
@@ -35,6 +37,8 @@ spec({
             account.setFields({userId: USER, username: "signincodes.spec", userFullName: "Codes Person", disabled: "N",
                 emailAddress: "signincodes@example.invalid", currentPassword: ec.user.hashPassword(PASSWORD), passwordHashType: "argon2",
                 passwordSalt: "", passwordBase64: "N"}, true, null, null)
+            account.createOrUpdate()
+            account.setFields({userId: SENT, username: "signincodes.sent", emailAddress: "signincodes-sent@example.invalid"}, true, null, null)
             account.createOrUpdate()
             ec.entity.find(FACTOR).condition("userId", USER).deleteAll()
         })
@@ -145,17 +149,55 @@ feature("the addresses a sign-in's code can go to are masked until it is finishe
             ec.user.loginUser("signincodes.spec", PASSWORD)
             const waiting = {userId: ec.user.userId, shown: shown()}
             ec.user.internalLoginUser("signincodes.spec", true)
-            return {waiting, signedIn: shown()}
+            const {maskedAddresses} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+            return {waiting, signedIn: shown(), choices: maskedAddresses(["annika@example.invalid", "anton@example.invalid",
+                "a@example.invalid", "+15555550177", "+15555551177", "one@example.org"]), same: maskedAddresses(["+15555550177", "+25555550177"])}
         } finally {
             ec.message.clearErrors()
             logout()
             noFactors()
         }
     },
-    then({waiting, signedIn}) {
+    then({waiting, signedIn, choices, same}) {
         waiting.userId == null
+        choices == ["ann•••@example.invalid", "an•••@example.invalid", "a•••@example.invalid", "•••0177", "•••1177", "o•••@example.org"]
+        same == ["•••0177 (1)", "•••0177 (2)"]
         waiting.shown == {mail: "m•••@example.invalid", phone: "•••77"}
         signedIn == {mail: "masked-codes@example.invalid", phone: "+15555550177"}
+    }
+})
+
+feature("the address a code was sent to is masked until the sign-in is finished", {
+    when() {
+        const capture = ec.factory.getTool("MailCapture")
+        const said = (name, parameters) => {
+            ec.message.clearAll()
+            const {errors} = call(name, parameters)
+            const told = Array.from(ec.message.messageInfos || []).map(info => String(info.message ?? info)).join(" | ")
+            ec.message.clearAll()
+            return errors || told
+        }
+        const factorId = "SIGNINCODES_SPEC_MAIL"
+        capture.enable()
+        try {
+            sys(() => ec.entity.makeValue(FACTOR).setAll({factorId, userId: SENT, factorTypeEnumId: "UafEmail", needsValidation: "N",
+                factorOption: "signincodes-sent@example.invalid", fromDate: 0}).create())
+            ec.user.logoutUser()
+            ec.user.loginUser("signincodes.sent", PASSWORD)
+            const waiting = {userId: ec.user.userId, said: said("send#ExternalAuthcCode", {factorId})}
+            ec.user.internalLoginUser("signincodes.sent", true)
+            return {waiting, signedIn: said("send#AuthcCodeEmail", {factorId})}
+        } finally {
+            logout()
+            sys(() => ec.entity.find(FACTOR).condition("userId", SENT).deleteAll())
+            ec.factory.waitWorkerPoolEmpty()
+            capture.reset()
+        }
+    },
+    then({waiting, signedIn}) {
+        waiting.userId == null
+        waiting.said == "Authentication code sent to s•••@example.invalid"
+        signedIn == "Authentication code sent to signincodes-sent@example.invalid"
     }
 })
 

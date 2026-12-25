@@ -353,7 +353,7 @@ function verifyRegistration(p) {
     c.update()
     return { verified: true }
 }
-const { maskedAddress } = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const { maskedAddresses } = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 /* What the sign-in that waits for a code takes: the kinds of factor, and those a code can be sent to
    (sendSessionCode), the address masked. */
 function factorsOffered() {
@@ -362,12 +362,14 @@ function factorsOffered() {
         .name('org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo')
         .call()
     ec.message.clearErrors()
+    const factors = Array.from(info?.sendableFactors || [])
+    const addresses = maskedAddresses(factors.map((factor) => factor.factorOption))
     return {
         factorTypeEnumIds: Array.from(info?.factorTypeEnumIds || []),
-        sendableFactors: Array.from(info?.sendableFactors || []).map((factor) => ({
+        sendableFactors: factors.map((factor, index) => ({
             factorId: factor.factorId,
             factorTypeEnumId: factor.factorTypeEnumId,
-            address: maskedAddress(factor.factorOption),
+            address: addresses[index],
         })),
     }
 }
