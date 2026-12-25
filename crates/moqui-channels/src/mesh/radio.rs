@@ -55,6 +55,8 @@ use super::drivers::{Driver, RadioDriver};
 use super::{inbound, now_millis, Inner};
 
 const RADIO: &str = "moqui.chat.MeshRadio";
+/// How what a bridge's row says begins while the radio has no slot for a channel of its rooms.
+const NO_SLOT: &str = "No slot is left on the radio";
 /// What the node holding a radio reads of it as it runs (D4): written here, never on [`RADIO`].
 pub(crate) const STATE: &str = "moqui.chat.MeshRadioState";
 /// A radio with its [`STATE`], for the reads that need both.
@@ -836,6 +838,8 @@ pub struct Session {
     channels_again: Option<(Vec<String>, Instant, Duration)>,
     /// The slots kept from before this session for channels no room has now were cleared.
     ended_cleared: bool,
+    /// The channels the bridge's row says the radio has no slot for; none before this session's first look.
+    no_slot: Option<Vec<String>>,
     connected: bool,
     /// The direct messages worked so far.
     pub directs: u64,
@@ -880,6 +884,7 @@ impl Session {
             channels: None,
             channels_again: None,
             ended_cleared: false,
+            no_slot: None,
             connected: false,
             directs: 0,
             care: super::custody::Care::default(),
@@ -1170,16 +1175,48 @@ impl Session {
             },
         };
         // nothing goes on a channel meanwhile
-        let _setting = write(&self.radio.setting);
+        let setting = write(&self.radio.setting);
         let before: HashMap<String, ChannelRef> = lock(&self.radio.slots).clone();
         let synced = self.radio.core.sync_channels(&self.bridge, &wanted, &before, &ended);
         // one with no slot may have an ended one's at the next look
         let is_waiting = synced.slots.len() < wanted.len() && before.keys().any(|room| !wanted.contains(room));
         *lock(&self.radio.slots) = synced.slots;
+        drop(setting);
+        if !is_waiting {
+            self.note_no_slot(facade, synced.no_slot);
+        }
         self.ended_cleared |= synced.whole;
         let is_done = synced.whole && !is_waiting;
         self.channels_again = (!synced.whole && !is_waiting).then(|| (wanted.clone(), Instant::now() + wait, wait));
         self.channels = is_done.then_some(wanted);
+    }
+
+    /// Has the bridge's row say which `channels` the radio has no slot for, and what to do; nothing of it once they fit.
+    fn note_no_slot(&mut self, facade: &EntityFacade, channels: Vec<String>) {
+        if self.no_slot.as_ref() == Some(&channels) {
+            return;
+        }
+        let bridge_id = &self.row.chat_bridge_id;
+        if channels.is_empty() {
+            let cleared = facade.find("moqui.chat.ChatBridge").and_then(|find| {
+                find.eq("chatBridgeId", Value::string(bridge_id))
+                    .condition(Condition::like("lastError", Value::string(format!("{NO_SLOT}%"))))
+                    .disable_authz()
+                    .update_all([("lastError".to_string(), Value::Null)])
+            });
+            if let Err(error) = cleared {
+                tracing::warn!("Mesh radio of bridge {bridge_id}: that its channels fit was not written: {error}");
+                return;
+            }
+        } else {
+            let text = format!(
+                "{NO_SLOT} for channel {}: remove a channel nobody uses from the radio with its own app, or end the \
+                 mapping of another channel of this bridge",
+                channels.join(", ")
+            );
+            note_status(facade, bridge_id, true, Some(&text));
+        }
+        self.no_slot = Some(channels);
     }
 
     /// The battery and last frame, the channels when their mappings changed, and every ten minutes what the radio

@@ -295,6 +295,7 @@ impl RadioDriver for HelperNetwork {
         Synced {
             whole: found.len() == wanted.len(),
             slots: found,
+            no_slot: Vec::new(),
         }
     }
 

@@ -149,12 +149,15 @@ fn is_set(core: &MeshCore, slot: u8, name: &str, secret: [u8; 16]) -> bool {
 }
 
 /// The slot of each of `wanted` (a room with its channel's secret) from 1 within `max`: the one it has in `before`, else
-/// the one the radio `kept` for it, else a free one of those `read`. A slot of `before` whose room is not wanted any longer is given to
-/// no other room now, as what was heard on it may still be on its way; one with no slot left is left out.
+/// the one the radio `kept` for it, else one of those `read` with no channel on it or with one of the bridge's that `ended`,
+/// an empty one first: a channel the radio has that was never the bridge's keeps its slot. A slot of `before` whose room
+/// is not wanted any longer is given to no other room now, as what was heard on it may still be on its way; one with no
+/// slot left is left out.
 fn slots_for<'a>(
     wanted: &[(&'a str, [u8; 16])],
     before: &HashMap<String, ChannelRef>,
     kept: &[(u8, [u8; 16])],
+    ended: &HashSet<u8>,
     read: &HashSet<u8>,
     max: u8,
 ) -> HashMap<&'a str, u8> {
@@ -176,12 +179,14 @@ fn slots_for<'a>(
         if slots.contains_key(room) {
             continue;
         }
-        let is_free =
-            |slot: &u8| read.contains(slot) && !set_before(*slot) && !slots.values().any(|taken| taken == slot);
-        // one the radio keeps for a channel of no room now is taken last
-        let slot = (1..max)
-            .filter(is_free)
-            .min_by_key(|slot| kept.iter().any(|(held, _)| held == slot));
+        let is_held = |slot: &u8| kept.iter().any(|(held, _)| held == slot);
+        let is_free = |slot: &u8| {
+            read.contains(slot)
+                && !set_before(*slot)
+                && !slots.values().any(|taken| taken == slot)
+                && (!is_held(slot) || ended.contains(slot))
+        };
+        let slot = (1..max).filter(is_free).min_by_key(is_held);
         if let Some(slot) = slot {
             slots.insert(*room, slot);
         }
@@ -235,7 +240,20 @@ impl RadioDriver for MeshCore {
             Slots::default()
         };
         let held: Vec<(u8, [u8; 16])> = kept.iter().map(|(slot, _, secret)| (*slot, *secret)).collect();
-        let numbers = slots_for(&numbered, before, &held, &read, max);
+        // the slots the radio kept for channels of the bridge's that ended, with those channels
+        let over_kept: Vec<(u8, &str)> = kept
+            .iter()
+            .filter_map(|(slot, name, secret)| {
+                let room = ended.iter().find(|room| {
+                    let of = room.trim_start_matches("ch:");
+                    channel_secret(bridge, of).map_or(of == name, |of| of == *secret)
+                })?;
+                Some((*slot, room.as_str()))
+            })
+            .collect();
+        let ended_slots: HashSet<u8> = over_kept.iter().map(|(slot, _)| *slot).collect();
+        let numbers = slots_for(&numbered, before, &held, &ended_slots, &read, max);
+        let mut no_slot = Vec::new();
         for (room, secret) in channels {
             let name = room.trim_start_matches("ch:");
             let slot = if is_public(room) {
@@ -245,6 +263,7 @@ impl RadioDriver for MeshCore {
             };
             let Some(slot) = slot else {
                 whole = false;
+                no_slot.push(name.to_string());
                 tracing::warn!(
                     "Mesh radio of bridge {bridge_id}: no slot left for channel {name} ({max} on this radio)"
                 );
@@ -274,13 +293,9 @@ impl RadioDriver for MeshCore {
                 _ => None,
             })
             .collect();
-        for (slot, name, secret) in &kept {
-            let room = ended.iter().find(|room| {
-                let of = room.trim_start_matches("ch:");
-                channel_secret(bridge, of).map_or(of == name, |of| of == *secret)
-            });
-            if let Some(room) = room.filter(|_| over.iter().all(|(at, _)| at != slot)) {
-                over.push((*slot, room.as_str()));
+        for (slot, room) in over_kept {
+            if over.iter().all(|(at, _)| *at != slot) {
+                over.push((slot, room));
             }
         }
         // a slot a wanted channel should have (its set failed) is written at the next try, not cleared now
@@ -294,7 +309,7 @@ impl RadioDriver for MeshCore {
                 tracing::warn!("Mesh radio of bridge {bridge_id}: slot {slot} ({room}) was not cleared: {error}");
             }
         }
-        Synced { slots, whole }
+        Synced { slots, whole, no_slot }
     }
 
     fn public_channel(&self) -> Option<ChannelRef> {
@@ -402,51 +417,44 @@ mod tests {
             ("ch:c", SECRET(3)),
             ("ch:d", SECRET(4)),
         );
-        let all = HashSet::from_iter(1..8);
-        let first = slots_for(&[a, b, c], &HashMap::new(), &[], &all, 8);
+        let (all, none) = (HashSet::from_iter(1..8), HashSet::new());
+        let first = slots_for(&[a, b, c], &HashMap::new(), &[], &none, &all, 8);
         assert_eq!(first, HashMap::from([("ch:a", 1), ("ch:b", 2), ("ch:c", 3)]));
-        let ended = slots_for(&[b, c], &set(&first), &[], &all, 8);
+        let ended = slots_for(&[b, c], &set(&first), &[], &none, &all, 8);
         assert_eq!(ended, HashMap::from([("ch:b", 2), ("ch:c", 3)]));
         // one ended and one mapped at once: the new one waits for no slot, and does not take the ended one's
-        let both = slots_for(&[b, d], &set(&ended), &[], &all, 8);
+        let both = slots_for(&[b, d], &set(&ended), &[], &none, &all, 8);
         assert_eq!(both, HashMap::from([("ch:b", 2), ("ch:d", 1)]));
-        let swapped = slots_for(&[a, d], &set(&both), &[], &all, 8);
+        let swapped = slots_for(&[a, d], &set(&both), &[], &none, &all, 8);
         assert_eq!(swapped, HashMap::from([("ch:a", 3), ("ch:d", 1)]));
         // a radio with no other slot: the new one gets the ended one's at the next look
-        let full = slots_for(&[b, c], &set(&both), &[], &all, 3);
+        let full = slots_for(&[b, c], &set(&both), &[], &none, &all, 3);
         assert_eq!(full, HashMap::from([("ch:b", 2)]));
-        let next = slots_for(&[b, c], &set(&full), &[], &all, 3);
+        let next = slots_for(&[b, c], &set(&full), &[], &none, &all, 3);
         assert_eq!(next, HashMap::from([("ch:b", 2), ("ch:c", 1)]));
     }
 
-    /// After a start of the server each channel is where the radio kept it.
+    /// After a start of the server each channel is where the radio kept it, and a new one is on an empty slot or on one of
+    /// a channel of the bridge's that ended, never on that of another channel the radio has.
     #[test]
     fn a_channel_is_where_the_radio_kept_it() {
         let kept = [(1, SECRET(9)), (2, SECRET(2)), (3, SECRET(3))];
-        let slots = slots_for(
-            &[("ch:b", SECRET(2)), ("ch:c", SECRET(3)), ("ch:d", SECRET(4))],
-            &HashMap::new(),
-            &kept,
-            &HashSet::from_iter(1..8),
-            8,
-        );
+        let (b, c, d) = (("ch:b", SECRET(2)), ("ch:c", SECRET(3)), ("ch:d", SECRET(4)));
+        let none = HashSet::new();
+        let of = |wanted: &[(&'static str, [u8; 16])], kept: &[(u8, [u8; 16])], ended: &HashSet<u8>, max: u8| {
+            slots_for(wanted, &HashMap::new(), kept, ended, &HashSet::from_iter(1..max), max)
+        };
+        let slots = of(&[b, c, d], &kept, &none, 8);
         assert_eq!(slots, HashMap::from([("ch:b", 2), ("ch:c", 3), ("ch:d", 4)]));
-        let one_left = slots_for(
-            &[("ch:b", SECRET(2)), ("ch:d", SECRET(4))],
-            &HashMap::new(),
-            &kept[..2],
-            &HashSet::from_iter(1..3),
-            3,
-        );
+        let full = of(&[b, d], &kept[..2], &none, 3);
+        assert_eq!(full, HashMap::from([("ch:b", 2)]), "slot 1 is another channel's");
+        let ended = HashSet::from([1]);
+        let one_left = of(&[b, d], &kept[..2], &ended, 3);
         assert_eq!(one_left, HashMap::from([("ch:b", 2), ("ch:d", 1)]));
+        let empty_first = of(&[b, d], &kept[..2], &ended, 4);
+        assert_eq!(empty_first, HashMap::from([("ch:b", 2), ("ch:d", 3)]));
         // a slot that was not read is given to no new channel
-        let unread = slots_for(
-            &[("ch:b", SECRET(2)), ("ch:d", SECRET(4))],
-            &HashMap::new(),
-            &kept[1..2],
-            &HashSet::from([2]),
-            8,
-        );
+        let unread = slots_for(&[b, d], &HashMap::new(), &kept[1..2], &none, &HashSet::from([2]), 8);
         assert_eq!(unread, HashMap::from([("ch:b", 2)]));
     }
 }
