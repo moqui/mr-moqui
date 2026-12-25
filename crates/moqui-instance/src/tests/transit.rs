@@ -137,6 +137,18 @@ fn an_instance_that_goes_on_asking_with_a_changed_root_key_is_told_of_once() {
             .len()
     });
     assert_eq!(recorded, 1);
+    // one that unseals again and again is answered each time, and its actions are not without end
+    for _ in 0..40 {
+        assert!(matches!(unseal(5), Ok(Answer::Sealed { .. })));
+    }
+    let done = sys(|| {
+        crate::common::rows(&facade, ACTION, "appInstanceId", &id)
+            .unwrap()
+            .iter()
+            .filter(|row| crate::common::field(row, "statusId") == "IasDone")
+            .count()
+    });
+    assert_eq!(done, 30);
 }
 
 #[test]

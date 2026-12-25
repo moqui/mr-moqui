@@ -74,6 +74,9 @@ const APPROVAL_MILLIS: i64 = 15 * 60_000;
 /// How often the administrators are told of an instance's unseals with another root key than its own, and one asked again is
 /// recorded: a sealed instance asks at every status it sends.
 const REFUSED_EVERY_MILLIS: i64 = 60 * 60_000;
+/// The most unseals of one instance, of those that end one way, recorded in that time: far more than an instance that
+/// starts again and again makes, and a bound on one that asks without end.
+const ACTIONS_KEPT: usize = 30;
 /// How the report of such an unseal begins.
 const OTHER_ROOT_KEY: &str = "refused: an unseal on link generation";
 
@@ -274,17 +277,13 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
              is not the one pinned); an operator looks (a stolen link key, or a rotate-root: forget#InstanceUnsealProofKey)",
             ask.generation, ask.remote
         );
-        let since = moqui_core::user::now_millis() - REFUSED_EVERY_MILLIS;
-        let mut lately = unseal_actions(facade, ask.instance_id, REFUSED)?;
-        lately.retain(|action| {
-            field(action, "report").starts_with(OTHER_ROOT_KEY)
-                && action
-                    .get("startDate")
-                    .and_then(moqui_core::user::value_millis)
-                    .is_some_and(|at| at > since)
-        });
-        if !lately.iter().any(|action| same_ask(action, ask)) {
+        let mut lately = lately(facade, ask.instance_id, REFUSED)?;
+        lately.retain(|action| field(action, "report").starts_with(OTHER_ROOT_KEY));
+        if lately.len() < ACTIONS_KEPT && !lately.iter().any(|action| same_ask(action, ask)) {
             record(facade, ask, REFUSED, &report)?;
+            tracing::error!("Alert: Instances: AppInstance {} {report}", ask.instance_id);
+        } else {
+            tracing::debug!("Instances: AppInstance {} {report}", ask.instance_id);
         }
         if lately.is_empty() {
             tell(
@@ -295,7 +294,6 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
                 ask.remote,
             );
         }
-        tracing::error!("Alert: Instances: AppInstance {} {report}", ask.instance_id);
         return Err(fail(
             "the root key sent is not this instance's: refused, and held for an operator",
         ));
@@ -330,8 +328,16 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
             report.push_str(&format!(", approved by {approver}"));
             crate::actions::finish(facade, &field(&action, "instanceActionId"), DONE, &report)?;
         }
-        None => {
+        None if lately(facade, ask.instance_id, DONE)?.len() < ACTIONS_KEPT => {
             record(facade, ask, DONE, &report)?;
+        }
+        // its earlier ones say enough of an instance that unseals again and again
+        None => {
+            tracing::debug!("Instances: AppInstance {} {report}", ask.instance_id);
+            return Ok(Answer::Sealed {
+                sealed_root,
+                new_address,
+            });
         }
     }
     tracing::info!("Instances: AppInstance {} {report}", ask.instance_id);
@@ -365,7 +371,27 @@ fn record(facade: &EntityFacade, ask: &Ask<'_>, status: &str, report: &str) -> R
     Ok(id)
 }
 
-/// The unseal actions of `instance_id` in `status`, oldest first.
+/// The unseal actions of `instance_id` in `status` of the last [`REFUSED_EVERY_MILLIS`], at most [`ACTIONS_KEPT`] of them.
+fn lately(facade: &EntityFacade, instance_id: &str, status: &str) -> Result<Vec<EntityValue>, LibError> {
+    let since = moqui_core::user::now_millis() - REFUSED_EVERY_MILLIS;
+    let mut newest = find(facade, ACTION)?
+        .eq("appInstanceId", Value::string(instance_id))
+        .eq("actionEnumId", Value::string(UNSEAL_ACTION))
+        .eq("statusId", Value::string(status))
+        .order_by("startDate", true)
+        .limit(ACTIONS_KEPT as i64)
+        .list()?
+        .into_values();
+    newest.retain(|action| {
+        action
+            .get("startDate")
+            .and_then(moqui_core::user::value_millis)
+            .is_some_and(|at| at > since)
+    });
+    Ok(newest)
+}
+
+/// The unseal actions of `instance_id` in `status`, newest first.
 fn unseal_actions(facade: &EntityFacade, instance_id: &str, status: &str) -> Result<Vec<EntityValue>, LibError> {
     Ok(find(facade, ACTION)?
         .eq("appInstanceId", Value::string(instance_id))

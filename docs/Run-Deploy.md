@@ -4057,6 +4057,9 @@ every package; the manager's end needs `instances` too). The instance opens no p
   instance's link key before its first unseal could pin a key of its own, and the instance's own proofs would then fail,
   which shows; `forget#InstanceUnsealProofKey` lets the next proof pin again after a rotate-root under such a method).
   `get#InstanceLink` shows it (`unsealVerified`, `unsealProofTrust`).
+- **How much a link may ask.** An instance's connections and calls from one address are at most 600 a minute (it sends its
+  status four times a minute), with at most 16 at once; past that each is refused until the minute ends. Its version,
+  health and the other texts of its status are kept to 128 characters.
 - **A link from a new address.** A link of an instance from another address than its live link's, or than its last
   link's within `manage@address-change-wait-seconds` (300) of that link going down, is refused and told to the
   administrators (topic `InstanceLinkAddress`), until an operator confirms the move on the instance's page (*Allow a new
@@ -4141,7 +4144,7 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   it (topic `InstanceUnsealApproval`), and Approve on the action of the instance's page (`approve#InstanceUnseal`,
   INSTANCE_ADMIN and the approver group) lets the instance's next unseal through, once, on the link generation and from
   the address that asked, within 15 minutes. It approves the ask the page shows: when the instance asked again since,
-  on another link, the page shows that one to approve. Every unseal is an `InstanceAction` and a Monitor unseal
+  on another link, the page shows that one to approve. Every unseal is an `InstanceAction` (at most 30 an hour of each outcome) and a Monitor unseal
   (`moqui.instance.unseals`), told apart when it comes from an address the instance never unsealed from
   (`moqui.instance.new_address`, the shipped alert rule). The policy is a rule the manager keeps: a compromised manager
   holds the transit keys whatever it says (§4.9).
