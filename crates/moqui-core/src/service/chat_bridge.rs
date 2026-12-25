@@ -239,6 +239,7 @@ pub struct DeliveryAttachment {
 /// One delivery attempt.
 #[derive(Clone, Debug)]
 pub struct DeliveryRequest {
+    /// Empty for a direct send (`send#BridgeDirect`), which has no delivery: its `idempotency_key` names it.
     pub chat_bridge_delivery_id: String,
     /// The same on every attempt of this delivery.
     pub idempotency_key: String,

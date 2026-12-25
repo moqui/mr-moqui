@@ -31,8 +31,10 @@
 //!   JMP-Chat2 JC1). An error answering a sent text fails its delivery.
 //! - **Catch-up**: the account's archive (XEP-0313) after the last archive id taken, kept on the bot room's mapping
 //!   (`ChatRoomBridge.syncCursor`, `JmpServices.store#SyncCursor`), so it holds across a restart; with none, since the
-//!   stream dropped. Pages of [`CATCH_UP_MAX`], at most [`CATCH_UP_PAGES`].
-//! - **Out**: the `sms-jmp` adapter's message, from the bound JID; its files through the account's HTTP upload
+//!   stream dropped, and for a session that starts since the bridge's last status date (the person's account was closed,
+//!   or the server down). Pages of [`CATCH_UP_MAX`], at most [`CATCH_UP_PAGES`].
+//! - **Out**: the `sms-jmp` adapter's message, from the bound JID, accepted once it is written to the stream ([`Text`]);
+//!   one still waiting when the session ends is tried again. Its files through the account's HTTP upload
 //!   (XEP-0363), as this server's own file addresses need not be public.
 //! - **Requests** ([`request`]): an iq sent on a connected session and its answer waited for (JMP's account commands,
 //!   `jmp_commands`, and the upload's).
@@ -80,6 +82,10 @@ const CATCH_UP_PAGES: u32 = 5;
 /// How long an upload's slot and its PUT may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(20);
 const UPLOAD_PUT: Duration = Duration::from_secs(120);
+/// How long a text waits for the session to write it before it is tried again later.
+const TEXT_WAIT: Duration = Duration::from_secs(15);
+/// How long the account's server may take to take a stanza; past it the session ends.
+const WRITE_WAIT: Duration = Duration::from_secs(30);
 /// How long one service of the account's server may take to say what it is.
 const SERVICE_WAIT: Duration = Duration::from_secs(5);
 
@@ -201,9 +207,115 @@ fn redact(element: &mut Element) {
     }
 }
 
+/// Where a text handed to a session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handed {
+    /// In the session's outbox.
+    Waiting,
+    /// The session writes it.
+    Writing,
+    /// Whoever sent it waits no more: it is not written.
+    GivenUp,
+}
+
+/// What became of a text the session took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Written {
+    Whole,
+    /// Its first stanza did not go.
+    Not,
+    /// Some of its stanzas went.
+    Part,
+}
+
+/// A text for a session to write, with its files' links, and who waits to hear of it.
+struct Text {
+    stanzas: Vec<Element>,
+    handed: Arc<Mutex<Handed>>,
+    written: std::sync::mpsc::Sender<Written>,
+}
+
+/// Move `handed` from waiting to `next`; false when it no longer waits.
+fn hand(handed: &Mutex<Handed>, next: Handed) -> bool {
+    let mut now = lock(handed);
+    let waits = *now == Handed::Waiting;
+    if waits {
+        *now = next;
+    }
+    waits
+}
+
+/// Give `stanzas` to the session of `outbox` and wait until it wrote them; the outcome of delivery `id`.
+fn send_text(outbox: &mpsc::UnboundedSender<Text>, stanzas: Vec<Element>, id: &str) -> DeliveryOutcome {
+    use std::sync::mpsc::RecvTimeoutError;
+    let retry = |error: &str| DeliveryOutcome::Retry {
+        error: error.to_string(),
+        not_connected: true,
+    };
+    let (written, outcome) = std::sync::mpsc::channel();
+    let handed = Arc::new(Mutex::new(Handed::Waiting));
+    let text = Text {
+        stanzas,
+        handed: Arc::clone(&handed),
+        written,
+    };
+    if outbox.send(text).is_err() {
+        return retry("the account's session stopped");
+    }
+    let mut heard = outcome.recv_timeout(TEXT_WAIT);
+    if heard == Err(RecvTimeoutError::Timeout) {
+        if hand(&handed, Handed::GivenUp) {
+            return retry("the account's session is busy");
+        }
+        heard = outcome.recv_timeout(WRITE_WAIT);
+    }
+    match heard {
+        Ok(Written::Whole) => DeliveryOutcome::Accepted {
+            remote_event_id: id.to_string(),
+        },
+        Ok(Written::Not) => retry("the account's session ended before the text went"),
+        // the session ended with it in its outbox
+        Err(RecvTimeoutError::Disconnected) if *lock(&handed) == Handed::Waiting => {
+            retry("the account's session ended before the text went")
+        }
+        Ok(Written::Part) | Err(_) => DeliveryOutcome::Uncertain {
+            error: "the account's session ended while the text went".to_string(),
+        },
+    }
+}
+
+/// Write `stanza`, within [`WRITE_WAIT`].
+async fn write<S>(writer: &mut client::ClientWriter<S>, stanza: &Element) -> Result<(), ClientError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WRITE_WAIT, writer.send(stanza))
+        .await
+        .unwrap_or_else(|_| Err(ClientError::Io("the account's server takes nothing".to_string())))
+}
+
+/// Write `text`, unless its sender gave it up, and tell them what became of it.
+async fn write_text<S>(writer: &mut client::ClientWriter<S>, text: Text) -> Result<(), ClientError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    if !hand(&text.handed, Handed::Writing) {
+        return Ok(());
+    }
+    for (index, stanza) in text.stanzas.iter().enumerate() {
+        trace("out", stanza);
+        if let Err(error) = write(writer, stanza).await {
+            let _ = text.written.send(if index == 0 { Written::Not } else { Written::Part });
+            return Err(error);
+        }
+    }
+    let _ = text.written.send(Written::Whole);
+    Ok(())
+}
+
 /// A running session's handle: its outbox and its stop.
 struct Running {
-    outbox: mpsc::UnboundedSender<Element>,
+    outbox: mpsc::UnboundedSender<Text>,
     stop: Arc<AtomicBool>,
     /// Whether it is signed in now: only then does it take a text.
     connected: Arc<AtomicBool>,
@@ -313,6 +425,11 @@ impl ChatBridgeAdapter for JmpClientAdapter {
         true
     }
 
+    /// The session's: signed in, or why not.
+    fn keeps_status(&self) -> bool {
+        true
+    }
+
     /// Check the config, and run this node's coordinator, which takes the bridge's lease and its session.
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
         Login::of(bridge)?;
@@ -345,22 +462,13 @@ impl ChatBridgeAdapter for JmpClientAdapter {
                     not_connected: true,
                 };
             };
-            for stanza in stanzas {
-                let Ok(element) = stanza.parse::<Element>() else {
-                    return DeliveryOutcome::Failed {
-                        reason_code: "bridgeUnsupported".to_string(),
-                        error: "a stanza that is not well formed".to_string(),
-                    };
-                };
-                if outbox.send(element).is_err() {
-                    return DeliveryOutcome::Retry {
-                        error: "the account's session stopped".to_string(),
-                        not_connected: true,
-                    };
-                }
-            }
-            DeliveryOutcome::Accepted {
-                remote_event_id: id.to_string(),
+            let parsed: Result<Vec<Element>, _> = stanzas.iter().map(|stanza| stanza.parse::<Element>()).collect();
+            match parsed {
+                Ok(stanzas) => send_text(outbox, stanzas, id),
+                Err(_) => DeliveryOutcome::Failed {
+                    reason_code: "bridgeUnsupported".to_string(),
+                    error: "a stanza that is not well formed".to_string(),
+                },
             }
         })
     }
@@ -565,25 +673,36 @@ struct SessionState {
 async fn session_loop(
     bridge: BridgeInfo,
     login: Login,
-    mut inbox: mpsc::UnboundedReceiver<Element>,
+    mut inbox: mpsc::UnboundedReceiver<Text>,
     state: SessionState,
     weak: Weak<ExecutionContextFactory>,
 ) {
     let SessionState { stop, connected } = state;
     let mut failures = 0usize;
-    let mut dropped_at: Option<jiff::Timestamp> = None;
+    // when the stream dropped: for the first session, when the bridge's status last changed (its person's account was
+    // closed, or an earlier session ended)
+    let mut dropped_at = with_context(&weak, |facade| status_date(facade, &bridge)).flatten();
+    // the failure its status says
+    let mut noted = String::new();
     while !stop.load(Ordering::SeqCst) {
         let run = run_once(&bridge, &login, &mut inbox, (&stop, &connected), &weak, dropped_at).await;
-        connected.store(false, Ordering::SeqCst);
-        match run {
-            Ok(()) => failures = 0,
-            Err(error) => {
-                tracing::warn!("JMP client bridge {}: {error}", bridge.chat_bridge_id);
-                note_status(&weak, &bridge, false, Some(&error.to_string()));
-                failures += 1;
-            }
+        if connected.swap(false, Ordering::SeqCst) {
+            dropped_at = Some(jiff::Timestamp::now());
+            failures = 0;
+            noted.clear();
         }
-        dropped_at = Some(jiff::Timestamp::now());
+        // what it did not write is tried again by whoever sent it, who hears now
+        while inbox.try_recv().is_ok() {}
+        if let Err(error) = run {
+            let error = error.to_string();
+            // the same failure again is not written again: its status keeps the time the stream dropped
+            if error != noted {
+                tracing::warn!("JMP client bridge {}: {error}", bridge.chat_bridge_id);
+                note_status(&weak, &bridge, false, Some(&error));
+                noted = error;
+            }
+            failures += 1;
+        }
         let wait = BACKOFF[failures.min(BACKOFF.len() - 1)];
         let until = Instant::now() + Duration::from_secs(wait);
         while Instant::now() < until && !stop.load(Ordering::SeqCst) {
@@ -596,7 +715,7 @@ async fn session_loop(
 async fn run_once(
     bridge: &BridgeInfo,
     login: &Login,
-    inbox: &mut mpsc::UnboundedReceiver<Element>,
+    inbox: &mut mpsc::UnboundedReceiver<Text>,
     (stop, connected): (&AtomicBool, &AtomicBool),
     weak: &Weak<ExecutionContextFactory>,
     since: Option<jiff::Timestamp>,
@@ -669,15 +788,15 @@ async fn run_once(
             pages: 1,
         };
         trace("out", &query);
-        writer.send(&query).await?;
+        write(&mut writer, &query).await?;
     }
     let mut cursor = cursor;
     loop {
         if stop.load(Ordering::SeqCst) {
             // the texts it took go before it ends
             connected.store(false, Ordering::SeqCst);
-            while let Ok(out) = inbox.try_recv() {
-                writer.send(&out).await?;
+            while let Ok(text) = inbox.try_recv() {
+                write_text(&mut writer, text).await?;
             }
             writer.close().await;
             return Ok(());
@@ -693,7 +812,7 @@ async fn run_once(
                 if let Some(answer) = jingle_of(&bridge.chat_bridge_id, &login.jid, &login.account, &stanza) {
                     if let Some(answer) = answer {
                         trace("out", &answer);
-                        writer.send(&answer).await?;
+                        write(&mut writer, &answer).await?;
                     }
                     continue;
                 }
@@ -701,14 +820,14 @@ async fn run_once(
                 if !catch_up.iq.is_empty() && stanza.name() == "iq" && attr(&stanza, "id") == catch_up.iq {
                     if let Some(next) = catch_up.next(&stanza, cursor.as_deref()) {
                         trace("out", &next);
-                        writer.send(&next).await?;
+                        write(&mut writer, &next).await?;
                     }
                     continue;
                 }
                 let taken = take(weak, bridge, login, &session.bound, &stanza, &catch_up.query);
                 if let Some(answer) = taken.answer {
                     trace("out", &answer);
-                    writer.send(&answer).await?;
+                    write(&mut writer, &answer).await?;
                 }
                 if let Some(id) = taken.cursor.filter(|id| cursor.as_deref() != Some(id.as_str())) {
                     with_context(weak, |_| store_sync_cursor(bridge, &id));
@@ -716,13 +835,12 @@ async fn run_once(
                 }
             }
             out = inbox.recv() => {
-                let Some(out) = out else { return Ok(()) };
-                trace("out", &out);
-                writer.send(&out).await?;
+                let Some(text) = out else { return Ok(()) };
+                write_text(&mut writer, text).await?;
             }
             out = requests.recv() => {
                 if let Some(out) = out {
-                    writer.send(&out).await?;
+                    write(&mut writer, &out).await?;
                 }
             }
             () = tokio::time::sleep(Duration::from_millis(500)) => {}
@@ -808,6 +926,27 @@ fn with_context<T>(weak: &Weak<ExecutionContextFactory>, work: impl FnOnce(&Enti
     let _entered = context.enter();
     let _authz = context.disable_authz();
     Some(work(&facade))
+}
+
+/// When the status of bridge `bridge` last changed.
+fn status_date(facade: &EntityFacade, bridge: &BridgeInfo) -> Option<jiff::Timestamp> {
+    let row = facade.find("moqui.chat.ChatBridge").and_then(|find| {
+        find.eq("chatBridgeId", Value::string(&bridge.chat_bridge_id))
+            .disable_authz()
+            .one()
+    });
+    match row {
+        Ok(row) => row
+            .and_then(|row| row.get("lastStatusDate").and_then(moqui_core::user::value_millis))
+            .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok()),
+        Err(error) => {
+            tracing::warn!(
+                "JMP client bridge {}: when its status changed was not read: {error}",
+                bridge.chat_bridge_id
+            );
+            None
+        }
+    }
 }
 
 /// The last archive id taken, kept on the bot room's mapping (`JmpServices.ensure#BotRoom`).

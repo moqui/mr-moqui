@@ -279,7 +279,12 @@ pub(crate) fn deliver_from(
     links: impl FnOnce(&DeliveryRequest) -> Result<Vec<String>, String>,
     send: impl FnOnce(&[String], &str) -> DeliveryOutcome,
 ) -> DeliveryOutcome {
-    let id = format!("moqui-{}", request.chat_bridge_delivery_id);
+    // a direct send has no delivery: its idempotency key is its own
+    let id = if request.chat_bridge_delivery_id.is_empty() {
+        request.idempotency_key.clone()
+    } else {
+        format!("moqui-{}", request.chat_bridge_delivery_id)
+    };
     // the bot room: commands to JMP's bot, the gateway itself, which takes them as the number's person's
     if request.external_room_id == BOT_ROOM {
         match holder_of(bridge, &account.number) {

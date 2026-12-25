@@ -17,7 +17,7 @@
 //! going to the session of the node that holds the account, or tried again elsewhere.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use moqui_core::service::chat_bridge::{BridgeInfo, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest};
 use moqui_lib::sync::lock;
@@ -25,7 +25,9 @@ use moqui_xmpp::minidom::Element;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use super::{jingle_of, read, redacted, stanza_of, CatchUp, JmpClientAdapter, Login, Read, Running};
+use super::{
+    hand, jingle_of, read, redacted, stanza_of, CatchUp, Handed, JmpClientAdapter, Login, Read, Running, Written,
+};
 
 fn bridge(config: serde_json::Value) -> BridgeInfo {
     BridgeInfo {
@@ -160,9 +162,16 @@ fn a_send_goes_to_the_holders_session_and_is_tried_again_where_none_runs() {
         }
     ));
     connected.store(true, Ordering::SeqCst);
+    let session = std::thread::spawn(move || {
+        let text = inbox.blocking_recv().expect("the session's outbox has it");
+        assert!(hand(&text.handed, Handed::Writing));
+        text.written.send(Written::Whole).unwrap();
+        (inbox, text.stanzas)
+    });
     let outcome = adapter.deliver(&bridge, &bot_request());
     assert!(matches!(outcome, DeliveryOutcome::Accepted { .. }), "{outcome:?}");
-    let sent = inbox.try_recv().expect("the session's outbox has it");
+    let (mut inbox, stanzas) = session.join().unwrap();
+    let sent = &stanzas[0];
     assert_eq!(sent.attr("to"), Some("cheogram.com"));
     assert_eq!(sent.attr("from"), Some("ann@example.org"));
     assert_eq!(
@@ -171,6 +180,47 @@ fn a_send_goes_to_the_holders_session_and_is_tried_again_where_none_runs() {
             .as_deref(),
         Some("balance")
     );
+    assert_eq!(sent.attr("id"), Some("moqui-D1"));
+    // a session that ends with the text in its outbox, or as it begins to write it: tried again; once some of it went,
+    // whether it all did is not known
+    for (written, uncertain) in [(None, false), (Some(Written::Not), false), (Some(Written::Part), true)] {
+        let session = std::thread::spawn(move || {
+            let text = inbox.blocking_recv().unwrap();
+            if let Some(written) = written {
+                assert!(hand(&text.handed, Handed::Writing));
+                text.written.send(written).unwrap();
+            }
+            inbox
+        });
+        let outcome = adapter.deliver(&bridge, &bot_request());
+        inbox = session.join().unwrap();
+        assert_eq!(
+            matches!(outcome, DeliveryOutcome::Uncertain { .. }),
+            uncertain,
+            "{outcome:?}"
+        );
+        assert_eq!(
+            matches!(outcome, DeliveryOutcome::Retry { .. }),
+            !uncertain,
+            "{outcome:?}"
+        );
+    }
+    // a direct send has no delivery: its idempotency key names it
+    let direct = DeliveryRequest {
+        chat_bridge_delivery_id: String::new(),
+        ..bot_request()
+    };
+    let session = std::thread::spawn(move || inbox.blocking_recv().unwrap().stanzas);
+    adapter.deliver(&bridge, &direct);
+    assert_eq!(session.join().unwrap()[0].attr("id"), Some("K1"));
+}
+
+/// A text its sender waits for no more is not written.
+#[test]
+fn a_text_given_up_is_not_written() {
+    let handed = Mutex::new(Handed::Waiting);
+    assert!(hand(&handed, Handed::GivenUp));
+    assert!(!hand(&handed, Handed::Writing));
 }
 
 fn parse(xml: &str) -> Element {
