@@ -1,13 +1,13 @@
 //! A wiki board stores each scene element as one JSON object in Yjs. Concurrent versions
 //! use distinct map keys so that Excalidraw's version order survives Yjs map conflict resolution.
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};
 use yrs::types::EntryChange;
 use yrs::updates::decoder::Decode;
-use yrs::{Any, Doc, Map, Observable, Out, ReadTxn, StateVector, Transact, Update};
+use yrs::{Any, Doc, Map, MapRef, Observable, Out, ReadTxn, StateVector, Transact, Update};
 
 pub(crate) fn limit(selector: &str, default: usize) -> usize {
     moqui_core::context::conf_env::setting(selector)
@@ -48,14 +48,42 @@ pub(crate) fn allowed_element(el: &Value) -> bool {
         )
 }
 
-/// The file ids that the board's shown image elements use.
-fn used_files(tx: &impl ReadTxn) -> std::collections::BTreeSet<String> {
-    elements(tx)
-        .iter()
-        .filter(|e| e["type"] == "image")
-        .filter_map(|e| e["fileId"].as_str().map(str::to_string))
+/// The file ids that the board's shown image elements use. Read from the elements as Yjs holds them, none made JSON: an
+/// edit of a board with many images asks this.
+fn used_files(tx: &impl ReadTxn) -> BTreeSet<String> {
+    let Some(map) = tx.get_map("elements") else {
+        return BTreeSet::new();
+    };
+    let number = |el: &HashMap<String, Any>, key: &str| match el.get(key) {
+        Some(Any::Number(number)) => number.as_f64().unwrap_or_default() as u64,
+        _ => 0,
+    };
+    // each element's winning revision, as `winners` has it: its rank, and the file it shows
+    type Rank = (u64, Reverse<u64>);
+    let mut shown: HashMap<Arc<str>, (Rank, Option<Arc<str>>)> = HashMap::new();
+    for (_, value) in map.iter(tx) {
+        let Out::Any(Any::Map(el)) = value else { continue };
+        let Some(Any::String(id)) = el.get("id") else { continue };
+        let rank = (number(&el, "version"), Reverse(number(&el, "versionNonce")));
+        if shown.get(id).is_some_and(|(had, _)| *had >= rank) {
+            continue;
+        }
+        let image = matches!(el.get("type"), Some(Any::String(kind)) if kind.as_ref() == "image");
+        let file = match el.get("fileId") {
+            Some(Any::String(file)) if image && el.get("isDeleted") != Some(&Any::Bool(true)) => Some(Arc::clone(file)),
+            _ => None,
+        };
+        shown.insert(Arc::clone(id), (rank, file));
+    }
+    shown
+        .into_values()
+        .filter_map(|(_, file)| file.map(|file| file.to_string()))
         .collect()
 }
+
+/// How many image entries an open board may hold for each image it may show: those of images taken off again go when the
+/// board is saved and closed.
+const ENTRIES_PER_IMAGE: usize = 5;
 
 /// Seed `doc` from a saved scene. A scene that is not one (no JSON, no elements, past the size limit) is refused; within
 /// one, an element with no id, an image entry that is not a page attachment, and the images past the limit are
@@ -148,6 +176,35 @@ fn attachment(file: &Any) -> bool {
     plain_name && image && !metadata.contains_key("dataURL")
 }
 
+/// The values an update puts in one of the board's maps, new or in place of another.
+struct Changed {
+    map: MapRef,
+    values: Arc<Mutex<Vec<Out>>>,
+}
+
+impl Changed {
+    const OBSERVER: &'static str = "board validation";
+
+    fn of(doc: &Doc, name: &str) -> Self {
+        let map = doc.get_or_insert_map(name);
+        let values = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&values);
+        map.observe(Self::OBSERVER, move |tx, event| {
+            let values = event.keys(tx).values().filter_map(|change| match change {
+                EntryChange::Inserted(value) | EntryChange::Updated(_, value) => Some(value.clone()),
+                EntryChange::Removed(_) => None,
+            });
+            seen.lock().unwrap_or_else(PoisonError::into_inner).extend(values);
+        });
+        Self { map, values }
+    }
+
+    fn take(self) -> Vec<Out> {
+        self.map.unobserve(Self::OBSERVER);
+        std::mem::take(&mut *self.values.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// A second Yjs document lets the server try an update without changing the canonical
 /// state or its clocks if validation fails. Healthy edits are applied incrementally to
 /// both documents. Only a refusal or an out-of-band merge requires copying the state.
@@ -161,28 +218,29 @@ pub(crate) fn validate_update(doc: &Doc, shadow: &mut Option<Doc>, bytes: &[u8])
     });
     let result = (|| {
         let update = Update::decode_v1(bytes).map_err(|e| super::Refusal::new(400, e.to_string()))?;
-        // the revisions this update adds, each under a key of its own, and any it gives another value
-        let revisions = candidate.get_or_insert_map("elements");
-        let changed = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&changed);
-        revisions.observe("board validation", move |tx, event| {
-            let values = event.keys(tx).values().filter_map(|change| match change {
-                EntryChange::Inserted(value) | EntryChange::Updated(_, value) => Some(value.clone()),
-                EntryChange::Removed(_) => None,
-            });
-            seen.lock().unwrap_or_else(PoisonError::into_inner).extend(values);
-        });
+        // what this update adds: the revisions, each under a key of its own, and the image entries, and any of either it
+        // gives another value. What the board had was held to the same rules when it came
+        let revisions = Changed::of(candidate, "elements");
+        let images = Changed::of(candidate, "files");
         let applied = candidate.transact_mut().apply_update(update);
-        revisions.unobserve("board validation");
+        let (revisions, images) = (revisions.take(), images.take());
         applied.map_err(|e| super::Refusal::new(400, e.to_string()))?;
-        for value in changed.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
+        let mut image_shown = false;
+        for value in &revisions {
             let element = match value {
-                Out::Any(ref value) => serde_json::to_value(value).unwrap_or_default(),
+                Out::Any(value) => serde_json::to_value(value).unwrap_or_default(),
                 _ => Value::Null,
             };
             if !allowed_element(&element) || !element["version"].is_number() {
                 return Err(super::Refusal::new(422, "board elements must be drawing elements"));
             }
+            image_shown |= element["type"] == "image" && element["isDeleted"] != true;
+        }
+        if images
+            .iter()
+            .any(|file| !matches!(file, Out::Any(value) if attachment(value)))
+        {
+            return Err(super::Refusal::new(422, "board images must be page attachments"));
         }
         let tx = candidate.transact();
         if let Some(app) = tx.get_map("app") {
@@ -196,13 +254,15 @@ pub(crate) fn validate_update(doc: &Doc, shadow: &mut Option<Doc>, bytes: &[u8])
         if let Some(files) = tx.get_map("files") {
             // the images in use count; an image whose element is gone stays in the map but not against the limit
             let most = limit("board@max-images", 200);
-            if files.len(&tx) as usize > most && used_files(&tx).len() > most {
-                return Err(super::Refusal::new(413, "board exceeds its image limit"));
+            let held = files.len(&tx) as usize;
+            if !images.is_empty() && held > most.saturating_mul(ENTRIES_PER_IMAGE) {
+                return Err(super::Refusal::new(
+                    413,
+                    "the board holds too many images that were taken off it: save it, close it everywhere and open it again",
+                ));
             }
-            for (_, file) in files.iter(&tx) {
-                if !matches!(file, Out::Any(ref value) if attachment(value)) {
-                    return Err(super::Refusal::new(422, "board images must be page attachments"));
-                }
+            if (image_shown || !images.is_empty()) && held > most && used_files(&tx).len() > most {
+                return Err(super::Refusal::new(413, "board exceeds its image limit"));
             }
         }
         Ok(())
@@ -699,6 +759,67 @@ mod tests {
             .unwrap();
         assert_eq!(search_text(&doc), "Final");
         assert_eq!(elements(&doc.transact()).len(), 2);
+    }
+
+    /// A board at its image limit goes on being drawn on, and one image may take another's place; one more image than
+    /// the limit is refused, and so are image entries that nothing shows, past a few for each image a board may show.
+    #[test]
+    fn a_board_at_its_image_limit_is_drawn_on_and_takes_no_more_images() {
+        let most = limit("board@max-images", 200);
+        let doc = Doc::new();
+        let file = json!({"attachmentName":"a.png","mimeType":"image/png"});
+        let picture = |n: usize, version: u64, gone: bool| {
+            json!({"id":format!("p{n}"),"type":"image","fileId":format!("f{n}"),"index":"a0","version":version,
+                "isDeleted":gone})
+        };
+        let elements: Vec<Value> = (0..most).map(|n| picture(n, 1, false)).collect();
+        let files: serde_json::Map<String, Value> = (0..most).map(|n| (format!("f{n}"), file.clone())).collect();
+        seed(
+            &doc,
+            &json!({"type":"excalidraw","elements":elements,"files":files}).to_string(),
+        )
+        .unwrap();
+        let mut candidate = None;
+        let mut edit = |elements: &[Value], files: std::ops::Range<usize>| {
+            let other = Doc::new();
+            let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+            other
+                .transact_mut()
+                .apply_update(Update::decode_v1(&state).unwrap())
+                .unwrap();
+            let before = other.transact().state_vector();
+            let (element_map, file_map) = (other.get_or_insert_map("elements"), other.get_or_insert_map("files"));
+            for el in elements {
+                let key = json!([el["id"], el["version"], 0]).to_string();
+                element_map.insert(&mut other.transact_mut(), key, any(el));
+            }
+            for n in files {
+                file_map.insert(&mut other.transact_mut(), format!("f{n}"), any(&file));
+            }
+            let update = other.transact().encode_state_as_update_v1(&before);
+            let checked = validate_update(&doc, &mut candidate, &update).map_err(|refusal| refusal.code);
+            if checked.is_ok() {
+                doc.transact_mut()
+                    .apply_update(Update::decode_v1(&update).unwrap())
+                    .unwrap();
+            }
+            checked
+        };
+        let line = json!({"id":"line","type":"line","index":"a1","version":1});
+        assert_eq!(edit(&[line], 0..0), Ok(()));
+        assert_eq!(edit(&[picture(most, 1, false)], most..most + 1), Err(413));
+        // the first image deleted, another put in its place
+        assert_eq!(edit(&[picture(0, 2, true)], 0..0), Ok(()));
+        assert_eq!(edit(&[picture(most, 1, false)], most..most + 1), Ok(()));
+        assert_eq!(used_files(&doc.transact()).len(), most);
+        // entries that nothing shows
+        assert_eq!(edit(&[], most + 1..most * ENTRIES_PER_IMAGE), Ok(()));
+        assert_eq!(
+            edit(&[], most * ENTRIES_PER_IMAGE..most * ENTRIES_PER_IMAGE + 1),
+            Err(413)
+        );
+        let line = json!({"id":"line","type":"line","index":"a1","version":2});
+        assert_eq!(edit(&[line], 0..0), Ok(()));
     }
 
     /// A saved scene keeps only the images its elements show, and tombstones for 30 days; an image entry left in the
