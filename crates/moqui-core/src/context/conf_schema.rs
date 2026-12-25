@@ -745,6 +745,7 @@ pub static CATALOG: &[Unit] = &[
     .attrs(&[
         ("request-log", Class::Restart("read once")),
         ("client-address", Class::Restart("read once")),
+        ("personal-data", Class::Restart("read once")),
     ]),
     single("report", Class::Live),
     // CalcGrid: slow-ms and max-ms are read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)

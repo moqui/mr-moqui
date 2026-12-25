@@ -2136,9 +2136,11 @@
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
         address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
         "hidden" for each IP address in a line but loopback's, and in a stored request trace, for a server that is to
-        keep none of its clients' there (a public demo); an operator needs them to see who was refused. -->
+        keep none of its clients' there (a public demo); an operator needs them to see who was refused. personal-data:
+        false masks mail addresses (all but the domain) and phone, card, account and identity numbers (all but the last
+        two digits) in the same places, by their shape. -->
     <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
-            client-address="true"/>
+            client-address="true" personal-data="true"/>
 
     <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's

@@ -488,4 +488,16 @@ function execute(op, parameters) {
   return operations[op](parameters || {}) || {}
 }
 
-;({ execute })
+/**
+ * The fields of a FormResponseAnswer for what was answered: encrypted (restrictedText) for a field that is restricted
+ * (DbFormField.isRestricted), else valueText; the other is emptied. form: a formId, or a location that names one (DbForm#id).
+ */
+function answerText(form, fieldName, value) {
+  const text = value == null ? null : String(value)
+  const formId = String(form || '').replace(/^DbForm#/, '')
+  const field = formId && !formId.includes(':')
+    ? ec.entity.find(FIELD).condition({ formId, fieldName }).useCache(true).disableAuthz().one() : null
+  return field?.isRestricted === 'Y' ? { valueText: null, restrictedText: text } : { valueText: text, restrictedText: null }
+}
+
+;({ execute, answerText })

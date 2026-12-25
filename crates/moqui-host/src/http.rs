@@ -1740,10 +1740,7 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     span.set_attribute("url.path", Value::string(&path));
     span.set_attribute("url.scheme", Value::string(if https { "https" } else { "http" }));
     span.set_attribute("server.address", Value::string(&host));
-    let kept = |text: &str| match (state.hide_addresses)() {
-        true => crate::logging::without_addresses(text).into_owned(),
-        false => text.to_string(),
-    };
+    let kept = |text: &str| crate::logging::kept_in_trace(text, (state.hide_addresses)());
     span.set_attribute("client.address", Value::string(kept(&client_ip)));
     span.set_attribute("user_agent.original", Value::string(&agent));
     let all_values = (state.all_query_values)();

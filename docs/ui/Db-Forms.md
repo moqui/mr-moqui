@@ -47,6 +47,8 @@ answered:
   `responseDate`, so a response reads as it was submitted.
 - The key fields are audit-logged (`EntityAuditLog`): a field's `title`, `isRequired`, `fieldTypeEnumId`, dates and
   `replacesFieldName`; an option's `keyValue`, `text` and dates; every field of a dependency; the form's `isDated`.
+- A field with `isRestricted` `Y` (a taxpayer's number) has its answers kept encrypted, in `FormResponseAnswer.restrictedText` in place of
+  `valueText`; `get#FormResponse` answers both alike. It counts for answers given from then on.
 - A form that is not dated reads every row with no `fromDate` as in effect, and `update#DbFormField` deletes and creates
   the field again named from its title, as it always has.
 

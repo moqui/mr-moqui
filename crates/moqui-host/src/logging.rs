@@ -26,7 +26,8 @@
 //! it lines go to stderr only.
 //!
 //! With `logging@client-address` false, as a public demo has it, no line keeps an IP address, wherever it goes
-//! ([`without_addresses`]), and neither does the trace of a request ([`addresses_hidden`]).
+//! ([`without_addresses`]), and neither does the trace of a request ([`addresses_hidden`]). With `logging@personal-data` false none
+//! keeps a mail address or a phone, card, account or identity number ([`personal`]).
 //!
 //! Events enter the factory-scoped OpenTelemetry logger; a bounded early-boot queue is
 //! drained when search attaches. Exporter instrumentation is suppressed to prevent recursion.
@@ -50,6 +51,8 @@ use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
+
+mod personal;
 
 /// Application log entries from before telemetry attaches, exported when it does; capped at `QUEUE_LIMIT`.
 const QUEUE_LIMIT: usize = 16384;
@@ -115,6 +118,8 @@ static FILES: Mutex<FileState> = Mutex::new(FileState::Pending(Vec::new()));
 /// `logging@client-address` is false: [`write_entry`] takes the addresses out of each line, and `http.rs` out of a trace. Set as the conf is known, before
 /// a listener opens.
 static HIDE_ADDRESSES: AtomicBool = AtomicBool::new(false);
+/// `logging@personal-data` is false: the same for what tells who a person is.
+static MASK_PERSONAL: AtomicBool = AtomicBool::new(false);
 /// Lines held for the files before they attach. A failed boot never attaches, so this is capped.
 const PENDING_LINE_LIMIT: usize = 20000;
 
@@ -557,6 +562,7 @@ pub fn attach_files(
 /// and boots no factory.
 pub(crate) fn attach_files_by(runtime_dir: &Path, setting: impl Fn(&str) -> String) -> Option<PathBuf> {
     HIDE_ADDRESSES.store(setting("client-address") == "false", Ordering::Relaxed);
+    MASK_PERSONAL.store(setting("personal-data") == "false", Ordering::Relaxed);
     let mut state = lock(&FILES);
     let FileState::Pending(pending) = &mut *state else {
         return None;
@@ -701,7 +707,10 @@ struct Origin {
 /// Write one entry to stderr, the taps, the files and the telemetry.
 fn write_entry(level: Level, target: &str, mut fields: Fields, origin: Origin, color: bool) {
     if HIDE_ADDRESSES.load(Ordering::Relaxed) {
-        fields.hide_addresses();
+        fields.each_text(without_addresses);
+    }
+    if MASK_PERSONAL.load(Ordering::Relaxed) {
+        fields.each_text(personal::without_personal_data);
     }
     let Origin {
         thread_name,
@@ -808,11 +817,12 @@ impl Fields {
         true
     }
 
-    fn hide_addresses(&mut self) {
+    /// Each text of the entry as `kept` leaves it.
+    fn each_text(&mut self, kept: fn(&str) -> Cow<'_, str>) {
         let texts = self.extra.iter_mut().map(|(_, value)| value);
         let error = self.error.as_mut().map(|(_, message)| message);
         for text in std::iter::once(&mut self.message).chain(texts).chain(error) {
-            let hidden = match without_addresses(text) {
+            let hidden = match kept(text) {
                 Cow::Owned(hidden) => Some(hidden),
                 Cow::Borrowed(_) => None,
             };
@@ -826,6 +836,18 @@ impl Fields {
 /// Whether `logging@client-address` is false: the trace of a request keeps no address then either.
 pub(crate) fn addresses_hidden() -> bool {
     HIDE_ADDRESSES.load(Ordering::Relaxed)
+}
+
+/// `text` for the trace of a request, as the two settings leave it: `hide_addresses` is the caller's reading of the first.
+pub(crate) fn kept_in_trace(text: &str, hide_addresses: bool) -> String {
+    let text = match hide_addresses {
+        true => without_addresses(text),
+        false => Cow::Borrowed(text),
+    };
+    match MASK_PERSONAL.load(Ordering::Relaxed) {
+        true => personal::without_personal_data(&text).into_owned(),
+        false => text.into_owned(),
+    }
 }
 
 /// What stands in a line for an address that is not kept, as in a demo's refused uses.

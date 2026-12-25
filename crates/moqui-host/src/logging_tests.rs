@@ -102,10 +102,13 @@ fn an_entry_without_addresses_has_none_in_its_fields() {
         error: Some(("error".to_string(), "203.0.113.77 closed it".to_string())),
         extra: vec![("peer".to_string(), "203.0.113.77:50122".to_string())],
     };
-    fields.hide_addresses();
+    fields.each_text(without_addresses);
     assert_eq!(fields.message, "from hidden");
     assert_eq!(fields.error.unwrap().1, "hidden closed it");
     assert_eq!(fields.extra, [("peer".to_string(), "hidden".to_string())]);
+    fields.message = "code sent to ann@example.com".to_string();
+    fields.each_text(personal::without_personal_data);
+    assert_eq!(fields.message, "code sent to •••@example.com");
 }
 
 /// ASVS 16.3.2: a refusal of a service's own code, one it adds to the messages (`ec.message.addError`) or one it throws,
