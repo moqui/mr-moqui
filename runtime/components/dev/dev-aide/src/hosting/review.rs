@@ -377,7 +377,7 @@ pub(crate) fn resolve(context: &Context, root: &Root) -> Result<Option<Json>, Li
                         "repository": repository }),
                     ));
                 }
-                Ok(_) => tried.push(format!("{} has no repository at {url} you may see", server.base)),
+                Ok(_) => tried.push(format!("{} has no repository at {asked} you may see", server.base)),
                 Err(err) => tried.push(err.to_string()),
             }
         }
