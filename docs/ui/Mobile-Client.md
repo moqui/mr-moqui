@@ -663,7 +663,7 @@ and `contact_names`.
   fraud limits and the emergency path. The Dialer is the current account's when it can call (or none can: it says
   why), the one account that can otherwise (made current); when several can and the current one cannot, the Dialer
   asks which (`call_dial_choice`, the user's pick `call_dial_from`, for two minutes and for the account it was shown
-  on), and the app never switches accounts for a number on its own. A leading `*67` or `#31#` is Hide my number: the
+  on), and the app then switches to none of them on its own. A leading `*67` or `#31#` is Hide my number: the
   Dialer takes it off and sets Hide my number. The call then is the page's, as any call the page joins. Numbers
   Android treats as emergency numbers never come here: Telecom places them on the SIM.
 - **Contacts** (`READ_CONTACTS`), read on the phone only, for the shell's page; nothing goes to the server. A phone

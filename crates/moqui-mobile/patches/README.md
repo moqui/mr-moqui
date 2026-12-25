@@ -66,6 +66,10 @@ Only the main frame can invoke the app's commands.
 - `src/android/main_pipe.rs`: a `GetUrl` answer to a caller that stopped waiting is dropped. wry unwrapped the send,
   so a URL asked from the main thread (it times out, then the main thread answers) aborted the app.
 
+These limits are Android's only: the app's own origins for the initialization scripts and the IPC, the main frame alone,
+and who gets the camera, the microphone and the location. wry's iOS side (`src/wkwebview`) is as published, so they are
+to be made there too before the app is built for iOS.
+
 `./moq android dev` and `build` stop when `cargo tree -i wry` shows a wry that is not this copy (cargo builds a wry the
 patch no longer matches from crates.io with only a warning), so a Tauri update cannot drop the patch unseen.
 
