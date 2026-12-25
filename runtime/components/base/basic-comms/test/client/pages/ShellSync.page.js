@@ -2362,6 +2362,92 @@ test("the Dialer's refresh by the shell reads the recent numbers again and leave
     }
 });
 
+// the shell's header as the desktop and the mobile app show it: its buttons by icon, with the label and the badge of each
+const headerButtons = () => Array.from(document.querySelectorAll("#shell .q-toolbar button")).map((el) => ({ el, label: el.getAttribute("aria-label"),
+    icon: (el.querySelector(".q-icon") || {}).textContent, badge: (el.querySelector(".q-badge") || {}).textContent || "" }));
+const mailButtons = () => headerButtons().filter((one) => /mail|forum/.test(one.icon));
+const counted = async (counts) => { root.onNotification({ topic: "shellCounts", message: counts }); await settle(); };
+// the theme's screens, a prop of the shell's root from the server's shellData
+const withScreens = async (shell) => { root.$.props.shellData = { apps: [], shell }; await settle(); };
+
+test("the header has one button for mail and messages where the theme has both screens: the mail screen, the two counts added up and told in its label", async () => {
+    await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+    const data = root.shellData, counts = root.shellCounts;
+    try {
+        await withScreens({ mailScreen: "/qapps/BasicComms/Inbox", messagesScreen: "/qapps/BasicComms/Inbox?view=internal" });
+        await counted({ chat: 4, email: 3, messages: 2 });
+        assert.deepEqual(root.countItems.map((item) => item.key), ["chat", "mail", "notifications"]);
+        assert.deepEqual(mailButtons().map((one) => [one.icon, one.label, one.badge]), [["mail", "Mail: 3, Messages: 2", "5"]]);
+        assert.equal(root.countItems[1].label, "Mail: 3, Messages: 2", "its tooltip");
+        // a later push
+        await counted({ email: 0, messages: { total: 120 } });
+        assert.deepEqual(mailButtons().map((one) => [one.label, one.badge]), [["Mail, Messages: 120", "99+"]]);
+        await counted({ email: 0, messages: 0 });
+        assert.deepEqual(mailButtons().map((one) => [one.label, one.badge]), [["Mail, Messages", ""]]);
+        mailButtons()[0].el.click();
+        await until(() => root.view === "mail" && root.$refs.view, "the inbox");
+        assert.equal(root.currentLinkUrl, "/qapps/BasicComms/Inbox/Mail");
+    } finally {
+        root.$.props.shellData = data;
+        root.shellCounts = counts;
+        root.goHome();
+    }
+});
+
+test("the header's mail button is Mail's or Messages' own where the theme has only that one's screen", async () => {
+    await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+    const data = root.shellData, counts = root.shellCounts;
+    try {
+        await counted({ email: 3, messages: 2 });
+        const shown = async (shell) => { await withScreens(shell); return mailButtons().map((one) => [one.icon, one.label, one.badge]); };
+        assert.deepEqual(await shown({ mailScreen: "/qapps/BasicComms/Inbox" }), [["mail", "Mail: 3", "3"]]);
+        assert.deepEqual(await shown({ messagesScreen: "/qapps/BasicComms/Inbox?view=internal" }), [["forum", "Messages: 2", "2"]]);
+        assert.equal(root.countItems[1].link, "/qapps/BasicComms/Inbox?view=internal");
+        // neither: the comms app's Inbox
+        assert.deepEqual(await shown({}), [["mail", "Mail: 3", "3"]]);
+        assert.equal(root.countItems[1].link, "/qapps/BasicComms/Inbox");
+    } finally {
+        root.$.props.shellData = data;
+        root.shellCounts = counts;
+        root.goHome();
+    }
+});
+
+// the desktop app's own page over the web tabs (crates/moqui-desktop/splash/chrome.html), with its host stood in for
+test("the strip over the web tabs has one badge for mail and messages where the app counts both, which opens the inbox beside the page", async () => {
+    const html = await (await fetch("/files/crates/moqui-desktop/splash/chrome.html")).text();
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const asks = [];
+    try {
+        const strip = frame.contentWindow;
+        strip.document.open();
+        strip.__TAURI_INTERNALS__ = { invoke: (cmd, args) => { asks.push([cmd, args]); return cmd === "browser_state" ? new Promise(() => {}) : Promise.resolve({}); } };
+        strip.document.write(html);
+        strip.document.close();
+        await until(() => strip.browserChanged, "the strip");
+        const shown = (counts) => {
+            strip.browserChanged({ tabs: [{ id: 1, title: "A page", url: "https://example.com/", refused: [], zoom: 1 }], front: 1, counts, call: null, settings: {} });
+            return Array.from(strip.document.querySelectorAll("#right button")).map((el) => [el.textContent, el.title]);
+        };
+        assert.deepEqual(shown({ chat: 4, email: 3, messages: 2 }), [["chat 4", "Show chat beside the page"], ["mail 5", "Show mail: 3, messages: 2 beside the page"]]);
+        strip.document.querySelectorAll("#right button")[1].click();
+        assert.deepEqual(clone(asks.slice(-1)), [["browser_panel", { on: true, tab: "mail" }]]);
+        assert.deepEqual(shown({ email: 0, messages: 0 }), []);
+        assert.deepEqual(shown({ email: 3 }), [["email 3", "Show email beside the page"]]);
+        assert.deepEqual(shown({ messages: 2 }), [["messages 2", "Show messages beside the page"]]);
+        // the shell beside the page opens its inbox for it, and comes back to where it was
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        root.onBrowse({ detail: { column: true, tab: "mail" } });
+        await until(() => root.view === "mail", "the inbox");
+        root.onBrowse({ detail: { column: false } });
+        await until(() => root.view === "dialer", "the view it left");
+    } finally {
+        frame.remove();
+        root.goHome();
+    }
+});
+
 test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link's unsaved chat shows the label it will have; a plain direct chat offers Start an encrypted chat, which links back; Set up this device; My devices in the shell", async () => {
     const crypto = moqui.crypto;
     const keptCrypto = { setupStatus: crypto.setupStatus, roomTrust: crypto.roomTrust, restoreBackup: crypto.restoreBackup, verifyDevice: crypto.verifyDevice,

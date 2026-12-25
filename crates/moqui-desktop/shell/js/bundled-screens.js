@@ -1688,18 +1688,25 @@ module.exports = {
         },
         serverName() { return (this.config.server && this.config.server.name) || (this.config.shell && this.config.shell.title) || 'MR Moqui'; },
         userName() { return this.config.userFullName || this.config.username || ''; },
-        // the shell's counts as m-qapps-root shows them (its keys chat, email, messages, notifications), each opening its
-        // screen: here when the shell shows it (setUrl), else in an app window
+        // the header's counts: chat, mail with messages, and notifications of the shell's counts (m-qapps-root has more buttons, in
+        // an order of its own), each opening its screen: here when the shell shows it (setUrl), else in an app window. As
+        // there, one button is for mail and messages where the theme has both screens: it opens the mail screen, the unified
+        // inbox, its badge is the two counts added up and its label tells each. With one of the two the button is that one's
         countItems() {
             const shell = (this.shellData && this.shellData.shell) || {};
             const commsRoot = String((this.config.calls && this.config.calls.appRoot) || '/qapps/BasicComms');
-            const items = [
-                { key: 'chat', icon: 'sym_o_chat', label: t('Chat'), link: commsRoot + '/Chat' },
-                { key: 'email', icon: 'sym_o_mail', label: t('Mail'), link: shell.mailScreen || commsRoot + '/Inbox' },
-                shell.messagesScreen ? { key: 'messages', icon: 'sym_o_forum', label: t('Messages'), link: shell.messagesScreen } : null,
-                { key: 'notifications', icon: 'sym_o_notifications', label: t('Notifications'), link: commsRoot }
+            const count = (key) => countOf(this.shellCounts, key);
+            const counted = (key, label) => (count(key) ? label + ': ' + count(key) : label);
+            const item = (key, icon, label, link) => ({ key, icon, label, link, count: count(key), name: counted(key, label) });
+            const both = counted('email', t('Mail')) + ', ' + counted('messages', t('Messages'));
+            return [
+                item('chat', 'sym_o_chat', t('Chat'), commsRoot + '/Chat'),
+                shell.mailScreen && shell.messagesScreen
+                    ? { key: 'mail', icon: 'sym_o_mail', label: both, link: shell.mailScreen, count: count('email') + count('messages'), name: both }
+                    : shell.messagesScreen ? item('messages', 'sym_o_forum', t('Messages'), shell.messagesScreen)
+                        : item('email', 'sym_o_mail', t('Mail'), shell.mailScreen || commsRoot + '/Inbox'),
+                item('notifications', 'sym_o_notifications', t('Notifications'), commsRoot)
             ];
-            return items.filter((item) => item).map((item) => Object.assign(item, { count: countOf(this.shellCounts, item.key) }));
         }
     },
     watch: {
@@ -1749,9 +1756,11 @@ module.exports = {
         onBrowse(event) {
             const detail = (event && event.detail) || {};
             if (detail.column) {
-                const item = detail.tab ? this.commsItems.find((one) => one.key === detail.tab) : null;
+                // the counts of mail and of messages are the mail view's, together (mail) or each alone
+                const key = detail.tab === 'email' || detail.tab === 'messages' ? 'mail' : detail.tab;
+                const item = key ? this.commsItems.find((one) => one.key === key) : null;
                 if (item && this.view !== item.view) {
-                    if (this.browseLeft == null) this.browseLeft = this.view ? location.pathname + location.search : '';
+                    if (this.browseLeft == null) this.browseLeft = this.view ? this.currentLinkUrl : '';
                     this.setUrl(item.link);
                 }
             } else if (this.browseLeft != null) {
@@ -2906,7 +2915,7 @@ module.exports = {
                                   dense: "",
                                   "no-caps": "",
                                   icon: item.icon,
-                                  "aria-label": item.count ? item.label + ': ' + item.count : item.label,
+                                  "aria-label": item.name,
                                   onClick: $event => (_ctx.setUrl(item.link))
                                 }, {
                                   default: _withCtx(() => [

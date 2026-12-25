@@ -13348,6 +13348,11 @@
             onBrowse(event) {
                 const detail = (event && event.detail) || {};
                 if (detail.column) {
+                    // mail and messages have no tab: their badge opens the screen of the header's button for them, which the
+                    // tray would cover in the column
+                    const mail = ["mail", "email", "messages"].includes(detail.tab)
+                        && this.headerCounters.find((one) => one.counts.includes("email") || one.counts.includes("messages"));
+                    if (mail) { this.closeTray(); this.setUrl(mail.url); return; }
                     // a count's key is its tab's, but for the missed calls, which the Call tab counts
                     const asked = detail.tab === "calls" ? "dialer" : detail.tab;
                     const tab = this.trayTabs.some((t) => t.key === asked) ? asked

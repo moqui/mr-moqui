@@ -640,6 +640,11 @@ test("the header's buttons: Today, Alerts, a divider, Chat, Call, and one for ma
     shown();
     vm.onBrowse({ detail: { column: true, tab: "calls" } });
     assert.deepEqual([vm.trayOpen, vm.trayTab], [true, "dialer"]);
+    // mail and messages have no tab: the screen of their button, with the drawer that would cover it shut
+    vm.onBrowse({ detail: { column: true, tab: "mail" } });
+    assert.deepEqual([went.slice(1), vm.trayOpen], [[all.mailScreen], false]);
+    vm.onBrowse({ detail: { column: true } });
+    assert.equal(vm.trayOpen, true);
     vm.onBrowse({ detail: { column: false } });
     assert.equal(vm.trayOpen, false);
 });
