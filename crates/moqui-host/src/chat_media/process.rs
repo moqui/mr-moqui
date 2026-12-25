@@ -303,6 +303,8 @@ pub(crate) fn process(ops: &dyn Ops, file: &File, left: Option<u64>) -> Media {
             }
         }
         let in_process = bytes.as_deref().map(|bytes| ops.waveform(bytes, PEAK_COUNT));
+        // the helper reads the file itself: its job waits with none of it held here
+        drop(bytes);
         match in_process {
             Some(Ok((peaks, duration_ms))) => {
                 media.peaks = peaks_text(&peaks);
