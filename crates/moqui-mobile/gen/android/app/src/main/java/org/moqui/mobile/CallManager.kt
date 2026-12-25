@@ -75,7 +75,7 @@ object CallManager {
 
     private val main = Handler(Looper.getMainLooper())
     private val calls = LinkedHashMap<String, Call>()
-    /** Calls whose end came (a `ringEnded` before its ring), with when. */
+    /** Calls whose ring's end came, with until when a ring of them is not shown ([CallRules.endedMemory]). */
     private val ended = LinkedHashMap<String, Long>()
     /** Declines, and leaves of a page that went, still being sent: the foreground service stays until they are. */
     private var sending = 0
@@ -209,14 +209,13 @@ object CallManager {
         photo: android.graphics.Bitmap? = null,
     ) {
         val now = System.currentTimeMillis()
-        ended.entries.removeAll { now - it.value > CallRules.ENDED_MEMORY_MS }
-        if (ended.containsKey("$account/$id")) {
+        if (ended["$account/$id"]?.let { it > now } == true) {
             Log.i(TAG, "The ring of $id had ended before it came")
             return
         }
         val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"])
         if (expiresAt <= now) {
-            Log.i(TAG, "The ring of $id was over before it came")
+            Log.i(TAG, "The ring of $id was over before it came (its end by the server: ${data["expiresAt"]}, the phone's clock: $now)")
             return
         }
         if (calls.containsKey(id)) return
@@ -426,14 +425,17 @@ object CallManager {
     fun ringEnded(context: Context, id: String, reason: String, account: String? = null) {
         if (!ID.matches(id)) return
         val call = calls[id]
-        if (call == null) {
-            if (account != null) ended["$account/$id"] = System.currentTimeMillis()
-            return
-        }
-        if (account != null && call.account != account) {
+        if (account != null && call != null && call.account != account) {
             Log.w(TAG, "A ring's end of $id for another account than the call's: not ended")
             return
         }
+        if (account != null) {
+            val now = System.currentTimeMillis()
+            ended.values.removeAll { it <= now }
+            val until = now + CallRules.endedMemory(reason, call != null)
+            if (until > now) ended["$account/$id"] = maxOf(until, ended["$account/$id"] ?: 0L)
+        }
+        if (call == null) return
         if (!CallRules.ringEndedEnds(call.state == State.ANSWERED, call.joined, reason)) return
         calls.remove(id)
         ringScreen?.get()?.ringOver(id, reason)

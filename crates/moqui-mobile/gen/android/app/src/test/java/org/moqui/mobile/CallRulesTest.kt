@@ -11,10 +11,27 @@ import org.junit.Test
 class CallRulesTest {
     @Test
     fun aRingEndsByTheServersTimeLeftNotThePhonesClock() {
-        assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "5"))
+        // the server's end a little past by this phone's clock, or far ahead: the time left counts
+        assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "700000"))
+        assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "90000000"))
         assertEquals(7_000L, CallRules.expiresAt(1_000_000, null, "7000"))
         assertEquals(1_000_000 + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(1_000_000, "x", null))
         assertEquals(1_000_000L, CallRules.expiresAt(1_000_000, "0", null))
+    }
+
+    @Test
+    fun aRingIsShownForMinutesAtMostAndNotLongAfterItsCall() {
+        val now = 100_000_000L
+        assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, "86400", null))
+        assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, null, "${now * 2}"))
+        assertEquals(now + 45_000, CallRules.expiresAt(now, "45", "${now - CallRules.RING_LATE_MS}"))
+        assertEquals("over", now, CallRules.expiresAt(now, "45", "${now - CallRules.RING_LATE_MS - 1}"))
+        // a call that is over rings no more; one declined or answered elsewhere rings when the user is called again
+        assertEquals(CallRules.OVER_MEMORY_MS, CallRules.endedMemory("ended", true))
+        assertEquals(CallRules.OVER_MEMORY_MS, CallRules.endedMemory("ended", false))
+        assertEquals(CallRules.ENDED_MEMORY_MS, CallRules.endedMemory("declined", false))
+        assertEquals(CallRules.ENDED_MEMORY_MS, CallRules.endedMemory("timedOut", false))
+        assertEquals(0L, CallRules.endedMemory("answered", true))
     }
 
     @Test
