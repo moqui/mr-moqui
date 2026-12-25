@@ -19,8 +19,8 @@ use std::net::IpAddr;
 
 use tauri::Url;
 
-/// Whether a web tab's frame may make a request to `url` (any request: a navigation, a subresource, a fetch). The
-/// app's own origins are out of reach: no `*.localhost` name (the app's schemes, `tauri.localhost`, the dev server's
+/// Whether a web tab's frame, or a service worker of its site, may make a request to `url` (any request: a navigation,
+/// a subresource, a fetch). The address is checked as it is written. The app's own origins are out of reach: no `*.localhost` name (the app's schemes, `tauri.localhost`, the dev server's
 /// name), and none of the ports the app's node listens on (`node_ports`, [`super::node_ports`]) at any address that is
 /// this computer's own ([`own_computer`]). The web's own schemes pass; `file:`, `chrome:` and the like do not. A DNS
 /// name is not looked up here: Chromium asks before a page of the web reaches a name at a local address, which a tab

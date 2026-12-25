@@ -65,7 +65,7 @@ and for an open-ended range it was told no length.
 
 A page may send a header the `http` crate does not take, or an address over its longest; the app goes on with either.
 
-- `src/cef_impl/request_handler.rs`: `append_header` keeps a header's bytes and leaves out one that is none, and a
+- `src/cef_impl/request_handler.rs`: `append_header` keeps a header's bytes as CEF gives them and leaves out one that is none, and a
   request whose address is not taken is answered 414.
 
 A page may use the native vault only from a window whose own document is a vault screen's
@@ -83,7 +83,8 @@ an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI s
 - `src/webview.rs`, `src/tauri_ext.rs`: `WebviewBuilderCefExt::web_content()` marks a webview as web content: its
   initialization scripts, URI scheme handlers, IPC handler and drag-drop bridge are dropped before its browser is made,
   and the browser's `extra_info` says so (`mr-moqui:web-content`). `request_filter(f)` puts every request of the
-  webview's frames past `f` first.
+  webview's frames past `f` first, by its address as it is written, and with `src/cef_impl/request_context.rs` those of
+  its profile that no browser makes (a service worker's).
 - `src/cef_impl/web_content.rs` (new), `src/cef_impl/ipc.rs`: the render process keeps the browsers whose `extra_info`
   says web content and installs no `window.ipc` in their contexts (the top document, its frames, isolated worlds). The
   browser process drops their IPC messages anyway, as their client has no IPC handler. That render process is the app's

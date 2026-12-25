@@ -368,6 +368,11 @@ wrap_with_args! {
   }
 }
 
+/// MR Moqui patch: the handler of a request that no browser makes, past `filter` alone.
+pub(crate) fn filtered(filter: Arc<crate::WebRequestFilter>) -> ResourceRequestHandler {
+  WebFilterResourceRequestHandler::build(WebFilterResourceRequestHandlerArgs { filter, next: None })
+}
+
 // MR Moqui patch: the first byte of the range a 206 response's Content-Range names (`bytes 297-408/409`).
 fn served_start(headers: &HeaderMap) -> Option<i64> {
   headers
