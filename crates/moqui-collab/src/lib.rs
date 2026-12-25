@@ -1092,8 +1092,9 @@ fn editor_name(editor: &str) -> String {
     }
 }
 
-/// An update from an editor of the document; refused when the user did not join it or may not change it.
-pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
+/// An update from an editor of the document; refused when the user did not join it or may not change it. Answers the
+/// update as the room encodes what it took, for the other editors: empty when it held all of it.
+pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal> {
     check_live(key)?;
     if text::is_key(key) {
         return text::apply(key, user_id, update);
@@ -1108,7 +1109,17 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
         Some(_) => return Err(Refusal::new(403, "you may view this page and not change it")),
         None => return Err(Refusal::new(409, format!("{key} is not open here: join it first"))),
     }
-    change(&mut room, update)?;
+    let mut taken = Vec::new();
+    if let Err(refusal) = change(&mut room, update, &mut taken) {
+        // what the document took before it stopped is in it: every editor gets that
+        if !taken.is_empty() {
+            lock(events()).push(Event::Update {
+                document_key: key.to_string(),
+                update: taken,
+            });
+        }
+        return Err(refusal);
+    }
     let grant = &room.can_edit[user_id];
     let writer = grant.writer.clone();
     if grant.meeting.is_some() {
@@ -1118,12 +1129,13 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
     room.unsaved.insert(writer.clone());
     room.last_editor = Some(writer);
     fence::note_live_change();
-    Ok(())
+    Ok(taken)
 }
 
 /// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
-/// and of what a board may hold. A refusal by these checks changes nothing.
-fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
+/// and of what a board may hold. A refusal by these checks changes nothing. `taken` is what the document took of it
+/// ([`nesting::Nesting::apply_taken`]).
+fn change(room: &mut Room, update: &[u8], taken: &mut Vec<u8>) -> Result<(), Refusal> {
     // the whole state is held in memory and written again at each flush: bounded (SEC-TLS-113)
     let max = match room.target.codec {
         Codec::Markdown => max_state_bytes(),
@@ -1151,7 +1163,7 @@ fn change(room: &mut Room, update: &[u8]) -> Result<(), Refusal> {
         } = room;
         board::validate_update(doc, board_candidate, update)?;
     }
-    let applied = room.nesting.apply(&room.doc, checked);
+    let applied = room.nesting.apply_taken(&room.doc, checked, taken);
     // counted and written also when yrs stopped part way: what it took before that is in the document
     room.state_bytes = room.state_bytes.saturating_add(update.len());
     room.dirty = true;
@@ -1225,11 +1237,14 @@ fn max_state_bytes() -> usize {
 }
 
 /// An update another server applied: into this server's room, when it has the document open. That server writes it.
-pub fn apply_remote(key: &str, update: &[u8]) {
+/// Answers what the room took of it, for this server's editors: one it refuses comes with the row, at a later tick.
+pub fn apply_remote(key: &str, update: &[u8]) -> Vec<u8> {
+    let mut taken = Vec::new();
     if text::is_key(key) {
-        return text::apply_remote(key, update);
+        text::apply_remote(key, update);
+        return taken;
     }
-    let Some(room) = room_of(key) else { return };
+    let Some(room) = room_of(key) else { return taken };
     let mut room = lock(&room);
     room.board_candidate = None;
     // held to the same roots, kinds and depth as an editor's update, so a cluster member does not get past them
@@ -1238,10 +1253,11 @@ pub fn apply_remote(key: &str, update: &[u8]) {
     let Room { doc, nesting, .. } = &mut *room;
     let applied = nesting
         .check_server(doc, shape, update)
-        .and_then(|checked| nesting.apply(doc, checked));
+        .and_then(|checked| nesting.apply_taken(doc, checked, &mut taken));
     if let Err((_, why)) = applied {
         tracing::error!("co-edited {key}: an update from another server is refused: {why}");
     }
+    taken
 }
 
 /// One more client of the document, or one fewer, only follows what the others write: it keeps nothing from being saved

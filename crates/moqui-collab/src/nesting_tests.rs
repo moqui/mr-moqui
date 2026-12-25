@@ -357,3 +357,39 @@ fn a_page_uses_a_bounded_number_of_formatting_names() {
     let update = mark("another".to_string());
     assert_eq!(take(&mut nesting, &stored, &update).unwrap_err().0, 422);
 }
+
+/// What a document takes of an update is what the other editors are given: a block it holds in part gives the rest, and
+/// one it holds gives nothing. A page that has only these ends as the document.
+#[test]
+fn what_a_document_takes_of_an_update_brings_another_to_the_same() {
+    let (author, server, reader) = (Doc::new(), Doc::new(), Doc::new());
+    let mut nesting = Nesting::default();
+    let mut send = |update: &[u8]| {
+        let mut taken = Vec::new();
+        let checked = nesting.check(&server, PAGE, update).unwrap();
+        nesting.apply_taken(&server, checked, &mut taken).unwrap();
+        if !taken.is_empty() {
+            apply(&reader, &taken);
+        }
+        taken
+    };
+    let fragment = author.get_or_insert_xml_fragment(crate::markdown::FRAGMENT);
+    let text = {
+        let mut txn = author.transact_mut();
+        fragment.push_back(&mut txn, XmlTextPrelim::new("one"))
+    };
+    let first = whole(&author);
+    assert!(!send(&first).is_empty());
+    assert!(send(&first).is_empty(), "nothing new");
+    let more = change(&author, |txn| text.insert(txn, 3, " two"));
+    // the whole of it, of which the document has the first part
+    let all = whole(&author);
+    let taken = send(&all);
+    assert!(taken.len() < all.len(), "{} of {}", taken.len(), all.len());
+    assert!(send(&more).is_empty());
+    let cut = change(&author, |txn| text.remove_range(txn, 0, 4));
+    assert!(!send(&cut).is_empty(), "a delete is told too");
+    for doc in [&server, &reader] {
+        assert_eq!(whole(doc), whole(&author));
+    }
+}

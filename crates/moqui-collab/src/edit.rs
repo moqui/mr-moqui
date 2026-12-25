@@ -126,7 +126,7 @@ pub fn edit_board(
     if written.is_empty() {
         return Ok(BoardEdit::Written(written));
     }
-    change(&mut room, &update)?;
+    change(&mut room, &update, &mut Vec::new())?;
     let editor = agent_tools::editor_key(user_id);
     if meeting.is_some() {
         // a guest of the wiki: the version is the host's, and its note names who drew
