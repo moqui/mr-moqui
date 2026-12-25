@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use super::super::client::VaultClient;
 use super::super::remote::Remote;
 use super::super::state::State;
-use super::replace_open;
+use super::{remove_open, replace_open};
 
 /// Whether `vault.rest.xml` declares `method` at `path` (under `/rest/s1/vault`).
 fn declared(method: &str, path: &str) -> bool {
@@ -198,4 +198,80 @@ fn a_used_recovery_key_is_replaced_over_the_rest_paths() {
     assert_eq!(sent["entry"]["version"], json!(2));
     assert_eq!(sent["itemKeys"][0]["item_id"], json!("i"));
     assert_eq!(sent["memberWraps"].as_array().unwrap().len(), 2);
+}
+
+/// `remove` takes a person out of an operational vault in one rotation, who left with them, and sends what such a vault
+/// needs: each item's label under the new key and a deposit key of the new version, with its private half wrapped.
+#[test]
+fn a_member_is_removed_from_an_operational_vault_over_the_rest_paths() {
+    let (mut alice, alice_public) = person("alice");
+    let people = ["bob", "carol", "dan"].map(|user| (user, person(user).1));
+    let checks: Vec<Value> = people
+        .iter()
+        .map(|(user, public)| check(&mut alice, user, public))
+        .collect();
+    let mut members =
+        vec![json!({ "user_id": "alice", "role": "manage", "key_id": "pk-alice", "public": alice_public })];
+    members.extend(people.iter().map(|(user, public)| {
+        json!({ "user_id": user, "role": "approve", "key_id": format!("pk-{user}"), "public": public })
+    }));
+    let mut call = |op: &str, args: Value| alice.call(op, args).unwrap();
+    let entry = call(
+        "key_version_first",
+        json!({ "vault_id": "v", "members": members, "key_checks": checks }),
+    );
+    call("vault_key_new", json!({ "vault_id": "v", "key_version": 1 }));
+    let wrap = call(
+        "vault_key_wrap_member",
+        json!({ "vault_id": "v", "key_version": 1, "member_user_id": "alice", "member_key_id": "pk-alice",
+                "member_public": alice_public, "key_checks": checks }),
+    );
+    let label = json!({ "item_type": "login", "binding": "service/db", "name": "Database" });
+    let sealed = call(
+        "item_seal",
+        json!({ "vault_id": "v", "item_id": "i", "key_version": 1, "revision": 1, "label": label, "body": "{}" }),
+    );
+    let deposit = call("deposit_key_new", json!({ "vault_id": "v", "key_version": 1 }));
+    call("vault_key_forget", json!({ "vault_id": "v", "key_version": 1 }));
+    let answers = json!({
+        "/recoveryKeys": { "recoveryKeyList": [] },
+        "/keyChecks": { "keyCheckList": checks },
+        "/leaseKey": { "leaseKey": null },
+        "/publicKey": { "hasKey": true, "userId": "bob" },
+        "/vaults/v": { "vault": { "keyVersion": 1, "revision": 3, "vaultKindEnumId": "VkOperational" },
+                       "entries": [entry], "wraps": [wrap], "leftUserIds": ["dan"],
+                       "depositWrappedPrivate": deposit["wrapped_private"] },
+        "/vaults/v/items": { "itemList": [{ "vaultItemId": "i", "revision": 1, "wrappedItemKey": sealed["wrapped_item_key"],
+                                            "itemKeyWrapEnumId": "VwVault", "vaultItemTypeId": "login",
+                                            "bindingKey": "service/db", "itemName": "Database" }] },
+    });
+    let posted = Posted::default();
+    let mut remote = Remote::new(&serve(answers, Arc::clone(&posted))).unwrap();
+    remove_open(&mut remote, &mut alice, &State::default(), "v", "bob.username").unwrap();
+
+    let posted = posted.lock().unwrap();
+    let [(path, sent)] = posted.as_slice() else {
+        panic!("one rotation: {posted:?}")
+    };
+    assert_eq!(path, "/vaults/v/removeMember");
+    assert_eq!((&sent["userId"], &sent["expectedRevision"]), (&json!("bob"), &json!(3)));
+    let left: Vec<&str> = sent["entry"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|member| member["user_id"].as_str())
+        .collect();
+    assert_eq!(left, ["alice", "carol"]);
+    assert!(
+        sent["deposit"].is_object() && sent["depositWrappedPrivate"].is_string(),
+        "{sent}"
+    );
+    assert_eq!(sent["memberWraps"].as_array().unwrap().len(), 2);
+    // the item opens under the new key by the label it had
+    let opened = alice.call(
+        "item_open",
+        json!({ "vault_id": "v", "item_id": "i", "key_version": 2, "revision": 1, "label": label,
+                "wrapped_item_key": sent["itemKeys"][0]["wrapped_item_key"], "sealed_body": sealed["sealed_body"] }),
+    );
+    assert_eq!(opened.unwrap()["body"], json!("{}"));
 }

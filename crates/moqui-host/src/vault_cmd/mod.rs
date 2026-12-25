@@ -69,6 +69,8 @@ Usage: moqui vault --server URL --user USERNAME <command>
                             As a manager: list a new recovery key in place of a used one (rotates the vault key)
   export-open FILE [--item ID]
                             Open an encrypted export file (Commons › Vault) here, with its password: no server
+  remove <vaultId> <username>
+                            As a manager: take a member out of a vault (rotates the vault key), and who left with them
   leave <vaultId>           Give up your access to a shared vault: its managers are told to remove you
   forget-seen <vaultId>     After the server was restored from a backup: forget what this client has seen of a vault
   leases [--vault ID]       Leases waiting for your approval and those you asked for, or one vault's leases
@@ -147,6 +149,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
         ["open", vault_id] => open(&mut remote, &mut client, vault_id, &item),
         ["codes", vault_id] => codes(&mut remote, &mut client, vault_id, watch),
         ["recovery", rest @ ..] => recovery::dispatch(&mut remote, &mut client, &user, rest),
+        ["remove", vault_id, username] => recovery::remove(&mut remote, &mut client, vault_id, username),
         ["leave", vault_id] => leave(&mut remote, vault_id),
         ["leases"] => leases(&mut remote, &vault),
         ["approve", lease_id] => approve(&mut remote, &mut client, lease_id),
