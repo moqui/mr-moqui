@@ -240,6 +240,10 @@ Who runs each, and what to do besides:
 - **`revoke#AccountAccess`** is on Admin's page of a user, for a holder of `ADMIN_IDENTITY_MANAGE`; an account with
   access the administrator lacks is refused. `kindList` narrows it, and one credential can be named alone. It does not
   close the account. Decide on what its answer names as left.
+- For one account (`revoke#OwnAccess`, `revoke#AccountAccess`) the rows of a family end in one transaction, so one that
+  the database cannot write leaves the others of its family too; the answer names the family in `failedKinds`, and the other
+  families end. Run it again once what the server log names is put right. (`revoke#AllAccess` ends rows in groups, and one
+  by one where a group fails.)
 - **`revoke#AllAccess`** is for an incident, a restore or a copy. It is run as a service, with `ADMIN_IDENTITY_MANAGE`
   and `ADMIN_IDENTITY_GLOBAL`, and names the jobs it paused. With `countOnly` it answers how many of each kind it would
   end and writes nothing. After it, follow [Incident response](Incident-Response.md):
