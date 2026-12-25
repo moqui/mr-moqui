@@ -517,9 +517,9 @@ impl LeaseRegistry {
         }
     }
 
-    /// Opens the approval on the row with the lease's private key: the approver's key is their active one and they
-    /// hold the approve role at the lease's key version (checked again here, since the row could have been written by
-    /// anyone with the database), then their signature over the lease this member signed (not the row's copy of it),
+    /// Opens the approval on the row with the lease's private key: the approver's key is their active one, they are a
+    /// member with the approve role at the lease's key version, and the member list its managers signed gives that role
+    /// to that key (checked again here, since any row could have been written by anyone with the database), then their signature over the lease this member signed (not the row's copy of it),
     /// then each item key.
     fn open_approval(&self, facade: &EntityFacade, lease_id: &str, row: &EntityValue) -> Result<(), LibError> {
         let approval = approval_of_row(row)?;
@@ -551,7 +551,21 @@ impl LeaseRegistry {
         if role != "VrApprove" {
             return Err(fail("The lease's approver does not hold the approve role in its vault"));
         }
-        let verify = crate::personal::public_of(&approver_key)?.verify;
+        let public = crate::personal::public_of(&approver_key)?;
+        let entries = crate::members::chain_entries(facade, &vault_id)?;
+        crate::members::verify_chain(&entries)?;
+        let listed = entries
+            .iter()
+            .rev()
+            .find(|entry| entry.version == key_version)
+            .and_then(|entry| entry.member(&approval.approver_user_id, &field(row, "approverKeyId")))
+            .is_some_and(|member| member.role == moqui_vault::keyversion::Role::Approve && member.public == public);
+        if !listed {
+            return Err(fail(
+                "The vault's signed member list does not give the lease's approver the approve role",
+            ));
+        }
+        let verify = public.verify;
         let mut held = lock(&self.held);
         let Some(entry) = held.get_mut(lease_id) else {
             return Err(ended());

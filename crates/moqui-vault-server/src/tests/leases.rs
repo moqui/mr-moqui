@@ -815,6 +815,46 @@ fn an_approver_does_not_approve_their_own_lease_and_a_demoted_approver_does_not_
     assert!(demoted.message().contains("approve role"), "{demoted}");
 }
 
+/// The member that holds a lease takes the approver's role from the member list the managers signed: a role that stands
+/// in the member's row alone opens nothing.
+#[test]
+fn an_approvers_role_is_the_one_the_signed_member_list_gives() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fixture = fixture(&facade, "listed");
+    let registry = LeaseRegistry::new("member-1");
+    let lease_id = ask(&registry, &facade, &fixture, &[PASSWORD]);
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.vault.VaultMember")
+            .unwrap()
+            .eq("vaultId", Value::string(&fixture.vault_id))
+            .eq("userId", Value::string(&fixture.revealer.user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("roleEnumId", Value::string("VrApprove"));
+        row.update(&facade).unwrap();
+    });
+    check_lease_key(&mut fixture.revealer);
+    open_vault(&mut fixture.revealer, &fixture.vault_id).unwrap();
+    let got = fixture
+        .revealer
+        .call("get#VaultLease", json!({ "leaseId": lease_id }))
+        .unwrap();
+    let approval = approve_in_client(&mut fixture.revealer, &got["lease"], &got["wrappedItemKeys"]).unwrap();
+    strong_login(&fixture.revealer.user, 0);
+    call(
+        "approve#VaultLease",
+        json!({ "leaseId": lease_id, "approval": approval }),
+    )
+    .unwrap();
+    let refused = registry
+        .wait_open(&facade, &lease_id, Duration::from_secs(1))
+        .unwrap_err();
+    assert!(refused.message().contains("signed member list"), "{refused}");
+}
+
 /// A lease's operation and an item's binding or name hold no control character, which could forge lines of an
 /// approver's prompt.
 #[test]
