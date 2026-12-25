@@ -149,11 +149,14 @@ struct Acted {
     /// The entity and the key its audit row is of; the seal's own are the keyring's `seal`.
     entity: &'static str,
     subject: String,
+    /// A command that writes the rows of what it did itself, one a key (`rotate`, `retire`), and whose record says why it
+    /// failed: the reasons name purposes and keys.
+    own_rows: bool,
 }
 
 impl Acted {
-    /// None for a command that changes nothing here, or keeps a record of its own (`rotate`, `retire`, `listener`,
-    /// `end-links`, `factor-recovery`).
+    /// None for a command that changes nothing here, or keeps a record of its own (`listener`, `end-links`,
+    /// `factor-recovery`).
     fn of(request: &Request) -> Option<Self> {
         let given = |text: &Option<String>| -> String {
             text.as_deref().unwrap_or_default().trim().chars().take(200).collect()
@@ -162,17 +165,20 @@ impl Acted {
             what,
             entity: moqui_core::seal::keyring::ENTITY,
             subject: "seal".to_string(),
+            own_rows: false,
         };
         let named = |command: &str, entity: &'static str| Self {
             what: format!("{command} {}", given(&request.name)),
             entity,
             subject: given(&request.name),
+            own_rows: false,
         };
         let method = || match given(&request.method).as_str() {
             "" => String::new(),
             method => format!(" --method {method}"),
         };
         let forced = if request.force { " --force" } else { "" };
+        let emergency = if request.emergency { " --emergency" } else { "" };
         Some(match request.command.as_str() {
             "init" if request.take_shares => of_seal("init --take-shares".to_string()),
             "init" if request.bundle.is_some() => of_seal("init --from".to_string()),
@@ -186,6 +192,15 @@ impl Acted {
                 ..named(&command.replace('-', " "), secrets::ENTITY)
             },
             "keyring-reset" => named("keyring-reset", moqui_core::seal::keyring::ENTITY),
+            "rotate" => Self {
+                what: format!("rotate {}{emergency}{forced}", given(&request.name)),
+                own_rows: true,
+                ..named("rotate", moqui_core::seal::keyring::ENTITY)
+            },
+            "retire" => Self {
+                own_rows: true,
+                ..named("retire", moqui_core::seal::keyring::ENTITY)
+            },
             "ssh-host-key" if !matches!(given(&request.name).as_str(), "" | "status") => Self {
                 subject: SSH_HOST_KEY.to_string(),
                 ..named("ssh-host-key", secrets::ENTITY)
@@ -195,7 +210,7 @@ impl Acted {
     }
 
     /// Record how it ended, for the peer `uid`: a line of the audit log, and a row of the audit table with `facade`,
-    /// where the database is open. Why it failed is in the operator's answer alone.
+    /// where the database is open and the command has not written its own.
     fn record(&self, facade: Option<&EntityFacade>, uid: u32, outcome: &str) {
         self.log(uid, outcome);
         if let Some(facade) = facade {
@@ -236,9 +251,10 @@ impl Acted {
         }
     }
 
-    /// How the command that gave `answer` ended.
-    fn outcome(answer: &Result<Value, Error>) -> String {
+    /// How the command that gave `answer` ended. Why another than a rotation failed is in the operator's answer alone.
+    fn outcome(&self, answer: &Result<Value, Error>) -> String {
         match answer {
+            Err(err) if self.own_rows => format!("failed: {}", err.message()),
             Err(_) => "failed".to_string(),
             Ok(answer) if answer["removed"] == Value::Bool(false) => "done, there was none".to_string(),
             Ok(answer) => match answer["failed"].as_array().map_or(0, Vec::len) {
@@ -281,7 +297,7 @@ pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Valu
     }
     let answer = command(keeper, uid, request);
     if let Some(acted) = acted {
-        let outcome = Acted::outcome(&answer);
+        let outcome = acted.outcome(&answer);
         if sealing {
             acted.log(uid, &outcome);
             if let Some(facade) = open {
@@ -289,7 +305,8 @@ pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Valu
             }
         } else {
             // a server that is not up yet has the log alone
-            acted.record(database(keeper).as_ref(), uid, &outcome);
+            let rows = database(keeper).filter(|_| answer.is_err() || !acted.own_rows);
+            acted.record(rows.as_ref(), uid, &outcome);
         }
     }
     match answer {
@@ -504,7 +521,8 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
             let emergency = request.emergency;
             let purpose = purpose.trim();
-            // an audit row for each rotation and each failure, with no value, as the Keys screen writes
+            // an audit row for each rotation, and each that failed among all, with no value, as the Keys screen writes; a
+            // rotation refused as a whole has the command's own record
             let by = format!(" by moqui operator (uid {uid})");
             let audit = |name: &str, summary: String| {
                 moqui_core::service::keys::audit_rotation(&facade, name, &format!("{summary}{by}"));
@@ -524,16 +542,10 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 // answered whole, so the client names each purpose rotated and each one that failed
                 json!({"ok": true, "rotated": done, "failed": failed})
             } else {
-                match moqui_core::seal::keyring::rotate_with(keeper, &facade, purpose, emergency, request.force) {
-                    Ok(rotated) => {
-                        audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
-                        json!({"ok": true, "rotated": [rotated]})
-                    }
-                    Err(err) => {
-                        audit(purpose, format!("rotation failed{in_emergency}: {}", err.message()));
-                        return Err(err);
-                    }
-                }
+                let rotated =
+                    moqui_core::seal::keyring::rotate_with(keeper, &facade, purpose, emergency, request.force)?;
+                audit(&rotated.purpose, format!("rotated to {}{in_emergency}", rotated.key_id));
+                json!({"ok": true, "rotated": [rotated]})
             };
             if emergency {
                 // the operator is told what to change at the providers (§3.11)
@@ -885,12 +897,13 @@ pub(super) fn accept_stopped(
     uid: u32,
 ) -> Result<Value, Error> {
     let answer = secret_name(Some(name.to_string())).and_then(|name| accept(keeper, facade.clone(), &name));
-    Acted {
+    let acted = Acted {
         what: format!("secret accept {name}"),
         entity: secrets::ENTITY,
         subject: secrets::canonical(name),
-    }
-    .record(facade.as_ref(), uid, &Acted::outcome(&answer));
+        own_rows: false,
+    };
+    acted.record(facade.as_ref(), uid, &acted.outcome(&answer));
     answer
 }
 

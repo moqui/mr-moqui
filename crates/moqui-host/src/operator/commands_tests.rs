@@ -129,6 +129,9 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
             json!({"command": "secret-put", "name": "ops-token\nx", "value": "the token's value"}),
         );
         run(&keeper, Access::Status, 9, r#"{"command":"export-seal"}"#);
+        ran(8, json!({"command": "rotate", "name": "all", "emergency": true}));
+        ran(8, json!({"command": "retire", "name": "field.1"}));
+        run(&keeper, Access::Status, 9, r#"{"command":"rotate","name":"field"}"#);
     });
     assert_eq!(
         lines,
@@ -142,6 +145,9 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
             r#"Operator command "unseal" by uid 8: failed"#,
             r#"Operator command "secret put ops-token\nx" by uid 8: failed"#,
             r#"Operator command "export-seal" by uid 9: refused, this user may run only status"#,
+            r#"Operator command "rotate all --emergency" by uid 8: failed: this server does not serve yet"#,
+            r#"Operator command "retire field.1" by uid 8: failed: this server does not serve yet"#,
+            r#"Operator command "rotate field" by uid 9: refused, this user may run only status"#,
         ]
     );
     let _ = std::fs::remove_dir_all(dir);
