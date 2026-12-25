@@ -351,8 +351,8 @@ pub(crate) fn key_note() -> &'static str {
     if withhold::floor_scope().is_none() {
         return "";
     }
-    "; this run took input under a key made for one service and keeps to what that key may do: a new message after this \
-     run has the user's full rights"
+    "; this run keeps to what a key made for one service may do, which may be why: a new message from a full sign-in, \
+     as in the browser, has the user's own rights"
 }
 
 /// An artifact a refusal may be granted through: its type and name. The refusing frame comes first, then the ones above

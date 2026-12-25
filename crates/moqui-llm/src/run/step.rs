@@ -462,7 +462,7 @@ impl OpenInput {
 pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[OpenInput]) -> Result<bool, Error> {
     if !inputs
         .iter()
-        .any(|input| matches!(input.kind.as_str(), "message" | "answer"))
+        .any(|input| matches!(input.kind.as_str(), "message" | "answer" | "decision"))
     {
         return Ok(false);
     }
