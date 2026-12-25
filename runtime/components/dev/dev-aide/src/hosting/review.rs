@@ -469,11 +469,52 @@ pub(crate) fn refresh_after_fetch(context: &Context, root: &Root) {
     if super::client::Server::all(&context.facade, &current_user()).is_empty() {
         return;
     }
-    if let Err(err) = resolve(context, root) {
-        tracing::warn!(
+    match resolve(context, root) {
+        Ok(_) => settle_reviewed(context, root),
+        Err(err) => tracing::warn!(
             "Dev AIDE: the hosted repository of {} was not asked again: {err}",
             root.label
-        );
+        ),
+    }
+}
+
+/// Ask the server of each merge request of which something is kept here whether it is done, and forget those that are
+/// ([`crate::agent::agents_file::forget_reviewed`]). After a fetch or a checkout, never in a read.
+fn settle_reviewed(context: &Context, root: &Root) {
+    use crate::agent::agents_file::{forget_reviewed, reviewed_numbers};
+    /// The most that are asked of at once, from another place among them each time.
+    const MOST: usize = 50;
+    static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if context.tier == Tier::View || moqui_core::entity::fence::active() {
+        return;
+    }
+    let git = context.git();
+    let numbers = reviewed_numbers(&git, main_tree(context, root));
+    let Some(hosted) = hosted(context, root).filter(|_| !numbers.is_empty()) else {
+        return;
+    };
+    let default = hosted.repository["defaultBranch"].as_str().unwrap_or("");
+    let from = ASKED.fetch_add(MOST, std::sync::atomic::Ordering::Relaxed) % numbers.len();
+    for number in numbers.iter().cycle().skip(from).take(numbers.len().min(MOST)) {
+        let made = match merge_request_of(&hosted, number) {
+            Ok(made) => made,
+            Err(err) => {
+                tracing::warn!("Dev AIDE: whether merge request !{number} is done was not read: {err}");
+                continue;
+            }
+        };
+        let item = item_of(&made);
+        let field = |name: &str| item[name].as_str().unwrap_or("");
+        let target = field("targetRef");
+        let target = target.strip_prefix("refs/heads/").unwrap_or(target);
+        let state = item["statusId"].as_str().or_else(|| item["state"].as_str());
+        match state {
+            Some("GmrMerged") if !default.is_empty() && target == default && !field("headCommitId").is_empty() => {
+                forget_reviewed(&git, main_tree(context, root), number, Some(field("headCommitId")));
+            }
+            Some("GmrMerged" | "GmrClosed") => forget_reviewed(&git, main_tree(context, root), number, None),
+            _ => {}
+        }
     }
 }
 
@@ -594,16 +635,6 @@ fn get_merge_request(
         detail["checkState"] = pick(&made, &["checkState"]);
     }
     detail["missing"] = pick(&made, &["missingList", "missing"]);
-    let head = detail["headCommitId"].as_str().filter(|head| !head.is_empty());
-    match (detail["state"].as_str(), head) {
-        (Some("GmrMerged"), Some(head)) => {
-            crate::agent::agents_file::forget_reviewed(&context.git(), main_tree(&context, root), &number, Some(head));
-        }
-        (Some("GmrClosed"), _) => {
-            crate::agent::agents_file::forget_reviewed(&context.git(), main_tree(&context, root), &number, None);
-        }
-        _ => {}
-    }
     let mut out = Parameters::new();
     out.insert("mergeRequest".into(), json_value(&detail));
     Ok(out)
@@ -970,15 +1001,6 @@ fn checkout_merge_request(
             short_id(&expected)
         )));
     }
-    // kept, so the files its author wrote are known as theirs while the tree holds them (crate::agent::agents_file)
-    let target = match merge_request_of(&hosted, &number) {
-        Ok(made) => item_of(&made)["targetRef"].as_str().unwrap_or("").to_string(),
-        Err(err) => {
-            tracing::warn!("Dev AIDE: where merge request !{number} goes was not read, so not kept: {err}");
-            String::new()
-        }
-    };
-    crate::agent::agents_file::keep_reviewed(&context.git(), root, &number, &head, &hosted.remote, &target)?;
     if exists {
         let ahead = context
             .git()
@@ -1012,6 +1034,8 @@ fn checkout_merge_request(
             .checked("branch")?;
         shown.push_str(&made.stderr);
     }
+    // kept before the tree holds it, so the files its author wrote are known as theirs (crate::agent::agents_file)
+    crate::agent::agents_file::keep_reviewed(&context.git(), root, &number, &head)?;
     if current != branch {
         let switched = context
             .git()
@@ -1025,6 +1049,7 @@ fn checkout_merge_request(
         "checkout-merge-request",
         json!({ "number": number, "branch": branch, "commit": head }),
     );
+    settle_reviewed(&context, root);
     let mut out = Parameters::new();
     out.insert("branch".into(), Value::string(branch));
     out.insert("headCommitId".into(), Value::string(head));
