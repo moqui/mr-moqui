@@ -118,7 +118,7 @@ A direct message to the server's radio is a line:
 | `more` | The rest of the last message that was cut, for an hour, and only while you are still in its room |
 | `help` | The lines, in one message |
 | `!status` | A chat command ([Chat-Commands](../tools/Chat-Commands.md)): it goes to your room with the node, tag 0 (as `0 status`), and the node's answer comes back as `0 <answer>` |
-| `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give |
+| `!more` | The rest of a command's answer the node cut (its `more`), which `more` alone does not give; only of a command sent from this radio |
 | `unlock 123456`, `unlock` | An admin session of this radio, with a code of your second factor, or alone when an administrator marked you trusted (not from a radio running Meshtastic without a command key: its messages carry no time) ([Chat-Commands, Admin over a mesh](../tools/Chat-Commands.md#admin-over-a-mesh)); answered here, never posted |
 | `lock`, `lock all` | End this radio's admin session; or every session of yours, with admin turned off for all your radios until you turn it on again in Settings |
 | `4821`, `no 4821` | Confirm or decline the command the node asked about (`confirm 4821: ...`), while one waits for this radio |

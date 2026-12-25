@@ -33,8 +33,10 @@
 //!   the command line's commands and `assist` on an unlocked admin session of a registered address, with a
 //!   confirmation for a changing command (§4.6, CM6: [`super::mesh_admin`], whose [`super::mesh_admin::gate`] holds
 //!   the checks).
-//! - **Answers.** One message of the node in the room, cut to the origin's text limit ([`cut`]); `more` gives the next
-//!   part, kept per room for [`MORE_KEEP_MINUTES`] (`moqui.chat.ChatCommandMore`). A refusal is one vague line
+//! - **Answers.** One message of the node in the room, which goes to a bridge only as the answer to a line that came from
+//!   there (`append#Event` `answersEventSeq`), cut to the origin's text limit ([`cut`]); `more` gives the next part, kept
+//!   per room for [`MORE_KEEP_MINUTES`] (`moqui.chat.ChatCommandMore`), over a bridge only of what was asked from the
+//!   same place ([`Node::more_open`]). A refusal is one vague line
 //!   ([`REFUSED`]); the audit row (`moqui.terminal.TerminalSession` of kind `chat`) says why.
 
 use std::collections::BTreeMap;
@@ -162,6 +164,8 @@ pub enum Origin {
     /// Through a bridge (`ChatEventExternal` `CeoInbound`), with what its adapter declares.
     Bridged {
         chat_bridge_id: String,
+        /// The room or address on the network it came from, which its answers go back to.
+        external_room_id: String,
         verified: bool,
         text_max: u32,
     },
@@ -182,6 +186,18 @@ impl Origin {
         match self {
             Origin::Local => None,
             Origin::Bridged { chat_bridge_id, .. } => Some(chat_bridge_id),
+        }
+    }
+
+    /// The bridge and the place on its network it came from; both empty for a local session.
+    fn place(&self) -> (&str, &str) {
+        match self {
+            Origin::Local => ("", ""),
+            Origin::Bridged {
+                chat_bridge_id,
+                external_room_id,
+                ..
+            } => (chat_bridge_id, external_room_id),
         }
     }
 
@@ -545,6 +561,11 @@ fn read_message(
             });
             Origin::Bridged {
                 chat_bridge_id,
+                external_room_id: inbound
+                    .values()
+                    .first()
+                    .and_then(|row| text_of(row, "externalRoomId"))
+                    .unwrap_or_default(),
                 verified: caps.as_ref().is_some_and(|caps| caps.sender_verified),
                 text_max: caps.as_ref().map_or(0, |caps| caps.text_max),
             }
@@ -578,7 +599,9 @@ fn queue_node_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return Ok(BTreeMap::new());
     };
     // an agent's run, and a command over a mesh, never post a command as its user
-    if ExecutionContext::with_current(|ec| ec.agent_origin().is_some() || ec.mesh_origin().is_some()).unwrap_or(false) {
+    if crate::user::withhold::agent_at_work().is_some()
+        || ExecutionContext::with_current(|ec| ec.mesh_origin().is_some()).unwrap_or(false)
+    {
         return Ok(BTreeMap::new());
     }
     let node = facade
@@ -695,6 +718,55 @@ struct Node<'a> {
 struct User {
     user_id: String,
     username: String,
+}
+
+impl User {
+    /// Run `work` as the user with no more than the line's own sign-in had: what a narrow credential or a narrowing
+    /// withholds, which this context carries from the request that sent the line (`queue#NodeLine`), is withheld there.
+    fn act<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
+        let origin = crate::service::pool::current_origin();
+        crate::user::as_user(&self.user_id, || {
+            if origin.is_some() {
+                ExecutionContext::with_current(|ec| ec.set_agent_origin(origin));
+            }
+            work()
+        })
+    }
+
+    /// Whether the user holds `permission`, with what is withheld from the line's sign-in left out.
+    fn holds(&self, permission: &str) -> bool {
+        self.act(|| crate::user::has_permission(permission).unwrap_or(false))
+            .unwrap_or(false)
+    }
+}
+
+/// What an answer is, for who may have the rest of it (`more`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerKind {
+    /// The node's own words, or a registered command's.
+    Registered,
+    /// The command line's commands', open only where they are.
+    CommandLine,
+}
+
+impl AnswerKind {
+    /// `ChatCommandMore.answerKind`.
+    fn id(self) -> &'static str {
+        match self {
+            AnswerKind::Registered => "registered",
+            AnswerKind::CommandLine => "commandLine",
+        }
+    }
+}
+
+/// The kept rest of an answer.
+struct Kept {
+    rest: String,
+    total: usize,
+    kind: AnswerKind,
+    /// The bridge and the place on its network its command came from, both empty for a local session.
+    bridge: String,
+    external_room: String,
 }
 
 impl Node<'_> {
@@ -917,7 +989,7 @@ impl Node<'_> {
 
     fn command(&self, user: &User, verb: &str, args: &str) {
         let registered = registered_commands();
-        let permitted = |permission: &str| crate::user::user_has_permission(&user.user_id, permission).unwrap_or(false);
+        let permitted = |permission: &str| user.holds(permission);
         match route(verb, &registered, &permitted) {
             Route::Registered(command) => {
                 let kind = super::mesh_admin::Kind::Registered {
@@ -979,7 +1051,7 @@ impl Node<'_> {
         parameters.insert("chatRoomId".to_string(), Value::string(self.room_id));
         parameters.insert("bridged".to_string(), Value::Bool(self.origin.bridge().is_some()));
         parameters.insert("commandLine".to_string(), Value::Bool(command_line));
-        let ran = crate::user::as_user(&user.user_id, || {
+        let ran = user.act(|| {
             self.mark();
             let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
             let called = crate::service::sync(&command.service_name, &parameters);
@@ -1034,7 +1106,7 @@ impl Node<'_> {
             chat_bridge_id: self.origin.bridge(),
             admin_session,
         };
-        crate::user::as_user(&user.user_id, || hook(self.factory, &call))
+        user.act(|| hook(self.factory, &call))
             .is_some_and(|answer| matches!(answer, CommandLineAnswer::Done { ok: true, .. }))
     }
 
@@ -1084,7 +1156,8 @@ impl Node<'_> {
             chat_bridge_id: self.origin.bridge(),
             admin_session,
         };
-        let open = crate::user::as_user(&user.user_id, || hook(self.factory, &probe))
+        let open = user
+            .act(|| hook(self.factory, &probe))
             .is_some_and(|answer| matches!(answer, CommandLineAnswer::Done { ok: true, .. }));
         if !open {
             refuse("the command line is not open to the user (SSH_SHELL, terminal@command-line)");
@@ -1104,7 +1177,7 @@ impl Node<'_> {
             admin_session,
         };
         // the host writes the audit row of a command it ran, as the prompt's
-        match crate::user::as_user(&user.user_id, || {
+        match user.act(|| {
             self.mark();
             hook(self.factory, &call)
         }) {
@@ -1114,7 +1187,8 @@ impl Node<'_> {
                 } else {
                     text
                 };
-                self.answer(&text, true, Some(&user.user_id));
+                let total = text.chars().count();
+                self.post_cut(&text, total, true, Some(&user.user_id), AnswerKind::CommandLine);
             }
             // the host audited the command and what it withheld: one row a command; a refusal ends an admin session
             Some(CommandLineAnswer::Withheld) => {
@@ -1204,9 +1278,23 @@ impl Node<'_> {
     }
 
     fn more(&self, user: &User) {
-        match take_more(self.facade, self.room_id, &user.user_id) {
-            Ok(Some((rest, total))) => self.post_cut(&rest, total, true, Some(&user.user_id)),
-            Ok(None) => self.answer("Nothing more.", false, Some(&user.user_id)),
+        let open = |kept: &Kept| self.more_open(user, kept);
+        match take_more(self.facade, self.room_id, &user.user_id, &open) {
+            Ok(More::Rest(kept)) => self.post_cut(&kept.rest, kept.total, true, Some(&user.user_id), kept.kind),
+            // it stays for the session it is open to, so this answer is not one of the room's
+            Ok(More::NotHere) => {
+                self.audit(
+                    Some(user),
+                    "more refused: the rest of an answer that is not open here",
+                    2,
+                );
+                self.answer(
+                    "Nothing more here: ask for the rest where the command was sent.",
+                    false,
+                    None,
+                );
+            }
+            Ok(More::None) => self.answer("Nothing more.", false, Some(&user.user_id)),
             Err(error) => {
                 tracing::error!("chat command more in room {}: {error}", self.room_id);
                 self.answer("Nothing more.", false, Some(&user.user_id));
@@ -1214,16 +1302,47 @@ impl Node<'_> {
         }
     }
 
-    /// Post an answer, cut to the origin's limit with the rest kept for `more` (for `user_id`, when there is one).
-    fn answer(&self, text: &str, preformatted: bool, user_id: Option<&str>) {
-        self.post_cut(text, text.chars().count(), preformatted, user_id);
+    /// Whether the rest `kept` may go where this line came from: over a bridge only what was asked from the same place,
+    /// and of the command line's commands only where one would run now (an unlocked admin session of the address, the
+    /// user's `SSH_SHELL`).
+    fn more_open(&self, user: &User, kept: &Kept) -> bool {
+        let (bridge, external_room) = self.origin.place();
+        if !bridge.is_empty() && (bridge != kept.bridge || external_room != kept.external_room) {
+            return false;
+        }
+        if kept.kind == AnswerKind::Registered {
+            return true;
+        }
+        let gate = self.mesh_gate(user, super::mesh_admin::Kind::CommandLine { changing: false });
+        matches!(gate, None | Some(super::mesh_admin::Gate::Run)) && user.holds("SSH_SHELL")
     }
 
-    fn post_cut(&self, text: &str, total: usize, preformatted: bool, user_id: Option<&str>) {
+    /// Post an answer, cut to the origin's limit with the rest kept for `more` (for `user_id`, when there is one).
+    fn answer(&self, text: &str, preformatted: bool, user_id: Option<&str>) {
+        self.post_cut(
+            text,
+            text.chars().count(),
+            preformatted,
+            user_id,
+            AnswerKind::Registered,
+        );
+    }
+
+    fn post_cut(&self, text: &str, total: usize, preformatted: bool, user_id: Option<&str>, kind: AnswerKind) {
         let piece = cut(text, self.origin.text_max(), total);
         if let Some(user_id) = user_id {
             let kept = match &piece.rest {
-                Some(rest) => keep_more(self.facade, self.room_id, user_id, rest, total),
+                Some(rest) => {
+                    let (bridge, external_room) = self.origin.place();
+                    let kept = Kept {
+                        rest: rest.clone(),
+                        total,
+                        kind,
+                        bridge: bridge.to_string(),
+                        external_room: external_room.to_string(),
+                    };
+                    keep_more(self.facade, self.room_id, user_id, &kept)
+                }
                 None => clear_more(self.facade, self.room_id),
             };
             if let Err(error) = kept {
@@ -1233,7 +1352,7 @@ impl Node<'_> {
                 );
             }
         }
-        if let Err(error) = post(self.room_id, &piece.shown, preformatted) {
+        if let Err(error) = post(self.room_id, &piece.shown, preformatted, Some(self.seq)) {
             tracing::error!(
                 "chat command: the node could not answer in room {}: {error}",
                 self.room_id
@@ -1336,23 +1455,25 @@ fn shell_summary(verb: &str, args: &str) -> String {
 }
 
 /// A line of the node in room `room_id`, as its answers are posted (private: no snippet, push text or search
-/// document): a mesh admin confirmation's ask.
+/// document): a mesh admin confirmation's ask, for the line `answers` of the room.
 ///
 /// # Errors
 ///
 /// Why it was not posted.
-pub fn post_node_line(room_id: &str, text: &str) -> Result<(), String> {
-    post(room_id, text, false)
+pub fn post_node_line(room_id: &str, text: &str, answers: Option<i64>) -> Result<(), String> {
+    post(room_id, text, false, answers)
 }
 
-/// A message of the node in the room.
-fn post(room_id: &str, text: &str, preformatted: bool) -> Result<(), String> {
+/// A message of the node in the room, the answer to the line `answers`: it goes to the bridge that line came through, and to
+/// no other.
+fn post(room_id: &str, text: &str, preformatted: bool, answers: Option<i64>) -> Result<(), String> {
     let mut parameters = BTreeMap::new();
     parameters.insert("chatRoomId".to_string(), Value::string(room_id));
     parameters.insert("senderUserId".to_string(), Value::string(NODE_USER_ID));
     parameters.insert("body".to_string(), Value::string(html_of(text, preformatted)));
     // an answer may hold what a command read: shown in the room only, never in a snippet, a push or the search index
     parameters.insert("privateText".to_string(), Value::Bool(true));
+    parameters.insert("answersEventSeq".to_string(), answers.map_or(Value::Null, Value::I64));
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
     // Only the server can send private text as the node. The command itself runs as its sender.
     let options = super::call::CallOptions {
@@ -1374,17 +1495,21 @@ fn post(room_id: &str, text: &str, preformatted: bool) -> Result<(), String> {
 // ---- more ----
 
 /// Keep the rest of a cut answer for the room's next `more`, in place of any kept before.
-fn keep_more(facade: &EntityFacade, room_id: &str, user_id: &str, rest: &str, total: usize) -> Result<(), LibError> {
-    let kept: String = if rest.chars().count() > MORE_KEEP_CHARS {
-        let head: String = rest.chars().take(MORE_KEEP_CHARS).collect();
+fn keep_more(facade: &EntityFacade, room_id: &str, user_id: &str, kept: &Kept) -> Result<(), LibError> {
+    let total = kept.total;
+    let rest: String = if kept.rest.chars().count() > MORE_KEEP_CHARS {
+        let head: String = kept.rest.chars().take(MORE_KEEP_CHARS).collect();
         format!("{head}\n(the answer was cut here: {total} chars in all)")
     } else {
-        rest.to_string()
+        kept.rest.clone()
     };
     let mut row = facade.make_value(MORE)?;
     row.set("chatRoomId", Value::string(room_id));
     row.set("userId", Value::string(user_id));
-    row.set("restText", Value::string(kept));
+    row.set("answerKind", Value::string(kept.kind.id()));
+    row.set("chatBridgeId", Value::string(&kept.bridge));
+    row.set("externalRoomId", Value::string(&kept.external_room));
+    row.set("restText", Value::string(rest));
     row.set("totalChars", Value::I64(i64::try_from(total).unwrap_or(i64::MAX)));
     row.set("expireDate", stamp(now_millis() + MORE_KEEP_MINUTES * 60_000));
     row.create_or_update(facade)?;
@@ -1403,27 +1528,55 @@ fn clear_more(facade: &EntityFacade, room_id: &str) -> Result<(), LibError> {
     Ok(())
 }
 
-/// The kept rest of the room's last answer to `user_id` and the whole answer's size, taken: None when there is none,
-/// it was another user's, or it expired.
-fn take_more(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Option<(String, usize)>, LibError> {
+/// What `more` finds.
+enum More {
+    /// Nothing: none kept, another user's, or past its time.
+    None,
+    /// A rest that is not open to where the line came from; it stays.
+    NotHere,
+    Rest(Kept),
+}
+
+/// The kept rest of the room's last answer to `user_id`, taken when `open` lets it.
+fn take_more(
+    facade: &EntityFacade,
+    room_id: &str,
+    user_id: &str,
+    open: &dyn Fn(&Kept) -> bool,
+) -> Result<More, LibError> {
     let Some(row) = facade
         .find(MORE)?
         .eq("chatRoomId", Value::string(room_id))
         .disable_authz()
         .one()?
     else {
-        return Ok(None);
+        return Ok(More::None);
     };
-    row.delete(facade)?;
     let fresh = millis_of(&row, "expireDate").is_some_and(|expire| expire > now_millis());
-    if !fresh || text_of(&row, "userId").as_deref() != Some(user_id) {
-        return Ok(None);
-    }
     let rest = text_of(&row, "restText").unwrap_or_default();
+    if !fresh || rest.is_empty() || text_of(&row, "userId").as_deref() != Some(user_id) {
+        row.delete(facade)?;
+        return Ok(More::None);
+    }
     let total = int_of(&row, "totalChars")
         .and_then(|total| usize::try_from(total).ok())
         .unwrap_or_else(|| rest.chars().count());
-    Ok((!rest.is_empty()).then_some((rest, total)))
+    let kept = Kept {
+        rest,
+        total,
+        kind: if text_of(&row, "answerKind").as_deref() == Some(AnswerKind::Registered.id()) {
+            AnswerKind::Registered
+        } else {
+            AnswerKind::CommandLine
+        },
+        bridge: text_of(&row, "chatBridgeId").unwrap_or_default(),
+        external_room: text_of(&row, "externalRoomId").unwrap_or_default(),
+    };
+    if !open(&kept) {
+        return Ok(More::NotHere);
+    }
+    row.delete(facade)?;
+    Ok(More::Rest(kept))
 }
 
 // ---- the framework's registered commands ----

@@ -1250,9 +1250,14 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ChatCommandMore" package="moqui.chat" runtime="true" use="transactional" cache="never">
         <description>The rest of the last chat command answer in a room that was cut to fit its network, which the room's
             next more gives: one row per room, replaced by the next answer, taken by more, ignored after expireDate (30
-            minutes) or for another user.</description>
+            minutes) or for another user. chatBridgeId and externalRoomId are where the command's line came from, empty for
+            a local session: over a bridge, more gives only what was asked from the same place. answerKind commandLine is an
+            answer of the command line's commands, whose more is gated as they are.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
+        <field name="answerKind" type="text-short"/>
+        <field name="chatBridgeId" type="id"/>
+        <field name="externalRoomId" type="text-medium"/>
         <field name="restText" type="text-very-long"/>
         <field name="totalChars" type="number-integer"><description>The whole answer's size, for the note of what is left</description></field>
         <field name="expireDate" type="date-time"/>

@@ -44,6 +44,8 @@ fn command_line(_factory: &ExecutionContextFactory, call: &CommandLineCall<'_>) 
     CommandLineAnswer::Done {
         text: if call.line.is_empty() {
             String::new()
+        } else if call.line.contains("Long") {
+            (1..=1_000).map(|n| format!("line {n}\n")).collect()
         } else {
             format!("ran {}", call.line)
         },
@@ -267,6 +269,28 @@ impl Bed {
         self.heard()
     }
 
+    /// alice's line in the room with the node, from a browser the command line is open to, and the node's answer there.
+    fn line_from_the_browser(&self, line: &str) -> String {
+        let room = self.node_room();
+        login("alice");
+        let sent = ok(
+            &format!("{CHAT}.send#Message"),
+            &[("chatRoomId", text(&room)), ("body", text(&format!("<p>{line}</p>")))],
+        );
+        let _authz = self.ctx.disable_authz();
+        ok(
+            "org.moqui.chat.ChatCommandServices.handle#NodeLine",
+            &[
+                ("chatRoomId", text(&room)),
+                ("eventSeq", text(&out_text(&sent, "eventSeq"))),
+                ("commandLinePlace", Value::Bool(true)),
+            ],
+        );
+        let (sender, answer) = self.messages(&room).last().cloned().unwrap();
+        assert_eq!(sender, "_NODE_");
+        answer
+    }
+
     /// The audit rows of `kind`, their command lines.
     fn audit_rows(&self, kind: &str) -> Vec<String> {
         let _authz = self.ctx.disable_authz();
@@ -369,6 +393,35 @@ fn an_unlocked_session_runs_a_read_at_once_and_a_change_once_confirmed() {
     // the audit names commands and targets, never arguments
     let rows = bed.audit_rows("mesh-command");
     assert!(rows.iter().all(|line| !line.contains("secret")), "{rows:?}");
+}
+
+/// The node answers where it was asked: a line of the browser there alone, with its rest; a radio's own line on that radio,
+/// and in the room as every message.
+#[test]
+fn an_answer_goes_where_its_line_came_from_and_so_does_its_rest() {
+    let bed = admin_bed();
+    let _entered = bed.ctx.enter();
+    let t = stamp_now();
+    assert_eq!(bed.command_at(t, "!status").len(), 1);
+    let answer = bed.line_from_the_browser("entity LongList");
+    assert!(answer.starts_with("line 1\n"), "{answer}");
+    bed.round(1_000);
+    assert!(bed.heard().is_empty());
+    let elsewhere = bed.command_at(t + 1, "!more");
+    assert_eq!(elsewhere.len(), 1, "{elsewhere:?}");
+    assert!(elsewhere[0].starts_with("0 Nothing more here"), "{elsewhere:?}");
+    // the browser goes on with it
+    let rest = bed.line_from_the_browser("more");
+    assert!(rest.contains("line 460\n"), "{rest}");
+    // the radio's own, in its session
+    assert_eq!(bed.command_at(t + 2, &format!("unlock {CODE}")).len(), 1);
+    assert!(bed.command_at(t + 3, "!entity LongList")[0].contains("line 1"));
+    let rest = bed.command_at(t + 4, "!more");
+    assert!(!rest[0].contains("Nothing more"), "{rest:?}");
+    // and not once it is locked
+    bed.say_at(t + 5, "lock");
+    assert_eq!(bed.heard(), vec!["Locked.".to_string()]);
+    assert!(bed.command_at(t + 6, "!more")[0].starts_with("0 Nothing more here"));
 }
 
 #[test]

@@ -1157,6 +1157,22 @@ pub fn line_of(
     }))
 }
 
+/// The message of `room_id` an accepted line (its `MeshAdminLine`) was posted as.
+fn event_of_line(facade: &EntityFacade, line: &EntityValue, room_id: &str) -> Result<Option<i64>, LibError> {
+    let (Some(bridge_id), Some(event_id)) = (text_of(line, "chatBridgeId"), text_of(line, "externalEventId")) else {
+        return Ok(None);
+    };
+    let rows = facade
+        .find("moqui.chat.ChatEventExternal")?
+        .eq("chatBridgeId", Value::string(bridge_id))
+        .eq("externalEventId", Value::string(event_id))
+        .eq("chatRoomId", Value::string(room_id))
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    Ok(rows.values().first().and_then(|row| int_of(row, "eventSeq")))
+}
+
 /// Keep the `assist` run a line started, so its approvals come back to the address as confirmations.
 pub fn note_run(facade: &EntityFacade, line_hash: &str, run_id: &str) {
     let noted = facade.find(LINE).and_then(|find| {
@@ -1436,7 +1452,9 @@ pub fn approval_requested(
             Some(approval_id),
             now,
         )?;
-        super::chat_command::post_node_line(room_id, &format!("confirm {number}: {shown}")).map_err(LibError::new)?;
+        let asked_by = event_of_line(facade, line, room_id)?;
+        super::chat_command::post_node_line(room_id, &format!("confirm {number}: {shown}"), asked_by)
+            .map_err(LibError::new)?;
         Ok(true)
     })();
     asked.unwrap_or_else(|error| {

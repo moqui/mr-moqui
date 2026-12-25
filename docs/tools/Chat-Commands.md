@@ -63,7 +63,8 @@ comes back ([below](#admin-over-a-mesh)).
 - **In:** `args` (the words after the verb), `chatRoomId`, `bridged` (the line came through a bridge: keep the answer
   short and leave out any sealed value, a key, a password or a token), `commandLine` (the command line's commands are
   open to the user here, for `help`). **Out:** `text`, plain text. An error message is the answer.
-- **It runs as the user,** with authorization on, under the service's own authorization: the registration adds no right.
+- **It runs as the user,** with authorization on, under the service's own authorization: the registration adds no right,
+  and a line sent by a narrow credential (an app password, an access token) is run with what that credential may do.
   A user calls the service as they would anywhere else, so the component's setup data grants it (the framework's own are
   granted to `ALL_USERS` and check their permission themselves). A refusal before the call (no grant of the service) is
   the vague answer.
@@ -302,10 +303,14 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
   session. A cut answer ends with what is left and the whole answer's size, `(more: 1200 of 5200 chars)`, at a line end
   where there is one.
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
-  whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept.
+  whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept. From a bridge it
+  gives only what was asked from the same radio, and of the command line's commands only inside an unlocked admin
+  session; a local session gets the rest of any, of the command line's commands with `SSH_SHELL`.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
-- What a command read is shown in the room, and goes to a network or radio the room is mapped to as its other messages
-  do: run a command whose answer should stay here in a room that has no such link. The node's answers are sent
+- **An answer goes where its line came from.** A command sent from the web or an app is answered in the room alone, and
+  neither the line nor the answer goes to a radio that follows the room; one that came over a radio is answered on
+  that radio, by its follow of the room, and shown in the room. So does what an `assist` run says, by the line that
+  started it (`append#Event` `answersEventSeq`). The node's answers are sent
   with `send#Message`'s `privateText`, so the room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
   preview or links list.
 
