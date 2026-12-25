@@ -1199,10 +1199,16 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="userAuthcFactor.get('userId') != userAccount.get('userId')">
                 <return error="true" message="Authentication Factor ${factorId} is not valid for ${userAccount.get('username')}"/></if>
 
+            <!-- the address as get#ExternalUserAuthcFactorInfo showed it among the others -->
+            <script>
+                const sendable = Array.from(factorInfo?.sendableFactors || [])
+                shownAddress = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+                    .maskedAddresses(sendable.map(factor =&gt; factor.factorOption))[sendable.findIndex(factor =&gt; factor.factorId === factorId)] ?? null
+            </script>
             <if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafEmail'"><then>
-                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId: factorId}" out-map="context"/>
+                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId: factorId, shownAddress: shownAddress}" out-map="context"/>
             </then><else-if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafSms'">
-                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeSms" in-map="{factorId: factorId}" out-map="context"/>
+                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeSms" in-map="{factorId: factorId, shownAddress: shownAddress}" out-map="context"/>
             </else-if><else>
                 <return error="true" message="Send code not supported for authc factor type ${userAuthcFactor.get('factorTypeEnumId')}"/>
             </else></if>
@@ -1214,7 +1220,9 @@ along with this software (see the LICENSE.md file). If not, see
                 including verifying factor is owned by authc username in session.
             Service to send an email with a single use code in it for verifying an email.
         </description>
-        <in-parameters><parameter name="factorId" required="true"/></in-parameters>
+        <in-parameters><parameter name="factorId" required="true"/>
+            <parameter name="shownAddress"><description>The address as the choice of a sign-in not finished showed it, for
+                the message; empty masks it.</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <parameter name="code"/>
@@ -1247,7 +1255,7 @@ along with this software (see the LICENSE.md file). If not, see
                         thruDateString: ec.l10n.format(createSuFactorOut.thruDate, null)}"/>
             </service-call>
             <set field="authCodeSentTo" from="ec.user.userId === userId ? emailAddress
-                    : ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(emailAddress)"/>
+                    : shownAddress || ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(emailAddress)"/>
             <message>Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent;
@@ -1306,7 +1314,9 @@ along with this software (see the LICENSE.md file). If not, see
             including verifying factor is owned by authc username in session.
             Service to send a SMS message with a single use code in it.
         </description>
-        <in-parameters><parameter name="factorId" required="true"/></in-parameters>
+        <in-parameters><parameter name="factorId" required="true"/>
+            <parameter name="shownAddress"><description>The address as the choice of a sign-in not finished showed it, for
+                the message; empty masks it.</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <parameter name="code"/>
@@ -1334,7 +1344,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="message" from="ec.resource.expand('UserAuthcOtpMessage', null, {code: createSuFactorOut.code})"/>
             </service-call>
             <set field="authCodeSentTo" from="ec.user.userId === userId ? contactNumber
-                    : ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(contactNumber)"/>
+                    : shownAddress || ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(contactNumber)"/>
             <message public="true" type="success">Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- TODO consider always sending email to account address to let them know a code was sent, need variation in email text for SMS

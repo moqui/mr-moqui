@@ -180,11 +180,14 @@ feature("the address a code was sent to is masked until the sign-in is finished"
         const factorId = "SIGNINCODES_SPEC_MAIL"
         capture.enable()
         try {
-            sys(() => ec.entity.makeValue(FACTOR).setAll({factorId, userId: SENT, factorTypeEnumId: "UafEmail", needsValidation: "N",
-                factorOption: "signincodes-sent@example.invalid", fromDate: 0}).create())
+            // two whose first letter and domain are the same: the message names the one sent to as the choice showed it
+            sys(() => [[factorId, "signincodes-sent"], [factorId + "_2", "sam-codes"]].forEach(([id, name]) => ec.entity.makeValue(FACTOR)
+                .setAll({factorId: id, userId: SENT, factorTypeEnumId: "UafEmail", needsValidation: "N",
+                    factorOption: name + "@example.invalid", fromDate: 0}).create()))
             ec.user.logoutUser()
             ec.user.loginUser("signincodes.sent", PASSWORD)
-            const waiting = {userId: ec.user.userId, said: said("send#ExternalAuthcCode", {factorId})}
+            const waiting = {userId: ec.user.userId, choices: Array.from(call("get#ExternalUserAuthcFactorInfo", {}).sendableFactors || [])
+                .map(row => row.factorOption).sort(), said: said("send#ExternalAuthcCode", {factorId})}
             ec.user.internalLoginUser("signincodes.sent", true)
             return {waiting, signedIn: said("send#AuthcCodeEmail", {factorId})}
         } finally {
@@ -196,7 +199,8 @@ feature("the address a code was sent to is masked until the sign-in is finished"
     },
     then({waiting, signedIn}) {
         waiting.userId == null
-        waiting.said == "Authentication code sent to s•••@example.invalid"
+        waiting.choices == ["sam•••@example.invalid", "sig•••@example.invalid"]
+        waiting.said == "Authentication code sent to sig•••@example.invalid"
         signedIn == "Authentication code sent to signincodes-sent@example.invalid"
     }
 })
