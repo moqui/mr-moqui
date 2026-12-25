@@ -729,15 +729,15 @@ fn pack_bytes(path: &Path) -> u64 {
         .fold(0, |total, file| total.saturating_add(file.len()))
 }
 
-/// Run `receive`, which brings a pack into the repository at `path`, with a flag that is set once it passes `limits`:
-/// gitoxide looks at it at each read, and a read of an ssh or `git://` remote that waits ends by it too
+/// Run `receive`, which brings a pack into the repository at `path`, and tell it to `stop` once it passes `limits`:
+/// gitoxide looks at the flag at each read, and the connection of an ssh or `git://` remote ends by it
 /// ([`crate::watched`]); it ends with an error and removes the pack it had begun. What it answered, and which limit it
 /// passed.
 fn within_limits<T>(
     path: &Path,
     until: Option<Instant>,
     limits: FetchLimits,
-    interrupt: &AtomicBool,
+    stop: &crate::watched::Stop,
     receive: impl FnOnce(&AtomicBool) -> T,
 ) -> (T, Option<String>) {
     let had = pack_bytes(path);
@@ -758,22 +758,22 @@ fn within_limits<T>(
             } else {
                 continue;
             };
-            interrupt.store(true, std::sync::atomic::Ordering::SeqCst);
+            stop.now();
             return Some(format!("it passed git-server {passed}"));
         });
-        let out = receive(interrupt);
+        let out = receive(stop.flag());
         drop(done);
         (out, watch.join().ok().flatten())
     })
 }
 
-/// The transport of an ssh or `git://` `remote` whose reads end once `stop` is set ([`crate::watched`]). None for
+/// The transport of an ssh or `git://` `remote` that ends once the fetch is told to `stop` ([`crate::watched`]). None for
 /// another scheme, whose client has a timeout for each read or reads a directory, and for ssh by a program that takes
 /// none of OpenSSH's options.
 fn watched_transport(
     repo: &gix::Repository,
     remote: &gix::Remote<'_>,
-    stop: &std::sync::Arc<AtomicBool>,
+    stop: &crate::watched::Stop,
 ) -> Result<Option<Box<dyn gix::protocol::transport::client::blocking_io::Transport + Send>>, Error> {
     let (url, version) = remote
         .sanitized_url_and_version(gix::remote::Direction::Fetch)
@@ -868,8 +868,8 @@ pub(crate) fn fetch(
             moqui_core::outbound::redacted(url)
         )));
     }
-    let interrupt = std::sync::Arc::new(AtomicBool::new(false));
-    let watched = watched_transport(&repo, &remote, &interrupt).map_err(|err| {
+    let stop = crate::watched::Stop::default();
+    let watched = watched_transport(&repo, &remote, &stop).map_err(|err| {
         Error::new(format!(
             "cannot connect to {}: {}",
             moqui_core::outbound::redacted(url),
@@ -928,7 +928,7 @@ pub(crate) fn fetch(
         }
         _ => Ok(None),
     });
-    let (outcome, passed) = within_limits(&fetched_to.path, until, limits, &interrupt, |interrupt| {
+    let (outcome, passed) = within_limits(&fetched_to.path, until, limits, &stop, |interrupt| {
         connection
             .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
             .and_then(|prepare| prepare.receive(gix::progress::Discard, interrupt))

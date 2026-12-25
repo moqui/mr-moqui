@@ -455,6 +455,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .parameters({mergeRequestId})
                 const approvals = (mr.hiddenDate ? approvalQuery.disableAuthz() : approvalQuery).call() || {}
                 const counted = Array.from(approvals.approverUserIdList || []).map(String)
+                const pushers = Array.from(approvals.pusherUserIdList || []).map(String)
                 approvalCount = counted.length
                 reviewerList = []
                 for (const reviewer of Array.from(ec.entity.find('moqui.resource.GitMergeRequestReviewer').condition('mergeRequestId', mergeRequestId)
@@ -462,7 +463,8 @@ along with this software (see the LICENSE.md file). If not, see
                     const current = reviewer.reviewedCommitId != null && reviewer.reviewedCommitId === head
                     reviewerList.push({userId: reviewer.userId, name: nameOf(reviewer.userId), statusId: reviewer.statusId,
                         requestedDate: reviewer.requestedDate, reviewedDate: reviewer.reviewedDate, reviewedCommitId: reviewer.reviewedCommitId,
-                        reviewNote: reviewer.reviewNote, ofCurrentHead: current, approvalCounts: counted.includes(String(reviewer.userId))})
+                        reviewNote: reviewer.reviewNote, ofCurrentHead: current, approvalCounts: counted.includes(String(reviewer.userId)),
+                        pushedUncovered: pushers.includes(String(reviewer.userId))})
                 }
                 // a hidden head's checks are read as the merge request is: by the application
                 let statuses = ec.service.sync().name('org.moqui.git.GitServices.get#GitCommitStatuses')

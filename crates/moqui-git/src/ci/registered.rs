@@ -395,6 +395,9 @@ pub fn claim_for(
     if super::engine::running_in(entity, &pool_id)? >= long(&pool, "maxConcurrent").unwrap_or(1).max(1) {
         return Ok(None);
     }
+    // whether the pool runs its most of runs without an owner: one answer for the poll, which changes only as this claim
+    // takes a job and ends
+    let mut unowned_full = None;
     for job in queued.iter() {
         // the pool the application named, else the pool's name
         let named = match field(job, "runnerPoolId") {
@@ -431,8 +434,14 @@ pub fn claim_for(
                 }
             }
         }
-        if super::engine::unowned_full(entity, &run, &pool)? {
-            continue;
+        if field(&run, "ownerId").is_none() {
+            let full = match unowned_full {
+                Some(full) => full,
+                None => *unowned_full.insert(super::engine::unowned_full(entity, &run, &pool)?),
+            };
+            if full {
+                continue;
+            }
         }
         let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // the runner first, by one conditional update: of two claims of one runner at once (two members, two

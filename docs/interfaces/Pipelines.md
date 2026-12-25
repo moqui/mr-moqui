@@ -803,7 +803,9 @@ deploy step left waiting), `expire#RunData`.
   job's pool name that takes the run's trust, the owner's before a shared one), checks the image against
   `allowedImages`, makes the job token and calls the host type's start service. A job with no pool, an image that is
   not allowed, a runner URL that would be plain HTTP ([set it up](#set-it-up)), or a host that does not start it is
-  an `error`. Of runs without an owner a pool runs at most `max-unowned-jobs-per-pool` jobs at once.
+  an `error`. Of runs without an owner a pool runs at most `max-unowned-jobs-per-pool` jobs at once:
+  by default half of `maxConcurrent` and one at least, so in a pool with `maxConcurrent` 1 such a run still holds the one
+  place while it runs. Give a pool that owners share two places or more.
 - **Claims are atomic across cluster members.** A job moves from one state to the next by one conditional `UPDATE`
   (`... WHERE jobRunId = ? AND statusId = ?`) whose row count says whether it applied, so of two members (or two
   threads) that start, claim, end or skip the same job only one does; the `statusId` audit log is written as an

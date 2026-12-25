@@ -532,9 +532,10 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- The push log and the git:// writes a gitECA rule listens to. recording, pending, running and failed stay. -->
+    <!-- The push log and the git:// writes a gitECA rule listens to. recording, pending, running and failed stay, and one with
+        pushersLeftOut. -->
     <service verb="clean" noun="GitUpdates" authenticate="false" transaction-timeout="600">
-        <description>Delete GitUpdate rows in ecaStatus done or none whose updateDate is older than daysToKeep
+        <description>Delete GitUpdate rows in ecaStatus done or none, but those with pushersLeftOut, whose updateDate is older than daysToKeep
             (for the clean_GitUpdates_daily ServiceJob, with authorization disabled only). A row's GitUpdateRef rows
             go first. A row that cannot be removed is logged and the others still go.</description>
         <in-parameters><parameter name="daysToKeep" type="Integer" default="90"/></in-parameters>
@@ -550,7 +551,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .disableAuthz().iterator()
                 try {
                     for (const update of updates) {
-                        if (update.ecaStatus !== "done" && update.ecaStatus !== "none") continue
+                        if ((update.ecaStatus !== "done" && update.ecaStatus !== "none") || update.pushersLeftOut === "Y") continue
                         try {
                             ec.entity.find("moqui.resource.GitUpdateRef").condition("updateId", update.updateId).disableAuthz().deleteAll()
                             ec.entity.find("moqui.resource.GitUpdate").condition("updateId", update.updateId).disableAuthz().deleteAll()

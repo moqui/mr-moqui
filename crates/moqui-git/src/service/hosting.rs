@@ -2197,7 +2197,8 @@ fn counted_approvals(
 }
 
 /// Of the users who `approved` (each with the commit they read), those who pushed a commit the merge would bring into the
-/// target that no other of these approvals covers: that is in the history of no commit another of them read.
+/// target that no other counted approval covers: that is in the history of no commit another of them read. One left out
+/// covers nothing either, so it goes on until the rest cover each other.
 fn uncovered_pushers(
     provider: &GitProvider,
     facade: &EntityFacade,
@@ -2220,79 +2221,119 @@ fn uncovered_pushers(
         .iter()
         .map(|commit| commit.id.to_string())
         .collect();
-    let mut repositories = vec![Value::string(id)];
-    repositories.extend(field(request, "sourceRepositoryId").map(Value::string));
-    let pushed = pushers_of(facade, &repositories, &brought)?;
-    let mut uncovered = Vec::new();
-    for (user, _) in approved {
-        if !pushed.values().any(|users| users.contains(user)) {
-            continue;
-        }
-        let mut covered: Vec<ObjectId> = tip.into_iter().collect();
-        for (other, read) in approved {
-            if other != user {
-                // one the store no longer has (a head pushed over since) covers nothing
-                covered.extend(
-                    ObjectId::from_hex(read.as_bytes())
-                        .ok()
-                        .and_then(|read| crate::revwalk::peel_to_commit(store, &read).ok().flatten()),
-                );
+    let mut repositories = vec![id.to_string()];
+    repositories.extend(field(request, "sourceRepositoryId").filter(|source| source != id));
+    let users: Vec<&str> = approved.iter().map(|(user, _)| user.as_str()).collect();
+    let pushed = pushers_of(provider, facade, &repositories, &brought, &users)?;
+    let mut uncovered: Vec<String> = Vec::new();
+    loop {
+        let before = uncovered.len();
+        for (user, _) in approved {
+            if uncovered.contains(user) || !pushed.values().any(|users| users.contains(user)) {
+                continue;
+            }
+            let mut covered: Vec<ObjectId> = tip.into_iter().collect();
+            for (other, read) in approved {
+                if other != user && !uncovered.contains(other) {
+                    // one the store no longer has (a head pushed over since) covers nothing
+                    covered.extend(
+                        ObjectId::from_hex(read.as_bytes())
+                            .ok()
+                            .and_then(|read| crate::revwalk::peel_to_commit(store, &read).ok().flatten()),
+                    );
+                }
+            }
+            let theirs = crate::revwalk::new_commits(store, &[head], &covered)?
+                .iter()
+                .any(|commit| {
+                    pushed
+                        .get(&commit.id.to_string())
+                        .is_some_and(|users| users.contains(user))
+                });
+            if theirs {
+                uncovered.push(user.clone());
             }
         }
-        let theirs = crate::revwalk::new_commits(store, &[head], &covered)?
-            .iter()
-            .any(|commit| {
-                pushed
-                    .get(&commit.id.to_string())
-                    .is_some_and(|users| users.contains(user))
-            });
-        if theirs {
-            uncovered.push(user.clone());
+        if uncovered.len() == before {
+            return Ok(uncovered);
         }
     }
-    Ok(uncovered)
 }
 
-/// Who pushed each of `commits` to one of `repositories` (`GitCommitPush`). One with nobody noted may be of a change whose
-/// events have still to run, which note it: it is given to each user of such a change.
+/// Who pushed each of `commits` to one of `repositories` (`GitCommitPush`). One with nobody noted is of a mirror or an
+/// import, or of a change whose note is not whole: its events have still to run or failed, or it brought more commits
+/// than are noted (`GitUpdate.pushersLeftOut`). Of such changes by one of `users` what each brought is read from its refs.
 fn pushers_of(
+    provider: &GitProvider,
     facade: &EntityFacade,
-    repositories: &[Value],
+    repositories: &[String],
     commits: &[String],
+    users: &[&str],
 ) -> Result<HashMap<String, HashSet<String>>, LibError> {
-    let _rows = rows_guard();
+    let in_repositories = || Condition::is_in("repositoryId", repositories.iter().map(Value::string).collect());
     let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
-    for chunk in commits.chunks(500) {
-        for row in facade
-            .find("moqui.resource.GitCommitPush")?
-            .condition(Condition::is_in("repositoryId", repositories.to_vec()))
-            .condition(Condition::is_in("commitId", chunk.iter().map(Value::string).collect()))
+    let changes = {
+        let _rows = rows_guard();
+        for chunk in commits.chunks(500) {
+            for row in facade
+                .find("moqui.resource.GitCommitPush")?
+                .condition(in_repositories())
+                .condition(Condition::is_in("commitId", chunk.iter().map(Value::string).collect()))
+                .list()?
+                .iter()
+            {
+                if let Some((commit, user)) = field(row, "commitId").zip(field(row, "userId")) {
+                    pushed.entry(commit).or_default().insert(user);
+                }
+            }
+        }
+        if commits.iter().all(|commit| pushed.contains_key(commit)) {
+            return Ok(pushed);
+        }
+        facade
+            .find("moqui.resource.GitUpdate")?
+            .condition(in_repositories())
+            .condition(Condition::is_in(
+                "userId",
+                users.iter().copied().map(Value::string).collect(),
+            ))
+            .condition(Condition::or(vec![
+                Condition::is_in(
+                    "ecaStatus",
+                    ["recording", "pending", "running", "failed"]
+                        .map(Value::string)
+                        .to_vec(),
+                ),
+                Condition::equals("pushersLeftOut", Value::string("Y")),
+            ]))
             .list()?
-            .iter()
-        {
-            if let Some((commit, user)) = field(row, "commitId").zip(field(row, "userId")) {
-                pushed.entry(commit).or_default().insert(user);
+    };
+    let unknown: HashSet<&String> = commits.iter().filter(|commit| !pushed.contains_key(*commit)).collect();
+    let mut found: Vec<(String, String)> = Vec::new();
+    for change in changes.iter() {
+        let Some(user) = field(change, "userId") else {
+            continue;
+        };
+        match crate::events::commits_brought(provider, facade, change) {
+            Ok(brought) => found.extend(
+                brought
+                    .into_iter()
+                    .filter(|commit| unknown.contains(commit))
+                    .map(|commit| (commit, user.clone())),
+            ),
+            // what it brought cannot be told (its commits are gone since): it may be any of them
+            Err(err) => {
+                tracing::warn!(
+                    "the commits git change {} brought were not read: {}",
+                    field(change, "updateId").unwrap_or_default(),
+                    err.message()
+                );
+                found.extend(unknown.iter().map(|commit| ((*commit).clone(), user.clone())));
             }
         }
     }
-    let unknown: Vec<&String> = commits.iter().filter(|commit| !pushed.contains_key(*commit)).collect();
-    if !unknown.is_empty() {
-        let waiting: HashSet<String> = facade
-            .find("moqui.resource.GitUpdate")?
-            .condition(Condition::is_in("repositoryId", repositories.to_vec()))
-            .condition(Condition::is_in(
-                "ecaStatus",
-                ["recording", "pending", "running"].map(Value::string).to_vec(),
-            ))
-            .list()?
-            .iter()
-            .filter_map(|update| field(update, "userId"))
-            .collect();
-        if !waiting.is_empty() {
-            for commit in unknown {
-                pushed.insert(commit.clone(), waiting.clone());
-            }
-        }
+    for (commit, user) in found {
+        pushed.entry(commit).or_default().insert(user);
     }
     Ok(pushed)
 }

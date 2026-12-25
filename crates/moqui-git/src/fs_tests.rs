@@ -615,17 +615,23 @@ fn a_fetch_past_its_time_or_size_is_told_to_stop() {
         interrupt.load(std::sync::atomic::Ordering::SeqCst)
     };
     // the packs that were there do not count
-    let (out, passed) = super::within_limits(&dir, None, limits, &AtomicBool::new(false), |interrupt| {
+    let (out, passed) = super::within_limits(&dir, None, limits, &crate::watched::Stop::default(), |interrupt| {
         std::fs::write(packs.join("new.pack"), vec![0; 50]).unwrap();
         interrupt.load(std::sync::atomic::Ordering::SeqCst)
     });
     assert!(!out && passed.is_none());
-    let (out, passed) = super::within_limits(&dir, None, limits, &AtomicBool::new(false), |interrupt| {
+    let (out, passed) = super::within_limits(&dir, None, limits, &crate::watched::Stop::default(), |interrupt| {
         std::fs::write(packs.join("newer.pack"), vec![0; 51]).unwrap();
         stopped(interrupt)
     });
     assert!(out && passed.unwrap().contains("remote-fetch-max-bytes"));
-    let (out, passed) = super::within_limits(&dir, Some(Instant::now()), limits, &AtomicBool::new(false), stopped);
+    let (out, passed) = super::within_limits(
+        &dir,
+        Some(Instant::now()),
+        limits,
+        &crate::watched::Stop::default(),
+        stopped,
+    );
     assert!(out && passed.unwrap().contains("remote-fetch-max-seconds"));
     let _ = std::fs::remove_dir_all(&dir);
 }

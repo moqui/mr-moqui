@@ -1329,7 +1329,48 @@ fn an_approval_of_who_pushed_counts_once_another_covers_the_commits() {
     rule(&[("branchRuleId", s(&rule_id)), ("excludePusherApprovals", s("Y"))]);
     // a change of the rule that does not name the setting keeps it
     rule(&[("branchRuleId", s(&rule_id)), ("allowDelete", s("Y"))]);
-    assert_eq!(counted(), (none.clone(), vec![APPROVER.to_string()]));
+    let left_out = (none.clone(), vec![APPROVER.to_string()]);
+    assert_eq!(counted(), left_out);
+    // a change whose note is not whole (more commits than are noted, or one that failed) is read from its refs; without
+    // that the commits are nobody's, as a mirror's are
+    let change = |fields: &[(&str, Value)]| {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let theirs = fixture
+            .entity
+            .find("moqui.resource.GitUpdate")
+            .unwrap()
+            .eq("repositoryId", s("review"))
+            .eq("userId", s(APPROVER));
+        let fields = fields.iter().map(|(name, value)| (name.to_string(), value.clone()));
+        assert_eq!(theirs.update_all(fields).unwrap(), 1);
+    };
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let noted = fixture.entity.find("moqui.resource.GitCommitPush").unwrap();
+        assert!(noted.eq("userId", s(APPROVER)).delete_all().unwrap() > 0);
+    }
+    assert_eq!(counted(), (vec![APPROVER.to_string()], none.clone()));
+    change(&[("pushersLeftOut", s("Y"))]);
+    assert_eq!(counted(), left_out);
+    change(&[("pushersLeftOut", Value::Null), ("ecaStatus", s("failed"))]);
+    assert_eq!(counted(), left_out);
+    let shown = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.get#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    let reviewer = &list(&shown, "reviewerList")[0];
+    let Value::Map(reviewer) = reviewer else {
+        panic!("{reviewer:?}")
+    };
+    assert_eq!(
+        reviewer.get("pushedUncovered"),
+        Some(&Value::Bool(true)),
+        "{reviewer:?}"
+    );
     let (_, errors) = call(
         &fixture,
         WRITER,

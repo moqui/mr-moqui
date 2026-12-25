@@ -276,6 +276,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="attemptCount" type="number-integer"><description>The runs of its rules, a Run again
             included</description></field>
         <field name="processedDate" type="date-time"/>
+        <field name="pushersLeftOut" type="text-indicator"><description>Y when not every commit it brought has its
+            GitCommitPush: there were more than git-server eca-max-commits, or the note failed. Who pushed those is read
+            from this row, so clean#GitUpdates keeps it</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="many" related="moqui.resource.GitUpdateRef" short-alias="refs"><key-map field-name="updateId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>

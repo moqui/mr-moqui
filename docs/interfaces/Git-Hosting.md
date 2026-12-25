@@ -588,7 +588,7 @@ node, or the first merge request hidden there, counts at once.
   repository, for the commits the caller reads by id: `pusherList`, each `commitId`, `userId`, `username`,
   `updateId` and `pushDate`, from `moqui.resource.GitCommitPush` by its key. A row is the user of the first push or
   write (a `GitUpdate` with a user) whose refs reached the commit, written with the change's events, for at most
-  `eca-max-commits` commits a change. A commit that came by a mirror fetch or an import, or before this was kept,
+  `eca-max-commits` commits a change (a `GitUpdate` that brought more has `pushersLeftOut`). A commit that came by a mirror fetch or an import, or before this was kept,
   has none.
 
 ### Refs, compare and merge
@@ -754,8 +754,10 @@ A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts w
 ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
 to requested), `excludePusherApprovals` (off by default: the approval of a user who pushed commits the merge would bring
-counts only once another counted reviewer has approved a head that holds these commits; who pushed a commit is
-`GitCommitPush`'s user), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
+counts only once another reviewer whose approval counts has approved a head that holds these commits; use it with
+`dismissStaleApprovals`, without which an approval of an earlier head still counts for commits pushed after it; who pushed
+a commit is `GitCommitPush`'s user, or read from the change itself where that note is not whole; nobody pushed one of a
+mirror or an import), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
 and only they merge a merge request while no rule of the ref asks for an approval; with `requiredApprovals` 1 or more
 anyone with the update right merges one that has its approvals).
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes

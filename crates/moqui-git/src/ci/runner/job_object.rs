@@ -27,7 +27,8 @@ use windows_sys::Win32::System::JobObjects::{
 pub(super) struct StepProcesses(Option<OwnedHandle>);
 
 impl StepProcesses {
-    /// Take in `child`, just started, and what it starts from now on. A shell that ended already is in none.
+    /// Take in `child`, just started, and what it starts from now on: what the shell started in the instant before it was
+    /// taken in is not held. A shell that ended already is in none.
     pub(super) fn of(child: &mut Child) -> Self {
         match holding(child) {
             Ok(job) => Self(Some(job)),
