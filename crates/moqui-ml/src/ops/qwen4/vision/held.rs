@@ -69,8 +69,7 @@ pub struct Vision {
     tower: OnceLock<Tower>,
     loading: Mutex<()>,
     named: Mutex<VecDeque<Named>>,
-    /// How much longer an image takes on this CPU than on the one [`cpu_seconds`] is of.
-    pace: Mutex<f64>,
+    pace: Pace,
 }
 
 /// An image named: its identity and grid, and its pixels where they were just prepared.
@@ -90,7 +89,7 @@ impl Vision {
             tower: OnceLock::new(),
             loading: Mutex::new(()),
             named: Mutex::default(),
-            pace: Mutex::new(1.0),
+            pace: Pace::default(),
         };
         if matches!(vision.place, VisionPlace::Kept(_)) {
             vision.tower()?;
@@ -204,10 +203,8 @@ impl Vision {
         let encoded = tower.go_on(encoding, turn.map(|turn| started + turn), watch)?;
         work.spent += started.elapsed();
         let Some(encoded) = encoded else { return Ok(None) };
-        // a small image's time is mostly not the tower's blocks, and says nothing of a large one's
-        if self.place == VisionPlace::Cpu && work.tokens >= PACE_TOKENS {
-            let pace = work.spent.as_secs_f64() / cpu_seconds(work.tokens);
-            *self.pace.lock().unwrap_or_else(PoisonError::into_inner) = pace;
+        if self.place == VisionPlace::Cpu {
+            self.pace.took(work.tokens, work.spent);
         }
         on_host(encoded).map(Some)
     }
@@ -215,8 +212,31 @@ impl Vision {
     /// About how long an image of `tokens` takes where the tower runs on the CPU, by the last one it encoded here; `None`
     /// on a GPU, where it is a second or two.
     pub fn seconds(&self, tokens: usize) -> Option<f64> {
-        let pace = *self.pace.lock().unwrap_or_else(PoisonError::into_inner);
-        (self.place == VisionPlace::Cpu).then(|| cpu_seconds(tokens) * pace)
+        (self.place == VisionPlace::Cpu).then(|| self.pace.seconds(tokens))
+    }
+}
+
+/// How long a tower's images take on this CPU: by [`cpu_seconds`], and how much longer than that its last one took.
+pub(crate) struct Pace(Mutex<f64>);
+
+impl Default for Pace {
+    fn default() -> Pace {
+        Pace(Mutex::new(1.0))
+    }
+}
+
+impl Pace {
+    /// An image of `tokens` took `spent`. A small one's time is mostly not the tower's blocks, and says nothing of a
+    /// large one's.
+    pub(crate) fn took(&self, tokens: usize, spent: Duration) {
+        if tokens >= PACE_TOKENS {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = spent.as_secs_f64() / cpu_seconds(tokens);
+        }
+    }
+
+    /// About how long one of `tokens` takes.
+    pub(crate) fn seconds(&self, tokens: usize) -> f64 {
+        cpu_seconds(tokens) * *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
