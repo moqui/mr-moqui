@@ -479,6 +479,10 @@ feature("an EmailServer a mail account owns is no relay on any path, and a relay
                 }
             })
             out.newRelayRead = get("relay", ids.newRelay)
+            out.oauthNew = invoke(C + "store#Connection", {adapterKey: "mailOAuth", values: {clientId: "x"}})
+        })
+        // a printer of no organization is all organizations', where a component says whose it is: an instance administrator's
+        as("john.doe", () => {
             out.printer = invoke(C + "store#Connection", {
                 adapterKey: "printer",
                 values: {
@@ -489,7 +493,6 @@ feature("an EmailServer a mail account owns is no relay on any path, and a relay
                 }
             })
             out.printerTest = test("printer", ids.printer)
-            out.oauthNew = invoke(C + "store#Connection", {adapterKey: "mailOAuth", values: {clientId: "x"}})
         })
         out.ownedRow = one(SERVER, {emailServerId: ids.owned}).getMap()
         out.relayRow = one(SERVER, {emailServerId: ids.relay}).getMap()
