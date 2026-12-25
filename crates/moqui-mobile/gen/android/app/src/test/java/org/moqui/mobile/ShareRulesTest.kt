@@ -33,7 +33,7 @@ class ShareRulesTest {
         assertTrue(ShareRules.refused("content", "10@$own.fileprovider", own, null, false, 10, true))
         assertTrue(ShareRules.refused("content", "0@com.android.contacts", own, "com.android.providers.contacts", false, 0, true))
         // no id before the @, and none that Android would read
-        for (odd in listOf("@media", "x@media", "10@", "1@2@media")) assertTrue(odd, ShareRules.refused("content", odd, own, null, false, 0, true))
+        for (odd in listOf("@media", "x@media", "-2@media", "10@", "1@2@media")) assertTrue(odd, ShareRules.refused("content", odd, own, null, false, 0, true))
         assertEquals(Pair(10, "media"), ShareRules.userOf("10@media"))
         assertEquals(Pair(null, "media"), ShareRules.userOf("media"))
     }

@@ -53,12 +53,12 @@ object ShareRules {
 
     /**
      * The user id an authority names (`10@<authority>`, null for none) and the authority alone, as Android reads it;
-     * null when what is before the last `@` is no id.
+     * null when what is before the last `@` is no user's id (0 or above).
      */
     fun userOf(authority: String): Pair<Int?, String>? {
         val at = authority.lastIndexOf('@')
         if (at < 0) return Pair(null, authority)
-        val user = authority.substring(0, at).toIntOrNull() ?: return null
+        val user = authority.substring(0, at).toIntOrNull()?.takeIf { it >= 0 } ?: return null
         return Pair(user, authority.substring(at + 1))
     }
 
