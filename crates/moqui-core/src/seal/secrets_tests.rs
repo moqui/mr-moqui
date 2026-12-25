@@ -442,3 +442,61 @@ fn a_name_the_store_keeps_is_a_secret_name() {
     assert!(is_secret_name("tls-key/example.com") && is_secret_name(EDGE_MEMBER_KEY));
     assert!(!is_secret_name("secrets-test-plain-setting"));
 }
+
+/// A read of the stored secrets takes no second connection of the pool in a transaction that has one, so transactions
+/// that hold every connection still read them; one that can only roll back has them read apart.
+#[test]
+fn the_secrets_are_read_on_the_connection_the_transaction_has() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    // one connection for a transaction, and one for a transaction of its own inside it
+    let facade = crate::testing::open_with_row_locks(&[], 3);
+    write_to(&keeper, Some(&facade), "ops-token", "the value").unwrap();
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    let read = || {
+        assert_eq!(
+            read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+            Some("the value")
+        );
+        let row = row_value(&keeper, &facade, "ops-token").unwrap().unwrap();
+        assert_eq!(row.as_str(), "the value");
+    };
+    // each of the pool's connections is held
+    tx.run(TransactionAttribute::ForceNew, None, || {
+        tx.run(TransactionAttribute::ForceNew, None, || {
+            tx.run(TransactionAttribute::ForceNew, None, || {
+                read();
+                Ok(())
+            })
+        })
+    })
+    .unwrap();
+    let ended = tx.run(TransactionAttribute::ForceNew, None, || {
+        tx.set_rollback_only("the work of this transaction is given up")?;
+        read();
+        Ok(())
+    });
+    assert!(ended.is_err(), "rolled back");
+}
+
+/// A transaction that reads one snapshot takes a secret that was put after it began for neither an earlier one nor a
+/// missing one.
+#[test]
+fn a_transaction_with_a_snapshot_reads_the_secrets_seal_json_names() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open_snapshot_reads();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    tx.run(TransactionAttribute::ForceNew, None, || {
+        assert!(row(&facade, "ops-token").is_some(), "the snapshot is taken");
+        write_to(&keeper, Some(&facade), "ops-token", "the second").unwrap();
+        write_to(&keeper, Some(&facade), "new-token", "a new one").unwrap();
+        for (name, value) in [("ops-token", "the second"), ("new-token", "a new one")] {
+            assert_eq!(read_again(&keeper, &facade, name).unwrap().as_deref(), Some(value));
+            assert_eq!(row_value(&keeper, &facade, name).unwrap().unwrap().as_str(), value);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
