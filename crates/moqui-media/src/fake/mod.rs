@@ -63,6 +63,8 @@ pub struct FakeMediaConfig {
     pub decoders: Vec<String>,
     pub encoders: Vec<String>,
     pub hwaccels: Vec<String>,
+    /// What does not hold it, as its hello says.
+    pub missing: Vec<String>,
     /// A probe's answer.
     pub info: MediaInfo,
     /// A thumbnail's size.
@@ -100,6 +102,7 @@ impl Default for FakeMediaConfig {
                 "mjpeg",
             ]),
             hwaccels: Vec::new(),
+            missing: Vec::new(),
             info: MediaInfo {
                 container: "matroska,webm".to_string(),
                 duration_ms: Some(12_000),
@@ -337,6 +340,7 @@ impl FakeMedia {
                         .cloned()
                         .collect(),
                     presets,
+                    missing: config.missing.clone(),
                 }));
             }
             Command::Cancel => {

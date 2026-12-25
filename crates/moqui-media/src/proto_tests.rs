@@ -231,6 +231,7 @@ fn every_helper_line_round_trips() {
         encoders: vec!["libvpx-vp9".to_string(), "libopus".to_string()],
         hwaccels: vec!["vaapi".to_string()],
         presets: Preset::BUILT_IN.iter().map(Preset::name).collect(),
+        missing: vec!["not held to its roots by Landlock".into()],
     }));
     reply_round_trip(FromHelper::Progress(Progress {
         job: 4,

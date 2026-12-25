@@ -556,17 +556,20 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
             Some("helper")
         );
         // the readiness check names it under Needs attention
-        let (state, reason, message) = readiness_of(&MediaStatus {
-            built: true,
-            enabled: true,
-            program: "moqui-gpl-helper".to_string(),
-            pool: Some(PoolStatusView {
-                state: status.state.clone(),
-                reason: status.reason.clone(),
-                ..PoolStatusView::default()
-            }),
-            settings: None,
-        });
+        let (state, reason, message) = readiness_of(
+            &MediaStatus {
+                built: true,
+                enabled: true,
+                program: "moqui-gpl-helper".to_string(),
+                pool: Some(PoolStatusView {
+                    state: status.state.clone(),
+                    reason: status.reason.clone(),
+                    ..PoolStatusView::default()
+                }),
+                settings: None,
+            },
+            true,
+        );
         assert_eq!((state, reason), ("warning", Some("NO_HELPER")));
         assert!(message.contains("no media helper answers"), "{message}");
     }
@@ -581,7 +584,36 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
             enabled,
             ..MediaStatus::default()
         };
-        assert_eq!(readiness_of(&status).0, "ready");
+        assert_eq!(readiness_of(&status, true).0, "ready");
+    }
+}
+
+/// What does not hold the helper goes from its hello to the readiness check: told anywhere, and in production to attend to.
+#[test]
+fn what_does_not_hold_the_helper_is_a_warning_in_production() {
+    let fake = fake(|config| config.missing = vec!["not held to its roots by Landlock".to_string()]);
+    let pool = start(&fake, config());
+    assert_eq!(pool.settle(WAIT), Availability::Ready);
+    let status = |missing: bool| {
+        let mut view = super::view(pool.status());
+        if !missing {
+            view.missing.clear();
+        }
+        MediaStatus {
+            built: true,
+            enabled: true,
+            pool: Some(view),
+            ..MediaStatus::default()
+        }
+    };
+    for (missing, production, expected) in [
+        (true, true, ("warning", Some("HELPER_NOT_HELD"))),
+        (true, false, ("ready", None)),
+        (false, true, ("ready", None)),
+    ] {
+        let (state, reason, message) = readiness_of(&status(missing), production);
+        assert_eq!((state, reason), expected);
+        assert_eq!(message.contains("by Landlock"), missing, "{message}");
     }
 }
 

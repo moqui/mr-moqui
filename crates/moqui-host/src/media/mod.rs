@@ -322,6 +322,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
         encoders: hello.encoders,
         hwaccels: hello.hwaccels,
         presets: hello.presets,
+        missing: hello.missing,
         workers: status.workers,
         ready_workers: status.ready_workers,
         running: status.running,

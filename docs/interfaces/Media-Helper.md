@@ -63,8 +63,10 @@ Each line is checked after it is read and refused as a field error when it break
   limit (`memory_limit_mb`, above 0, which it sets on itself where the system allows), the threads a job may use
   (`threads`, 1 to 256, from `media@threads`; left out for FFmpeg's own count) and the admin's presets.
 - **The helper answers `hello`**: the version agreed on (the highest both speak), its name and version, its FFmpeg's
-  version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed, and
-  the presets it makes. When the ranges do not meet it answers an `error` of code `version` and ends with exit code 2.
+  version, the decoders and encoders its build has, the hardware accelerations it found working of those allowed,
+  the presets it makes, and `missing`, what of its limits on itself does not hold on this system (Landlock, the seccomp filter,
+  core dumps, the memory limit), which the readiness check tells and warns of in production. When the ranges do not meet
+  it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
 - **The version is 2**, and 1 is still spoken. A new optional field, a new line type or a new value of an open set does not
   change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`.
@@ -77,8 +79,8 @@ Each line is checked after it is read and refused as a field error when it break
 - **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source), `work`, the
   job's own directory, read and written, `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
   the helper refuses a larger one), and `max_output_bytes`, the most the job may write (the helper writes no byte past it,
-  leaves no file and answers `unsupported`; the server looks at the directory's size too as the job runs). Each directory is absolute, with no `..`, not the root, and inside one of the
-  helper's roots.
+  leaves no file and answers `unsupported`; the server looks at the directory's size too as the job runs). Each directory is absolute, with no `..`, not the root, and inside
+  one of the helper's roots.
 - **The helper opens inputs itself** through FFmpeg's custom I/O, so no path reaches FFmpeg, and writes an output to
   a temporary name in the work directory and renames it when done. An MP4 is written without faststart (its index at
   the end).
@@ -137,7 +139,7 @@ The helper to mr-moqui:
 
 | `type` | Fields | What |
 |---|---|---|
-| `hello` | `job`, `protocol`, `helper`, `helper_version`, `ffmpeg`, `decoders`, `encoders`, `hwaccels`, `presets` | The answer to `hello` |
+| `hello` | `job`, `protocol`, `helper`, `helper_version`, `ffmpeg`, `decoders`, `encoders`, `hwaccels`, `presets`, `missing` | The answer to `hello` |
 | `progress` | `job`, `fraction` (0 to 1, where known), `processed_ms`, `memory_bytes` | A job's progress |
 | `probed` | `job`, `info`: `container`, `duration_ms`, `bit_rate`, `streams`, `tags`, `chapters`, `cover_art` | What a file is |
 | `thumbnailed` | `job`, `output`, `width`, `height`, `at_ms`, `bytes` | The picture made |
