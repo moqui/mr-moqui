@@ -3903,7 +3903,8 @@ of these fields' changes is in the audit log.
 An approver group is taken only when it exists and has a member with an open account who holds INSTANCE_ADMIN
 (`noApprover`), and a recovery group only with a member who has an open account (`noHolder`). When the last such member of
 an approver group leaves later, nobody could act in the environment or correct it: a member of `ADMIN` who holds
-INSTANCE_ADMIN then changes it in their place (*Approver group* in the list), with a warning in the log.
+INSTANCE_ADMIN then names another approver group (*Approver group* in the list) and changes nothing else
+(`approverGroupOnly`), which is kept as an `InstanceEnvironmentChange` with who, what and why, and is a warning in the log.
 
 **Making an instance.** *New instance* (`create#AppInstance`) takes an image, an environment, a host, a container name,
 and the dependencies the kind takes: a database (another instance of the environment, or a database host) and search

@@ -198,6 +198,9 @@ enum Made {
         item_id: String,
         binding: String,
         secret: EntityValue,
+        /// When an earlier provision deposited it, which an undo puts back: a removed instance's database user is still
+        /// there ([`crate::removal`]).
+        before: Value,
     },
     Database {
         use_: Box<DatabaseUse>,
@@ -414,9 +417,10 @@ fn undo(facade: &EntityFacade, made: Vec<Made>, report: &mut Vec<String>) {
                 item_id,
                 binding,
                 mut secret,
+                before,
             } => {
                 let done = withdraw_item(facade, &vault_id, &item_id, &binding).and_then(|()| {
-                    secret.set("depositedDate", Value::Null);
+                    secret.set("depositedDate", before);
                     secret.update(facade)?;
                     Ok(())
                 });
@@ -576,6 +580,7 @@ fn deposit_credentials(
             item_id,
             binding: binding.clone(),
             secret: row,
+            before: secret.get("depositedDate").cloned().unwrap_or(Value::Null),
         });
         report.push(format!("deposited {binding} into vault {}", plan.vault_id));
         values.insert(secret_name, value);

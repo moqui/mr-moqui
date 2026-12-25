@@ -1208,7 +1208,15 @@ fn a_removed_instance_is_provisioned_again_as_a_new_one() {
         &pg,
         &[("instanceImageId", "BrokenPg")],
     );
+    // what the removed one deposited stays noted: by it the database user it left is found
+    let deposited_at = || {
+        let secret = "moqui.server.instance.AppInstanceSecret";
+        field_of(&facade, secret, "appInstanceId", &pg, "depositedDate")
+    };
+    let before = deposited_at();
+    assert!(!before.is_empty());
     assert!(refused().contains("unwell"), "{}", refused());
+    assert_eq!(deposited_at(), before);
 
     set_row(
         &facade,

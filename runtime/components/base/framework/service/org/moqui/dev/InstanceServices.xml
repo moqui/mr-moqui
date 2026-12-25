@@ -190,9 +190,10 @@ along with this software (see the LICENSE.md file). If not, see
             machine access (Y lets its operations run under the vault's machine access for it, with no approver), unseal
             policy and method, transport and lease time limit. A given parameter that is empty clears its field. An
             approver group has a member with an open account who holds INSTANCE_ADMIN (noApprover), a recovery group one with
-            an open account (noHolder). One that names an approver group is changed only by its members, or, once none of
-            them could act, by a member of ADMIN (logged). A change that lets more happen with fewer people (another or no
-            approver group, recovery group, vault, required pipeline or unseal method; single-person deploys, machine
+            an open account (noHolder). One that names an approver group is changed only by its members; once none of
+            them could act, a member of ADMIN names another approver group for it and changes nothing else
+            (approverGroupOnly; kept as an InstanceEnvironmentChange that is done). A change that lets more happen with
+            fewer people (another or no approver group, recovery group, vault, required pipeline or unseal method; single-person deploys, machine
             access, automatic recovery or an automatic unseal turned on) waits, whole, for another member
             (approve#InstanceEnvironmentChange) when the group has one who could approve it: environmentChangeId is then the
             change that waits.</description>

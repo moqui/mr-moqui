@@ -189,7 +189,7 @@ fn environments_of(facade: &EntityFacade, key: &str, id: &str) -> Result<Vec<Str
 }
 
 /// Stores a row of `entity` ([`prepare`]) once the caller may change it in each environment that uses it, which `used_by`
-/// lists for a stored row, and `check` takes what is new of it. Its id.
+/// lists for a stored row, and `check` takes what is new of it, or changes what goes with it. Its id.
 fn store(
     facade: &EntityFacade,
     params: &Params,
@@ -197,9 +197,9 @@ fn store(
     key: &str,
     fields: &[&'static str],
     used_by: &dyn Fn(&str) -> Result<Vec<String>, LibError>,
-    check: &dyn Fn(&Given) -> Result<(), LibError>,
+    check: &dyn Fn(&mut Given) -> Result<(), LibError>,
 ) -> Result<String, LibError> {
-    let given = prepare(facade, params, entity, key, fields)?;
+    let mut given = prepare(facade, params, entity, key, fields)?;
     if given.existing.is_some() && given.changed.is_empty() {
         return Ok(given.id);
     }
@@ -214,7 +214,7 @@ fn store(
     }
     check_environments(facade, environments)?;
     let _authz = authz_off();
-    check(&given)?;
+    check(&mut given)?;
     given.write(facade)?;
     Ok(given.id)
 }
@@ -324,6 +324,10 @@ fn store_instance_image(params: &Params, facade: &EntityFacade) -> Out {
             if let Some(image) = given.new_value("imageName") {
                 if image.is_empty() || image.contains(char::is_whitespace) {
                     return Err(fail(format!("{image:?} is not an image")));
+                }
+                // what the image it named before was built from says nothing of this one: a deploy of it waits for its own
+                for name in ["sourceRepositoryId", "sourceRevision"] {
+                    given.row.set(name, Value::Null);
                 }
             }
             check_indicator(given, "registryLogin")?;

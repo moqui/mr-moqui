@@ -92,7 +92,8 @@ fn a_one_shot_holds_its_logins_in_files_only() {
     let script = file("database.sh");
     assert!(!script.contains("the-admin") && !script.contains("TheUserPassword123"));
     assert!(script.contains("e=3") && script.contains("exit $e"), "{script}");
-    // another certificate than the row's ends it at once, and says so
+    // another certificate than the row's ends it at once, and says so: the wait before it is not held to it
+    assert!(script.contains("until PGSSLMODE=prefer pg_isready "), "{script}");
     assert!(
         script.contains("certificate of the database server does not match"),
         "{script}"

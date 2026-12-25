@@ -294,11 +294,13 @@ along with this software (see the LICENSE.md file). If not, see
             generic-access="read">
         <description>A change of an environment with an approver group that lets more happen with fewer people, asked for by
             one member: it waits (IasWaiting) until another approves it (IasDone) or a member cancels it, or a newer one
-            takes its place (IasRefused).</description>
+            takes its place (IasRefused). Also the approver group a member of ADMIN named in place of one with nobody
+            left who could act (IasDone, with reasonText).</description>
         <field name="environmentChangeId" type="id" is-pk="true"/>
         <field name="environmentId" type="id"/>
         <field name="changeText" type="text-long"><description>JSON: each field's name to what it was (from) and becomes
             (to)</description></field>
+        <field name="reasonText" type="text-long"><description>Why it was made with nobody asked</description></field>
         <field name="statusId" type="id"/>
         <field name="requestedByUserId" type="id"/>
         <field name="requestedDate" type="date-time"/>
@@ -474,7 +476,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="vaultId" type="id"/>
         <field name="sourceRepositoryId" type="id"><description>The repository the image was built from, and its revision,
             written by the pipeline that built it: a deploy of the image is gated on a passed run of the environment's
-            required pipeline for that revision (M3), never on a commit a caller names</description></field>
+            required pipeline for that revision (M3), never on a commit a caller names. Both are emptied when
+            store#InstanceImage changes imageName</description></field>
         <field name="sourceRevision" type="text-short"/>
         <relationship type="one" related="moqui.server.instance.InstanceKind" short-alias="kind"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>

@@ -192,8 +192,8 @@ fn postgres_tls() -> String {
 
 /// What a script says of a server that shows another certificate than the one on its row, or another name in it.
 const OTHER_CERTIFICATE: &str =
-    "moqui: the certificate of the database server does not match the one on its instance's \
-                                 row, or is not for its name: it is given no login";
+    "moqui: the certificate of the database server does not match the one on its instance's row, or is not for its \
+     name: it is given no login";
 
 /// The shell lines that end a script at once when `$e`, what its client said, is of the server's certificate: waiting
 /// longer changes nothing.
@@ -201,7 +201,9 @@ fn certificate_lines() -> String {
     format!("case \"$e\" in *[Cc]ertificate*) echo \"{OTHER_CERTIFICATE}\"; exit 4;; esac")
 }
 
-/// The shell lines that wait for the server and define `q`, the admin's client, for a script.
+/// The shell lines that wait for the server and define `q`, the admin's client, for a script. `pg_isready` signs in to
+/// nothing and sends no password, so it asks whatever server answers: held to the certificate it would only say of
+/// another one that nothing answers, for the whole wait.
 fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
     let host = plain_word(server.host, "server")?;
     let port = server
@@ -213,7 +215,7 @@ fn client_lines(server: Server, admin_user: &str) -> Result<String, LibError> {
         "postgres" => format!(
             "{}export PGPASSFILE=/run/secrets/pgpass\n\
              i=0\n\
-             until pg_isready -q -h {host} -p {port} -U {admin}; do i=$((i+1)); \
+             until PGSSLMODE=prefer pg_isready -q -h {host} -p {port} -U {admin}; do i=$((i+1)); \
              if [ $i -ge 120 ]; then echo 'moqui: the database server took no connection'; exit 4; fi; sleep 1; done\n\
              q() {{ psql -h {host} -p {port} -U {admin} -d postgres -v ON_ERROR_STOP=1 -tAq \"$@\"; }}\n\
              e=$(q -c 'SELECT 1' 2>&1 >/dev/null) || {}\n",

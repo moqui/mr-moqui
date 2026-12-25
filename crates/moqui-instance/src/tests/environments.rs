@@ -22,7 +22,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use serde_json::json;
 
 use super::{create, field_of, load, login, setup};
-use crate::common::{ENVIRONMENT, HOST, IMAGE};
+use crate::common::{ENVIRONMENT, ENVIRONMENT_CHANGE, HOST, IMAGE};
 
 const SERVICES: &str = "org.moqui.dev.InstanceServices.";
 
@@ -259,7 +259,28 @@ fn an_approver_group_has_a_member_who_can_act_and_an_admin_puts_right_one_with_n
     let refused = store("approverUserGroupId", "LEFT_OPS_ADMINS").unwrap_err();
     assert!(refused.contains("notEnvironmentMember"), "{refused}");
     login("adm");
+    // another group with somebody who can act, and nothing else
+    for fields in [
+        &[("environmentId", "prod"), ("machineAccess", "Y")][..],
+        &[("environmentId", "prod"), ("approverUserGroupId", "")],
+        &[
+            ("environmentId", "prod"),
+            ("approverUserGroupId", "LEFT_OPS_ADMINS"),
+            ("singlePersonDeploy", "Y"),
+        ],
+    ] {
+        let refused = call("store#InstanceEnvironment", fields).unwrap_err();
+        assert!(refused.contains("approverGroupOnly"), "{refused}");
+    }
+    let refused = store("approverUserGroupId", "PLAIN_OPS").unwrap_err();
+    assert!(refused.contains("noApprover"), "{refused}");
     store("approverUserGroupId", "LEFT_OPS_ADMINS").unwrap();
+    let kept = |name: &str| field_of(&facade, ENVIRONMENT_CHANGE, "environmentId", "prod", name);
+    assert_eq!(
+        (kept("statusId"), kept("requestedByUserId"), kept("decidedByUserId")),
+        (crate::actions::DONE.into(), "adm".into(), "adm".into())
+    );
+    assert!(kept("changeText").contains("LEFT_OPS_ADMINS") && kept("reasonText").contains("nobody in group LEFT_OPS"));
     assert_eq!(environment(&facade, "approverUserGroupId"), "LEFT_OPS_ADMINS");
 
     // the unseal method and the recovery holders are changed by two; a pause of its rollouts by no form
@@ -270,6 +291,39 @@ fn an_approver_group_has_a_member_who_can_act_and_an_admin_puts_right_one_with_n
         );
     }
     assert_eq!(environment(&facade, "recoveryUserGroupId"), "PLAIN_OPS");
+}
+
+/// What an image was built from is of the image its row names: another name empties it.
+#[test]
+fn an_image_that_is_named_anew_was_built_from_nothing_known() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    load(&facade, "InstanceTypeData.xml");
+    admins(&facade, "IMAGE_OPS", &["ann"], &[]);
+    create(
+        &facade,
+        IMAGE,
+        json!({ "instanceImageId": "Built", "instanceKindId": "mr-moqui", "imageName": "example/app:1",
+                "sourceRepositoryId": "site", "sourceRevision": "abc" }),
+    );
+    let of = |name: &str| field_of(&facade, IMAGE, "instanceImageId", "Built", name);
+    login("ann");
+    let store = |fields: &[(&str, &str)]| {
+        call(
+            "store#InstanceImage",
+            &[&[("instanceImageId", "Built")], fields].concat(),
+        )
+    };
+    store(&[("imageName", "example/app:1"), ("registryLogin", "Y")]).unwrap();
+    assert_eq!(
+        (of("sourceRepositoryId"), of("sourceRevision")),
+        ("site".into(), "abc".into())
+    );
+    store(&[("imageName", "example/app:2")]).unwrap();
+    assert_eq!(
+        (of("sourceRepositoryId"), of("sourceRevision")),
+        (String::new(), String::new())
+    );
 }
 
 #[test]
