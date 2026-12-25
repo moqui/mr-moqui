@@ -758,35 +758,49 @@ function roomMessage(p) {
   change || messageOf(text, media))
   if (change) item.passOn = { nick: occupant.nick, id: blank(p.id) ? null : item.externalEventId, body: String(p.body || '').slice(0, MAX_TEXT) }
   const shared = ec.context.sharedMap
-  shared[APPLIED] = []
+  shared[APPLIED] = { chatRoomId: p.chatRoomId, externalEventId: item.externalEventId, externalUserId: item.externalUserId, isChange: !!change,
+    changeList: [] }
   let outcome, applied
   try {
     outcome = change ? ingestChange(item) : ingestMarked(transactionIdOf(occupantJid, item.externalEventId), item)
   } finally {
-    applied = Array.from(shared[APPLIED] || [])
+    applied = Array.from((shared[APPLIED] || {}).changeList || [])
     shared[APPLIED] = null
   }
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
   if (change && outcome.outcome !== 'accepted') return { outcome: 'accepted', chatRoomId: p.chatRoomId }
   return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId,
-    body: String(p.body || '').slice(0, MAX_TEXT), oobList: media, changeList: change ? [] : applied }
+    body: String(p.body || '').slice(0, MAX_TEXT), oobList: media, changeList: applied }
 }
 
-/** Where roomMessage has the changes that are applied while it works, which go out after its message. */
+/**
+ * What roomMessage works, {chatRoomId, externalEventId, externalUserId, isChange, changeList}: changeList the changes of
+ * that very message that are applied meanwhile, which go out after it.
+ */
 const APPLIED = '_xmppRoomChanges'
 
 /**
- * Internal (process#InboundItem, in its transaction): a correction or retraction of an occupant's was applied. One that
- * waited for its message goes to the room's occupants on other servers once this commits, as roomMessage passes on one
- * applied at once; one applied while roomMessage works is that call's to send.
+ * Internal (process#InboundItem, in its transaction): a correction or retraction of an occupant's was applied. It goes to
+ * its own room's occupants on other servers once this commits. Only what roomMessage works itself is that call's to send:
+ * the change it was given, and one that waited for the message it was given. The others applied meanwhile (what waits on
+ * the federation bridge is of every room) are not.
  */
 function passOnChange(p) {
   const { item } = p
   const change = Object.assign({}, item.passOn, item.type === 'edit' ? { replaceId: item.relatesToExternalEventId }
     : { retractId: item.relatesToExternalEventId })
   const shared = ec.context.sharedMap
-  if (shared[APPLIED]) shared[APPLIED] = Array.from(shared[APPLIED]).concat([change])
-  else noticeAfterCommit('change', p.chatRoomId, occupantsOf(p.chatRoomId), { change })
+  const working = shared[APPLIED]
+  if (working && working.chatRoomId === p.chatRoomId) {
+    const { chatRoomId, externalEventId, externalUserId, isChange, changeList } = working
+    if (isChange && item.externalEventId === externalEventId && item.externalUserId === externalUserId) return {}
+    if (!isChange && item.relatesToExternalEventId === externalEventId) {
+      // what is read of the shared map is a copy
+      shared[APPLIED] = { chatRoomId, externalEventId, externalUserId, isChange, changeList: Array.from(changeList || []).concat([change]) }
+      return {}
+    }
+  }
+  noticeAfterCommit('change', p.chatRoomId, occupantsOf(p.chatRoomId), { change })
   return {}
 }
 
