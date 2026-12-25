@@ -207,7 +207,7 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
             &mut id,
             json!({
                 "type": "start", "session": "S1", "size": {"width": 1024, "height": 768, "scale": 1},
-                "origins": [origin], "signIn": {"path": "/presenter/signin", "key": "K1 one/time"}, "home": "/home",
+                "origins": [origin], "signIn": {"path": "/presenter/signin", "key": "K1 one/time"}, "home": "/home", "redactKeys": ["badgeNo"],
                 "actPreviewMs": 0,
             }),
         )
@@ -284,6 +284,31 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         assert_eq!(untold["error"], "refused", "{untold}");
         let open = command(json!({ "action": "open", "url": "/qapps/x" }));
         assert_eq!(ask(&mut socket, &mut id, open).await["ok"], true);
+        // its text: what may be read with its refs, and a line with the reason for each part that may not
+        let read = ask(&mut socket, &mut id, command(json!({ "action": "read" }))).await;
+        let text = read["text"].as_str().unwrap_or_default();
+        for part in [
+            "Seen",
+            "[kept from agents: field ssn, kept from AI]",
+            "[kept from agents: a terminal]",
+        ] {
+            assert!(text.contains(part), "{part} in {read}");
+        }
+        for part in [
+            "SEEN-NOT",
+            "A section",
+            "loose text",
+            "A terminal",
+            "An option",
+            "drawn late",
+            "abc",
+        ] {
+            assert!(!text.contains(part), "{part} in {text}");
+        }
+        ref_of(text, "button \"Far down\"");
+        ref_of(text, "textbox \"Password\" (a secret field)");
+        let find = command(json!({ "action": "find", "text": "SEEN-NOT-7" }));
+        assert_eq!(ask(&mut socket, &mut id, find).await["error"], "refused");
         let seen_part = ask(&mut socket, &mut id, shot(false)).await;
         assert_eq!(seen_part["ok"], true, "{seen_part}");
         assert!(
@@ -326,6 +351,12 @@ fn a_session_signs_in_reads_types_clicks_and_refuses_secrets_and_the_web() {
         }
         let part = pixels(&ask(&mut socket, &mut id, shot(false)).await);
         assert_eq!((part.width(), part.height()), (1024, 768));
+
+        // one kept as a whole is not read
+        let open = command(json!({ "action": "open", "url": "/qapps/x?whole" }));
+        assert_eq!(ask(&mut socket, &mut id, open).await["ok"], true);
+        let kept = ask(&mut socket, &mut id, command(json!({ "action": "read" }))).await;
+        assert!(kept["message"].as_str().unwrap().contains("kept from agents"), "{kept}");
 
         // a picture that is stopped ends then, not when its page has loaded or its time is over
         let picture = json!({

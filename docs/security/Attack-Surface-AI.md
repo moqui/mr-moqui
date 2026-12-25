@@ -432,7 +432,8 @@ and its own groups only view (checked when the profile is stored and when a sess
 the profile's chat user by a second key; both tabs' web sessions end with the presenter (SEC-AI-108: the call tab's was
 left open). The `browser` tool sends a fixed set of actions to the worker (no DevTools leaves it), refuses an act on a
 ref not from the last read and on a password, one-time code or card field, and returns page text, with its url and
-title, as `<untrusted from="record">` or `from="web"`; the run's context names the page as `<untrusted from="page">`
+title and without what a picture of the page covers (`browser_worker/reading.rs`: the parts, screens and fields kept
+from AI, and secrets found in the text; refused when the page cannot tell), as `<untrusted from="record">` or `from="web"`; the run's context names the page as `<untrusted from="page">`
 (SEC-AI-107: a page's title, which a record's name can set, came outside the wrapper). A request runs as its requester
 (a host or a director still admitted to the call; others only ask and a host decides), so its writes go through the
 screen tool and the requester's approval (SEC-AI-105: a director a host removed went on directing). A mention routed to

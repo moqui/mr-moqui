@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 /*
  * What a page is made ready with before its picture is taken (docs/ai/Assist.md "Screenshots"):
- * window.moquiPicture = {ready, restore, frame, cover, hold, check, uncover}. The one way for every picture: the server's browser
+ * window.moquiPicture = {ready, restore, frame, cover, hold, check, uncover, mark, unmark}. The one way for every picture: the server's browser
  * runs it in the page it draws (crates/moqui-host/src/browser_worker/screenshot.rs and picture.rs have it in the binary), and the
  * user's own browser for the Desktop app's window and a tab they share (js/WebrootAssistPicture.js).
  *
@@ -13,6 +13,9 @@
  * Secrets that the page shows as text, or in a field of another name, are told by the server's one rule for the outline
  * (moqui_llm::picture::secret_spans): cover and check answer with all the text that shows, the server says which parts of it
  * are secrets, hold covers the elements that have them, and that goes on until the rule finds nothing.
+ *
+ * mark is the same for the presenter's read of the page as text (crates/moqui-host/src/browser_worker/reading.rs): each element
+ * to leave out gets a mark in place of a cover, for the moment of the read, and nothing changes to the eye.
  */
 (() => {
     "use strict";
@@ -228,6 +231,47 @@
         return held.length > 0;
     });
 
+    // ---- the marks of a read ----
+
+    const KEPT = "data-picture-kept";
+    // A page of this server without the app's client (a status page, a site's own): what is marked in its HTML, and its fields for
+    // a password, a code or a card.
+    const plain = () => {
+        const shown = new Set(), closed = [];
+        let none = "";
+        const visit = (el) => {
+            if (SKIPPED.includes(el.tagName)) return;
+            const off = el.getAttribute("data-ai-opt-out"), field = el.getAttribute("data-ai-field");
+            if (off === "screen") none = none || "this screen, kept from AI";
+            const fills = String(el.getAttribute("autocomplete") || "").toLowerCase();
+            const why = field ? "field " + field + ", kept from AI" : off !== null || field !== null ? "a part of the page, kept from AI" :
+                el.tagName === "INPUT" && (el.type === "password" || /password|one-time-code|\bcc-/.test(fills)) ? "a secret field" :
+                secrets.has(el) ? "a secret in the text" : "";
+            if (why) { closed.push({ el, why, popup: null }); return; }
+            shown.add(el);
+            Array.from(el.children).concat(el.shadowRoot ? Array.from(el.shadowRoot.children) : []).forEach(visit);
+        };
+        visit(doc.documentElement);
+        return { shown, closed, none };
+    };
+    // Each element that may not be read marked with its number in why: {why: [words], none, text}. It throws when that cannot be
+    // told: on a page of the app whose client did not come within ms.
+    const mark = async (ms) => {
+        unmark();
+        const until = Date.now() + ms;
+        const app = () => !!assist() || !!doc.getElementById("apps-root");
+        const told = () => page() && page().reader && (assist().vm || root.moqui.webrootVue);
+        while (app() && !told()) {
+            if (Date.now() >= until) throw new Error("the page's reader did not start");
+            await wait(50);
+        }
+        const found = app() ? plan(true) : plain();
+        if (found.none) return { none: found.none };
+        found.closed.forEach((one, index) => one.el.setAttribute(KEPT, String(index)));
+        return { why: found.closed.map((one) => one.why), none: "", text: read(found).text };
+    };
+    const unmark = () => doc.querySelectorAll("[" + KEPT + "]").forEach((el) => el.removeAttribute(KEPT));
+
     // ---- the covers ----
 
     const meet = (one, other) => ({ left: Math.max(one.left, other.left), top: Math.max(one.top, other.top), right: Math.min(one.right, other.right), bottom: Math.min(one.bottom, other.bottom) });
@@ -374,5 +418,5 @@
         finish();
     };
 
-    root.moquiPicture = { ready, restore, paint, frame, cover, hold, check, uncover };
+    root.moquiPicture = { ready, restore, paint, frame, cover, hold, check, uncover, mark, unmark };
 })();

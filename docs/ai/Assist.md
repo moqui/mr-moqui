@@ -3391,7 +3391,10 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   `point`, `back`, `forward`, `find`, `size` (only when the host allowed it) and `screenshot` (the visible part, a `ref`, or
   with `full` the whole page up to three times its width, in a window made as high for that moment). In a picture of this server's pages what may not go to AI is
   covered as in [the user's](#screenshots), for the moment of the capture only and only when there is something to cover,
-  since people watch the tab. Its page text comes back as
+  since people watch the tab. A read and
+  a `find` of this server's pages leave the same parts out: each is a line `[kept from agents: ...]` with its reason, a
+  field for a password or another secret keeps its place and its name (`(a secret field)`), and a page kept as a whole, or
+  one that cannot tell what may be read, is refused. Its page text comes back as
   `<untrusted from="record">` for this server's pages and `from="web"` for others. Writes go through the `screen` tool
   as the requester, held for approval as any chat run's are.
 - **From an MCP client** ([MCP](MCP.md#discovery-and-the-tools)): the `present` tool lets a person's own agent (Claude
