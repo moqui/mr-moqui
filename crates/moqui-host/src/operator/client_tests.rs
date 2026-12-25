@@ -49,6 +49,52 @@ fn an_exported_file_is_its_owners_alone_over_an_earlier_one_too() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The commands that take a passphrase, a share or a vault's keys make no core dump, on Linux are closed to their
+/// user's other processes, and say on standard error what they could not close: from their start, before they ask for
+/// one.
+#[test]
+fn a_command_that_takes_a_passphrase_is_hardened_from_its_start() {
+    const CHILD: &str = "MOQUI_TEST_HARDENED_COMMAND";
+    if let Ok(command) = std::env::var(CHILD) {
+        // refused for its usage, once it has started
+        assert!(crate::dispatch([command.as_str()]).is_err());
+        println!(
+            "core {:?}",
+            rustix::process::getrlimit(rustix::process::Resource::Core).current
+        );
+        #[cfg(target_os = "linux")]
+        println!("{:?}", rustix::process::dumpable_behavior().unwrap());
+        return;
+    }
+    let this = "operator::client::tests::a_command_that_takes_a_passphrase_is_hardened_from_its_start";
+    for command in ["operator", "vault"] {
+        for agents in [false, true] {
+            // with a core limit above none, where the host allows one
+            let mut child = std::process::Command::new("/bin/sh");
+            child
+                .args(["-c", "ulimit -S -c \"$(ulimit -H -c)\"; exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", this, "--nocapture"])
+                .env(CHILD, command)
+                .env_remove(moqui_core::seal::memory::AGENT_RUN);
+            if agents {
+                child.env(moqui_core::seal::memory::AGENT_RUN, "1");
+            }
+            let out = child.output().unwrap();
+            let (said, warned) = (
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+            assert!(said.contains("core Some(0)"), "{command}: {said}{warned}");
+            assert!(
+                agents || !cfg!(target_os = "linux") || said.contains("NotDumpable"),
+                "{command}: {said}"
+            );
+            assert_eq!(warned.contains("MOQUI_AGENT_RUN is set"), agents, "{command}: {warned}");
+        }
+    }
+}
+
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
     let off = listener_request("HTTPS", "off", &["--now", "--reason", "incident 12", "--no-persist"]).unwrap();
