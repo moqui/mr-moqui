@@ -14,11 +14,13 @@
 
 //! The `tpm` method (plans/archive/Sealed-Secrets.md §3.3, the default for BOSS): the root key encrypted by `systemd-creds`
 //! with the host's TPM2 and bound to its PCR 7 ([`PCRS`]), so the server unseals itself at an unattended reboot of
-//! the same host, under the Secure Boot state it was sealed in, and nowhere else. The program is never taken from
+//! the same host, under the Secure Boot state it was sealed in, and nowhere else. What the credential states of its key
+//! and its PCRs is read before it is kept ([`check_binding`]). The program is never taken from
 //! `seal.json`, which a restored bundle supplies: it is `seal@systemd-creds-command`, an absolute path read only from
 //! the conf files ([`SealConf::from_gate`]), else the first of [`PROGRAMS`] there is. A call that takes longer
 //! than a minute is ended.
 
+use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -36,12 +38,48 @@ const NAME: &str = "moqui-seal";
 
 /// The PCRs a credential is bound to, always named, as what `systemd-creds` binds without it differs by its version: 7,
 /// the Secure Boot state (on or off, its keys and lists, and the authority that signed what was booted), so the TPM
-/// gives it up to no system another authority signed, or none. An update of the kernel does not change it; a change of
-/// Secure Boot, and some updates of the firmware and the boot loader, do.
+/// gives it up to no system another authority signed, or none. An update of the kernel under the same authority does
+/// not change it; a kernel another key signed, a change of Secure Boot, and some updates of the firmware and the boot
+/// loader do. On a host that measures no boot, as many virtual machines, PCR 7 holds nothing and binds to the TPM
+/// alone. From version 256 a `systemd-creds` run by a user that is not root leaves the key and the PCRs to the system's
+/// credentials service and passes neither option on, so what it made is read ([`check_binding`]).
 const PCRS: &str = "--tpm2-pcrs=7";
+
+/// The PCR mask of [`PCRS`], as a credential's header states it.
+const PCR_MASK: u64 = 1 << 7;
+
+/// The kinds of credential, by the id each starts with (systemd's `src/shared/creds-util.h`, from version 250 on),
+/// whose key is the TPM2's, or the TPM2's and the host's file together, bound to the PCRs of its header and to nothing
+/// more.
+const TPM2_KINDS: [[u8; 16]; 2] = [
+    // CRED_AES256_GCM_BY_TPM2_HMAC
+    [
+        0x0c, 0x7c, 0xc0, 0x7b, 0x11, 0x76, 0x45, 0x91, 0x9c, 0x4b, 0x0b, 0xea, 0x08, 0xbc, 0x20, 0xfe,
+    ],
+    // CRED_AES256_GCM_BY_HOST_AND_TPM2_HMAC
+    [
+        0x93, 0xa8, 0x94, 0x09, 0x48, 0x74, 0x44, 0x90, 0x90, 0xca, 0xf2, 0xfc, 0x93, 0xca, 0xb5, 0x53,
+    ],
+];
+
+/// The bytes of a credential's first header before its IV: the kind's id, then the sizes of the key, the block, the IV
+/// and the tag, 32 bits each, little-endian. The IV follows, and the TPM2 header at the next multiple of 8 bytes.
+const HEADER_LEN: usize = 32;
 
 /// Where `systemd-creds` is when `seal@systemd-creds-command` is empty.
 pub const PROGRAMS: [&str; 2] = ["/usr/bin/systemd-creds", "/bin/systemd-creds"];
+
+/// What a failed decryption may come from other than a changed PCR.
+pub const ACCESS: &str = "look at the access to the TPM: that the server's user may open \
+                          /dev/tpmrm0, that the libtss2 libraries are installed, and that the TPM answers in time";
+
+/// Why a `systemd-creds` that is there does not do as it is asked.
+const NOT_ROOT: &str = "From version 256 a systemd-creds that is not run by root leaves the work to the system's \
+                        credentials service, which does not get the key and the PCRs asked for and may refuse a \
+                        system user";
+
+/// What to seal with where the `tpm` method is refused.
+const INSTEAD: &str = "Use another method: kms or transit unseal with no operator, passphrase and shamir by one";
 
 /// The longest a `systemd-creds` call may take.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -135,6 +173,54 @@ fn program_of(command: &str) -> Result<String, Error> {
     program(&conf)
 }
 
+/// Refuse `credential`, as `command` wrote it (base64), when its header does not state a TPM2 key bound to PCR 7 and to
+/// no other. `instead` says what to use where this host makes no such credential.
+fn check_binding(command: &str, credential: &[u8], instead: &str) -> Result<(), Error> {
+    stated_binding(credential).map_err(|stated| {
+        Error::new(format!(
+            "{command} did not bind the key to the TPM and its PCR 7 as it was asked to, so the key is not kept: {stated}. \
+             {NOT_ROOT}. {instead}"
+        ))
+    })
+}
+
+/// Whether the header of `credential` (base64) states a TPM2 key and exactly PCR 7; if not, what it states.
+fn stated_binding(credential: &[u8]) -> Result<(), String> {
+    let text: String = String::from_utf8_lossy(credential).split_ascii_whitespace().collect();
+    let bytes = crate::seal::decode(&text)
+        .ok()
+        .filter(|bytes| bytes.len() >= HEADER_LEN)
+        .ok_or("what it wrote is not a credential")?;
+    if !TPM2_KINDS.iter().any(|kind| bytes.starts_with(kind)) {
+        let mut id = String::new();
+        for byte in &bytes[..16] {
+            let _ = write!(id, "{byte:02x}");
+        }
+        return Err(format!(
+            "the credential states no key of the TPM2 bound to PCRs alone (its kind is {id})"
+        ));
+    }
+    let iv_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap_or_default());
+    let mask = usize::try_from(iv_size)
+        .ok()
+        .and_then(|iv_size| HEADER_LEN.checked_add(iv_size)?.checked_next_multiple_of(8))
+        .and_then(|at| bytes.get(at..at.checked_add(8)?)?.try_into().ok())
+        .map(u64::from_le_bytes)
+        .ok_or("the credential ends before it states its PCRs")?;
+    if mask == PCR_MASK {
+        return Ok(());
+    }
+    let pcrs: Vec<String> = (0..u64::BITS)
+        .filter(|pcr| mask & (1 << pcr) != 0)
+        .map(|pcr| pcr.to_string())
+        .collect();
+    Err(if pcrs.is_empty() {
+        "the credential is bound to no PCR".to_string()
+    } else {
+        format!("the credential is bound to PCR {}", pcrs.join("+"))
+    })
+}
+
 /// The arguments that encrypt a credential, whose name is the argument `name`, from standard input to standard output.
 fn encrypt_args(name: &str) -> [&str; 6] {
     ["encrypt", "--with-key=tpm2", PCRS, name, "-", "-"]
@@ -142,14 +228,23 @@ fn encrypt_args(name: &str) -> [&str; 6] {
 
 /// `data` as a credential named `name`, encrypted by `systemd-creds` with the host's TPM2 and bound to its Secure Boot
 /// state ([`PCRS`]): for a key that must open while the server is sealed and only on this host (the manager link's key,
-/// plans/archive/Vault-Instances.md §4.4).
+/// plans/archive/Vault-Instances.md §4.4). `instead` is the sentence that says what to use where this host makes none
+/// bound so.
 ///
 /// # Errors
 ///
-/// No `systemd-creds`, or it failed.
-pub fn encrypt_credential(command: &str, name: &str, data: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+/// No `systemd-creds`, it failed, or what it made is not bound so.
+pub fn encrypt_credential(command: &str, name: &str, data: &[u8], instead: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+    encrypt(&program_of(command)?, name, data, instead)
+}
+
+/// `data` encrypted by `program` as a credential named `name`, whose binding was read ([`check_binding`]).
+fn encrypt(program: &str, name: &str, data: &[u8], instead: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
     let name = format!("--name={name}");
-    run(&program_of(command)?, &encrypt_args(&name), data)
+    let credential = run(program, &encrypt_args(&name), data)
+        .map_err(|err| Error::new(format!("{err}: {ACCESS}. {NOT_ROOT}. {instead}")))?;
+    check_binding(program, &credential, instead)?;
+    Ok(credential)
 }
 
 /// A credential [`encrypt_credential`] made, opened.
@@ -168,8 +263,7 @@ impl Method for Tpm {
     }
 
     fn wrap(&self, root: &RootKey, conf: &SealConf) -> Result<Map<String, Value>, Error> {
-        let name = format!("--name={NAME}");
-        let credential = run(&program(conf)?, &encrypt_args(&name), root.expose())?;
+        let credential = encrypt(&program(conf)?, NAME, root.expose(), INSTEAD)?;
         let Value::Object(metadata) = json!({
             "name": NAME,
             "credential": encode(&credential),
@@ -188,11 +282,16 @@ impl Method for Tpm {
         )
         .map_err(|err| {
             Error::new(format!(
-                "{err}. The TPM opens this seal only on this host and under the Secure Boot state it was made in: after a \
-                 change of Secure Boot or of the firmware, open it with the recovery shares (`moqui operator unseal \
-                 --recovery`), then bind it again (`moqui operator rekey --method tpm`)"
+                "{err}. If Secure Boot, the firmware or the boot loader changed since the seal was made, the TPM does \
+                 not give its key: open the seal with the recovery shares (`moqui operator unseal --recovery`), then \
+                 bind it again (`moqui operator rekey --method tpm`). If none of them changed: \
+                 {ACCESS}, then start the server again"
             ))
         })?;
         RootKey::from_slice(&root)
     }
 }
+
+#[cfg(test)]
+#[path = "tpm_tests.rs"]
+mod tests;

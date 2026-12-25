@@ -764,15 +764,16 @@ fn a_bootstrap_secret_moved_to_another_name_does_not_open() {
     assert!(keeper.bootstrap_secret("a").is_err(), "sealed: no bootstrap secret");
 }
 
-/// A stub of `systemd-creds` in `dir`: base64 for encrypt and decrypt, failing while `fail` is in `dir`; the arguments
-/// of each call are a line of `calls` there.
+/// A stub of `systemd-creds` in `dir`: the headers of a credential bound to the TPM2 and PCR 7 (72 bytes), then its
+/// input, in base64, for encrypt, and that input for decrypt; it fails while `fail` is in `dir`, and the arguments of
+/// each call are a line of `calls` there.
 #[cfg(unix)]
 fn stub_systemd_creds(dir: &std::path::Path) -> String {
     let path = dir.join("systemd-creds");
     std::fs::write(
         &path,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{0}/calls'\n[ -e '{0}/fail' ] && {{ echo 'no TPM' >&2; exit 1; }}\ncase \"$1\" in\n  encrypt) base64 ;;\n  decrypt) base64 -d ;;\n  *) exit 2 ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/calls'\n[ -e '{0}/fail' ] && {{ echo 'no TPM' >&2; exit 1; }}\ncase \"$1\" in\n  encrypt) echo DHzAexF2RZGcSwvqCLwg/iAAAAABAAAADAAAABAAAAABAQEBAQEBAQEBAQEAAAAAgAAAAAAAAAALACMAAgAAAAIAAAACAgIC; base64 ;;\n  decrypt) base64 -d | tail -c +73 ;;\n  *) exit 2 ;;\nesac\n",
             dir.display()
         ),
     )

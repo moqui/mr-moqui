@@ -285,7 +285,9 @@ fn the_link_key_is_kept_owner_only_and_gives_the_same_keys_again() {
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\nLC_ALL=C exec tr 'A-Za-z' 'N-ZA-Mn-za-m'\n",
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1\" in\n  encrypt) \
+                 echo DHzAexF2RZGcSwvqCLwg/iAAAAABAAAADAAAABAAAAABAQEBAQEBAQEBAQEAAAAAgAAAAAAAAAALACMAAgAAAAIAAAACAgIC; \
+                 base64 ;;\n  decrypt) base64 -d | tail -c +73 ;;\nesac\n",
                 log.display()
             ),
         )
@@ -303,9 +305,15 @@ fn the_link_key_is_kept_owner_only_and_gives_the_same_keys_again() {
             "encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=moqui-manage-link - -\n\
              decrypt --name=moqui-manage-link - -\n"
         );
-        // the bytes the stub wrote are not taken as a plain file's seed
-        let plain = LinkKey::load_or_create(&tpm_file, &KeyStore::File, "i").unwrap();
-        assert_ne!(plain.fingerprint(), made.fingerprint());
+        // what the stub wrote is not taken as a plain file's seed
+        assert!(LinkKey::load_or_create(&tpm_file, &KeyStore::File, "i").is_err());
+
+        // one that is not bound to the TPM is not kept
+        std::fs::write(&stub, "#!/bin/sh\nexec base64\n").unwrap();
+        let unbound = dir.join("db").join("unbound_key");
+        let refused = LinkKey::load_or_create(&unbound, &store, "i").unwrap_err();
+        assert!(refused.contains("manage@key-store=\"file\""), "{refused}");
+        assert!(!unbound.exists());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

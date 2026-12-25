@@ -58,9 +58,10 @@ impl KeyStore {
 /// Why the credential in `file` is of no use, and what to do.
 fn not_opened(file: &Path, err: &moqui_core::context::Error) -> String {
     format!(
-        "the manager link key {} does not open: {err}. After a change of Secure Boot or of the firmware remove it to \
-         make a new one, and pair again",
-        file.display()
+        "the manager link key {} does not open: {err}. If Secure Boot, the firmware or the boot loader changed since it \
+         was made, remove it to make a new one, and pair again. If none of them changed: {}",
+        file.display(),
+        moqui_core::seal::methods::tpm::ACCESS
     )
 }
 
@@ -128,6 +129,8 @@ impl LinkKey {
                         command,
                         CREDENTIAL_NAME,
                         key.seed.as_slice(),
+                        "Keep the link key in a file with manage@key-store=\"file\", or run the instance where the TPM \
+                         takes it",
                     )
                     .map_err(|err| format!("the manager link key was not made: {err}"))?,
                 };

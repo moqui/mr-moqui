@@ -2036,13 +2036,25 @@ Boot on or off, its keys and its allow and deny lists, and the authority that si
 that another authority signed, or none, or one started with Secure Boot turned off, does not get the key. An install
 medium of the same distribution can be signed by the same authority, and get it: set a firmware password, so nobody
 starts the host from other media. With Secure Boot off when the seal is made the binding says only that: turn it on
-first. An update of the kernel or of MR Moqui does not change it. These do, and the next start then waits sealed with
+first. A virtual machine, or a host whose firmware measures no boot, has nothing in PCR 7: the key is then bound to its
+TPM alone. An update of MR Moqui, or of the kernel by the same signer, does not change it. These do, and the next start
+then waits sealed with
 `STATUS=sealed: auto-unseal failed`: turning Secure Boot on or off, enrolling or removing one of its keys, an update of
-its deny list (`dbx`, which `fwupd` installs too) or of the boot loader's (SBAT), a boot loader signed by another
-authority, and some firmware updates. **Before such a change have the threshold of recovery shares at
+its deny list (`dbx`, which `fwupd` installs too) or of the boot loader's (SBAT), a boot loader or a kernel signed by
+another key, and some firmware updates. **Before such a change have the threshold of recovery shares at
 hand**, and someone at the console or on ssh. After it run `moqui operator unseal --recovery`, then
-`moqui operator rekey --method tpm`, which binds the root key to the new state. A manager link key kept with
+`moqui operator rekey --method tpm`, which binds the root key to the new state (`rotate-root` on a `tpm` seal binds its new
+root key so too). The same status comes when the server does not reach the TPM (its user's access to `/dev/tpmrm0`, the
+`libtss2` libraries, a TPM that does not answer in time): the reason has what `systemd-creds` said. A manager link key kept
+with
 `manage@key-store="systemd-creds"` is bound the same way: remove `runtime/db/manage_link_key` and pair again.
+
+What `systemd-creds` made is read before it is kept: a credential whose header does not state a key of the TPM2 and
+PCR 7 alone is refused, by `init`, `rekey`, `rotate-root` and the manager link, also from a program of your own
+(`seal@systemd-creds-command`). From systemd 256 on, a `systemd-creds` that is not run by root hands the work to the system's
+credentials service and does not pass the key and the PCRs on; that service chooses them, and may ask for an authorization
+that a system user does not get. The packaged unit runs the server as the user `moqui`, so on such a systemd the `tpm`
+method may be refused: use `kms`, `transit`, `passphrase` or `shamir` there, and `manage@key-store="file"` for the link key.
 
 **`kms` and `transit`.** No cloud SDK: each is a few HTTPS calls (S11). `seal.json` keeps only the wrapped root key;
 where it is sent and whose credential goes with it are `seal` attributes read from the conf files only (an environment
@@ -2423,7 +2435,8 @@ first. On a shared dev server it is used once an administrator sets `dev-aide@ag
 ### Upgrading
 
 **The `tpm` method is bound to the Secure Boot state** (PCR 7) in a seal, and in a manager link key, made since late
-December 2026. One made before keeps what `systemd-creds` bound it to, and opens as before: bind it with
+December 2026, and one that `systemd-creds` did not bind so is refused when it is made, which the packaged unit on systemd
+256 or later may meet. One made before keeps what `systemd-creds` bound it to, and opens as before: bind it with
 `moqui operator rekey --method tpm` and the recovery shares, and read first what then needs the shares
 ([Sealed start](#sealed-start)).
 
