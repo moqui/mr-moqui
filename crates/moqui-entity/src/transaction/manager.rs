@@ -438,7 +438,8 @@ impl TransactionManager {
 
     /// Runs `body` in a transaction of its own, as [`TransactionAttribute::ForceNew`], on a connection taken first and
     /// waited for no longer than `wait`: for a read that has something to go on with when none is free, on a thread
-    /// that may hold one already.
+    /// that may hold one already. `wait` bounds the wait for one to be returned to the pool, not the connect of a new
+    /// one or the test of an idle one, which take what the driver allows them.
     ///
     /// # Errors
     ///
