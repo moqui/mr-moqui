@@ -326,6 +326,32 @@ impl ProjectIndex {
         })
     }
 
+    /// The project's directories on this machine, each ended by a separator, with what a reader who may not know them is
+    /// shown for it: a component's `component://` location, `runtime/`, and nothing for the project's own. A longer one is
+    /// before the one that holds it.
+    #[must_use]
+    pub fn places(&self) -> Vec<(String, String)> {
+        let mut places = Vec::new();
+        let mut add = |directory: &Path, shown: &str| {
+            let resolved = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
+            for directory in [directory, resolved.as_path()] {
+                // the top of the file system is no project's
+                if directory.parent().is_some() {
+                    let written = format!("{}{}", directory.display(), std::path::MAIN_SEPARATOR);
+                    places.push((written, shown.to_string()));
+                }
+            }
+        };
+        for component in self.factory.components().iter() {
+            add(&component.location, &format!("component://{}/", component.name));
+        }
+        add(&self.project.runtime, "runtime/");
+        add(&self.project.root, "");
+        places.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
+        places.dedup();
+        places
+    }
+
     /// The checks of `text` as the file at `path`, on the project's model.
     #[must_use]
     pub fn check(&self, path: &Path, text: &str) -> Vec<Problem> {
