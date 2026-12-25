@@ -272,7 +272,7 @@ fn vault_vector() -> Result<Value, Error> {
         key_version: 1,
         label: Some(LABEL),
     };
-    let wrapped_item = vault::wrap_item_key(&vault_key, &item_key, item, &mut rng);
+    let wrapped_item = vault::wrap_item_key(&vault_key, &item_key, item.key_version, item, &mut rng);
     let body = vault::seal_item_body(&item_key, item, 3, br#"{"v":1,"type":"database-credential"}"#, &mut rng)?;
     Ok(json!({
         "manager_public": h(&manager.public().to_bytes()),
@@ -301,7 +301,7 @@ fn lease_vector() -> Result<Value, Error> {
         key_version: 1,
         label: Some(LABEL),
     };
-    let wrapped = vault::wrap_item_key(&vault_key, &item_key, item, &mut rng);
+    let wrapped = vault::wrap_item_key(&vault_key, &item_key, item.key_version, item, &mut rng);
     let (lease_secret, public) = lease::new_lease_key(&mut rng)?;
     let mut lease = Lease {
         lease_id: "lease-1".to_string(),

@@ -389,24 +389,20 @@ fn a_rotation_keeps_the_header_an_old_item_key_is_replaced_and_a_secret_wrap_is_
         (row["keyVersion"].as_i64(), row["itemKeyVersion"].as_i64()),
         (Some(2), Some(1))
     );
-    let seal = |alice: &mut Client, made_at: Option<i64>| {
-        let mut request = json!({ "op": "item_seal", "revision": 2, "vault_id": vault_id, "item_id": item_id, "key_version": 2,
-                                  "body": "{}", "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 2 });
-        if let Some(made_at) = made_at {
-            request["item_key_version"] = json!(made_at);
-        }
-        alice.op(request).unwrap()
-    };
-    let kept = seal(&mut alice, None);
     let refused = alice
         .call(
             "update#VaultItem",
             json!({ "vaultItemId": item_id, "expectedRevision": 1, "keyVersion": 2,
-                    "wrappedItemKey": kept["wrapped_item_key"], "bodyCipher": kept["sealed_body"] }),
+                    "wrappedItemKey": row["wrappedItemKey"], "bodyCipher": row["bodyCipher"] }),
         )
         .unwrap_err();
     assert!(refused.contains("new item key"), "{refused}");
-    let fresh = seal(&mut alice, row["itemKeyVersion"].as_i64());
+    let fresh = alice
+        .op(
+            json!({ "op": "item_seal", "revision": 2, "vault_id": vault_id, "item_id": item_id, "key_version": 2,
+                    "body": "{}", "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 2 }),
+        )
+        .unwrap();
     assert_eq!(fresh["new_item_key"], json!(true));
     alice
         .call(

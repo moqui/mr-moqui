@@ -246,17 +246,33 @@ pub fn new_item_key(rng: &mut dyn Rng) -> Key32 {
     Key32::random(rng)
 }
 
-/// Wraps an item key by the vault key.
-pub fn wrap_item_key(vault_key: &Key32, item_key: &Key32, item: ItemRef, rng: &mut dyn Rng) -> Vec<u8> {
+/// Wraps an item key by the vault key, with the key version it was made at in front of it (8 bytes): a rotation's
+/// rewrap keeps it, so a member's client learns the key's age from the wrap and not from the server's row. 0 for a key
+/// the server made ([`unwrap_deposited_item_key`]), which no write keeps.
+pub fn wrap_item_key(vault_key: &Key32, item_key: &Key32, made_at: u64, item: ItemRef, rng: &mut dyn Rng) -> Vec<u8> {
     let parts = item.names(Purpose::ItemKey).parts(&[]);
-    aead::seal(vault_key, &refs(&parts), item_key.as_bytes(), rng)
+    let mut plain = Zeroizing::new(Vec::with_capacity(VERSION_LEN + item_key.as_bytes().len()));
+    plain.extend_from_slice(&made_at.to_be_bytes());
+    plain.extend_from_slice(item_key.as_bytes());
+    aead::seal(vault_key, &refs(&parts), &plain, rng)
 }
+
+const VERSION_LEN: usize = 8;
 
 /// Unwraps an item key; one moved to another item, vault or version, or an operational item under another type,
 /// binding or name, does not open.
 pub fn unwrap_item_key(vault_key: &Key32, wrapped: &[u8], item: ItemRef) -> Result<Key32, Error> {
+    unwrap_dated_item_key(vault_key, wrapped, item).map(|(key, _)| key)
+}
+
+/// As [`unwrap_item_key`], with the key version the item key was made at.
+pub fn unwrap_dated_item_key(vault_key: &Key32, wrapped: &[u8], item: ItemRef) -> Result<(Key32, u64), Error> {
     let parts = item.names(Purpose::ItemKey).parts(&[]);
-    Key32::from_slice(&aead::open(vault_key, &refs(&parts), wrapped)?)
+    let plain = aead::open(vault_key, &refs(&parts), wrapped)?;
+    let (made_at, key) = plain
+        .split_first_chunk::<VERSION_LEN>()
+        .ok_or(Error::Format("an item key's wrap starts with a key version"))?;
+    Ok((Key32::from_slice(key)?, u64::from_be_bytes(*made_at)))
 }
 
 /// The last part of a body's names: the body starts with its revision.
@@ -346,10 +362,11 @@ pub fn rewrap_item_key(
     new_version: u64,
     rng: &mut dyn Rng,
 ) -> Result<Vec<u8>, Error> {
-    let item_key = unwrap_item_key(old_key, wrapped, item)?;
+    let (item_key, made_at) = unwrap_dated_item_key(old_key, wrapped, item)?;
     Ok(wrap_item_key(
         new_key,
         &item_key,
+        made_at,
         ItemRef {
             key_version: new_version,
             ..item

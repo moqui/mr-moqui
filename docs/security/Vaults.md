@@ -69,8 +69,14 @@ ceiling checked; the same call changes the password or moves the vault to a gene
   with a header that does not carry it.
 - An item key is made once and rewrapped at each rotation, so an item row has two versions: `keyVersion`, the version
   its key is wrapped under, and `itemKeyVersion`, the version the key was made at, which a rotation leaves. The
-  item's first write after a key-version change makes a new item key (decision (c) of §9): `item_seal` does when given
-  `item_key_version` under the current version, and `update#VaultItem` refuses such a write without `newItemKey`.
+  item's first write after a key-version change makes a new item key (decision (c) of §9), so a removed member's old item
+  keys open nothing written later. A client takes the key's age from the wrap, where the member who made the key sealed
+  it, not from the server's row; `update#VaultItem` refuses such a write without `newItemKey`.
+- Every member's write of an operational item makes a new item key: the server made the one of a deposit, and opened
+  the one of a lease, so it could read a later value under it. `item_seal` never keeps the key of an item with a label,
+  and `update#VaultItem` refuses one without `newItemKey`. A lease open at the write goes on with the value it was
+  approved for, from the item's history; when the write says that the value changed at its source (`rotated`), or a
+  rotation changed it, a read under the lease is refused and says to ask again. Machine access goes stale with the write.
 - `vault_key_forget` drops one opened vault key version, so a page can undo a `vault_rotate` whose server call failed.
 - A rename seals the header again (`header_seal` under the current key version) and stores it with
   `update#VaultHeader` (`PUT /rest/s1/vault/vaults/{id}/header`, `{headerCipher, expectedRevision}`): a manager of a
@@ -211,8 +217,7 @@ under a machine lease for that one call (`moqui_core::vault_hooks::machine_run`)
 container the row keeps each Docker host and image repository it went to (`places`), and an instance operation that would
 take it elsewhere asks a lease that a member approves, once ([Run-Deploy](../Run-Deploy.md#provisioning)); the daily
 rotation goes on with the other items meanwhile. When an item
-is written with a new item key (a client's `item_seal` answers `new_item_key`, and the write says
-`newItemKey`), its machine access goes stale: a lease under it is refused with `machineAccessStale` and the vault's
+is written, by a member or by a rotation at its source, it has a new item key, and its machine access goes stale: a lease under it is refused with `machineAccessStale` and the vault's
 page shows it, until machine access is given again. Revoking machine access (`revoke#VaultMachineAccess`) deletes the
 sealed keys, ends the environment's machine leases open on the vault, and names the items to rotate at their source,
 since the server could have kept them.
@@ -424,7 +429,7 @@ What each wrap carries and who signs it:
   rotation, leaves the body as it is, so an item's row may name a later revision than its body, never an earlier.
   A body or an export (now `v` 2) written by a build from before this form does not open: there is no conversion before
   0.1.0.
-- **Items**: an item key by the vault key; or, for an item the server makes in an operational vault, by HPKE to the
+- **Items**: an item key, with the key version it was made at in front of it, by the vault key; or, for an item the server makes in an operational vault, by HPKE to the
   deposit key, which is accepted only for the current key version and only with a manager's signature of that version
   on it. A rotation (§3.9, Remove) rewraps every item key, wraps to each remaining member and makes a new deposit key;
   an item's first write after a key-version change gets a new item key (decision (c)).

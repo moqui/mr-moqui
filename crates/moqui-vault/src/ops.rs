@@ -492,7 +492,7 @@ impl Session {
                     return Err(Error::Refused(UNPROVED_DEPOSIT));
                 }
                 let item_key = vault::unwrap_deposited_item_key(&deposit, &given, item)?;
-                let wrapped = vault::wrap_item_key(vault_key, &item_key, item, rng);
+                let wrapped = vault::wrap_item_key(vault_key, &item_key, 0, item, rng);
                 Ok(json!({ "wrapped_item_key": hex(&wrapped), "origin": origin.as_str() }))
             }
             "item_seal" => self.item_seal(args, rng),
@@ -741,6 +741,7 @@ impl Session {
             wrapped.push(vault::wrap_item_key(
                 self.vault_key(&vault_id, old_version)?,
                 &item_key,
+                0,
                 item,
                 rng,
             ));
@@ -847,25 +848,22 @@ impl Session {
             label: label_of(args)?,
         };
         let vault_key = self.vault_key(item.vault_id, item.key_version)?;
+        // the item key it has is kept only when no one but the vault's members can have held it: never an operational
+        // item's (its label), which the server made for a deposit or opened under a lease; and not one made before this
+        // key version, which a removed member may know (decision (c)), as its wrap says and not the server's row
         let current = match args.get("wrapped_item_key").and_then(Value::as_str) {
-            // decision (c): an item key made before this key version (item_key_version, which a rotation leaves) is
-            // replaced at this write, though its wrap was moved to this version
-            Some(wrapped)
-                if u64_of(args, "wrapped_key_version")? == item.key_version
-                    && args
-                        .get("item_key_version")
-                        .and_then(Value::as_u64)
-                        .is_none_or(|made_at| made_at >= item.key_version) =>
-            {
-                Some(unhex(wrapped)?)
+            Some(wrapped) if u64_of(args, "wrapped_key_version")? == item.key_version && item.label.is_none() => {
+                let wrapped = unhex(wrapped)?;
+                let (item_key, made_at) = vault::unwrap_dated_item_key(vault_key, &wrapped, item)?;
+                (made_at >= item.key_version).then_some((item_key, wrapped))
             }
             _ => None,
         };
         let (item_key, wrapped, new_item_key) = match current {
-            Some(wrapped) => (vault::unwrap_item_key(vault_key, &wrapped, item)?, wrapped, false),
+            Some((item_key, wrapped)) => (item_key, wrapped, false),
             None => {
                 let item_key = vault::new_item_key(rng);
-                let wrapped = vault::wrap_item_key(vault_key, &item_key, item, rng);
+                let wrapped = vault::wrap_item_key(vault_key, &item_key, item.key_version, item, rng);
                 (item_key, wrapped, true)
             }
         };

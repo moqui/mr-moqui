@@ -100,7 +100,7 @@ impl Session {
         };
         let vault_key = self.vault_key(item.vault_id, item.key_version)?;
         let item_key = vault::new_item_key(rng);
-        let wrapped_item_key = vault::wrap_item_key(vault_key, &item_key, item, rng);
+        let wrapped_item_key = vault::wrap_item_key(vault_key, &item_key, item.key_version, item, rng);
         let created = passkey::create(&item_key, item, rp_id, user_verified(args), rng);
         let name = if user_name.is_empty() {
             rp_id.to_string()

@@ -265,8 +265,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bindingKey"/>
             <parameter name="itemName"/>
             <parameter name="newItemKey" type="Boolean"><description>The client made a new item key for this write (the
-                vault crate's item_seal answers new_item_key): an environment's machine access to the item goes stale and
-                is given again</description></parameter>
+                vault crate's item_seal answers new_item_key), as every write of an operational item does: an environment's
+                machine access to the item goes stale and is given again</description></parameter>
             <parameter name="rotated" type="Boolean"><description>The value was changed at its source by hand (a credential the
                 manager cannot rotate, plans/archive/Vault-Instances.md §4.7): the item's age starts again (rotatedDate). Taking a
                 deposit in, or changing notes, leaves it</description></parameter>

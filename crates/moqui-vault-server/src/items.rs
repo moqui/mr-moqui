@@ -215,6 +215,12 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     // not make new ones) is replaced at the item's first write after it
     let new_item_key = crate::common::flag(params, "newItemKey").unwrap_or(false);
     let made_at = int_field(&row, "itemKeyVersion");
+    // an operational item's key is one the server made for a deposit, or may have opened under a lease
+    if operational && !new_item_key {
+        return Err(fail(
+            "A write of an operational item has a new item key (newItemKey): take in a deposit with take#VaultDeposit",
+        ));
+    }
     if made_at < key_version && !new_item_key {
         return Err(fail(
             "The item's key was made before the vault's current key version: seal it with a new item key (newItemKey)",

@@ -1111,9 +1111,11 @@ impl Vaults {
             HOST_PAGE,
             "item_seal",
             json!({ "vault_id": vault_id, "item_id": item_id, "key_version": args["key_version"],
-                    "revision": next, "body": body.as_str() }),
+                    "revision": next, "body": body.as_str(), "wrapped_item_key": args["wrapped_item_key"],
+                    "wrapped_key_version": args["key_version"] }),
         )?;
         let update = json!({ "expectedRevision": args["revision"], "keyVersion": args["key_version"],
+                             "newItemKey": sealed["new_item_key"],
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
         rest.send("PUT", &format!("/items/{}", segment(item_id)), Some(&update))
             .map_err(|err| err.to_string())?;

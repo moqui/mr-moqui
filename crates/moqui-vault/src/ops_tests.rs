@@ -202,7 +202,7 @@ fn items_seal_open_and_get_a_new_key_after_a_rotation() {
                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
         call(&mut s.alice, &mut rng, again).unwrap()["new_item_key"],
-        json!(false)
+        json!(true)
     );
     assert!(call(
         &mut s.alice,
@@ -771,18 +771,12 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
     assert_eq!(summary["fields"], json!({ "username": "ada" }));
     assert!(!summary.to_string().contains("hunter2") && !summary.to_string().contains("1234"));
 
-    // the same key version with an item key made at it is kept; one made at an earlier version is replaced
-    let reseal = |made_at: u64| {
-        json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
-                "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": made_at })
-    };
+    // a personal item's key made at the current key version is kept
+    let reseal = json!({ "op": "item_seal", "revision": 2, "vault_id": "v", "item_id": "i", "key_version": 1, "body": "{}",
+                         "wrapped_item_key": sealed["wrapped_item_key"], "wrapped_key_version": 1 });
     assert_eq!(
-        call(&mut s.alice, &mut rng, reseal(1)).unwrap()["new_item_key"],
+        call(&mut s.alice, &mut rng, reseal.clone()).unwrap()["new_item_key"],
         json!(false)
-    );
-    assert_eq!(
-        call(&mut s.alice, &mut rng, reseal(0)).unwrap()["new_item_key"],
-        json!(true)
     );
 
     let forget = json!({ "op": "vault_key_forget", "vault_id": "v", "key_version": 1 });
@@ -791,7 +785,7 @@ fn a_summary_holds_no_secret_and_an_old_item_key_is_replaced() {
         json!(true)
     );
     assert_eq!(call(&mut s.alice, &mut rng, forget).unwrap()["forgotten"], json!(false));
-    assert!(call(&mut s.alice, &mut rng, reseal(1)).unwrap_err().contains("locked"));
+    assert!(call(&mut s.alice, &mut rng, reseal).unwrap_err().contains("locked"));
 }
 
 #[test]
@@ -1144,7 +1138,7 @@ fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
         &mut session,
         &mut rng,
         json!({ "op": "item_seal", "revision": 1, "vault_id": "v", "item_id": "pk1", "key_version": 1, "body": edited.to_string(),
-                "wrapped_item_key": made["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": 1 }),
+                "wrapped_item_key": made["wrapped_item_key"], "wrapped_key_version": 1 }),
     )
     .unwrap();
     assert_eq!(resealed["new_item_key"], json!(false));

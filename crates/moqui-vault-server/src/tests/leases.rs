@@ -547,8 +547,9 @@ fn sealed_key(facade: &EntityFacade, environment_id: &str) -> String {
     })
 }
 
-/// Machine access goes stale when its item is written with a new item key, and a lease under it is refused clearly;
-/// a grant whose lease is never approved ends, and its keys are not kept.
+/// Machine access goes stale when a member writes its item, which has a new item key then, and a lease under it is
+/// refused clearly; a lease open at the write goes on with the value it was approved for, until that value changed at its
+/// source; a grant whose lease is never approved ends, and its keys are not kept.
 #[test]
 fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() {
     let (ctx, facade) = setup();
@@ -568,26 +569,41 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     let grant = crate::machine::ask_grant(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings).unwrap();
     approve(&mut fixture, &grant.lease_id).unwrap();
     crate::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
-    crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy").unwrap();
+    let open = crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy")
+        .unwrap();
     // the maker writes the item with a new item key
     let label = json!({ "item_type": "login", "binding": PASSWORD, "name": PASSWORD });
     let body = json!({ "v": 1, "type": "login", "name": PASSWORD, "fields": { "password": "a-new-password-value" } });
-    let sealed = fixture
-        .maker
-        .op(
-            json!({ "op": "item_seal", "revision": 2, "vault_id": fixture.vault_id, "item_id": fixture.password, "key_version": 1,
-                    "label": label, "body": body.to_string() }),
-        )
-        .unwrap();
-    assert_eq!(sealed["new_item_key"], json!(true));
-    fixture
-        .maker
-        .call(
-            "update#VaultItem",
-            json!({ "vaultItemId": fixture.password, "expectedRevision": 1, "keyVersion": 1, "newItemKey": true,
-                    "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] }),
-        )
-        .unwrap();
+    let mut write = |revision: i64, rotated: bool| {
+        let row = fixture
+            .maker
+            .call("list#VaultItems", json!({ "vaultId": fixture.vault_id }))
+            .unwrap()["itemList"][0]
+            .clone();
+        let sealed = fixture
+            .maker
+            .op(
+                json!({ "op": "item_seal", "revision": revision + 1, "vault_id": fixture.vault_id,
+                        "item_id": fixture.password, "key_version": 1, "label": label, "body": body.to_string(),
+                        "wrapped_item_key": row["wrappedItemKey"], "wrapped_key_version": 1 }),
+            )
+            .unwrap();
+        // the server may have held the key it has, so a client never keeps it, and a write that does is refused
+        assert_eq!(sealed["new_item_key"], json!(true));
+        let mut update = json!({ "vaultItemId": fixture.password, "expectedRevision": revision, "keyVersion": 1,
+                                 "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"],
+                                 "rotated": rotated });
+        let refused = fixture.maker.call("update#VaultItem", update.clone()).unwrap_err();
+        assert!(refused.contains("new item key"), "{refused}");
+        update["newItemKey"] = json!(true);
+        fixture.maker.call("update#VaultItem", update).unwrap();
+    };
+    let leased = || registry.leased(&facade, &open.lease_id, PASSWORD, Some("password"));
+    write(1, false);
+    assert_eq!(leased().unwrap(), Value::string(SECRET));
+    write(2, true);
+    let refused = leased().unwrap_err();
+    assert!(refused.message().contains("ask again"), "{refused}");
     let stale = crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy")
         .unwrap_err();
     assert!(stale.message().contains("machineAccessStale"), "{stale}");
@@ -1091,22 +1107,12 @@ fn the_server_refuses_a_deposit_key_with_no_managers_signature() {
         )
         .unwrap();
     assert_eq!(adopted["origin"], json!("proved"));
-    let body = sys(|| {
-        let item = facade
-            .find("moqui.security.vault.VaultItem")
-            .unwrap()
-            .eq("vaultItemId", Value::string(&deposited))
-            .one()
-            .unwrap()
-            .unwrap();
-        moqui_lib::object::to_plain_string(item.get("bodyCipher").unwrap())
-    });
     fixture
         .maker
         .call(
-            "update#VaultItem",
+            "take#VaultDeposit",
             json!({ "vaultItemId": deposited, "expectedRevision": 1, "keyVersion": 1,
-                    "wrappedItemKey": adopted["wrapped_item_key"], "bodyCipher": body }),
+                    "wrappedItemKey": adopted["wrapped_item_key"] }),
         )
         .unwrap();
     let lease = registry.ask(&facade, &ask_redis).unwrap();

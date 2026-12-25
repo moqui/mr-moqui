@@ -559,15 +559,17 @@ impl LeaseRegistry {
     }
 
     /// Opens the body of the item bound to `binding` in the lease, after the lease's checks and the item row's (the one
-    /// the lease names): its item, its row and its parsed body. The `VeLeaseUsed` event (`detail`) is written and
-    /// committed first; when it cannot be written nothing is opened.
+    /// the lease names): its item, whether the body is the item's current one, and its parsed body. The `VeLeaseUsed`
+    /// event (`detail`) is written and committed first; when it cannot be written nothing is opened. An item a member
+    /// wrote since the approval has a new item key, which this lease does not hold: the lease goes on with the revision
+    /// it was approved for ([`approved_body`]).
     fn open_body(
         &self,
         facade: &EntityFacade,
         lease_id: &str,
         binding: &str,
         detail: &str,
-    ) -> Result<(LeaseItem, EntityValue, Json), LibError> {
+    ) -> Result<(LeaseItem, bool, Json), LibError> {
         let _authz = authz_off();
         // the row's state each time: a revoke on another member ends the lease here too, message or none
         let row = find(facade, LEASE)?
@@ -657,10 +659,13 @@ impl LeaseRegistry {
             }),
         };
         let sealed = unhex(&field(&item_row, "bodyCipher")).map_err(refused)?;
-        let body = moqui_vault::vault::open_item_body(&item_key, item_ref, &sealed).map_err(refused)?;
+        let (body, current) = match moqui_vault::vault::open_item_body(&item_key, item_ref, &sealed) {
+            Ok(body) => (body, true),
+            Err(_) => (approved_body(facade, &row, &item_row, &item_key, item_ref)?, false),
+        };
         let parsed: Json =
             serde_json::from_slice(&body.json).map_err(|_| fail(format!("The item bound to {binding} is not JSON")))?;
-        Ok((item, item_row, parsed))
+        Ok((item, current, parsed))
     }
 
     /// The value of the item bound to `binding` in the lease (§3.7, step 3): the item's fields, or the one named. The
@@ -728,12 +733,17 @@ impl LeaseRegistry {
         expected_revision: i64,
     ) -> Result<String, LibError> {
         let _authz = authz_off();
-        let (item, _, mut parsed) = self.open_body(
+        let (item, current, mut parsed) = self.open_body(
             facade,
             lease_id,
             binding,
             &format!("{binding} read to stage its rotation"),
         )?;
+        if !current {
+            return Err(fail(format!(
+                "The item bound to {binding} was written since the lease was approved: ask again (reasonCode itemChanged)"
+            )));
+        }
         let Some(fields) = parsed.get_mut("fields").and_then(Json::as_object_mut) else {
             return Err(fail(format!("The item bound to {binding} has no fields")));
         };
@@ -779,6 +789,39 @@ impl LeaseRegistry {
         let actor = (!requested_by.is_empty()).then_some(requested_by.as_str());
         mark_ended(facade, lease_id, ENDED, actor, "the operation ended")
     }
+}
+
+/// The body a lease was approved for, of an item a member wrote since: the latest revision in its history that the
+/// lease's key opens. Refused when the value itself was changed at its source since the approval (`rotatedDate`): the
+/// earlier one no longer works there.
+fn approved_body(
+    facade: &EntityFacade,
+    lease: &EntityValue,
+    item_row: &EntityValue,
+    item_key: &Key32,
+    item: ItemRef,
+) -> Result<moqui_vault::vault::OpenedBody, LibError> {
+    let millis_of = |row: &EntityValue, name: &str| row.get(name).and_then(moqui_core::user::value_millis);
+    let binding = field(item_row, "bindingKey");
+    let ask_again = |what: &str| {
+        fail(format!(
+            "The item bound to {binding} {what} the lease was approved: ask again"
+        ))
+    };
+    let approved = millis_of(lease, "approvedDate").ok_or_else(ended)?;
+    if millis_of(item_row, "rotatedDate").is_some_and(|rotated| rotated >= approved) {
+        return Err(ask_again("has another value at its source since"));
+    }
+    let earlier = find(facade, crate::common::ITEM_HISTORY)?
+        .eq("vaultItemId", Value::string(item.item_id))
+        .eq("vaultId", Value::string(item.vault_id))
+        .order_by("revision", true)
+        .list()?;
+    let opened = earlier.iter().find_map(|row| {
+        let sealed = unhex(&field(row, "bodyCipher")).ok()?;
+        moqui_vault::vault::open_item_body(item_key, item, &sealed).ok()
+    });
+    opened.ok_or_else(|| ask_again("was written since"))
 }
 
 /// Whether a field of an item whose type registers no fields holds a secret, by its name: `password`, `dbPassword`,
