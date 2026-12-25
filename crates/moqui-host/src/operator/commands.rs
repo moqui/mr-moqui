@@ -512,7 +512,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                      ones from before still open the seal; run `moqui operator recovery-shares` again",
                 )
             })?;
-            keeper.keep_recovery_shares(shown.prepared)?;
+            keeper.keep_recovery_shares(shown.prepared).map_err(|err| {
+                Error::new(format!(
+                    "these recovery shares are not kept: {err}. The ones from before still open the seal, and these open \
+                     nothing: throw them away. Look at the owner, the mode and the free space of runtime/db, and run \
+                     `moqui operator recovery-shares` again"
+                ))
+            })?;
             Ok(json!({"ok": true, "status": status(keeper)}))
         }
         "rotate-root" => {

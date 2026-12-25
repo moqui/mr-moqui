@@ -486,7 +486,10 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                      nothing: throw them away",
                 ));
             }
-            to.call(keep)?;
+            to.ask(keep).map_err(|failed| match failed {
+                Failed::Refused(err) => err,
+                Failed::Unanswered(err) => Error::new(format!("{SHARES_UNKNOWN} ({err})")),
+            })?;
             println!("{NEW_SHARES}");
             Ok(())
         }
@@ -963,9 +966,18 @@ impl Transport {
 
     /// Send `request` and read its answer: the answer when `ok`, else its error.
     fn call(&self, request: Value) -> Result<Value, Error> {
+        self.ask(request).map_err(Failed::into_error)
+    }
+
+    /// [`Self::call`], with a request whose answer did not come told from one that was refused.
+    fn ask(&self, mut request: Value) -> Result<Value, Failed> {
         match self {
-            Self::Socket(socket) => call(socket, request),
-            Self::Files(files) => files.call(request),
+            Self::Socket(socket) => {
+                let answer = send(socket, &request);
+                scrub(&mut request);
+                answer
+            }
+            Self::Files(files) => files.call(request).map_err(Failed::Refused),
         }
     }
 
@@ -1060,6 +1072,23 @@ fn resolve_group(name: &str) -> Option<u32> {
     })
 }
 
+/// Why a request has no answer to go on with.
+#[derive(Debug)]
+enum Failed {
+    /// Refused, or no server was there to take it: what it asks for was not done.
+    Refused(Error),
+    /// Sent, and the connection ended before an answer: it may have been done.
+    Unanswered(Error),
+}
+
+impl Failed {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Refused(err) | Self::Unanswered(err) => err,
+        }
+    }
+}
+
 /// Send one request to the socket at `socket` and read its answer: the answer when `ok`, else its error. The request's
 /// texts are cleared once sent.
 ///
@@ -1069,32 +1098,41 @@ fn resolve_group(name: &str) -> Option<u32> {
 pub fn call(socket: &Path, mut request: Value) -> Result<Value, Error> {
     let answer = send(socket, &request);
     scrub(&mut request);
-    answer
+    answer.map_err(Failed::into_error)
 }
 
-fn send(socket: &Path, request: &Value) -> Result<Value, Error> {
+fn send(socket: &Path, request: &Value) -> Result<Value, Failed> {
     let mut stream = std::os::unix::net::UnixStream::connect(socket).map_err(|err| {
-        Error::new(format!(
-            "no server answers on the operator socket {} (--socket names another)",
-            socket.display()
-        ))
-        .with_source(err)
+        Failed::Refused(
+            Error::new(format!(
+                "no server answers on the operator socket {} (--socket names another)",
+                socket.display()
+            ))
+            .with_source(err),
+        )
     })?;
+    let unanswered = |message: &str, err: std::io::Error| Failed::Unanswered(Error::new(message).with_source(err));
     let mut text = Zeroizing::new(request.to_string());
     text.push('\n');
     stream
         .write_all(text.as_bytes())
-        .map_err(|err| Error::new("could not send to the operator socket").with_source(err))?;
+        .map_err(|err| unanswered("could not send to the operator socket", err))?;
     let mut line = Zeroizing::new(String::new());
     BufReader::new(&stream)
         .read_line(&mut line)
-        .map_err(|err| Error::new("could not read the operator socket's answer").with_source(err))?;
+        .map_err(|err| unanswered("could not read the operator socket's answer", err))?;
+    if line.is_empty() {
+        return Err(Failed::Unanswered(Error::new(
+            "the server ended the connection to its operator socket before it answered",
+        )));
+    }
     let answer: Value = serde_json::from_str(&line)
-        .map_err(|err| Error::new(format!("the operator socket's answer is not JSON: {err}")))?;
+        .map_err(|err| Failed::Unanswered(Error::new(format!("the operator socket's answer is not JSON: {err}"))))?;
     if answer["ok"] == Value::Bool(true) {
         Ok(answer)
     } else {
-        Err(Error::new(answer["error"].as_str().unwrap_or("refused").to_string()))
+        let refused = answer["error"].as_str().unwrap_or("refused");
+        Err(Failed::Refused(Error::new(refused.to_string())))
     }
 }
 
@@ -1248,6 +1286,13 @@ bundle made before, and the root key in it is the one in use: export the bundle 
 and destroy the old ones. Where an old bundle may be in other hands with old shares, only a new root key ends them:
 moqui operator rotate-root. A member of a cluster that was restored from another one's bundle has that one's shares: run
 this on each member.";
+
+/// What the operator does when the server's answer to the yes did not come.
+const SHARES_UNKNOWN: &str = "\
+the server did not say whether it kept the new recovery shares: they may open the seal now, or the ones from before may \
+still. Keep both sets until you know which: `moqui operator unseal --recovery` with one of them, the next time the server \
+is sealed, takes only shares that open it. Or run `moqui operator recovery-shares` again, and with its yes answered only \
+the set it shows opens the seal";
 
 /// Show the stored secrets that wait to be taken as the database holds them, and ask whether to (not with `yes`).
 pub(super) fn accept_agreed(waiting: &Value, yes: bool) -> bool {

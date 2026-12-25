@@ -422,3 +422,30 @@ fn an_end_links_answer_prints_each_kind_what_failed_and_what_stays() {
     assert_eq!(lines[7], "  not asked for, add --jobs: Service jobs");
     assert!(failed.is_empty());
 }
+
+/// A request that a server refused, or that no server took, was not done; one whose connection ended before the answer
+/// may have been.
+#[test]
+fn a_lost_answer_is_told_from_a_refusal() {
+    use std::io::{BufRead as _, Write as _};
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-ask").unwrap();
+    let socket = dir.join("s");
+    let ask = || super::Transport::Socket(socket.clone()).ask(json!({"command": "recovery-shares-keep"}));
+    assert!(matches!(ask(), Err(super::Failed::Refused(_))));
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        for answer in ["{\"ok\": false, \"error\": \"not kept\"}\n", ""] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+            (&stream).write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let Err(super::Failed::Refused(err)) = ask() else {
+        panic!("refused");
+    };
+    assert_eq!(err.to_string(), "not kept");
+    assert!(matches!(ask(), Err(super::Failed::Unanswered(_))));
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
