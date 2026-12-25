@@ -21,7 +21,7 @@ Status 2026-12-25: approved, under way. The one list of what is in and out of 0.
 
 | Work | State |
 |---|---|
-| A setting for how long a call may take, on every kind of helper | done |
+| A setting for how long a call may take, on every kind of helper | done: a 125,658-token prompt to Glimmer IQ3_XXS on a standalone Vulkan helper took 226 s (2026-12-25) |
 | The CPU's repacked weights counted when a model is admitted | done |
 | What the server holds of a helper's answers bounded | done |
 | Free memory read on Android and Windows | done; compiled for both, and to be read once on Windows ([Testing-Needed](Testing-Needed.md)) |
@@ -32,7 +32,7 @@ Status 2026-12-25: approved, under way. The one list of what is in and out of 0.
 | Candle: `half_matmul.rs` without slices of unwritten memory; conv2d's kernel widened once | done |
 | Candle: Metal's conv2d in blocks (needs the Mac) | open; until then the docs say `vae_tile` 512 |
 | NemoChonk without IQ1_M, labelled as a preview | done |
-| The i-quants' expert kernels for a CPU prompt, x86 and arm64 | open |
+| The i-quants' expert kernels for a CPU prompt, x86 and arm64 | done, IQ1_M's too: Qwen4 IQ3_S's 512-token prompt on the CPU went from 60 to 150 tok/s, and one of 5,251 tokens on one Vulkan card, 5 layers' experts in RAM, from 9.0 to 2.4 s (2026-12-25). The arm64 form is compiled, not run ([Testing-Needed](Testing-Needed.md)) |
 | The draft count that follows acceptance | open |
 | One round each: Glimmer IQ3's 512-token prompt and Nano Q3_K's decode, on Vulkan | open |
 | The local helper in a container, from the Built-in page | open |
