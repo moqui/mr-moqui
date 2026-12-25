@@ -65,7 +65,7 @@ fn a_listener_request_takes_its_fields_and_is_kept_unless_it_says_not() {
 }
 
 /// The audit log's lines while `run` runs on this thread.
-fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+pub(in crate::operator) fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[derive(Clone, Default)]
     struct Capture(Arc<Mutex<Vec<String>>>);
     struct Message(String);
@@ -164,6 +164,30 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
             r#"Operator command "rotate all --emergency" by uid 8: failed: this server does not serve yet"#,
             r#"Operator command "retire field.1" by uid 8: failed: this server does not serve yet"#,
             r#"Operator command "rotate field" by uid 9: refused, this user may run only status"#,
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A share that opens nothing yet is recorded as taken, and the last one as the unseal it is.
+#[test]
+fn a_share_entered_is_recorded_as_taken_until_the_last_one_unseals() {
+    let (keeper, dir) = keeper("share");
+    let ran = |request: serde_json::Value| run(&keeper, Access::All, 7, &request.to_string());
+    let made = ran(json!({"command": "init", "method": "shamir"}));
+    let shares = made["method_shares"].as_array().unwrap().clone();
+    let ((), lines) = audited(|| {
+        ran(json!({"command": "seal"}));
+        for share in &shares[..3] {
+            assert_eq!(ran(json!({"command": "unseal", "share": share}))["ok"], true);
+        }
+    });
+    assert_eq!(
+        lines[2..],
+        [
+            r#"Operator command "unseal" by uid 7: a share taken, 1 of 3, not unsealed yet"#,
+            r#"Operator command "unseal" by uid 7: a share taken, 2 of 3, not unsealed yet"#,
+            r#"Operator command "unseal" by uid 7: done"#,
         ]
     );
     let _ = std::fs::remove_dir_all(dir);

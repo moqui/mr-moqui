@@ -23,6 +23,7 @@
 //! system's log.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use moqui_core::seal::Keeper;
@@ -149,13 +150,20 @@ impl Files {
             self.check_owner()?;
             self.log(true);
             // a server that does not start for a secret its restored database holds from before is helped here
-            return super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
+            let opened = Arc::new(AtomicBool::new(false));
+            let (accepted, seen) = (name.clone(), Arc::clone(&opened));
+            let answer = super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
                 let keeper = factory
                     .seal_keeper()
                     .ok_or_else(|| Error::new("this runtime has no seal: it keeps no secret"))?;
-                super::commands::accept_stopped(&keeper, factory.entity(), &name, uid)
+                seen.store(true, Ordering::SeqCst);
+                super::commands::accept_stopped(&keeper, factory.entity(), &accepted, uid)
                     .map_err(|err| Error::new(err.message()))
             });
+            if answer.is_err() && !opened.load(Ordering::SeqCst) {
+                super::commands::accept_not_opened(&name, uid);
+            }
+            return answer;
         }
         let refused = if !ON_FILES.contains(&command.as_str()) || request["take_shares"] == Value::Bool(true) {
             Some(Error::new(format!(

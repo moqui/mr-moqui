@@ -271,6 +271,11 @@ impl Acted {
             Err(err) if self.own_rows && self.subject != REFUSED_NAME => format!("failed: {}", err.message()),
             Err(_) => "failed".to_string(),
             Ok(answer) if answer["removed"] == Value::Bool(false) => "done, there was none".to_string(),
+            // a share that is not the last one opens nothing yet
+            Ok(answer) if self.what.starts_with("unseal") && answer["status"]["state"] != "unsealed" => format!(
+                "a share taken, {} of {}, not unsealed yet",
+                answer["status"]["entered"], answer["status"]["needed"]
+            ),
             Ok(answer) => match answer["failed"].as_array().map_or(0, Vec::len) {
                 0 => "done".to_string(),
                 failed => format!("done, but for {failed}"),
@@ -925,6 +930,17 @@ pub(super) fn accept_stopped(
     answer
 }
 
+/// Record that the `secret accept` of `name` by the user `uid` ended before the stopped server's database was open.
+pub(super) fn accept_not_opened(name: &str, uid: u32) {
+    Acted {
+        what: format!("secret accept {name}"),
+        entity: secrets::ENTITY,
+        subject: secrets::canonical(name),
+        own_rows: false,
+    }
+    .log(uid, "failed, the runtime's database was not opened");
+}
+
 /// `secret-accept`: the stored secrets a restored database holds from before are taken, `name`'s or `all`.
 fn accept(keeper: &Keeper, facade: Option<EntityFacade>, name: &str) -> Result<Value, Error> {
     let facade = facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))?;
@@ -949,4 +965,4 @@ fn texts(shares: &[Zeroizing<String>]) -> Vec<&str> {
 
 #[cfg(test)]
 #[path = "commands_tests.rs"]
-mod tests;
+pub(super) mod tests;

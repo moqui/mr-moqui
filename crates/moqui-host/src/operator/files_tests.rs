@@ -78,7 +78,15 @@ fn the_seal_commands_run_on_the_files_and_the_server_ones_say_they_need_it() {
         json!({"command": "end-links", "kinds": ["sessions"], "dry_run": true, "reason": "a restore"}),
         json!({"command": "secret-accept", "name": "all"}),
     ] {
-        let refused = files.call(request).unwrap_err().to_string();
+        let (refused, lines) = super::super::commands::tests::audited(|| files.call(request.clone()).unwrap_err());
+        let refused = refused.to_string();
+        // the accept is recorded though the runtime did not open
+        let accepts: Vec<_> = lines.iter().filter(|line| line.contains("secret accept all")).collect();
+        assert_eq!(
+            accepts.len(),
+            usize::from(request["command"] == "secret-accept"),
+            "{lines:?}"
+        );
         assert!(
             !refused.contains("acts on a running server") && !dir.join("db/embedded/data").exists(),
             "{refused}"
