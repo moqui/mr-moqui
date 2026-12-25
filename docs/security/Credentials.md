@@ -266,7 +266,9 @@ Who runs each, and what to do besides:
   waits. Where the account is not closed with it, its keys stay: close the account in Admin as well.
 
 All three services ask for a recent sign-in, end each kind by itself, and name a kind that failed in `failedKinds`: run
-them again for it.
+them again for it. `revoke#AllAccess` and the command end the rows of a kind in groups, each in a transaction of its own,
+and a group that fails row by row: only a row that cannot be written stays, and the log names what was wrong with it. When
+the audit row cannot be written, `failedKinds` names it too, as `auditRow`, and the counts are in the answer and the log.
 
 The run of the last two is on the audit log with its counts and reason, and on the security event log with its counts,
 with no link or code in either.

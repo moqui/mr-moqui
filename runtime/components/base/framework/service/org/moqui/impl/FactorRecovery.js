@@ -623,22 +623,21 @@ function cancelOnFactorUse(p) {
 }
 
 // With the end of an account's access, or of everyone's (admin/Identity.js revoke#AccountAccess, revoke#AllAccess): each open
-// one, a mailed link nobody followed too. One that fails is told to onError and the others still end.
+// one, a mailed link nobody followed too, each in a transaction of its own when none is in place. One that fails is told to
+// onError and the others still end.
 function cancelWithAccess(p) {
-    let cancelledCount = 0
-    const open = find(RECOVERY, p.userId ? {userId: p.userId} : {}).condition("statusId", "in", OPEN)
-    for (const {factorRecoveryId} of Array.from(open.selectField("factorRecoveryId").useCache(false).list())) {
-        try {
-            // not the whole row, which has the new authenticator's secret
-            const row = find(RECOVERY, {factorRecoveryId}).selectFields("factorRecoveryId,userId,statusId").forUpdate(true).one()
-            if (!OPEN.includes(row?.statusId)) continue
-            close(row, "FrecCancelled", "the account's access was ended")
-            cancelledCount++
-        } catch (error) {
-            p.onError(RECOVERY, error)
-        }
+    let endedMeanwhile = 0
+    const cancel = ({factorRecoveryId}) => {
+        // not the whole row, which has the new authenticator's secret
+        const row = find(RECOVERY, {factorRecoveryId}).selectFields("factorRecoveryId,userId,statusId").forUpdate(true).one()
+        if (OPEN.includes(row?.statusId)) close(row, "FrecCancelled", "the account's access was ended")
+        else endedMeanwhile++
     }
-    return {cancelledCount}
+    const open = find(RECOVERY, p.userId ? {userId: p.userId} : {}).condition("statusId", "in", OPEN)
+    const found = Array.from(open.selectField("factorRecoveryId").useCache(false).list())
+    const {endInGroups} = ec.resource.script("component://framework/service/org/moqui/admin/GivenLinks.js")
+    const done = endInGroups(found, cancel, (row, error) => p.onError(RECOVERY, error), 1)
+    return {cancelledCount: done.length - endedMeanwhile}
 }
 
 // ===== the wait: run#FactorRecoveries, every ten minutes =====
