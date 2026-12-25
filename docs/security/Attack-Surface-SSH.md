@@ -74,7 +74,7 @@ The services of `org.moqui.terminal.TerminalServices` are Rust functions in `cra
 
 `/termws` (`crates/moqui-host/src/termws.rs`) checks `origin_allowed` for `terminal` (403), then takes a verified session cookie or, with no cookie, a `login_key` header (401 without a user; a refused key counts toward the `auth-failure` ban, as at `/notws`). The account must not be disabled for good or past its end date, at the upgrade and at the check each minute (`notws::user_of`). With a `session` id in the query it attaches to that session, found by its id and its user's, and for a command line or a host session it runs `access::check` again. With no session id it runs an apps session for the user (`run_ephemeral`).
 
-A host session's profile is found by name among the conf's profiles and the user's own (a user preference). `directory`, `resume` and `input` come from the request. `attach <id>` at the prompt works over SSH only and finds the session by its id and its user's; while its window is open the kind's permission, the switch and the place are asked again on the same tick as in `sh`, and a refusal detaches it.
+A host session's profile is found by name among the conf's profiles and the user's own (a user preference). `directory`, `resume` and `input` come from the request. `attach <id>` at the prompt works over SSH only and finds the session by its id and its user's; while its window is open the account, the switch and the kind's permission are asked again on the same tick as in `sh` (a window that only watches is not asked the permission), and a refusal detaches it.
 
 ### The `term-hold` socket
 
