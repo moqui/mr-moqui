@@ -56,11 +56,13 @@ const DEFAULT_MAX_BYTES: usize = 256 * 1024;
 const AT_ONCE: usize = 4;
 /// The signatures of one sender's webhooks to one bridge checked at once.
 const CHECKED_AT_ONCE: usize = 2;
+/// The signatures of all the webhooks to one bridge checked at once, apart from those worked.
+const CHECKS_AT_ONCE: usize = 4;
 /// The webhooks of one bridge, or of one sender to it, that wait for one of those to end.
 const WAITING: usize = 64;
 
-/// The bridges with webhooks in hand, and the senders whose signatures are checked (the bridge and the sender's key in
-/// the guard's table).
+/// The bridges with webhooks in hand, those whose signatures are checked, and the senders of them (the bridge and the
+/// sender's key in the guard's table).
 #[derive(Default)]
 struct Lines(Mutex<HashMap<String, Line>>);
 
@@ -75,28 +77,38 @@ struct Turn {
     lines: Arc<Lines>,
     line: String,
     _held: Option<OwnedSemaphorePermit>,
+    /// The turn it has in a line before this one, held as long.
+    _before: Option<Box<Turn>>,
 }
 
 impl Lines {
     /// The turn of a webhook of `bridge`, whose signature is good, waited for; none when too many wait already.
     async fn turn(self: &Arc<Self>, bridge: &str) -> Option<Turn> {
-        self.turn_of(bridge.to_string(), AT_ONCE).await
+        self.turn_of(bridge.to_string(), AT_ONCE, WAITING).await
     }
 
     /// The turn of a webhook from `sender` to `bridge` to have its signature checked; none when too many of theirs wait.
+    /// The sender's own turn first, so [`CHECKED_AT_ONCE`] of theirs at most wait for the bridge's.
     async fn check(self: &Arc<Self>, bridge: &str, sender: IpAddr) -> Option<Turn> {
         // a space is in no bridge's id
-        self.turn_of(format!("{bridge} {sender}"), CHECKED_AT_ONCE).await
+        let own = self
+            .turn_of(format!("{bridge} {sender}"), CHECKED_AT_ONCE, WAITING)
+            .await?;
+        let mut turn = self
+            .turn_of(format!("{bridge} checks"), CHECKS_AT_ONCE, usize::MAX)
+            .await?;
+        turn._before = Some(Box::new(own));
+        Some(turn)
     }
 
-    async fn turn_of(self: &Arc<Self>, name: String, at_once: usize) -> Option<Turn> {
+    async fn turn_of(self: &Arc<Self>, name: String, at_once: usize, waiting: usize) -> Option<Turn> {
         let places = {
             let mut lines = lock(&self.0);
             let line = lines.entry(name.clone()).or_insert_with(|| Line {
                 places: Arc::new(Semaphore::new(at_once)),
                 requests: 0,
             });
-            if line.requests >= at_once + WAITING {
+            if line.requests >= at_once.saturating_add(waiting) {
                 return None;
             }
             line.requests += 1;
@@ -107,6 +119,7 @@ impl Lines {
             lines: Arc::clone(self),
             line: name,
             _held: None,
+            _before: None,
         };
         turn._held = places.acquire_owned().await.ok();
         Some(turn)
@@ -342,7 +355,7 @@ async fn media(
 mod tests {
     use std::sync::Arc;
 
-    use super::{Lines, AT_ONCE, CHECKED_AT_ONCE};
+    use super::{Lines, AT_ONCE, CHECKED_AT_ONCE, CHECKS_AT_ONCE};
 
     /// A bridge's webhooks take turns, a few at once, and another bridge's go on beside them.
     #[tokio::test]
@@ -386,6 +399,29 @@ mod tests {
         }
         drop(checks);
         assert!(next.await.unwrap());
+        assert!(super::lock(&lines.0).is_empty());
+    }
+
+    /// The checks of a bridge's many senders wait for each other, and take none of another bridge's.
+    #[tokio::test]
+    async fn the_checks_of_many_senders_take_turns() {
+        let lines = Arc::new(Lines::default());
+        let sender = |n: usize| format!("192.0.2.{n}").parse().unwrap();
+        let mut checks = Vec::new();
+        for n in 0..CHECKS_AT_ONCE {
+            checks.push(lines.check("A", sender(n)).await.unwrap());
+        }
+        let next = tokio::spawn({
+            let lines = Arc::clone(&lines);
+            async move { lines.check("A", sender(200)).await.is_some() }
+        });
+        tokio::task::yield_now().await;
+        assert!(!next.is_finished(), "it waits");
+        assert!(lines.check("B", sender(200)).await.is_some());
+        assert!(lines.turn("A").await.is_some(), "a place to work one is free");
+        checks.pop();
+        assert!(next.await.unwrap());
+        drop(checks);
         assert!(super::lock(&lines.0).is_empty());
     }
 }
