@@ -1956,7 +1956,8 @@ another user when that one is not there, or `--socket PATH`; it reads no conf fo
 `keyring-reset`, `rotate`, `retire`, `ssh-host-key next` and `switch`), is a line of the audit log (`moqui.monitor.audit`) with the user id
 of who ran it and how it ended, never a value; while the server serves it is a row of `EntityAuditLog` too, as a key
 rotation is. A `seal` is logged as asked for, then drops the keys, and only then writes its row, which it waits three
-seconds for. With no server running the line goes to the runtime's log files, unless the runtime is another user's.
+seconds for. With no server running the line goes to the runtime's log files, or where
+the runtime is another user's (root at a runtime of `moqui`) to the system's log, facility `authpriv` (`journalctl -t moqui`).
 
 **With no server running**, `moqui operator` works on the files of the runtime in the working directory itself: the
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its

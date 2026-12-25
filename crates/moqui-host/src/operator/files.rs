@@ -19,7 +19,8 @@
 //! ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
 //! of the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the
 //! files are not touched: that server holds the seal, and `--socket` reaches it. What a command changes or gives out is
-//! recorded in the runtime's log files, as a server records it.
+//! recorded in the runtime's log files, as a server records it, or for a user who does not own the runtime in the
+//! system's log.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -98,8 +99,8 @@ impl Files {
     }
 
     /// Write the log of a command that changes something to the runtime's log files, so its record is there with the
-    /// server's; not as a user who does not own the runtime, whose files the server could not write after. The terminal
-    /// shows the errors, and all of it where the command boots the runtime (`all`).
+    /// server's; a user who does not own the runtime writes nothing in it, and the record goes to the system's log
+    /// ([`super::syslog`]). The terminal shows the errors, and all of it where the command boots the runtime (`all`).
     fn log(&self, all: bool) {
         if !self.logs {
             return;
@@ -113,9 +114,10 @@ impl Files {
             crate::logging::attach_files_by(&self.runtime, |name| {
                 moqui_core::context::conf_env::conf_attribute(&self.conf, &format!("logging@{name}"))
             });
-        } else {
+        } else if !super::syslog::open() {
             tracing::error!(
-                "This command is not recorded in the log files of {}, which another user owns: keep note of it",
+                "This command is recorded nowhere: the log files of {} are another user's, and this host has no system \
+                 log. Keep note of it",
                 self.runtime.display()
             );
         }

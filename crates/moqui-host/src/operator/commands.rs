@@ -220,11 +220,9 @@ impl Acted {
 
     /// The line of the audit log.
     fn log(&self, uid: u32, outcome: &str) {
-        tracing::warn!(
-            target: moqui_core::live_settings::AUDIT,
-            "Operator command {:?} by uid {uid}: {outcome}",
-            self.what
-        );
+        let line = format!("Operator command {:?} by uid {uid}: {outcome}", self.what);
+        super::syslog::write(&line);
+        tracing::warn!(target: moqui_core::live_settings::AUDIT, "{line}");
     }
 
     /// The row of the audit table.
