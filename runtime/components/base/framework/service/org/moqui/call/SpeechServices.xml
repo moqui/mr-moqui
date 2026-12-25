@@ -77,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
             (MediaServices transcode, phone-wav at 16 kHz, its loudness made even) to a WAV under runtime://tmp/speech-audio
             that the caller removes (temporary). With no helper (none installed, media@enabled false, a build without the
             media feature) reasonCode notAvailable: only WAV and Ogg Opus are taken. A file the helper cannot read is
-            badAudio; another failure of its job is the job's reason code (busy, timeout). fileName is the file's name, whose
+            badAudio; another failure of its job is the job's reason code (busy, timeout); any other caller gets notAllowed. fileName is the file's name, whose
             extension says which to try first.</description>
         <in-parameters>
             <parameter name="location" required="true"/>
