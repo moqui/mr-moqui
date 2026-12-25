@@ -852,7 +852,9 @@ shell's account menu, Mesh radio.
   room, for the command MAC), and in an encrypted room that it is not carried on the mesh.
 - **Status.** The shell's header shows "By mesh" beside Offline while the radio is linked and connected, its tooltip
   the radio's battery and when the server's radio was last heard; "On the local network" stays the LAN's. The Mesh
-  radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key.
+  radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key. It also says
+  when a message to the radio was left out, and what to do: the radio did not give its contacts (`contactsError`), or
+  two of them could have sent it (`sharedPrefixMs`). The phone's shell shows the same dialog.
 - **Which path is down** (plan §4.8, CM15; `mesh::path_down`, the status's `down`). While neither the configured
   address nor a local one answers and the radio is linked and connected: the network, when the server's radio was
   heard in the last 10 minutes (the server is up and the network to it is down), else the server (no network reaches

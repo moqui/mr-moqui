@@ -1406,6 +1406,16 @@ module.exports = {
             if (status.connected) return t('Connected') + (status.radioName ? ': ' + status.radioName : '');
             return t('Not connected') + (status.lastError ? ': ' + status.lastError : '');
         },
+        // the radio's contacts were not read, so who sent a message is not known and it is left out; none once they were
+        meshContactsText() {
+            return fill(t('The radio did not give its contacts ({why}), so a message to it was left out: disconnect the radio, connect it again, and ask for the message once more.'),
+                { why: (this.meshStatus || {}).contactsError });
+        },
+        // two of the radio's contacts could have sent a message (their keys begin alike), so it was left out
+        meshSharedText() {
+            return fill(t('A message was left out at {when}, as two of the radio\'s contacts could have sent it: remove the one you do not need from the radio, in the app you set the radio up with.'),
+                { when: this.when((this.meshStatus || {}).sharedPrefixMs) });
+        },
         meshLinkedText() {
             const status = this.meshStatus || {};
             if (!status.linked) return t('Not linked yet');
@@ -3783,8 +3793,34 @@ module.exports = {
                                             _: 1
                                           }))
                                         : _createCommentVNode("", true),
-                                      (_ctx.meshDownText)
+                                      (_ctx.meshStatus.contactsError)
                                         ? (_openBlock(), _createBlock(_component_q_item, { key: 3 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-contacts" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshContactsText), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshStatus.sharedPrefixMs)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 4 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-shared" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshSharedText), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshDownText)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 5 }, {
                                             default: _withCtx(() => [
                                               _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-down" }, {
                                                 default: _withCtx(() => [
