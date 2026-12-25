@@ -673,12 +673,14 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="recoveryKeyId"/></out-parameters>
     </service>
     <service verb="list" noun="VaultRecoveryKeys" type="rust" location="moqui_vault_server::recovery::keys::list_vault_recovery_keys">
-        <description>The recovery keys that have not ended (optionally of one userGroupId): those a vault the caller is a
-            member of lists, and those they hold a share of or made; every one, with each holder's sealed share (held), to a
-            caller with VAULT_RECOVERY. Each its signed record, its maker's public halves (makerPublic, which a client checks
-            against a key its user checked) and its holders with their keys' public halves. A manager of a shared-key vault,
-            or a holder of VAULT_ADMIN, is also offered the unused keys of the organization and of their own groups, to
-            turn recovery on, with no holders.</description>
+        <description>The recovery keys that have not ended (optionally of one userGroupId), each its signed record, its
+            maker's public halves (makerPublic, which a client checks against a key its user checked) and whether it was
+            used, and whether it is one to turn recovery on with (offered). Every one with its holders, their keys' public halves and each one's sealed share (held) to a caller with
+            VAULT_RECOVERY; with its holders to who holds a share of it or made it; without them, but with what it is kept
+            for (userGroupId, its name userGroupName, instanceId), the unused ones a manager may turn recovery on with: a
+            manager of a shared-key vault who is not EXTERNAL_USER, or a holder of VAULT_ADMIN, is offered those not kept for
+            an instance, and any manager of a vault that lists a used key those kept for the same, to replace it; and only
+            the record of those that member lists of the caller's vaults name.</description>
         <in-parameters><parameter name="userGroupId"/></in-parameters>
         <out-parameters><parameter name="recoveryKeyList" type="List"/></out-parameters>
     </service>

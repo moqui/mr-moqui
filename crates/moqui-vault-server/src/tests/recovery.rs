@@ -434,9 +434,9 @@ fn a_holders_step_without_vault_recovery_or_a_recent_sign_in_is_refused() {
     };
     let mut bob = Client::new(&facade, "bob");
     let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "read")]);
-    // the recovery keys a caller is shown, each as (its holders, whether with their sealed shares): all of them to
-    // whoever holds VAULT_RECOVERY, the choice without its holders to a manager of a shared vault, the vault's own to a
-    // member, and none to anybody else
+    // the recovery keys a caller is shown, each as (its holders, whether with their sealed shares): with its holders to
+    // whoever holds VAULT_RECOVERY; the choice, without them, to a manager of a shared vault; the vault's own record to a
+    // member; and none to anybody else, or to an external manager whose vaults list no used key
     let shown = |user: &str| {
         super::call_as(user, "list#VaultRecoveryKeys", json!({})).unwrap()["recoveryKeyList"]
             .as_array()
@@ -454,7 +454,12 @@ fn a_holders_step_without_vault_recovery_or_a_recent_sign_in_is_refused() {
     assert_eq!(shown("alice"), [(0, false)]);
     assert_eq!((shown("bob"), shown("outsider")), (vec![], vec![]));
     turn_recovery_on(&mut alice, &vault_id, &org, "h0").unwrap();
-    assert_eq!((shown("alice"), shown("bob")), (vec![(3, false)], vec![(3, false)]));
+    assert_eq!((shown("alice"), shown("bob")), (vec![(0, false)], vec![(0, false)]));
+    let mut client = Client::new(&facade, "client");
+    shared_vault(&mut client, &mut []);
+    assert_eq!(shown("client"), [(0, false)]);
+    grant(&facade, "VAULT_TEST_CLIENTS", "EXTERNAL_USER", &["client"]);
+    assert_eq!(shown("client"), vec![]);
     assert_eq!(shown("outsider"), vec![]);
     h1.check("alice");
     h1.check("h0");

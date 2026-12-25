@@ -15,8 +15,7 @@
 //! The organization's recovery keys and their holders (plans/archive/Vault-Instances.md §3.10): made in a holder's client,
 //! kept here as the signed record and one sealed share per holder.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::extension::RustServiceFn;
@@ -151,23 +150,36 @@ struct Shown {
     me: String,
     /// `VAULT_RECOVERY`: every key, with the holders' sealed shares.
     all: bool,
-    /// The keys a member list of a vault they are a member of names, now or before: their client needs each to check it.
+    /// The keys a member list of a vault they are a member of names, now or before: their client needs each one's record to
+    /// check the list.
     named: BTreeSet<String>,
-    /// The caller's groups when they may turn recovery on for a vault (a manager of one with a shared key, or a holder of
-    /// `VAULT_ADMIN`): the unused keys of those groups and of the organization are offered to them, without the holders.
-    choosing: Option<Arc<HashSet<String>>>,
+    /// A manager of a vault with a shared key who is not external, or a holder of `VAULT_ADMIN`: the unused keys that are
+    /// not kept for an instance are offered to them, to turn recovery on.
+    choosing: bool,
+    /// What the used keys are kept for (user group, instance) that a vault the caller manages lists now: the unused keys
+    /// kept for the same are offered to them, whoever they are, to replace the used one.
+    replacing: BTreeSet<(String, String)>,
 }
 
 enum As {
+    /// With its holders.
     Whole,
+    /// What it is kept for, without the holders.
     Choice,
+    /// What checks a member list, and whether it is to be replaced.
+    Record,
+}
+
+fn kept_for(row: &EntityValue) -> (String, String) {
+    (field(row, "userGroupId"), field(row, "instanceId"))
 }
 
 impl Shown {
     fn of(facade: &EntityFacade, me: String) -> Result<Self, LibError> {
         let all = super::require_permission().is_ok();
         let mut named = BTreeSet::new();
-        let mut manages = crate::common::has_permission("VAULT_ADMIN")?;
+        let mut replacing = BTreeSet::new();
+        let mut manages = false;
         if !all {
             let mut seen = BTreeSet::new();
             for member in find(facade, MEMBER)?.eq("userId", Value::string(&me)).list()?.iter() {
@@ -179,49 +191,71 @@ impl Shown {
                 {
                     continue;
                 }
-                manages |= field(member, "roleEnumId") == "VrManage";
-                for entry in chain_entries(facade, &vault_id)? {
+                let entries = match chain_entries(facade, &vault_id) {
+                    Ok(entries) => entries,
+                    Err(err) => {
+                        tracing::error!("The member list of vault {vault_id} does not read, so its recovery keys are left out: {err}");
+                        continue;
+                    }
+                };
+                for entry in &entries {
                     let keys = entry.members.iter().filter_map(|m| recovery_key_of(&m.user_id));
                     named.extend(keys.map(str::to_string));
                 }
+                if field(member, "roleEnumId") != "VrManage" {
+                    continue;
+                }
+                manages = true;
+                let listed = entries.last().and_then(super::listed_recovery);
+                if let Some(id) = listed.and_then(|m| recovery_key_of(&m.user_id)) {
+                    let used = super::key_row(facade, id)?.filter(|row| !field(row, "usedDate").is_empty());
+                    replacing.extend(used.as_ref().map(kept_for));
+                }
             }
         }
-        let choosing = if manages {
-            Some(moqui_core::user::current_user_groups().map_err(|err| fail(err.message()))?)
-        } else {
-            None
-        };
+        let choosing =
+            manages && !moqui_core::user::is_external_user(&me) || crate::common::has_permission("VAULT_ADMIN")?;
         Ok(Self {
             me,
             all,
             named,
             choosing,
+            replacing,
         })
     }
 
     /// How a key's row is shown, `None` for not at all.
     fn shows(&self, facade: &EntityFacade, row: &EntityValue) -> Result<Option<As>, LibError> {
         let id = field(row, "recoveryKeyId");
-        if self.all
-            || self.named.contains(&id)
-            || field(row, "makerUserId") == self.me
-            || super::holder_row(facade, &id, &self.me)?.is_some()
-        {
+        if self.all || field(row, "makerUserId") == self.me || super::holder_row(facade, &id, &self.me)?.is_some() {
             return Ok(Some(As::Whole));
         }
-        let group = field(row, "userGroupId");
-        let offered = field(row, "usedDate").is_empty()
-            && self
-                .choosing
-                .as_ref()
-                .is_some_and(|groups| group.is_empty() || groups.contains(&group));
-        Ok(offered.then_some(As::Choice))
+        let kept_for = kept_for(row);
+        let offered = self.choosing && kept_for.1.is_empty() || self.replacing.contains(&kept_for);
+        if offered && field(row, "usedDate").is_empty() {
+            return Ok(Some(As::Choice));
+        }
+        Ok(self.named.contains(&id).then_some(As::Record))
     }
 }
 
+/// A user group's description, or its id when it has none; empty for no group.
+fn group_name(facade: &EntityFacade, group: &str) -> Result<String, LibError> {
+    if group.is_empty() {
+        return Ok(String::new());
+    }
+    let row = find(facade, "moqui.security.UserGroup")?
+        .eq("userGroupId", Value::string(group))
+        .one()?;
+    Ok(row
+        .map(|row| field(&row, "description"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| group.to_string()))
+}
+
 /// `list#VaultRecoveryKeys`: the recovery keys that have not ended and the caller is shown ([`Shown`]), each its signed
-/// record, its maker's public halves and its holders with their keys' public halves (none for one that is only offered);
-/// to a caller with `VAULT_RECOVERY`, also each holder's sealed share (ciphertext to that holder's key, which the
+/// record, its maker's public halves and whether it was used; what it is kept for, to who may choose it; its holders with
+/// their keys' public halves, to its holders, its maker and a caller with `VAULT_RECOVERY`; to a caller with `VAULT_RECOVERY`, also each holder's sealed share (ciphertext to that holder's key, which the
 /// recovering client checks a delivered share against).
 fn list_vault_recovery_keys(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
@@ -268,10 +302,15 @@ fn list_vault_recovery_keys(params: &Params, facade: &EntityFacade) -> Out {
             }
             holders.push(holder);
         }
+        let (group, instance) = match shown_as {
+            As::Record => Default::default(),
+            As::Whole | As::Choice => kept_for(row),
+        };
         listed.push(json!({
             "recoveryKeyId": recovery_key_id, "record": shapes::record_json(&record),
-            "makerPublic": hex(&maker.to_bytes()), "userGroupId": field(row, "userGroupId"),
-            "instanceId": field(row, "instanceId"), "holders": holders,
+            "makerPublic": hex(&maker.to_bytes()), "userGroupId": group, "userGroupName": group_name(facade, &group)?,
+            "instanceId": instance, "holders": holders,
+            "offered": !matches!(shown_as, As::Record) && field(row, "usedDate").is_empty(),
             "used": !field(row, "usedDate").is_empty(), "usedDate": field(row, "usedDate"),
         }));
     }
