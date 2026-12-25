@@ -188,13 +188,15 @@ object SimCallRules {
 
     /**
      * The name the network gave for a call (caller name delivery, a SIP display name), which the caller may have chosen,
-     * on one line with no control or format character, at most [NETWORK_NAME_MAX]; null for none, or for one the network
-     * says is not to be shown ([presentation], TelecomManager's).
+     * on one line with no control or format character, at most [NETWORK_NAME_MAX]; null for none, for one the network
+     * says is not to be shown ([presentation], TelecomManager's), and for the call's own [number] given as the name
+     * ([sameDigits]), which is shown already.
      */
-    fun networkName(name: String?, presentation: Int): String? {
+    fun networkName(name: String?, presentation: Int, number: String): String? {
         if (name == null || presentation == PRESENTATION_RESTRICTED) return null
         val line = name.map { if (it.isISOControl()) ' ' else it }.filter { Character.getType(it) != Character.FORMAT.toInt() }
         return line.joinToString("").replace(Regex("\\s+"), " ").trim().take(NETWORK_NAME_MAX).trim().ifEmpty { null }
+            ?.takeIf { !sameDigits(it, number) }
     }
 
     /** TelecomManager.PRESENTATION_RESTRICTED. */
@@ -202,13 +204,12 @@ object SimCallRules {
 
     /**
      * Who the call is with where one line says it: the contact, else the number with the network's name after it, marked
-     * as such ([marked]: `ACME (name from the network)`), else [withheld]. A network that gives the number as the name
-     * ([sameDigits]) gives none.
+     * as such ([marked]: `ACME (name from the network)`), else [withheld].
      */
     fun who(contact: String?, network: String?, number: String, withheld: String, marked: (String) -> String): String {
         if (!contact.isNullOrBlank()) return contact.trim()
         val shown = shown(null, number, withheld)
-        return if (network == null || sameDigits(network, number)) shown else "$shown · ${marked(network)}"
+        return if (network == null) shown else "$shown · ${marked(network)}"
     }
 
     /** Whether [name] is [number] written some other way: digits and their punctuation alone, the same ones in order. */

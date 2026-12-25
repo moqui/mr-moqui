@@ -193,7 +193,7 @@ object SimCallStore {
 
     /** The name the network gave for [call] ([SimCallRules.networkName]), shown only where no contact has the number. */
     fun networkName(call: Call): String? = call.details?.let {
-        SimCallRules.networkName(it.callerDisplayName, it.callerDisplayNamePresentation)
+        SimCallRules.networkName(it.callerDisplayName, it.callerDisplayNamePresentation, number(call))
     }
 
     /** The other side's name in the phone's contacts: Telecom's look-up, else ours (cached per number); null for none. */
