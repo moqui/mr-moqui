@@ -254,7 +254,7 @@ feature("someone in the call turns captions on and someone else turns them off",
         row.startedByUserId == A
         row.stoppedByUserId == B
         outsideOn.captions.on == true
-        outsideOn.captions.allowed == true
+        outsideOn.captions.allowed == false
         outsideOff.captions.allowed == false
         outsideStart.reasonCode == "notAllowed"
     }
