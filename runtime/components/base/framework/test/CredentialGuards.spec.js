@@ -318,7 +318,8 @@ feature("one's own name, locale and username are one's own to change; an adminis
         signIn(ADMIN)
         const back = call("update#UserAccount", {userId: OTHER, username: before.username, locale: "", timeZone: "", terminateDate: "", ipAllowed: ""})
         const ownByAdmin = call("update#UserAccount", {userId: ADMIN, ipAllowed: "*.*.*.*"})
-        call("update#UserAccount", {userId: ADMIN, ipAllowed: ""})
+        // to be let in from more addresses again is another administrator's to give
+        sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", ADMIN).updateAll({ipAllowed: null}))
         const restored = account()
         return {byAdmin, decided, own, changed, back, ownByAdmin, restored, username: before.username}
     },
