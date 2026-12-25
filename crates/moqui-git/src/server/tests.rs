@@ -946,6 +946,8 @@ fn a_db_repository_keeps_pushed_deltas_and_sends_them_back() {
     git_ok(&source, &home, &["reset", "--hard", "HEAD~1"]);
     git_ok(&source, &home, &["push", "--force", "origin", "main"]);
     git_ok(&source, &home, &["push", "origin", "--delete", "copy"]);
+    // the collection keeps what an update still running may read
+    settled(&fixture);
     {
         let _entered = fixture.context.enter();
         let provider = crate::provider(fixture.context.factory()).unwrap();
@@ -953,15 +955,7 @@ fn a_db_repository_keeps_pushed_deltas_and_sends_them_back() {
         store.stamp_all(jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000);
         let mut options = crate::gc::GcOptions::from_conf(false, std::time::Duration::from_secs(120));
         options.reflog_millis = 0;
-        // the updates of the pushes are older than the window, and done
         let _authz = fixture.context.disable_authz();
-        fixture
-            .entity
-            .find("moqui.resource.GitUpdate")
-            .unwrap()
-            .eq("repositoryId", Value::string(id))
-            .update_all([("ecaStatus".to_string(), Value::string("done"))])
-            .unwrap();
         let outcome = provider.gc(Some(id), &options).unwrap();
         let report = outcome[0].1.as_ref().unwrap();
         assert!(report.deleted >= 3, "the commit, tree and blob of round 12: {report:?}");

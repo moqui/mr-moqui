@@ -18,8 +18,8 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 114 Medium findings listed from it are fixed, and 111 Low ones are fixed or accepted, each with its row;
-> 120 Low and 122 Info are open.
+> 15 High and 114 Medium findings listed from it are fixed, and 123 Low ones are fixed or accepted, each with its row;
+> 108 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 120, by area ([below](#open-low-findings)), and about 110 smaller points from the
+- **The open Low findings**: 108, by area ([below](#open-low-findings)), and about 105 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -857,8 +857,8 @@ is added later, and the counts with it.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | ADM | | 5 | 4 | 3 | 3 | 15 |
 | AI | | 6 | 8 | 18 | 19 | 51 |
-| BAP | 3 | 8 | 23 | 3 | 5 | 42 |
-| BOS | 2 | 24 | 17 | 9 | 10 | 62 |
+| BAP | 3 | 8 | 26 | | 5 | 42 |
+| BOS | 2 | 24 | 26 | | 10 | 62 |
 | CLI | | 4 | 1 | 22 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
 | COM | | 16 | 9 | 14 | 10 | 49 |
@@ -876,7 +876,7 @@ is added later, and the counts with it.
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 8 | 6 | 8 | 35 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **114** | **111** | **120** | **122** | **482** |
+| **All** | **15** | **114** | **123** | **108** | **122** | **482** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -970,6 +970,9 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BAP-232 | `mr-mantle` `party/PurchaseAgreements.js` | An agreement named a party or product of another organization by its id | Low | confirmed, fixed 2026-12-24: signers, products and risk owners are those that its editor may choose (T4b-7) |
 | SEC-BAP-233 | `mr-mantle` `public/ThemeAuthoring.js` `importTheme` | A theme designer's import could write source that needs the theme developer's right | Low | confirmed, fixed 2026-12-24: a package with source of its own asks that right; a release's export does not (B2d-3) |
 | SEC-BAP-234 | `mr-mantle` `product/Labels.js`, `facility/Printing.js`; framework `admin/ConfigurationConnections.js` | Labels could be printed on another organization's printer | Low | confirmed, fixed 2026-12-24: a printer may belong to one organization, and lists, prints and its connection ask whose it is (T2c-3) |
+| SEC-BAP-235 | `mr-mantle` `party/PurchaseAgreements.js` | The text and signers of an approved agreement could change with no new approval | Low | confirmed, fixed 2026-12-24: a change ends the approval, and both texts are on the audit log (T4b-3) |
+| SEC-BAP-236 | `mr-mantle` `marketing/MarketingDispatch.js`, `MarketingAutomations.js`; suppliers and agreements | Who wrote a part of a record could approve or release it when another had saved it last | Low | confirmed, fixed 2026-12-24: everyone who wrote it since its last approval is an author (T4b-5) |
+| SEC-BAP-237 | `mr-mantle` `party/PurchaseAgreements.js` | An agreement with an item that has no limit was approved as one of no value | Low | confirmed, fixed 2026-12-24: it takes the steps of the highest band (T4b-6) |
 | SEC-BOS-201 | `mr-mantle` `work/TimesheetServices.xml`, `TimeServices.xml` | A project's manager got the whole week of any person they put on the project | High | confirmed, fixed 2026-12-23: they approve the week of a person who works for the project's organization, for their own, or for none; of others they have the project's own entries, and who may be put on a project has a rule (T3-1) |
 | SEC-BOS-202 | `mr-boss` `commons/ContactServices.xml` `get#ContactRecord` | The contact record showed employees' private contact and personal data to BOSS users outside People | High | confirmed, fixed 2026-12-23: these fields follow People's own rule, on the pages, in exports and for a stored id (R3-1) |
 | SEC-BOS-203 | `mr-mantle` `account/InvoiceServices.xml` | Who changed a bill's lines through the older pages was not known to its approval, and could approve it | Medium | confirmed, fixed 2026-12-23: who edits a draft is its contributor on every way, so another person approves it (T1-4) |
@@ -1013,6 +1016,15 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BOS-241 | `mr-mantle` `party/Lifecycle.js` | The end of a fixed term left the person's account open | Low | confirmed, fixed 2026-12-24: HR and the operators are told some days before, and the account closes at the end; one that not everybody may close, and one seen late, waits for an operator (R-8h-a) |
 | SEC-BOS-242 | `mr-mantle` `humanres/Employees.js`, `party/DuplicateServices` | HR of a former employer saw a person's present work contact | Low | confirmed, fixed 2026-12-24: it shows to those who work with the person now (W3-4b) |
 | SEC-BOS-243 | `mr-mantle` `party/Invitations.js`, `party/Lifecycle.js` | An invitation to a new hire stayed good after the employment ended | Medium | confirmed, fixed 2026-12-24: the end of the employment ends it, and accepting it asks for the employment |
+| SEC-BOS-244 | `mr-mantle` `other/Budgets.js` | An editor could raise an approved budget by a revision | Low | confirmed, fixed 2026-12-24: a raise of the approved total waits for another person's approval, amounts within it move freely, decided by the owner (T1b-7) |
+| SEC-BOS-245 | `mr-mantle` `request/PurchaseRequests.js` | A buyer could change a submitted purchase request and approve it | Low | confirmed, fixed 2026-12-24: who changes it is one of its authors (B1b-2) |
+| SEC-BOS-246 | `mr-mantle` `humanres/Recruiting.js`, offers | A recruiter could handle their own application and offer | Low | confirmed, fixed 2026-12-24: another recruiter does (B1b-10) |
+| SEC-BOS-247 | `mr-mantle` `humanres/Organization.js`, `Employment.js` | An HR editor could choose their own manager, who approves for them | Low | confirmed, fixed 2026-12-24: another HR editor does, at a hire too (T3b-8) |
+| SEC-BOS-248 | `mr-mantle` `work/RateAccess.js`; `mr-boss` `BillingServices.xml` | A payroll editor could end their own pay rate and set that of their own time | Low | confirmed, fixed 2026-12-24: another payroll editor does (T3b-2) |
+| SEC-BOS-249 | `mr-mantle` `ledger/AccountingSetup.js` | A posting default took an account of another organization | Low | confirmed, fixed 2026-12-24: it takes one of the organization's chain or of the standard chart (T1b-3) |
+| SEC-BOS-250 | `mr-mantle` `ledger/Currencies.js` | A rate from a pasted file stood as the provider's own | Low | confirmed, fixed 2026-12-24: it names who pasted it, and the provider's own replaces it until one is accepted (T1b-5) |
+| SEC-BOS-251 | `mr-mantle` `account/RecurringInvoices.js` | A recurring schedule could be turned to the other side with that side's permission alone | Low | confirmed, fixed 2026-12-24: a schedule keeps its side and its party (R1b-5) |
+| SEC-BOS-252 | `mr-mantle` `account/PaymentRuns.js` | An approved payment run could pay into an account that was changed or ended after the approval | Low | confirmed, fixed 2026-12-24: it is proposed again, the bank file takes only the accounts approved, and the run names the suppliers whose account changed (W2-2) |
 | SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
 | SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, fixed 2026-12-23: control characters and direction overrides are shown escaped (F15-5) |
 | SEC-CLI-203 | webroot `js/WebrootVue.qvt.js` | HTML in a text shown as markdown kept enough of its own styling to cover other parts of the page, and the editor's preview was less strict | Medium | confirmed, fixed 2026-12-23: only the renderer's own classes stay, and the preview goes by the same rule (G6a-1, G6a-3) |
@@ -1319,16 +1331,14 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-120 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 110 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+108 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 105 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
 | --- | --- | ---: |
 | ADM | Accounts and the administrator's tools | 3 |
 | AI | Agents, models and the model helper | 18 |
-| BAP | Orders, products, marketing and customer service | 3 |
-| BOS | People, projects, purchasing and accounting | 9 |
 | CLI | The browser pages, the desktop app and the phone app | 22 |
 | CLU | Managed instances and links between servers | 7 |
 | COM | Chat, calls, location sharing and mesh radios | 14 |
@@ -1339,7 +1349,7 @@ them up. When one is fixed in master its row joins the table above, and its area
 | OUT | Media and the browser worker | 4 |
 | SCR | Reading data files | 1 |
 | TLS | Maps, workbooks, co-editing and the data tools | 6 |
-| **All** | | **120** |
+| **All** | | **108** |
 
 ### Info findings of December 23
 
