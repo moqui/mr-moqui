@@ -20,11 +20,11 @@
 //! and discovery of the provider by domain and MX.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, MutexGuard};
 use serde_json::json;
 
 use super::fake_servers::{

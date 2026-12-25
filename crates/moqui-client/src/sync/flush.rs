@@ -1623,10 +1623,7 @@ impl Flusher {
     /// Wait for a wake, or `timeout`.
     fn wait(&self, timeout: Duration) {
         let guard = moqui_lib::sync::lock(&self.woken);
-        let (mut woken, _) = self
-            .signal
-            .wait_timeout_while(guard, timeout, |woken| !*woken)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut woken, _) = moqui_lib::sync::wait_timeout_while(&self.signal, guard, timeout, |woken| !*woken);
         *woken = false;
     }
 }

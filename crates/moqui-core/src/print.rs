@@ -162,7 +162,7 @@ pub(crate) fn client() -> Result<Arc<dyn PrintClient>, Error> {
 
 /// Tests that install a client hold this, so they do not see each other's.
 #[cfg(test)]
-pub(crate) fn print_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn print_test_lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     moqui_lib::sync::lock(&LOCK)
 }

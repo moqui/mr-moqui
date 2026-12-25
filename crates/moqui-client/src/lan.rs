@@ -40,7 +40,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use moqui_lib::tls_pin::{hex, parse_hex};
 
 use crate::account::{Account, Accounts};
@@ -379,10 +379,7 @@ impl Routes {
         };
         if !leads {
             let found = lock(&scan.found);
-            let (found, _) = scan
-                .ready
-                .wait_timeout_while(found, SCAN_WAIT, |found| found.is_none())
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (found, _) = wait_timeout_while(&scan.ready, found, SCAN_WAIT, |found| found.is_none());
             return *found;
         }
         // stores a result, wakes the waiters and lets the next scan start however this one ends, a panic included

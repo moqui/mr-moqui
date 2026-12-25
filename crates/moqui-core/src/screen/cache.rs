@@ -26,12 +26,12 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 
 use moqui_lib::cache::{CacheConfig, MCache};
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, try_lock};
 
 use super::definition::ScreenDef;
 use super::url::ScreenUrlInfo;
@@ -519,11 +519,7 @@ impl ScreenFacade {
         // each other cannot wait on each other. An include whose location another thread is loading is loaded again here.
         let held = location_lock.as_ref().and_then(|mutex| {
             if nested {
-                match mutex.try_lock() {
-                    Ok(guard) => Some(guard),
-                    Err(TryLockError::Poisoned(err)) => Some(err.into_inner()),
-                    Err(TryLockError::WouldBlock) => None,
-                }
+                try_lock(mutex)
             } else {
                 Some(lock(mutex))
             }

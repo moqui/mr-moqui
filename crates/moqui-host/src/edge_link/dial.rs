@@ -1244,9 +1244,7 @@ impl Dialer {
             else {
                 return false;
             };
-            running = ended
-                .wait_timeout(running, left)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+            running = moqui_lib::sync::wait_timeout(ended, running, left).0;
         }
         true
     }

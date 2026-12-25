@@ -821,10 +821,7 @@ pub fn start_local(
                     run.name
                 )));
             }
-            starting = FREE
-                .wait_timeout(starting, Duration::from_millis(200))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            starting = moqui_lib::sync::wait_timeout(&FREE, starting, Duration::from_millis(200)).0;
         }
         *starting = true;
         Turn

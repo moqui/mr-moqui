@@ -29,11 +29,11 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use moqui_lib::object::{HostObject, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, MutexGuard};
 
 use super::conditions::{comparison, condition_in, date_range_condition, now_timestamp, timestamp_of};
 use super::{entity_facade, host_texts, method, Call, HostClass, HostError, Method, Path, Ret};

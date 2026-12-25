@@ -2573,8 +2573,8 @@ pub(crate) fn http_url(url: &str) -> bool {
 static SKIPPED_HOST_REMOTES: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-fn lock_set<T>(set: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    set.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+fn lock_set<T>(set: &std::sync::Mutex<T>) -> moqui_lib::sync::MutexGuard<'_, T> {
+    moqui_lib::sync::lock(set)
 }
 
 /// A repository row's `remoteUrl` when it is not [`http_url`] and its `trustedRemoteUrl` is not that URL: one stored

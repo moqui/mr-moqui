@@ -53,7 +53,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use moqui_helper::process::{Backoff, CommandSpawn, Spawn, Supervisor};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::checked::CheckedFile;
@@ -805,11 +805,7 @@ impl RemoteEngine {
                     "the ML helper is still being chosen (ml@helper auto probes the GPU helpers installed)",
                 ));
             }
-            choice = inner
-                .chose
-                .wait_timeout(choice, (until - now).min(GIVE_UP_POLL))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            choice = wait_timeout(&inner.chose, choice, (until - now).min(GIVE_UP_POLL)).0;
         }
     }
 

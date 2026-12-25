@@ -55,7 +55,7 @@ use base64::Engine;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use serde_json::json;
 use sha2::Digest;
 
@@ -364,10 +364,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                 if !first {
                     let woken = {
                         let guard = lock(&worker.wake);
-                        let (mut guard, _) = worker
-                            .signal
-                            .wait_timeout_while(guard, SWEEP, |woken| !*woken)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let (mut guard, _) = wait_timeout_while(&worker.signal, guard, SWEEP, |woken| !*woken);
                         std::mem::take(&mut *guard)
                     };
                     if !woken && !worker.active.load(Ordering::SeqCst) {

@@ -24,7 +24,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_helper::process::{Ended, Framing, Handshake, HangPolicy, Layer, Link, NoAnswerCount, SendError};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 use moqui_ml_proto::frame::{write_frame, Frame, FrameDecoder};
 use moqui_ml_proto::message::{
     discard, read_hello, refusal, says_ready_status, Body, Configure, Envelope, Hello, LogLevel, Status,
@@ -239,11 +239,7 @@ impl Wire {
                     tail(&self.link.log_tail())
                 )));
             }
-            state = self
-                .changed
-                .wait_timeout(state, (until - now).min(Duration::from_millis(25)))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            state = wait_timeout(&self.changed, state, (until - now).min(Duration::from_millis(25))).0;
         }
     }
 
@@ -394,11 +390,7 @@ impl Wire {
                 );
                 return None;
             }
-            state = self
-                .changed
-                .wait_timeout(state, Duration::from_millis(50))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            state = wait_timeout(&self.changed, state, Duration::from_millis(50)).0;
         }
     }
 
@@ -573,11 +565,7 @@ impl Layer for Wire {
                 if self.link.is_ended() || self.link.is_stopping() || Instant::now() >= until {
                     return Handshake::NoAnswer;
                 }
-                state = self
-                    .changed
-                    .wait_timeout(state, Duration::from_millis(50))
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .0;
+                state = wait_timeout(&self.changed, state, Duration::from_millis(50)).0;
             }
         };
         let (mut hello, agreed) = match read_hello(&frame) {

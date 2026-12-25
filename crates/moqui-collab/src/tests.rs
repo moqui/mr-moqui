@@ -119,7 +119,7 @@ fn type_paragraph(doc: &Doc, words: &str) -> Vec<u8> {
 const BOARD_CONF: &str = r#"<moqui-conf><board max-document-bytes="20971520" max-images="200" max-image-bytes="10485760" max-update-bytes="1048576"/></moqui-conf>"#;
 
 /// The rooms and their events are the process's: these tests take turns with every other test that uses them.
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+fn serial() -> moqui_lib::sync::MutexGuard<'static, ()> {
     crate::test_serial()
 }
 

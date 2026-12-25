@@ -230,10 +230,7 @@ impl Client {
     /// Wait for `timeout`, or until the client is shut down; whether it is.
     pub(crate) fn wait_stopped(&self, timeout: Duration) -> bool {
         let guard = moqui_lib::sync::lock(&self.stopped);
-        let (stopped, _) = self
-            .stop
-            .wait_timeout_while(guard, timeout, |stopped| !*stopped)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (stopped, _) = moqui_lib::sync::wait_timeout_while(&self.stop, guard, timeout, |stopped| !*stopped);
         *stopped
     }
 

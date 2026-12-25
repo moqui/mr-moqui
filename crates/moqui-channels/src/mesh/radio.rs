@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::{lock, read, write};
+use moqui_lib::sync::{lock, read, wait_timeout, wait_timeout_while, write};
 use moqui_mesh::link::{Connector, Link, SerialConnector, TcpConnector};
 use moqui_mesh::{
     AckModel, AirtimeSource, ChannelRef, ConnectOptions, DirectSend, MeshError, MeshEvent, NetworkTraits, NodeKey,
@@ -578,12 +578,9 @@ impl Radio {
     /// The events come, waiting up to `wait` for the first.
     pub fn take_events(&self, wait: Duration) -> Vec<MeshEvent> {
         let inbox = lock(&self.inbox);
-        let (mut inbox, _) = self
-            .arrived
-            .wait_timeout_while(inbox, wait, |inbox| {
-                inbox.is_empty() && !self.stop.load(Ordering::SeqCst)
-            })
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut inbox, _) = wait_timeout_while(&self.arrived, inbox, wait, |inbox| {
+            inbox.is_empty() && !self.stop.load(Ordering::SeqCst)
+        });
         inbox.drain(..).collect()
     }
 
@@ -615,11 +612,7 @@ impl Radio {
                 return Err(MeshError::Busy { in_flight });
             }
             let wait = deadline.saturating_duration_since(now).min(Duration::from_millis(250));
-            book = self
-                .acked
-                .wait_timeout(book, wait)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            book = wait_timeout(&self.acked, book, wait).0;
         }
         // its room held, and the book let go while the radio takes it; given back however the send ends, a panic too
         book.reserved += 1;
@@ -678,11 +671,7 @@ impl Radio {
                 book.pending.remove(&sent.ack);
                 return Acked::No;
             }
-            book = self
-                .acked
-                .wait_timeout(book, deadline.saturating_duration_since(now))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            book = wait_timeout(&self.acked, book, deadline.saturating_duration_since(now)).0;
         }
     }
 }
@@ -758,11 +747,7 @@ impl Radio {
             if now >= by || self.stop.load(Ordering::SeqCst) {
                 return AckState::Pending(until.saturating_duration_since(now));
             }
-            book = self
-                .acked
-                .wait_timeout(book, until.min(by).saturating_duration_since(now))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            book = wait_timeout(&self.acked, book, until.min(by).saturating_duration_since(now)).0;
         }
     }
 }

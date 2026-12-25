@@ -24,12 +24,12 @@ pub mod view;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 
 use moqui_lib::env;
 use moqui_lib::node::path::{AttrPath, PathError, Target};
 use moqui_lib::node::MNode;
-use moqui_lib::sync::{lock, wait_timeout};
+use moqui_lib::sync::{lock, wait_timeout, MutexGuard};
 use serde::Serialize;
 
 use super::conf_env::{self, RetiredValue, Source};

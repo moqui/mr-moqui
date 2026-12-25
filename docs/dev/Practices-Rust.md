@@ -345,8 +345,8 @@ are shared on purpose:
 - **Type annotations.** Annotate the result of `.parse()`, `.into()` and `.collect()` when the type is not obvious,
   on the binding: `let port: u16 = text.parse()?`, not `text.parse::<u16>()?`.
 - **`format!`** to join three or more strings and to fill in a template, not `+` chains or `str::replace` on a literal.
-- **Locks** go through `moqui_lib::sync::{lock, read, write}`, and `Condvar` waits through `wait` and `wait_timeout`
-  there, which recover a poisoned lock (§8). Do not write a local helper or a non-test `.lock().unwrap()`.
+- **Locks** go through `moqui_lib::sync::{lock, read, write}`, and `Condvar` waits through `wait`, `wait_timeout` and
+  `wait_timeout_while` there, which recover a poisoned lock (§8). Do not write a local helper or a non-test `.lock().unwrap()`.
   - A lock is held over memory only. Copy what is needed, drop the guard, then read the database, a file or the
     network, run a script, or call a hook, a builder or another module (`user/session.rs` flushes a session so,
     `context/factory.rs` makes an extension so). A `Mutex<()>` that puts whole operations one after the other is the
@@ -355,6 +355,9 @@ are shared on purpose:
     way (`moqui-client/src/stores.rs`: the stores, then the accounts), and the comment of both fields says the order.
     Several of one kind are taken in the order of their keys, rows of the database too (`moqui-git/src/db.rs` reads the
     refs for update in name order).
+    A debug build watches this: a thread that takes two locks the other way round than any thread did before panics and
+    names both places (`moqui-lib/src/sync/order.rs`). It tells locks by the type they guard, so guard a struct of your own
+    rather than `()` or a bare map. A signature names `moqui_lib::sync::MutexGuard` and its like, not `std::sync`'s.
   - A lock is a private field of the type whose data it guards. Give methods that do the work, not the lock or its guard.
 - **Framework threads.** A thread the framework starts for its own work that may enter an execution context is started
   with `moqui_core::context::framework_thread` (`.spawn(framework_thread(move || ...))`, scoped threads too), so that

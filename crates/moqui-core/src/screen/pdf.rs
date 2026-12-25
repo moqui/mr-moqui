@@ -976,7 +976,7 @@ fn ranges_cover(ranges: &[(u32, u32)], chars: &HashSet<char>) -> bool {
 /// Tests that install an engine hold this, since the slot is process-wide.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn pdf_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub fn pdf_test_lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     moqui_lib::sync::lock(&LOCK)
 }

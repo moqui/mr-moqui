@@ -2038,7 +2038,7 @@ fn close_room(key: &str, shared: &Arc<Mutex<Room>>, may: impl Fn(&Room) -> bool)
 /// document tests and the text tests) takes this one turn, not a lock of its own module's. A turn starts with no
 /// document rooms and no events, whatever the test before left (its last save's event, its open room when it failed).
 #[cfg(test)]
-pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn test_serial() -> moqui_lib::sync::MutexGuard<'static, ()> {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let turn = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     lock(rooms()).clear();

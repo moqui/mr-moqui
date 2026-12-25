@@ -16,7 +16,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use moqui_db::json_field;
@@ -24,7 +24,7 @@ use moqui_db::model::EntityDefinition;
 use moqui_db::sql::{delete, insert, insert_if_missing, insert_or_update, update, Condition};
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, to_plain_string, Value};
-use moqui_lib::sync::{lock, read, write};
+use moqui_lib::sync::{lock, read, write, RwLockReadGuard};
 
 use super::cache::WriteGate;
 use super::exec::{after_statement, execute_deferred_row_tx, execute_deferred_tx, execute_own_tx, pipelining};
