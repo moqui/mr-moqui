@@ -1130,7 +1130,8 @@ remote:   https://moqui.org/moqui/mr-moqui/-/merge-requests/12
   `-o description=<text>`, `-o draft`. With no title a new merge request has its first commit's summary, and that
   commit's message body as its text.
 - `-o moqui-agent`, on any push, says that an agent made it: the rules then run as an agent's work, which may do less than
-  the user's own and never more. Dev AIDE's agents push with it.
+  the user's own and never more. Dev AIDE's agents push with it. A push by an app password or an access token starts its
+  rules with that credential's limits too: they have no sealed permission but its own (`GitUpdate.narrowScope`).
 - **Nothing else.** A user with no push right is refused every other ref of the push (`permission denied`), and
   uploads no LFS objects. A branch that is not there (`GitNoSuchRef`), and a push that brings nothing the branch does
   not have, are refused.
