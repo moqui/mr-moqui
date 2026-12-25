@@ -14,12 +14,12 @@
 > The reading of the anonymous surface (pass P1, the release gate) was done on December 22 and 23, in four waves: fifteen
 > readers by component, nine by an attacker's route, and two for the 95 entries that a first or second reading had only
 > sampled. Each of the 590 entries was read whole or traced in both readings. The High, Medium
-> and Low findings are fixed; 18 Info are open. The final pin and the check of every entry come just before the release.
+> and Low findings are fixed; 16 Info are open. The final pin and the check of every entry come just before the release.
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 113 Medium findings listed from it are fixed, and 86 Low ones are fixed or accepted, each with its row;
-> 140 Low and 122 Info are open.
+> 15 High and 114 Medium findings listed from it are fixed, and 104 Low ones are fixed or accepted, each with its row;
+> 127 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 140, by area ([below](#open-low-findings)), and about 130 smaller points from the
+- **The open Low findings**: 127, by area ([below](#open-low-findings)), and about 115 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -765,7 +765,7 @@ left:
 - **Left by the owner's decision, 2026-12-23**: the open Info findings of the anonymous surface, and the two Medium
   findings of round 1 that are fixed in part, SEC-DAT-82 and SEC-CLI-81
   ([Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)).
-- **The open findings of the anonymous surface**: 18 Info. What the readers found wrong in the maps is corrected, and
+- **The open findings of the anonymous surface**: 16 Info. What the readers found wrong in the maps is corrected, and
   the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
 - **Decided by the owner, 2026-12-23:** with pipelines off, the managers of a repository still see its past runs, and
   nobody else does; a commit's `.diff` past its limit is refused with an error, never cut short; 120 delivery steps and a
@@ -824,7 +824,7 @@ services run. Beyond these, no test covers the following, and a person looks at 
 As of 2026-12-24; filled at the close with a table of both reviews together.
 
 **The scripted runs and the anonymous surface.** The 16 from the scripted runs and
-SEC-COM-225 are fixed; of the rest the Medium, the Low and 7 Info are fixed, and 18 Info are open. The hardening
+SEC-COM-225 are fixed; of the rest the Medium, the Low and 9 Info are fixed, and 16 Info are open. The hardening
 listed under the table of findings has no numbers and is not counted.
 
 | Area | Critical | High | Medium | Low | Info | All |
@@ -857,8 +857,8 @@ is added later, and the counts with it.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | ADM | | 5 | 4 | 3 | 3 | 15 |
 | AI | | 6 | 8 | 18 | 19 | 51 |
-| BAP | 3 | 8 | 17 | 9 | 5 | 42 |
-| BOS | 2 | 23 | 9 | 13 | 10 | 57 |
+| BAP | 3 | 8 | 23 | 3 | 5 | 42 |
+| BOS | 2 | 24 | 17 | 9 | 10 | 62 |
 | CLI | | 4 | 1 | 22 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
 | COM | | 16 | 9 | 14 | 10 | 49 |
@@ -870,13 +870,13 @@ is added later, and the counts with it.
 | MAR | 2 | 1 | 2 | | 3 | 8 |
 | OUT | | 2 | | 4 | 4 | 10 |
 | PSA | | 1 | | | | 1 |
-| PSF | | 3 | | 3 | | 6 |
+| PSF | | 3 | 4 | | | 7 |
 | PSS | | 1 | | | | 1 |
 | SCR | 1 | 4 | 2 | 1 | 2 | 10 |
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 8 | 6 | 8 | 35 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **113** | **86** | **140** | **122** | **476** |
+| **All** | **15** | **114** | **104** | **127** | **122** | **482** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -964,6 +964,12 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BAP-226 | `mr-mantle` `request/Warranty.js` | The date that a warranty claim is judged by could be changed with the request | Low | confirmed, fixed 2026-12-24: it changes with a reason, never to the future, and the claim is decided again (T3c-9) |
 | SEC-BAP-227 | `mr-mantle` `work/WorkAccess.js` `requireRunCreate` | By REST a production run could be put under another organization's work | Low | confirmed, fixed 2026-12-24: the work above it is asked as the run itself is (W1-2b) |
 | SEC-BAP-228 | `mr-mantle` `order/ReturnHeaders.js` | A charge that is on two returns could be credited in full on each | Low | confirmed, fixed 2026-12-24: a return takes no more than was billed, less what other returns take (R-1h-3) |
+| SEC-BAP-229 | `mr-mantle` `request/Knowledge.js`, `Channels.js`; `mr-boss` feedback and clock reports | Text and times of a restricted queue's case reached people outside its team by an article draft, a template, a feedback list and a report | Low | confirmed, fixed 2026-12-24: each asks the queue's rule (T3b-15) |
+| SEC-BAP-230 | `mr-mantle` `forum/ForumIntegration.js` | A forum topic could be made a case in another organization's queue | Low | confirmed, fixed 2026-12-24: it takes a queue of the site's organization, or of one the moderator works for (T5-5) |
+| SEC-BAP-231 | `mr-mantle` `marketing/MarketingAutomations.js` | Enrolling and simulating told whether a person of another organization may be mailed | Low | confirmed, fixed 2026-12-24: both take the organization's own audience (T4b-4) |
+| SEC-BAP-232 | `mr-mantle` `party/PurchaseAgreements.js` | An agreement named a party or product of another organization by its id | Low | confirmed, fixed 2026-12-24: signers, products and risk owners are those that its editor may choose (T4b-7) |
+| SEC-BAP-233 | `mr-mantle` `public/ThemeAuthoring.js` `importTheme` | A theme designer's import could write source that needs the theme developer's right | Low | confirmed, fixed 2026-12-24: a package with source of its own asks that right; a release's export does not (B2d-3) |
+| SEC-BAP-234 | `mr-mantle` `product/Labels.js`, `facility/Printing.js`; framework `admin/ConfigurationConnections.js` | Labels could be printed on another organization's printer | Low | confirmed, fixed 2026-12-24: a printer may belong to one organization, and lists, prints and its connection ask whose it is (T2c-3) |
 | SEC-BOS-201 | `mr-mantle` `work/TimesheetServices.xml`, `TimeServices.xml` | A project's manager got the whole week of any person they put on the project | High | confirmed, fixed 2026-12-23: they approve the week of a person who works for the project's organization, for their own, or for none; of others they have the project's own entries, and who may be put on a project has a rule (T3-1) |
 | SEC-BOS-202 | `mr-boss` `commons/ContactServices.xml` `get#ContactRecord` | The contact record showed employees' private contact and personal data to BOSS users outside People | High | confirmed, fixed 2026-12-23: these fields follow People's own rule, on the pages, in exports and for a stored id (R3-1) |
 | SEC-BOS-203 | `mr-mantle` `account/InvoiceServices.xml` | Who changed a bill's lines through the older pages was not known to its approval, and could approve it | Medium | confirmed, fixed 2026-12-23: who edits a draft is its contributor on every way, so another person approves it (T1-4) |
@@ -998,6 +1004,15 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-BOS-232 | `mr-boss` `accounting/Collections.js` | The collection choices named a customer's open invoices, and payable schedules, to any Accounting role | Low | confirmed, fixed 2026-12-24: receivables and payables are each for who works with them (B1c-4) |
 | SEC-BOS-233 | `mr-boss` `purchasing/Bills.js` | The text of a match exception gave prices that the page withholds | Low | confirmed, fixed 2026-12-24: without the right to amounts only the exception's name shows (R1c-5) |
 | SEC-BOS-234 | `mr-boss` `projects/ProjectServices.xml` | A project's manager without the money right saw and changed its client budget, and saw its profit | Low | confirmed, fixed 2026-12-24: decided by the owner, a project's money is for those who manage money, on every page, in REST and in exports (R1-7) |
+| SEC-BOS-235 | `mr-mantle` `humanres/Recruiting.js` | A recruiter who entered an email address learned the name of a person of another organization | Low | confirmed, fixed 2026-12-24: the form finds the people the employer knows, and else makes a new applicant (T3b-4) |
+| SEC-BOS-236 | `mr-mantle` `humanres/PayrollResults.js` | A payslip told its reader of an adjustment to a line that it leaves out | Low | confirmed, fixed 2026-12-24: it goes with its line (T3b-5) |
+| SEC-BOS-237 | `mr-mantle` `humanres/Checklists.js` | Who may open one task of a checklist read the names of the others | Low | confirmed, fixed 2026-12-24: it names the tasks that its reader may open (T3b-10) |
+| SEC-BOS-238 | `mr-mantle` `humanres/Lookups.js`, `request/SupportCases.js` | An administrator of one organization changed the lists that all organizations share | Low | confirmed, fixed 2026-12-24: an administrator of all of them does, decided by the owner (T3b-11) |
+| SEC-BOS-239 | `mr-mantle` `party/Identity.js` | The access of a person who starts at another organization in some days could be changed by one organization's administrator | Low | confirmed, fixed 2026-12-24: a later start counts, too (R-1m-F2) |
+| SEC-BOS-240 | `mr-mantle` `party/Lifecycle.js` `workAddress` | A hire's invitation went to an address that someone else may have entered | Low | confirmed, fixed 2026-12-24: HR confirms the address with the hire (R-1m-F6) |
+| SEC-BOS-241 | `mr-mantle` `party/Lifecycle.js` | The end of a fixed term left the person's account open | Low | confirmed, fixed 2026-12-24: HR and the operators are told some days before, and the account closes at the end; one that not everybody may close, and one seen late, waits for an operator (R-8h-a) |
+| SEC-BOS-242 | `mr-mantle` `humanres/Employees.js`, `party/DuplicateServices` | HR of a former employer saw a person's present work contact | Low | confirmed, fixed 2026-12-24: it shows to those who work with the person now (W3-4b) |
+| SEC-BOS-243 | `mr-mantle` `party/Invitations.js`, `party/Lifecycle.js` | An invitation to a new hire stayed good after the employment ended | Medium | confirmed, fixed 2026-12-24: the end of the employment ends it, and accepting it asks for the employment |
 | SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
 | SEC-CLI-202 | `moqui-host/src/vault_cmd/` | `moqui vault` prints names from the server and other members with their control characters | Low | reported, fixed 2026-12-23: control characters and direction overrides are shown escaped (F15-5) |
 | SEC-CLI-203 | webroot `js/WebrootVue.qvt.js` | HTML in a text shown as markdown kept enough of its own styling to cover other parts of the page, and the editor's preview was less strict | Medium | confirmed, fixed 2026-12-23: only the renderer's own classes stay, and the preview goes by the same rule (G6a-1, G6a-3) |
@@ -1152,10 +1167,10 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-PFS-202 | mr-mantle `forum/Forum.js` `bounce`, `messageIds` | A delivery report's whole text goes through a backtracking pattern before its sender is checked. Needs mail-in lists, off by default | Medium | confirmed in code, fixed 2026-12-22: only a mail system's report is read, and a bounded part of it (F6-2, S7-4) |
 | SEC-PFS-203 | mr-mantle `forum/Forum.js` `findTopics` | A title word that matches nothing evaluates up to 1,000 topics for one anonymous GET | Low | reported, fixed 2026-12-23: a page for a visitor ends with a cursor after 200 topics, and a batch's titles are read in one query (F6-3) |
 | SEC-PFS-204 | mr-mantle `forum/Forum.js` `findTags` | The tag list gives the ids of categories the reader cannot discover | Low | reported, fixed 2026-12-23: only the categories the reader may discover (F6-4, S7-6) |
-| SEC-PFS-205 | mr-mantle `forum/ForumLists.js` `hold` | One outside domain can use up a list's day of held mail | Info | reported, open (F6-5) |
+| SEC-PFS-205 | mr-mantle `forum/ForumLists.js` `hold` | One outside domain can use up a list's day of held mail | Info | reported, fixed 2026-12-24: one sender's domain takes at most half of the day (F6-5) |
 | SEC-PFS-206 | mr-mantle `smithy/Smithy.js` `getCommit` | A public commit's checks show the user id and login name of who set them, which is the email address for a public account | Medium | confirmed in code, fixed 2026-12-22: the checks say nothing of the account (F7-1, S9-1) |
 | SEC-PFS-207 | mr-mantle `smithy/SmithyIssues.js` | The title of a merge request held for moderation, or refused, shows on the public issue it names | Low | reported, fixed 2026-12-23: only requests the reader may see (F7-3, S9-5) |
-| SEC-PFS-208 | mr-mantle `smithy/SmithyAgreements.js` | A group's agreement setting tells how many repositories it has, private ones included; two other lists count or name what the reader may not see | Info | reported, open (F7-4, S9-8) |
+| SEC-PFS-208 | mr-mantle `smithy/SmithyAgreements.js` | A group's agreement setting tells how many repositories it has, private ones included; two other lists count or name what the reader may not see | Info | reported, fixed 2026-12-24: the counts and labels are those that the reader may see (F7-4, S9-8) |
 | SEC-PFS-209 | mr-mantle `forum/Forum.js` `processInbound` | A member's signed message to someone else, sent on to a list, is posted as theirs: the list is taken from the delivery, and To and Cc are not compared with it. Needs mail-in lists, off by default | Medium | confirmed in code, fixed 2026-12-22: held for a moderator unless To or Cc names the list, by `mantle@forum-inbound-addressed-only` (S7-1) |
 | SEC-PFS-210 | mr-mantle `forum/ForumCore.js` | A post with no author counts as an anonymous visitor's own. Whether such posts exist is not known | Low | reported, fixed 2026-12-23: a visitor is the author of nothing (S7-3) |
 | SEC-PFS-211 | mr-mantle `forum/Forum.js` `getProfile` | A suspended or expired member still reads profiles shown to members only | Low | reported, fixed 2026-12-23: members by a standing membership (S7-5) |
@@ -1178,6 +1193,10 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-PSF-205 | `mr-mantle` `smithy/SmithyCore.js`, `forum/Forum.js` | A member whom a site's staff suspended or removed kept their roles in Smithy | Medium | confirmed, fixed 2026-12-23: staff's decision counts in Smithy too: pages, REST, git and mail (T5-1) |
 | SEC-PSF-206 | `mr-mantle` `forum/Forum.js` `leaveSite` | A suspended member who left the site could join it again | Medium | confirmed, fixed 2026-12-23: leaving keeps the staff's decision (T5b-2) |
 | SEC-PSF-207 | `mr-mantle` `smithy/SmithyAgreements.js` | The agreement panel named the account behind a commit's email address | Medium | confirmed, fixed 2026-12-23: it shows the commit's own author name and what is missing (T5-4) |
+| SEC-PSF-208 | `mr-mantle` `forum/ForumModeration.js` | A group's Owner could show a post again that the site's staff had removed, or close a report on their own | Low | confirmed, fixed 2026-12-24: staff's removal stands, and nobody decides about their own post (T5-3) |
+| SEC-PSF-209 | `mr-mantle` `smithy/SmithyManage.js` | Adding a member showed the name behind a hidden profile | Low | confirmed, fixed 2026-12-24: such a member shows by handle alone (T5-6) |
+| SEC-PSF-210 | `mr-mantle` `entity/forum/ForumViews.xml` | A client's account counted as one of the organization's own people | Low | confirmed, fixed 2026-12-24: a holder of `EXTERNAL_USER` does not, and confirms their address by mail (T5b-3) |
+| SEC-PSF-211 | `mr-mantle` `party/ExternalAccess.js`, `forum/Forum.js` | Someone taken off a site could go on opening its customer or supplier pages | Low | confirmed, fixed 2026-12-24: the end of a membership ends that access; a suspension does not, and the page says so, decided by the owner (W3-4c) |
 | SEC-PSS-201 | mr-mantle `product/ShopCatalog.js` `findProducts`, `getSitemap` | The product list searches by text without the shop search limit | Low | reported, fixed 2026-12-23: a list with a query counts as a search, and the sitemap is kept a minute (F5-1, S6-5) |
 | SEC-PSS-202 | mr-mantle `order/ShopCheckout.js` | Guest checkout calls the carrier and tax services with only the cart lookup limit | Low | reported, fixed 2026-12-23: the steps that ask a carrier or the tax service count against `mantle@shop-delivery-calls`, 120 in ten minutes (F5-2, S6-6) |
 | SEC-PSS-203 | mr-mantle `product/ShopCatalog.js` `getCategory` | A category outside the browse tree can be read by its id | Info | reported, fixed 2026-12-24: a category with no public product in or below it is not available (F5-3) |
@@ -1293,16 +1312,16 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-140 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 130 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+127 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 115 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
 | --- | --- | ---: |
 | ADM | Accounts and the administrator's tools | 3 |
 | AI | Agents, models and the model helper | 18 |
-| BAP | Orders, products, marketing and customer service | 9 |
-| BOS | People, projects, purchasing and accounting | 13 |
+| BAP | Orders, products, marketing and customer service | 3 |
+| BOS | People, projects, purchasing and accounting | 9 |
 | CLI | The browser pages, the desktop app and the phone app | 22 |
 | CLU | Managed instances and links between servers | 7 |
 | COM | Chat, calls, location sharing and mesh radios | 14 |
@@ -1311,10 +1330,9 @@ them up. When one is fixed in master its row joins the table above, and its area
 | FIL | Files, shares and the terminal | 9 |
 | GIT | Hosted repositories | 1 |
 | OUT | Media and the browser worker | 4 |
-| PSF | The forum and Smithy | 3 |
 | SCR | Reading data files | 1 |
 | TLS | Maps, workbooks, co-editing and the data tools | 6 |
-| **All** | | **140** |
+| **All** | | **127** |
 
 ### Info findings of December 23
 
