@@ -402,26 +402,50 @@ fn access(page_id: &str, user_id: &str) -> Result<Access, Refusal> {
     })
 }
 
+/// Have the next find of what a page and its file are kept in read the database. A transaction with a cache answers a find by the
+/// whole key from the row it read before, which another may have written since; its own writes stay.
+fn forget_pages_read() -> Result<(), Error> {
+    let facade = entity()?;
+    for entity in [
+        "moqui.resource.wiki.WikiPage",
+        "moqui.resource.DbResource",
+        "moqui.resource.DbResourceFile",
+    ] {
+        moqui_core::entity::cache::forget_frame_reads(&facade, entity);
+    }
+    Ok(())
+}
+
+/// The text of a page's file as it is now, empty when there is none, and the version that is.
+pub(crate) fn file_now(location: &str) -> Result<(String, Option<String>), Refusal> {
+    forget_pages_read()?;
+    let read = ExecutionContext::with_current(|ec| {
+        let _authz = ec.disable_authz();
+        let resources = ec.factory().resource();
+        let file = resources.get(location)?;
+        // one that is there and cannot be read is not an empty page
+        let text = if file.try_exists()? && file.is_file() {
+            file.read_text()?
+        } else {
+            String::new()
+        };
+        let version = resources.current_version(location).ok().flatten();
+        Ok::<_, Error>((text, version.map(|version| version.version_name)))
+    });
+    let read = read.ok_or_else(|| Refusal::new(500, "no execution context"))?;
+    read.map_err(|err| Refusal::new(500, format!("the page's file is not read: {}", err.message())))
+}
+
 /// The page, its text and the version it is at.
 fn read_page(page_id: &str, on_database: bool) -> Result<(WikiTarget, String, Option<String>), Refusal> {
+    forget_pages_read()?;
     let info = call_internal(
         "org.moqui.resource.WikiServices.get#WikiPageInfoById",
         &[("wikiPageId", Value::string(page_id))],
     )
     .map_err(|err| Refusal::new(404, err.message()))?;
     let location = text(&info, "pageLocation");
-    let (page_text, version) = ExecutionContext::with_current(|ec| {
-        let _authz = ec.disable_authz();
-        let resources = ec.factory().resource();
-        let page_text = resources.location_text(&location).unwrap_or_default();
-        let version = resources
-            .current_version(&location)
-            .ok()
-            .flatten()
-            .map(|version| version.version_name);
-        (page_text, version)
-    })
-    .ok_or_else(|| Refusal::new(500, "no execution context"))?;
+    let (page_text, version) = file_now(&location)?;
     let target = WikiTarget {
         codec: if location.ends_with(".excalidraw") {
             Codec::Board
@@ -442,11 +466,13 @@ fn entity() -> Result<moqui_core::entity::EntityFacade, Error> {
         .ok_or_else(|| Error::new("no entity facade"))
 }
 
+/// The document's row as the database has it, past what this transaction read of it before.
 fn stored(key: &str) -> Result<Option<moqui_core::entity::EntityValue>, Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     Ok(entity()?
         .find(COLLAB_DOCUMENT)?
         .eq("documentKey", Value::string(key))
+        .stored()
         .one()?)
 }
 
@@ -482,6 +508,7 @@ fn editors_of(facade: &moqui_core::entity::EntityFacade, key: &str) -> Result<BT
     Ok(facade
         .find(COLLAB_EDITOR)?
         .eq("documentKey", Value::string(key))
+        .stored()
         .list()?
         .iter()
         .map(row_editor)
@@ -769,10 +796,23 @@ fn kept(key: &str, page_id: &str, on_database: bool) -> Result<Kept, Refusal> {
     })
 }
 
+/// How often a document is read again because its page was written while it was read.
+const LOAD_ROUNDS: usize = 5;
+
 /// The room of a document, loaded from its row or seeded from the page's text.
 fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>, Refusal> {
+    for _ in 0..LOAD_ROUNDS {
+        if let Some(room) = load_once(key, page_id, on_database)? {
+            return Ok(room);
+        }
+    }
+    Err(Refusal::new(409, "the page is changing just now: try again"))
+}
+
+/// [`load`], or None when the page or its document was written meanwhile.
+fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<Mutex<Room>>>, Refusal> {
     if let Some(room) = room_of(key) {
-        return Ok(room);
+        return Ok(Some(room));
     }
     let Kept {
         target,
@@ -789,7 +829,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     } = kept(key, page_id, on_database)?;
     if outside {
         if page::adopt(key, page_id, on_database)? {
-            return load(key, page_id, on_database);
+            return Ok(None);
         }
         return Err(Refusal::new(409, "the page is changing just now: try again"));
     }
@@ -806,7 +846,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         if written.adopt_existing {
             // Another node seeded the document while this join read its wiki page.
             // Its Yjs item ids are already authoritative for other editors.
-            return load(key, page_id, on_database);
+            return Ok(None);
         }
         stamp = written.stamp;
     }
@@ -832,7 +872,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
         stamp,
     }));
     // another join may have loaded it meanwhile: keep the first
-    Ok(Arc::clone(lock(rooms()).entry(key.to_string()).or_insert(room)))
+    Ok(Some(Arc::clone(lock(rooms()).entry(key.to_string()).or_insert(room))))
 }
 
 /// How a row's stored state is taken.
@@ -1695,9 +1735,21 @@ fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
     Ok(())
 }
 
-/// What others do in a test between the rendering of a document and the write of its page.
+/// What others do in a test at a place that is named there: once a document is rendered and its page not yet written
+/// (`saving`), once an edit has read the page's row and not yet its file (`editing`), once a page is written with its row and
+/// not yet committed (`stored`).
 #[cfg(test)]
-static MEANWHILE_FOR_TEST: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+type Meanwhile = (&'static str, Box<dyn FnOnce() + Send>);
+#[cfg(test)]
+static MEANWHILE_FOR_TEST: Mutex<Option<Meanwhile>> = Mutex::new(None);
+
+#[cfg(test)]
+fn meanwhile(place: &str) {
+    let others = lock(&MEANWHILE_FOR_TEST).take_if(|(at, _)| *at == place);
+    if let Some((_, act)) = others {
+        act();
+    }
+}
 
 /// Save the document as a version of its record, as `user_id` (an editor with update access), with `note` or one that
 /// names its editors. Out: the version made, none when the text was unchanged.
@@ -1783,13 +1835,20 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         ..Default::default()
     };
     #[cfg(test)]
-    if let Some(meanwhile) = lock(&MEANWHILE_FOR_TEST).take() {
-        meanwhile();
-    }
-    let (result, stored_with_page) = page::own_save(key, state, || {
+    meanwhile("saving");
+    let (result, own) = page::own_save(key, state, || {
         sync_checked("org.moqui.resource.WikiServices.update#WikiPage", &parameters, &options)
     });
     ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    if result.is_err() {
+        if let Err(err) = page::keep_written(key, &target, &own) {
+            tracing::error!(
+                "co-edited {key}: what its failed save wrote is not known: {}",
+                err.message()
+            );
+        }
+        ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    }
     if switched {
         moqui_core::user::session::restore_identity(&identity);
     }
@@ -1810,7 +1869,7 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         } else {
             room.meeting_names.clone()
         };
-        if stored_with_page {
+        if own.stored {
             // what the page has now, with what others wrote until it was held
             if let Some(row) = stored(key)? {
                 merge_stored(key, room, &row);
@@ -1883,12 +1942,13 @@ pub fn save(key: &str, note: Option<&str>) -> Result<Option<String>, Refusal> {
     Ok(saved)
 }
 
-/// Take the room out of [`rooms`] when `may`, under both locks, so that a join between finds it closed and loads it again.
+/// Take the room out of [`rooms`] when `may` and nothing in it is only there, under both locks, so that a join between finds it
+/// closed and loads it again. What was added while it was saved or written is so at the next [`tick`].
 /// The room's first: who waits for a room, which a write to the database may hold, holds up no other one. Out: whether it is
 /// closed.
 fn close_room(key: &str, shared: &Arc<Mutex<Room>>, may: impl Fn(&Room) -> bool) -> bool {
     let mut room = lock(shared);
-    if may(&room) {
+    if room.dirty.is_none() && may(&room) {
         room.closed = true;
         let mut all = lock(rooms());
         // another one may have been loaded in place of one whose page was deleted

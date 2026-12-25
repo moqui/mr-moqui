@@ -532,6 +532,8 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
     check_live(key)?;
     let _own = fence::own_save(&[("wikiPageId", page_id)]);
     let row = stored(key)?;
+    #[cfg(test)]
+    meanwhile("editing");
     let (target, file, _) = read_page(page_id, access.on_database)?;
     if matches!(target.codec, Codec::Board) {
         return Err(Refusal::new(
@@ -722,14 +724,16 @@ pub struct Writing {
 }
 
 /// The save of a document's own, on this thread.
-struct OwnSave {
+pub(crate) struct OwnSave {
     key: String,
-    /// The document as it is to be saved.
+    /// The document as it is to be saved, and as [`before_write`] made it.
     state: Vec<u8>,
     /// The text that [`before_write`] gave for it.
     text: Option<String>,
+    /// What the page's service made of that and wrote, once it had.
+    written: Option<String>,
     /// Its row was stored with the page.
-    stored: bool,
+    pub stored: bool,
 }
 
 thread_local! {
@@ -738,19 +742,64 @@ thread_local! {
 
 /// Run `write`, which writes the page of `key` with `update#WikiPage`, as the save of its document `state`: what is written is
 /// that with all that others wrote until the page is held ([`before_write`]), and the row is stored in the same transaction.
-/// Out: what `write` answers, and whether the row was stored; it is not for a page of a kind that service does not merge.
-pub(crate) fn own_save<T>(key: &str, state: Vec<u8>, write: impl FnOnce() -> T) -> (T, bool) {
+/// Out: what `write` answers, and what became of the save; the row is not stored for a page of a kind that service does not
+/// merge.
+pub(crate) fn own_save<T>(key: &str, state: Vec<u8>, write: impl FnOnce() -> T) -> (T, OwnSave) {
     let _of = moqui_core::watch::saves_document(key);
-    let save = OwnSave {
+    let save = |state| OwnSave {
         key: key.to_string(),
         state,
         text: None,
+        written: None,
         stored: false,
     };
-    OWN_SAVE.with(|own| own.replace(Some(save)));
+    OWN_SAVE.with(|own| own.replace(Some(save(state))));
     let out = write();
-    let save = OWN_SAVE.with(RefCell::take);
-    (out, save.is_some_and(|save| save.stored))
+    let own = OWN_SAVE.with(RefCell::take);
+    (out, own.unwrap_or_else(|| save(Vec::new())))
+}
+
+/// The save `own` of the document of `key` failed. A file that is not undone with its transaction (in a folder, in a git
+/// repository on disk) may have its text all the same: that is the document's then, and nobody's change of the file.
+pub(crate) fn keep_written(key: &str, target: &WikiTarget, own: &OwnSave) -> Result<(), Error> {
+    let Some(text) = own.written.as_ref().or(own.text.as_ref()) else {
+        return Ok(());
+    };
+    let facade = entity()?;
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
+    tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+        let Some(row) = held_row(&facade, key, &target.wiki_page_id)? else {
+            return Ok(());
+        };
+        let read = read_page(&target.wiki_page_id, target.on_database);
+        let (_, file, version) = read.map_err(|why| moqui_lib::error::Error::new(why.message))?;
+        if file != *text || has_text(&row, &file) {
+            return Ok(());
+        }
+        let another = own.text.as_ref() != Some(text);
+        become_text(&facade, key, row, &own.state, (text, another), version.as_deref())
+            .map_err(|err| moqui_lib::error::Error::new(err.message()))
+    })
+    .map_err(Error::from)
+}
+
+/// The row of the document of `key`, held with that of its page for the rest of the transaction. None when either is not there.
+fn held_row(
+    facade: &moqui_core::entity::EntityFacade,
+    key: &str,
+    page_id: &str,
+) -> Result<Option<moqui_core::entity::EntityValue>, moqui_lib::error::Error> {
+    let page = facade
+        .find("moqui.resource.wiki.WikiPage")?
+        .eq("wikiPageId", Value::string(page_id))
+        .for_update(true)
+        .one()?;
+    if page.is_none() {
+        return Ok(None);
+    }
+    let row = facade.find(COLLAB_DOCUMENT)?.eq("documentKey", Value::string(key));
+    row.for_update(true).one()
 }
 
 /// Whether `file` is the text that the document of `row` was last the same as.
@@ -793,10 +842,11 @@ pub(crate) fn take_outside(
     Ok(both.is_some())
 }
 
-/// A service is about to write `text` as the page of `key`, whose text is `file` now, and which it holds: what others wrote in
-/// the document since goes into it, and with `base`, the text that the caller's was made from, what the page has more than
-/// that. The save of the document itself comes here too: what it writes is made here ([`own_save`]). What reads the same as
-/// before is written as the caller, or the file, has it. None when there is nothing to change or to store.
+/// A service is about to write `text` as the page of `key`, whose text is `file` now ([`file_now`]), and which it holds:
+/// what others wrote in the document since goes into it, and with `base`, the text that the caller's was made from, what
+/// the page has more than that. The save of the document itself comes here too: what it writes is made here ([`own_save`]).
+/// What reads the same as before is written as the caller, or the file, has it. None when there is nothing to change or to
+/// store.
 ///
 /// # Errors
 ///
@@ -829,15 +879,16 @@ pub fn before_write(key: &str, file: &str, base: Option<&str>, text: &str) -> Re
         read(&bytes_of(&row, "stateData"));
         take_outside(&doc, &row, file, true)?;
         let now = markdown::render(&doc).map_err(|why| Refusal::new(413, why))?;
-        let text = markdown::as_written(file, &now);
+        let (text, state) = (markdown::as_written(file, &now), state_of(&doc));
         OWN_SAVE.with(|own| {
             if let Some(own) = &mut *own.borrow_mut() {
                 own.text = Some(text.clone());
+                own.state.clone_from(&state);
             }
         });
         return Ok(Some(Writing {
             text: Some(text),
-            state: Some(state_of(&doc)),
+            state: Some(state),
         }));
     }
     let present = markdown::normal(file);
@@ -944,6 +995,11 @@ fn held_within(room: &Mutex<Room>, within: Duration) -> Option<std::sync::MutexG
 ///
 /// When the row cannot be written.
 pub fn after_write(key: &str, text: &str, version: Option<&str>, state: &[u8]) -> Result<(), Error> {
+    OWN_SAVE.with(|own| {
+        if let Some(own) = own.borrow_mut().as_mut().filter(|own| own.key == key) {
+            own.written = Some(text.to_string());
+        }
+    });
     let facade = entity()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let row = facade
@@ -972,6 +1028,8 @@ pub fn after_write(key: &str, text: &str, version: Option<&str>, state: &[u8]) -
             }
         });
     }
+    #[cfg(test)]
+    meanwhile("stored");
     // the room here reads the row at its next tick also when both were written in one millisecond
     let read_again = {
         let key = key.to_string();
@@ -1036,17 +1094,7 @@ pub(crate) fn adopt(key: &str, page_id: &str, on_database: bool) -> Result<bool,
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
     tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
-        let page = facade
-            .find("moqui.resource.wiki.WikiPage")?
-            .eq("wikiPageId", Value::string(page_id))
-            .for_update(true)
-            .one()?;
-        let row = facade
-            .find(COLLAB_DOCUMENT)?
-            .eq("documentKey", Value::string(key))
-            .for_update(true)
-            .one()?;
-        let Some(row) = row.filter(|_| page.is_some()) else {
+        let Some(row) = held_row(&facade, key, page_id)? else {
             return Ok(false);
         };
         let refused = |why: String| moqui_lib::error::Error::new(why);

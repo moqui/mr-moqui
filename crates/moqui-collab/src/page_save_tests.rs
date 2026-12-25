@@ -34,6 +34,25 @@ fn update(space: &str, page_id: &str, text: &str, more: &[(&str, &str)]) -> BTre
     call("org.moqui.resource.WikiServices.update#WikiPage", &parameters)
 }
 
+/// [`update`], which is refused: whether for what others wrote.
+fn is_conflict(space: &str, page_id: &str, text: &str, more: (&str, &str)) -> bool {
+    let named = [
+        ("wikiSpaceId", space),
+        ("wikiPageId", page_id),
+        ("pageName", "Plan"),
+        ("pageText", text),
+        more,
+    ];
+    let parameters = named.map(|(name, value)| (name.to_string(), Value::string(value)));
+    let service = "org.moqui.resource.WikiServices.update#WikiPage";
+    let out = moqui_core::service::sync(service, &BTreeMap::from(parameters)).unwrap();
+    ExecutionContext::with_current(|ec| {
+        assert!(!ec.message().errors().is_empty(), "it is refused");
+        ec.message().clear_errors();
+    });
+    out.get("conflict") == Some(&Value::Bool(true))
+}
+
 /// The page's file changed past the services, as by a git pull.
 pub(super) fn write_outside(space: &str, path: &str, text: &str) {
     let info = call(
@@ -59,6 +78,239 @@ fn edited(key: &str, changes: serde_json::Value) -> String {
         PageEdit::Written { text, .. } => text,
         moved => panic!("{moved:?}"),
     }
+}
+
+/// Have `act` done when the code next comes by `place` ([`crate::meanwhile`]).
+fn at_place(place: &'static str, act: impl FnOnce() + Send + 'static) {
+    *crate::lock(&crate::MEANWHILE_FOR_TEST) = Some((place, Box::new(act)));
+}
+
+/// As [`setup`], on a database where a transaction sees what others committed since it began, and waits for the rows that they
+/// hold.
+fn shared_setup() -> (ExecutionContext, EntityFacade) {
+    let (context, _) = setup();
+    let locked = [
+        ("wiki_page", "wiki_page_id"),
+        ("collab_document", "document_key"),
+        ("db_resource_file", "resource_id"),
+    ];
+    let facade = moqui_core::testing::open_with_row_locks(&locked, 32);
+    facade.assume_db_tables();
+    context.factory().set_entity(facade.clone());
+    (context, facade)
+}
+
+/// What someone else does, on a thread of their own.
+fn elsewhere(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    user_id: &str,
+    act: impl FnOnce() + Send,
+) {
+    std::thread::scope(|scope| {
+        let there = scope.spawn(|| {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            login(user_id);
+            act();
+        });
+        there.join().expect("it is done");
+    });
+}
+
+/// Where the file of the page `path` is.
+fn location_of(space: &str, path: &str) -> String {
+    let info = call(
+        "org.moqui.resource.WikiServices.get#WikiPageInfo",
+        &[("wikiSpaceId", Value::string(space)), ("pagePath", Value::string(path))],
+    );
+    to_plain_string(info.get("pageLocation").unwrap())
+}
+
+/// The version that a page's file is at, as a service sees it in its transaction.
+fn version_of(location: &str) -> String {
+    ExecutionContext::with_current(|ec| {
+        let _authz = ec.disable_authz();
+        let version = ec.factory().resource().current_version(location).unwrap();
+        version.unwrap().version_name
+    })
+    .unwrap()
+}
+
+/// A service that read the page's version, and waited for the page while another wrote one, has what that wrote and not what it
+/// read before: its transaction keeps the rows it reads.
+#[test]
+fn a_save_that_waited_for_another_reads_the_file_that_one_wrote() {
+    let _serial = serial();
+    let (context, facade) = shared_setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("WAITED", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    crate::tick();
+    let location = location_of("WAITED", "Plan");
+    let factory = std::sync::Arc::clone(context.factory());
+    let tx = facade.transactions_for("moqui.resource.wiki.WikiPage").unwrap();
+    let in_one = |act: &dyn Fn(&str)| {
+        tx.run(moqui_core::transaction::TransactionAttribute::ForceCache, None, || {
+            act(&version_of(&location));
+            Ok(())
+        })
+    };
+    let by_carl = TEXT.replace("Intro.", "Another intro.");
+    in_one(&|_| {
+        elsewhere(&factory, "bob", || {
+            update("WAITED", &page_id, &by_carl, &[]);
+        });
+        update(
+            "WAITED",
+            &page_id,
+            &TEXT.replace("None.", "None yet."),
+            &[("baseText", TEXT)],
+        );
+    })
+    .unwrap();
+    let written = page_text("WAITED", "Plan");
+    for part in ["Another intro.", "From bob.", "None yet."] {
+        assert_eq!(written.matches(part).count(), 1, "{part} in {written}");
+    }
+    assert_eq!(
+        page::read_page_text(&key, "alice").unwrap().text,
+        written,
+        "the document says the same"
+    );
+
+    // and one that says which version its text is of is told, as it was not that any more once it had the page
+    let _ = in_one(&|version| {
+        elsewhere(&factory, "bob", || {
+            update(
+                "WAITED",
+                &page_id,
+                &written.replace("Another intro.", "A third intro."),
+                &[],
+            );
+        });
+        assert!(is_conflict("WAITED", &page_id, TEXT, ("baseVersionName", version)));
+    });
+    assert_eq!(
+        page_text("WAITED", "Plan"),
+        written.replace("Another intro.", "A third intro.")
+    );
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
+}
+
+/// The last who edits has left, and while that is saved a service adds a section to the document that is still open.
+#[test]
+fn what_is_added_while_the_last_save_is_made_is_saved_too() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, _) = team_page("LASTSAVE", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    crate::leave_as(&key, Some("bob"));
+    {
+        let key = key.clone();
+        at_place("saving", move || {
+            assert!(crate::append(&key, "alice", "## Captured\n\nAdded meanwhile.").unwrap());
+        });
+    }
+    crate::tick();
+    assert!(crate::room_of(&key).is_some(), "it is not in the page yet");
+    crate::tick();
+    assert!(crate::room_of(&key).is_none());
+    let written = page_text("LASTSAVE", "Plan");
+    assert!(
+        written.contains("From bob.") && written.contains("Added meanwhile."),
+        "{written}"
+    );
+    assert!(crate::stored_editors(&key).unwrap().is_empty());
+}
+
+/// A version is made just when an agent's edit begins, whose transaction keeps the rows it reads.
+#[test]
+fn an_edit_that_begins_while_a_version_is_made_is_made_on_that() {
+    let _serial = serial();
+    let (context, facade) = shared_setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("BEGINS", TEXT);
+    edited(&key, json!([{"find": "- one", "replace": "- one, done"}]));
+    end_hold(&key);
+    let first = page_text("BEGINS", "Plan");
+    let factory = std::sync::Arc::clone(context.factory());
+    let theirs = first.replace("Intro.", "Another intro.");
+    {
+        let (page_id, theirs) = (page_id.clone(), theirs.clone());
+        at_place("editing", move || {
+            elsewhere(&factory, "bob", || {
+                update("BEGINS", &page_id, &theirs, &[]);
+            });
+        });
+    }
+    let tx = facade.transactions_for("moqui.resource.wiki.WikiPage").unwrap();
+    let text = tx
+        .run(moqui_core::transaction::TransactionAttribute::ForceCache, None, || {
+            Ok(edited(&key, json!([{"find": "- two", "replace": "- two, done"}])))
+        })
+        .unwrap();
+    assert_eq!(text, theirs.replace("- two", "- two, done"));
+    end_hold(&key);
+    assert_eq!(page_text("BEGINS", "Plan"), text);
+}
+
+/// The file of a folder on disk stays written when the save that wrote it fails: that text is the document's own.
+#[test]
+fn a_save_that_failed_after_the_file_was_written_is_not_taken_for_an_outside_change() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    // in the runtime directory of the tests
+    let folder = "runtime://collab-on-disk";
+    call(
+        "org.moqui.resource.WikiServices.create#WikiSpace",
+        &[
+            ("wikiSpaceId", Value::string("ONDISK")),
+            ("description", Value::string("On disk")),
+            ("rootPageDirectory", Value::string(folder)),
+        ],
+    );
+    let page = write_page("ONDISK", None, TEXT);
+    let page_id = to_plain_string(page.get("wikiPageId").unwrap());
+    let key = format!("WikiPage:{page_id}");
+    let alice = client(&crate::join(&key, "alice", &[]).unwrap());
+    crate::apply(&key, "alice", &type_paragraph(&alice, "One.")).unwrap();
+    at_place("stored", || {
+        ExecutionContext::with_current(|ec| ec.message().add_error("The database is gone"));
+    });
+    assert!(crate::save(&key, None).is_err());
+    assert!(page_text("ONDISK", "Plan").contains("One."), "the file is written");
+    // the same paragraph goes on
+    crate::markdown::rewrite(
+        &alice,
+        &crate::markdown::render(&alice).unwrap().replace("One.", "One two."),
+    );
+    let update = alice.transact().encode_state_as_update_v1(&yrs::StateVector::default());
+    crate::apply(&key, "alice", &update).unwrap();
+    crate::save(&key, None).unwrap();
+    let written = page_text("ONDISK", "Plan");
+    assert_eq!(written.matches("One").count(), 1, "{written}");
+    assert!(written.contains("One two."), "{written}");
+    crate::leave_as(&key, Some("alice"));
+    crate::tick();
 }
 
 #[test]
@@ -122,7 +374,7 @@ fn a_page_written_while_its_document_is_about_to_be_saved_is_not_written_over() 
             write_page("RACE", Some(&page_id), &TEXT.replace("Intro.", "A better intro."));
         }
     };
-    *crate::lock(&crate::MEANWHILE_FOR_TEST) = Some(Box::new(meanwhile));
+    at_place("saving", meanwhile);
     crate::save(&key, None).unwrap();
     let written = page_text("RACE", "Plan");
     assert!(
@@ -344,4 +596,27 @@ fn a_document_that_is_closed_while_it_is_busy_holds_no_other() {
         assert!(free, "the others are not held");
     });
     assert!(crate::room_of(&key).is_none());
+}
+
+/// A caller asks its user about what others wrote, and tries again after anything else.
+#[test]
+fn a_save_is_a_conflict_only_for_what_others_wrote() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let (_, page_id) = team_page("CONFLICT", TEXT);
+    let (mine, before) = (TEXT.replace("- one", "- mine"), TEXT.replace("- one", "- it was"));
+    assert!(is_conflict("CONFLICT", &page_id, &mine, ("baseText", &before)));
+    assert_eq!(page_text("CONFLICT", "Plan"), TEXT);
+    let location = location_of("CONFLICT", "Plan");
+    ExecutionContext::with_current(|ec| {
+        let _authz = ec.disable_authz();
+        ec.factory()
+            .resource()
+            .write_bytes(&location, &[0xff, 0xfe, 0x41])
+            .unwrap();
+    });
+    assert!(!is_conflict("CONFLICT", &page_id, &mine, ("baseText", &before)));
 }

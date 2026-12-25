@@ -316,12 +316,16 @@ fn merge_page_text(
             .map(to_plain_string)
     };
     let key = text(parameters, "documentKey").unwrap_or_default();
-    let merged = crate::page::before_write(
-        &key,
-        &whole("fileText").unwrap_or_default(),
-        whole("baseText").as_deref(),
-        &whole("pageText").unwrap_or_default(),
-    );
+    // the caller holds the page: its file is read now, and not as the caller's transaction read it before
+    let file = crate::file_now(&text(parameters, "pageLocation").unwrap_or_default());
+    let merged = file.and_then(|(file, _)| {
+        crate::page::before_write(
+            &key,
+            &file,
+            whole("baseText").as_deref(),
+            &whole("pageText").unwrap_or_default(),
+        )
+    });
     let mut out = BTreeMap::new();
     match merged {
         Ok(Some(writing)) => {
@@ -338,7 +342,11 @@ fn merge_page_text(
             out.insert("documentSave".to_string(), Value::Bool(own));
         }
         Ok(None) => {}
-        Err(refusal) => refused(refusal),
+        Err(refusal) => {
+            // others changed it too, and not anything that a later try would get past
+            out.insert("conflict".to_string(), Value::Bool(refusal.code == 409));
+            refused(refusal);
+        }
     }
     Ok(out)
 }

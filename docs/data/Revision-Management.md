@@ -496,10 +496,15 @@ last saved as, that text itself, and the users whose changes are in no version y
   the text its own was made from: what the page has beyond that stays. A text without either takes the others' words out, as
   one who saw them and deleted them. BOSS' `KnowledgeServices.save#Page` passes both on, and to an editor that does not know of
   them it answers the former version, so its next save is told of a conflict.
+- **Conflicts.** With `baseVersionName`, the version a text was made from, `update#WikiPage` refuses the text once another version was
+  written, also when that was while it waited for the page. This, and a change of lines that others changed, is an error with
+  `conflict` true. Any other error is one a caller may try again after, with the same `baseText`.
 - **A file changed past the services** (a git pull, a file copied) is merged into the document by the next agent that reads or edits
   the page, by the next to open it when nobody has it open, and at the latest by the next version. Those who have it open see it
   then. No one can be asked there, so where both changed the same lines both are in the page, one after the other, a block of code or HTML
-  with all its lines.
+  with all its lines. A folder on disk and a git repository keep what a save wrote though its transaction fails after that; the
+  document then takes that text for its own. Only when the server itself ends just there does it find the text as someone
+  else's change, and a line changed again since is in the page twice, as it was and as it is.
 - **Agents.** `CollabServices.get#CollabPage` reads the text as it is now with a revision for each section, and `edit#CollabPage`
   changes it, open or not, all of a call or nothing ([Assist](../ai/Assist.md#pages-edited-together)). An edit is stored in the row
   at once, under the row's lock. The agents at a page are rows of `moqui.resource.CollabDocumentAgent`, which each server looks

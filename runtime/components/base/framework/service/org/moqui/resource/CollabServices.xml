@@ -164,13 +164,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="merge" noun="CollabPageText" type="rust" location="moqui_collab::service::merge_page_text" allow-remote="false" authenticate="false">
         <description>Internal: before update#WikiPage writes a Markdown page, whose row the caller holds: mergedText is pageText with
-            what others wrote since the page's file (fileText) and is in no version yet, and with baseText, the text that pageText
-            was made from, what the file has beyond that; none when there is no such change. An error names them when they changed
-            the same lines. In the save of the page's own document mergedText is that document as it is now. Give documentState to
+            what others wrote since the page's file (at pageLocation, read as it is now) and is in no version yet, and with
+            baseText, the text that pageText was made from, what the file has beyond that; none when there is no such change. An
+            error names them when they changed the same lines, with conflict true. In the save of the page's own document
+            mergedText is that document as it is now. Give documentState to
             store#CollabPageText once the page is written, with documentSave also when it had that text already.</description>
         <in-parameters>
             <parameter name="documentKey" required="true"/>
-            <parameter name="fileText" allow-html="any"/>
+            <parameter name="pageLocation" required="true"/>
             <parameter name="baseText" allow-html="any"/>
             <parameter name="pageText" allow-html="any"/>
         </in-parameters>
@@ -178,6 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mergedText"/>
             <parameter name="documentState" type="Object"/>
             <parameter name="documentSave" type="Boolean"/>
+            <parameter name="conflict" type="Boolean"/>
         </out-parameters>
     </service>
     <service verb="store" noun="CollabPageText" type="rust" location="moqui_collab::service::store_page_text" allow-remote="false" authenticate="false">
