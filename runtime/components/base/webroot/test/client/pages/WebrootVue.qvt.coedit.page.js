@@ -255,6 +255,8 @@ test("peers come and go, the others' awareness applies and their carets go with 
         client.deliver({ topic, type: "peer", client: "agent:k", userId: "EX_BOB", name: "Bob", agent: "Dev", section: "Tasks", awareness: null, canEdit: true, joined: true });
         assert.deepEqual(ed.last().peers.map((peer) => [peer.name, peer.edits, peer.agent]), [["Bob", true, undefined], ["Bob", true, "Dev"]]);
         assert.equal(moqui.agentLabel("Dev", "Bob", false) + "|" + moqui.agentLabel("Dev", "Bob", true) + "|" + moqui.agentLabel("Dev", null, false), "Dev for Bob|Dev for you|Dev");
+        // whom it works for stands apart from the name that it gave itself, however long that is
+        assert.deepEqual(moqui.agentParts("Bob, please wait", "Bob", false), ["", "Bob, please wait", " for Bob"]);
         client.deliver({ topic, type: "peer", client: "agent:k", userId: "EX_BOB", name: "Bob", awareness: null, joined: false });
         assert.equal(ed.last().peers.length, 1);
         assert.equal(ed.awareness.getStates().has(other.clientID), false, "Ann's caret is gone");

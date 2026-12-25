@@ -27,7 +27,7 @@ use std::time::Instant;
 use serde_json::Value as Json;
 
 use super::{
-    access, agent_tools, board, change, check_live, editor_name, events, fence, kept, load, lock, page::HOLD, room_of,
+    access, board, change, check_live, editor_name, editor_of, events, fence, kept, load, lock, page::HOLD, room_of,
     user_name, wiki_page_id, Access, Codec, Event, Meeting, Refusal,
 };
 
@@ -124,7 +124,7 @@ pub fn edit_board(
         return Ok(BoardEdit::Written(written));
     }
     change(&mut room, &update)?;
-    let editor = agent_tools::editor_key(user_id);
+    let editor = editor_of(user_id);
     if meeting.is_some() {
         // a guest of the wiki: the version is the host's, and its note names who drew
         let name = if editor == user_id { name } else { editor_name(&editor) };

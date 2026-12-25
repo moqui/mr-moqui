@@ -109,6 +109,26 @@ fn markdown_is_normalized_once_then_stable() {
 }
 
 #[test]
+fn html_of_several_lines_stays_as_it_is_written() {
+    for text in [
+        "<p>first line\nsecond line</p>\n",
+        "<div\nclass=\"x_y\">\n# no heading, 2*3\n</div>\n",
+        "<pre>\na  b\n\n- c\\d\n</pre>\n",
+        "<!-- one\n\n* two\n-->\n\nAfter it.\n",
+        "> <div>\n> - x_y_\n> </div>\n",
+        "Before <img src=\"/x/_attachments/a*b*.png\"> and after, 2\\*3\\*4.\n",
+    ] {
+        assert_eq!(round(text), text, "{text}");
+    }
+    // after the words of a list item
+    assert_eq!(
+        round("- one\n  <div>\n  x\n  </div>\n- two\n"),
+        "- one\n\n  <div>\n  x\n  </div>\n- two\n"
+    );
+    assert_eq!(round("- one\n  # Two\n"), "- one\n\n  # Two\n");
+}
+
+#[test]
 fn text_that_looks_like_markdown_is_escaped() {
     let doc = Doc::new();
     let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
@@ -273,4 +293,233 @@ fn an_empty_page_is_one_empty_paragraph() {
     seed(&doc, "");
     assert_eq!(outline(&doc), "<paragraph></paragraph>");
     assert_eq!(text_of(&doc), "");
+}
+
+/// Marks that go on beside a link, or end at a space, are written so that they read the same.
+#[test]
+fn marks_beside_a_link_and_a_space_read_the_same_again() {
+    for text in [
+        "**Built in [ML](a.md) since:** x.\n",
+        "**See [the guide](b.md).** It says\n",
+        "**Named <Name>** and [the <kbd>K</kbd> key](k.md)\n",
+        "A [**bold**](c.md) link, *slanted [**both**](d.md) here* and **[one](e.md), [two](f.md)**\n",
+    ] {
+        assert_eq!(round(text), text, "{text}");
+    }
+    let marked = |runs: &[(&str, bool)]| {
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+        let mut txn = doc.transact_mut();
+        let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        let text = paragraph.push_back(&mut txn, XmlTextPrelim::new(""));
+        for (words, bold) in runs {
+            let marks = Marks {
+                bold: *bold,
+                ..Marks::default()
+            };
+            let at = text.len(&txn);
+            text.insert_with_attributes(&mut txn, at, words, mark_attributes(&marks));
+        }
+        drop(txn);
+        render(&doc).unwrap()
+    };
+    assert_eq!(
+        marked(&[("one ", true), ("two", false), (" three", true)]),
+        "**one** two **three**\n"
+    );
+    assert_eq!(
+        marked(&[("one", true), (" ", false), (" ", true), ("two", false)]),
+        "**one**  two\n"
+    );
+}
+
+/// A block of HTML that begins with an indent is one too, and is written as it stands.
+#[test]
+fn indented_html_of_several_lines_stays_as_it_is_written() {
+    for (text, written) in [
+        (
+            "<table>\n\n  <tr>\n    <td>x</td>\n  </tr>\n\n</table>\n",
+            "<table>\n\n<tr>\n    <td>x</td>\n  </tr>\n\n</table>\n",
+        ),
+        (
+            "Before.\n\n   <!-- a note\n   of two lines -->\n\nAfter.\n",
+            "Before.\n\n<!-- a note\n   of two lines -->\n\nAfter.\n",
+        ),
+        // else it would be a part of the item
+        (
+            "1)  one\n\n   <!-- a note\n   of two lines -->\n",
+            "1. one\n\n<!-- a note\n   of two lines -->\n",
+        ),
+        (
+            "- one\n\n    <!-- a note\n    of two lines -->\n- two\n",
+            "- one\n\n  <!-- a note\n    of two lines -->\n- two\n",
+        ),
+        (
+            "> <table>\n>\n>  <tr>\n>  <td>x</td></tr>\n>\n> </table>\n",
+            "> <table>\n>\n> <tr>\n>  <td>x</td></tr>\n>\n> </table>\n",
+        ),
+    ] {
+        assert_eq!(round(text), written, "{text}");
+        assert_eq!(round(written), written, "{text}");
+        assert_eq!(
+            round(&text.replace('\n', "\r\n")),
+            written,
+            "with other line ends: {text}"
+        );
+    }
+    // as a document has it that was made from such a page before
+    let of_before = [Block::Paragraph(vec![
+        Inline::Text("  <tr>".into(), Marks::default()),
+        Inline::HardBreak,
+        Inline::Text("  </tr>".into(), Marks::default()),
+    ])];
+    let doc = Doc::new();
+    seed_blocks(&doc, &of_before);
+    assert_eq!(render(&doc).unwrap(), "<tr>\n  </tr>\n");
+}
+
+/// A mark that ends or begins between a letter and a sign is read as one again.
+#[test]
+fn marks_between_a_letter_and_a_sign_read_the_same_again() {
+    for text in [
+        "*slanted***<u>under</u>**\n",
+        "one**(two)**three *four***`five`** **six!***seven*\n",
+        "~~gone~~**\"said\"** and **a**~~(b)~~c\n",
+        "~~gone.~~&#97;nd\n",
+    ] {
+        let marked = parse(text);
+        let written = round(text);
+        assert_eq!(round(&written), written, "{text}");
+        assert_eq!(parse(&written), parse(&round(&written)), "{text}");
+        assert!(!marked.is_empty());
+    }
+    let read = |runs: &[(&str, bool, bool)]| {
+        let inlines: Vec<Inline> = runs
+            .iter()
+            .map(|(text, bold, italic)| {
+                let marks = Marks {
+                    bold: *bold,
+                    italic: *italic,
+                    ..Marks::default()
+                };
+                Inline::Text((*text).to_string(), marks)
+            })
+            .collect();
+        let blocks = [Block::Paragraph(inlines)];
+        let doc = Doc::new();
+        seed_blocks(&doc, &blocks);
+        let written = render(&doc).unwrap();
+        assert_eq!(parse(&written), blocks, "{written}");
+    };
+    read(&[("slanted", false, true), ("<u>under</u>", true, false)]);
+    read(&[("a", false, false), ("(b)", true, false), ("c", false, false)]);
+    read(&[("a.", true, false), ("b", false, true), (" c", false, false)]);
+    read(&[
+        ("a", false, false),
+        ("\u{201c}b\u{201d}", false, true),
+        ("\u{e9}", false, false),
+    ]);
+}
+
+/// An image is a block of the editor, and in a cell one of the cell's: the table and the page around it are there.
+#[test]
+fn an_image_in_a_table_is_kept_with_the_table() {
+    let text = "# Page\n\n| a | ![of b](/b.png \"The b\") |\n| --- | --- |\n| x ![i](/i.png) y | ![one](/1.png)![two](/2.png) |\n|  | z<br>y |\n\nAfter.\n";
+    assert_eq!(round(text), text);
+    // one put in at an editor, between two paragraphs of the cell
+    let doc = Doc::new();
+    seed(&doc, "| a |\n| --- |\n| x |\n");
+    let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+    let mut txn = doc.transact_mut();
+    let within = |txn: &mut TransactionMut, node: XmlOut, at: u32| match node {
+        XmlOut::Element(node) => node.get(txn, at).unwrap(),
+        other => other,
+    };
+    let table = fragment.get(&txn, 0).unwrap();
+    let row = within(&mut txn, table, 1);
+    let XmlOut::Element(cell) = within(&mut txn, row, 0) else {
+        panic!("no cell")
+    };
+    let image = cell.push_back(&mut txn, XmlElementPrelim::empty("image"));
+    image.insert_attribute(&mut txn, "src", Any::String("/i.png".into()));
+    drop(txn);
+    assert_eq!(render(&doc).unwrap(), "| a |\n| --- |\n| x![](/i.png) |\n");
+}
+
+/// What a document has in an item that is empty, or begins so, is a part of the item still, and goes when it is taken out.
+#[test]
+fn an_empty_item_is_changed_and_taken_out_as_any() {
+    for (from, to) in [
+        ("- one\n- \n", "- one\n- two\n"),
+        ("- one\n- \n- three\n", "- one\n- three\n"),
+        ("1. \n   - nested\n", "1. words\n"),
+        ("- \n", "- a\n- b\n"),
+    ] {
+        let doc = Doc::new();
+        seed(&doc, from);
+        rewrite(&doc, to);
+        assert_eq!(render(&doc).unwrap(), to, "from {from:?}");
+    }
+    let blocks = [Block::BulletList(vec![vec![
+        Block::Paragraph(Vec::new()),
+        Block::Paragraph(Vec::new()),
+        Block::Paragraph(vec![Inline::Text("two".into(), Marks::default())]),
+    ]])];
+    let doc = Doc::new();
+    seed_blocks(&doc, &blocks);
+    assert_eq!(normal(&render(&doc).unwrap()), "- two\n");
+    // words that would be the address of a link
+    let doc = Doc::new();
+    seed_blocks(
+        &doc,
+        &[Block::Paragraph(vec![Inline::Text(
+            "[note]: later".into(),
+            Marks::default(),
+        )])],
+    );
+    assert_eq!(parse(&render(&doc).unwrap()).len(), 1);
+}
+
+/// However marks, signs and spaces meet, the form a text is compared by is one that stays.
+#[test]
+fn a_text_with_any_marks_has_one_normal_form() {
+    let mut number = 88_172_645_463_325_252_u64;
+    let mut below = |count: usize| {
+        number ^= number << 13;
+        number ^= number >> 7;
+        number ^= number << 17;
+        (number >> 33) as usize % count
+    };
+    let words = [
+        "a",
+        "word",
+        "(b)",
+        "c ",
+        " d",
+        "\"e\"",
+        "f.",
+        "1",
+        "\u{e9}",
+        "\u{201c}q\u{201d}",
+        "x y",
+        "-",
+    ];
+    for _ in 0..3000 {
+        let runs = 1 + below(5);
+        let run = |_| {
+            let marks = Marks {
+                bold: below(3) == 0,
+                italic: below(3) == 0,
+                strike: below(6) == 0,
+                underline: below(5) == 0,
+                ..Marks::default()
+            };
+            Inline::Text(words[below(words.len())].to_string(), marks)
+        };
+        let doc = Doc::new();
+        seed_blocks(&doc, &[Block::Paragraph((0..runs).map(run).collect())]);
+        let written = render(&doc).unwrap();
+        let form = normal(&written);
+        assert_eq!(normal(&form), form, "{written:?}");
+    }
 }

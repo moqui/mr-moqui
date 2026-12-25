@@ -458,9 +458,15 @@ fn a_page_is_edited(factory: &Arc<ExecutionContextFactory>, ann: &Caller) {
     assert!(text(&secret).contains("There is no such page"), "{secret}");
     let page = ann.call("page_read", json!({"page": "MCPOPEN/Guide"}), json!({}));
     assert!(text(&page).contains("Read the guide."), "{page}");
+    let addressed = ann.call("page_read", json!({"page": "moqui://wiki/MCPOPEN/Guide"}), json!({}));
+    assert_eq!(text(&addressed), text(&page), "by its address among the resources");
     let edit = json!({"page": "MCPOPEN/Guide", "changes": [{"insert": "By ann's client.", "section": "Guide"}], "working_on": "Guide"});
     let asked = ann.call("page_edit", edit.clone(), json!({}));
     assert_eq!(asked["resultType"], "input_required", "{asked}");
+    assert!(
+        asked.to_string().contains("Guide (MCPOPEN/Guide)"),
+        "who approves is told the page: {asked}"
+    );
     let rows = |entity: &str, field: &str| {
         let context = factory.new_context();
         let _entered = context.enter();

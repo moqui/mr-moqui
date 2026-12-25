@@ -6746,7 +6746,10 @@
             '<div class="m-coedit" :data-state="status.state">' +
                 '<div class="m-coedit-presence row items-center no-wrap" role="status">' +
                     '<template v-for="person in people" :key="person.key">' +
-                        '<span v-if="person.agent" class="m-coedit-peer m-coedit-agent text-caption"><q-icon name="sym_o_smart_toy" size="16px" aria-hidden="true"></q-icon> {{person.label}}</span>' +
+                        // only what the agent calls itself, and its section, are cut when they are long: whom it works for is not
+                        '<span v-if="person.agent" class="m-coedit-peer m-coedit-agent text-caption" :title="person.label"><q-icon name="sym_o_smart_toy" size="16px" aria-hidden="true"></q-icon>' +
+                            '<span class="m-coedit-agent-for">{{person.parts[0]}}</span><span class="m-coedit-agent-name">{{person.parts[1]}}</span><span class="m-coedit-agent-for">{{person.parts[2]}}</span>' +
+                            '<span v-if="person.section" class="m-coedit-agent-section">{{person.section}}</span></span>' +
                         '<m-avatar v-else class="m-coedit-peer" :class="{ \'m-coedit-looks-on\': !person.edits }" :name="person.name" :user-id="person.userId" size="22px" tooltip></m-avatar>' +
                     '</template>' +
                     '<q-icon :name="stateIcon" size="16px" class="m-coedit-state-icon"></q-icon>' +
@@ -6763,7 +6766,12 @@
                 const out = [];
                 this.status.peers.forEach((peer) => {
                     // an agent is one of its own, also when it works for the user here
-                    if (peer.agent) { out.push({ key: peer.client, agent: true, label: moqui.agentLabel(peer.agent, peer.name, !!me && peer.userId === me) + (peer.section ? " · " + peer.section : "") }); return; }
+                    if (peer.agent) {
+                        const parts = moqui.agentParts(peer.agent, peer.name, !!me && peer.userId === me);
+                        const section = peer.section ? " · " + peer.section : "";
+                        out.push({ key: peer.client, agent: true, parts, section, label: parts.join("") + section });
+                        return;
+                    }
                     const key = peer.userId || peer.client;
                     if (me && peer.userId === me) return;
                     if (seen[key]) { seen[key].edits = seen[key].edits || peer.edits; return; }

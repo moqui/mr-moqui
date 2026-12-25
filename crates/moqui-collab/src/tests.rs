@@ -30,6 +30,10 @@ use moqui_core::watch::{record_key, Credential, Live, Part, TabKey};
 
 #[path = "page_tests.rs"]
 mod page;
+#[path = "page_save_tests.rs"]
+mod page_save;
+#[path = "random_tests.rs"]
+mod random;
 
 fn setup() -> (ExecutionContext, EntityFacade) {
     setup_with_conf("")

@@ -151,8 +151,9 @@ fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
     )
 }
 
-/// The parts of a page and the agents at it, as `get#CollabPage` and `edit#CollabPage` answer them.
-fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 2], crate::Refusal> {
+/// The parts of a page, the agents at it and the people whose own changes are in no version yet, as `get#CollabPage` and
+/// `edit#CollabPage` answer them.
+fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 3], crate::Refusal> {
     let sections = crate::page::named(text)
         .into_iter()
         .filter(|part| part.level > 0 || part.end > part.start);
@@ -161,6 +162,7 @@ fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 2], crate::Refu
             ("section", Value::string(part.name)),
             ("level", Value::I64(i64::try_from(part.level).unwrap_or(0))),
             ("revision", Value::string(part.revision)),
+            ("heading", Value::string(&text[part.start..part.body])),
             ("text", Value::string(&text[part.body..part.end])),
         ])
     });
@@ -179,9 +181,20 @@ fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 2], crate::Refu
             ),
         ])
     });
+    let mut editors = crate::stored_editors(key)?;
+    if let Some(room) = crate::room_of(key) {
+        editors.extend(crate::lock(&room).unsaved.iter().cloned());
+    }
+    let people = editors
+        .iter()
+        .filter(|editor| crate::user_of(editor) == editor.as_str());
     Ok([
         ("sectionList".to_string(), Value::List(sections.collect())),
         ("agentList".to_string(), Value::List(agents.collect())),
+        (
+            "editorIdList".to_string(),
+            Value::List(people.map(Value::string).collect()),
+        ),
     ])
 }
 
@@ -246,13 +259,19 @@ fn edit_page(
                 left = kept.into_iter().map(Value::string).collect();
                 edit
             }
-            None if preview => crate::page::preview_page(&key, &user_id, &changes)?,
+            None if preview => crate::page::preview_page(&key, &user_id, &changes, working.as_ref())?,
             None => crate::page::edit_page(&key, &user_id, &changes, working.as_ref())?,
         };
-        let mut was = None;
+        let (mut was, mut gone) = (None, Vec::new());
         let (now, name, list) = match edit {
-            crate::page::PageEdit::Written { text, changed, before } => {
+            crate::page::PageEdit::Written {
+                text,
+                changed,
+                removed,
+                before,
+            } => {
                 was = before;
+                gone = removed.into_iter().map(Value::string).collect();
                 (
                     text,
                     "changedSectionList",
@@ -272,6 +291,7 @@ fn edit_page(
         };
         let mut out: BTreeMap<String, Value> = page_parts(&key, &now)?.into();
         out.insert(name.to_string(), Value::List(list));
+        out.insert("removedSectionList".to_string(), Value::List(gone));
         out.insert("beforeText".to_string(), was.map_or(Value::Null, Value::string));
         out.insert("leftList".to_string(), Value::List(left));
         out.insert("text".to_string(), Value::string(now));
@@ -296,11 +316,16 @@ fn merge_page_text(
             .map(to_plain_string)
     };
     let key = text(parameters, "documentKey").unwrap_or_default();
-    let merged = crate::page::before_write(
-        &key,
-        &whole("baseText").unwrap_or_default(),
-        &whole("pageText").unwrap_or_default(),
-    );
+    // the caller holds the page: its file is read now, and not as the caller's transaction read it before
+    let file = crate::file_now(&text(parameters, "pageLocation").unwrap_or_default());
+    let merged = file.and_then(|(file, _)| {
+        crate::page::before_write(
+            &key,
+            &file,
+            whole("baseText").as_deref(),
+            &whole("pageText").unwrap_or_default(),
+        )
+    });
     let mut out = BTreeMap::new();
     match merged {
         Ok(Some(writing)) => {
@@ -308,10 +333,20 @@ fn merge_page_text(
                 "mergedText".to_string(),
                 writing.text.map_or(Value::Null, Value::string),
             );
-            out.insert("documentState".to_string(), Value::Bytes(writing.state));
+            out.insert(
+                "documentState".to_string(),
+                writing.state.map_or(Value::Null, Value::Bytes),
+            );
+            // the document's own save ends what is unsaved in it, though the page has it all already
+            let own = moqui_core::watch::saving_document(&key);
+            out.insert("documentSave".to_string(), Value::Bool(own));
         }
         Ok(None) => {}
-        Err(refusal) => refused(refusal),
+        Err(refusal) => {
+            // others changed it too, and not anything that a later try would get past
+            out.insert("conflict".to_string(), Value::Bool(refusal.code == 409));
+            refused(refusal);
+        }
     }
     Ok(out)
 }

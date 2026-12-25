@@ -182,12 +182,12 @@ feature("an agent at a page is among the people there, with whom it works for as
             row("wp3", C, {thruDate: new Date(Date.now() - 1000)})
         })
         ec.cache.getCache("moqui.watch.record.visible").put([A, PAGE, RECORD].join("|"), {at: Date.now(), visible: true})
-        const watchers = [at(A), ...["wp1", "wp2", "wp3"].map((key) => ({userId: "agent:" + key, visible: true, editing: true}))]
+        const watchers = [at(A), ...["wp1", "wp2", "wp3"].map((key) => ({userId: `agent:${key}:part`, visible: true, editing: key !== "wp2"}))]
         return {seen: as(A, () => people().peopleAt(PAGE, RECORD, {watchers}))}
     },
     then({seen}) {
-        // not the one that is done
-        seen.people.map((one) => [one.agent, one.section, one.editing, one.own]).sort((a, b) => a[3] - b[3]) == [["Dev", "Tasks", true, false], ["Dev", "Tasks", true, true]]
+        // not the one that is done; the one that wrote nothing lately edits no more
+        seen.people.map((one) => [one.agent, one.section, one.editing, one.own]).sort((a, b) => a[3] - b[3]) == [["Dev", "Tasks", true, false], ["Dev", "Tasks", false, true]]
         ["Person B", username(B)].includes(seen.people.find((one) => !one.own).name)
         seen.people.every((one) => !one.userId && !one.chat)
     }

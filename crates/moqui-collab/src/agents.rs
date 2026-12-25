@@ -67,6 +67,8 @@ pub struct AgentHere {
     pub section: String,
     /// It said that it works on that section.
     pub taken: bool,
+    /// It edited the page a short while ago.
+    pub edits: bool,
     /// Until when it is shown, in epoch milliseconds.
     pub until: i64,
 }
@@ -81,6 +83,7 @@ impl AgentHere {
             agent: text("agentName"),
             section: text("sectionHeading"),
             taken: !text("takenMinutes").is_empty(),
+            edits: millis(row, "lastEditDate") + SEEN_FOR > now_millis(),
             until: millis(row, "thruDate"),
         }
     }
@@ -124,7 +127,7 @@ fn identity(facade: &moqui_core::entity::EntityFacade) -> Result<Option<(String,
         .as_deref()
         .and_then(|name| name.strip_prefix(moqui_core::watch::OUTSIDE_CLIENT))
     {
-        let by = moqui_core::watch::signed_in_by().unwrap_or_default();
+        let by = signed_in_with(facade, moqui_core::watch::signed_in_by().as_deref())?;
         return Ok(Some((
             text_hash(&format!("{by}|{client}"))[..16].to_string(),
             client.to_string(),
@@ -141,21 +144,39 @@ fn identity(facade: &moqui_core::entity::EntityFacade) -> Result<Option<(String,
     )))
 }
 
-/// The agent at work on this thread edited the parts `changed` of the page of `key`, now `text`, for `user_id`, or says
-/// which section it works on. Nothing for a person's own request.
+/// What the agent of another program that signed in with `key` is known by for as long as it is connected: an OAuth client gets
+/// another key each hour, all of one grant.
+pub(crate) fn signed_in_with(facade: &moqui_core::entity::EntityFacade, key: Option<&str>) -> Result<String, Error> {
+    let Some(key) = key else {
+        return Ok(String::new());
+    };
+    let grant = facade
+        .find("moqui.agent.AgentMcpOAuthGrant")?
+        .eq("loginKey", Value::string(key))
+        .select_field("mcpOAuthGrantId")
+        .list()?;
+    let grant = grant
+        .iter()
+        .find_map(|row| row.get("mcpOAuthGrantId").map(to_plain_string));
+    Ok(grant.map_or_else(|| key.to_string(), |id| format!("grant:{id}")))
+}
+
+/// The agent at work on this thread edited the page of `key`, now `text`, for `user_id`, and by that the parts `changed`, or
+/// says which section it works on. Nothing for a person's own request.
 pub(crate) fn note(
     key: &str,
     user_id: &str,
     text: &str,
-    changed: &[String],
+    changed: Option<&[String]>,
     working: Option<&Working>,
 ) -> Result<(), Refusal> {
     if let Some(working) = working {
         working.check(text)?;
     }
-    if changed.is_empty() && working.is_none() {
+    if changed.is_none() && working.is_none() {
         return Ok(());
     }
+    let first = changed.and_then(|changed| changed.first());
     let facade = entity()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let Some((agent_key, name)) = identity(&facade)? else {
@@ -163,7 +184,7 @@ pub(crate) fn note(
     };
     let now = now_millis();
     let tx = facade.transactions_for(AGENT).map_err(Error::from)?;
-    let (until, told) = tx
+    let (section, shown, edits, told) = tx
         .run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
             let find = facade.find(AGENT)?.eq("documentKey", Value::string(key));
             let known = find.eq("agentKey", Value::string(&agent_key)).for_update(true).one()?;
@@ -183,7 +204,7 @@ pub(crate) fn note(
                 .map(to_plain_string)
                 .and_then(|text| text.parse().ok());
             let (section, minutes) = match working {
-                Some(working) if working.section.trim().is_empty() => (changed.first().cloned(), None),
+                Some(working) if working.section.trim().is_empty() => (first.cloned(), None),
                 Some(working) => (
                     page::section_name(text, &working.section),
                     Some(working.minutes.unwrap_or(TAKEN_FOR).clamp(1, TAKEN_MOST)),
@@ -191,12 +212,12 @@ pub(crate) fn note(
                 // the section it said stays its own, for as long again
                 None => match &had {
                     Some(had) => (Some(had.section.clone()), held),
-                    None => (changed.first().cloned(), None),
+                    None => (first.cloned(), None),
                 },
             };
             let span = minutes.map_or(SEEN_FOR, |minutes: i64| minutes * MINUTE);
             // one that is done and wrote nothing is gone at once
-            let until = if minutes.is_none() && changed.is_empty() {
+            let until = if minutes.is_none() && changed.is_none() {
                 now
             } else {
                 now + span
@@ -219,7 +240,7 @@ pub(crate) fn note(
                 ("takenMinutes", minutes.map_or(Value::Null, Value::I64)),
                 (
                     "lastEditDate",
-                    if changed.is_empty() {
+                    if changed.is_none() {
                         row.get("lastEditDate").cloned().unwrap_or(Value::Null)
                     } else {
                         instant(now)
@@ -234,10 +255,17 @@ pub(crate) fn note(
             } else {
                 row.update(&facade)?;
             }
-            Ok((until, told))
+            let edits = millis(&row, "lastEditDate") + SEEN_FOR - now;
+            Ok((
+                AgentHere::of(&row).section,
+                until - now,
+                edits.clamp(0, until - now),
+                told,
+            ))
         })
         .map_err(Error::from)?;
-    moqui_core::watch::agent_at(&facade, key, &agent_key, until - now);
+    let part = &text_hash(&section)[..8];
+    moqui_core::watch::agent_at(&facade, key, (&agent_key, part), (shown, edits));
     if told {
         tell_watches(key, user_id);
     }

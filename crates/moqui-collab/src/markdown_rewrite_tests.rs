@@ -134,6 +134,28 @@ fn an_empty_paragraph_and_marks_markdown_has_no_word_for_stay() {
     assert_eq!(normal(&render(&doc).unwrap()), "One more.\n\nTwo.\n\nThree.\n");
 }
 
+/// A person is about to write between two lists: both, and the empty line, stay while another part is changed.
+#[test]
+fn two_lists_with_an_empty_paragraph_between_them_stay_two() {
+    for (first, second) in [("- a\n", "- b\n"), ("1. a\n", "1. b\n")] {
+        let doc = page(&format!("One.\n\n{first}\nx\n\n{second}\nTwo.\n"));
+        let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+        {
+            let mut txn = doc.transact_mut();
+            let XmlOut::Element(between) = fragment.get(&txn, 2).unwrap() else {
+                panic!("a paragraph")
+            };
+            let count = between.len(&txn);
+            between.remove_range(&mut txn, 0, count);
+        }
+        let before = blocks(&doc);
+        let text = normal(&render(&doc).unwrap());
+        rewrite(&doc, &text.replace("Two.", "Two, changed."));
+        assert_eq!(blocks(&doc), before, "{first}");
+        assert!(render(&doc).unwrap().ends_with("Two, changed.\n"));
+    }
+}
+
 /// Many texts one after the other, each made of the one before by a few changes at places of a fixed sequence.
 #[test]
 fn a_document_follows_a_long_run_of_texts() {
@@ -213,4 +235,120 @@ fn two_changes_of_a_text_are_made_one_and_what_both_changed_is_told() {
         merged.text.contains("one changed") && merged.refused.len() == 1,
         "{merged:?}"
     );
+}
+
+/// Where nobody can be asked, what both changed is there twice, and nothing of either is lost.
+#[test]
+fn two_changes_of_the_same_lines_are_both_there() {
+    let base = "# A\n\none\n\n- x\n- y\n\n| a |\n| --- |\n| 1 |\n";
+    let ours = base.replace("one", "one, ours").replace("| 1 |", "| 2 |");
+    let theirs = base
+        .replace("one", "one, theirs")
+        .replace("| 1 |", "| 3 |")
+        .replace("- y", "- z");
+    let both = "# A\n\none, ours\n\none, theirs\n\n- x\n- z\n\n| a |\n| --- |\n| 2 |\n| 3 |\n";
+    assert_eq!(merge_both(Some(base), &ours, &theirs), both);
+    assert_eq!(merge_both(Some(base), &ours, &ours), ours);
+    assert_eq!(merge_both(Some(base), base, &theirs), theirs);
+    // what one took out and the other changed stays
+    let less = base.replace("one\n\n", "");
+    assert!(merge_both(Some(base), &less, &theirs).contains("one, theirs"));
+    assert!(merge_both(Some(base), &ours, &less).contains("one, ours"));
+    // of an unknown former text, all of either
+    let all = merge_both(None, "a\n\nb\n\nc\n", "a\n\nc\n\nd\n");
+    assert!(
+        ["a", "b", "c", "d"]
+            .iter()
+            .all(|line| all.lines().filter(|one| one == line).count() == 1),
+        "{all}"
+    );
+}
+
+/// A block of code or HTML that both changed is there as each has it, whole.
+#[test]
+fn a_block_of_code_that_both_changed_is_there_twice_and_whole() {
+    let block = |inner: &str| format!("Before.\n\n```js\nfunction a() {{\n{inner}\n}}\n```\n\nAfter.\n");
+    let (base, ours, theirs) = (block("  one()"), block("  two()"), block("  three()"));
+    let both =
+        "Before.\n\n```js\nfunction a() {\n  two()\n}\n```\n\n```js\nfunction a() {\n  three()\n}\n```\n\nAfter.\n";
+    assert_eq!(merge_both(Some(&base), &ours, &theirs), both);
+    assert_eq!(merge_both(None, &ours, &theirs), both);
+    let (ours, theirs) = (base.replace("js", "ts"), base.replace("js\n", "\n// theirs\n"));
+    let merged = merge_both(Some(&base), &ours, &theirs);
+    assert_eq!(merged.matches("```").count(), 4, "{merged}");
+    assert!(
+        merged.contains("```\n// theirs\nfunction a() {\n  one()\n}\n```"),
+        "{merged}"
+    );
+    let html = |inner: &str| format!("<div>\n<p>{inner}</p>\n</div>\n\nAfter.\n");
+    assert_eq!(
+        merge_both(Some(&html("one")), &html("two"), &html("three")),
+        "<div>\n<p>two</p>\n</div>\n\n<div>\n<p>three</p>\n</div>\n\nAfter.\n"
+    );
+    // changes of other lines of it are one still
+    let long = |first: &str, last: &str| format!("```\n{first}\nb\nc\nd\n{last}\n```\n");
+    let merged = merge(&long("a", "e"), &long("A", "e"), &long("a", "E"));
+    assert_eq!((merged.text, merged.refused.len()), (long("A", "E"), 0));
+}
+
+/// What only the other changed beside a line that both did is not there as it was too.
+#[test]
+fn a_line_beside_one_that_both_changed_is_not_left_as_it_was() {
+    let base = "- one\n- two\n- three\n- four\n";
+    let ours = "- one\n- two, ours\n- three, ours\n- four\n";
+    let theirs = "- one\n- two\n- three, theirs\n- four, theirs\n";
+    let merged = merge_both(Some(base), ours, theirs);
+    let items: Vec<&str> = merged.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(
+        items,
+        [
+            "- one",
+            "- two, ours",
+            "- three, ours",
+            "- three, theirs",
+            "- four, theirs"
+        ]
+    );
+    let merged = merge(base, ours, theirs);
+    assert_eq!(merged.refused, ["- three, ours"]);
+}
+
+/// Who writes a page from what they read of it, with what others have not saved yet, has that in it already.
+#[test]
+fn a_text_made_from_the_other_one_has_it_once() {
+    let base = "One.\n\nTwo.\n\nThree.\n";
+    // put in beside the line that the second changed
+    let first = "One.\n\nTwo.\n\nThree.\n\nNew.\n";
+    let second = "One.\n\nTwo.\n\nThree, changed.\n\nNew.\n";
+    // changed, beside another line and one put in
+    let third = "- one, first\n- two\n";
+    let fourth = "- one, first\n- two, second\n- three\n";
+    let middle = "One.\n\nPut in.\n\nTwo.\n\nThree.\n";
+    let after = "One, changed.\n\nPut in.\n\nTwo.\n\nThree.\n";
+    for (base, ours, theirs) in [
+        (base, first, second),
+        ("- one\n- two\n", third, fourth),
+        (base, middle, after),
+        // two lines beside each other, and an empty one between them that is like the one before what is put in
+        (
+            "# One\n\nLast.\n",
+            "# One, first\n\nLast.\n\nPut in.\n",
+            "# One, first\n\nLast, second.\n\nPut in.\n",
+        ),
+        // and one that is nothing like what it was
+        (
+            "One.\n\nTwo.\n",
+            "One.\n\nPut in.\n\nTwo.\n",
+            "One.\n\nPut in.\n\nAnother.\n",
+        ),
+    ] {
+        for both in [merge(base, ours, theirs), merge(base, theirs, ours)] {
+            assert_eq!(both.text, theirs);
+            assert!(both.refused.is_empty(), "{:?}", both.refused);
+        }
+        assert_eq!(merge_both(Some(base), ours, theirs), theirs);
+    }
+    // the same line taken out by one and changed by the other is no such thing
+    let both = merge("- one\n- two\n", "- one\n- two, changed\n", "- one\n");
+    assert_eq!(both.refused, ["- two, changed"]);
 }

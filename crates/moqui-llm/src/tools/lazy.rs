@@ -1211,9 +1211,10 @@ fn approval_request(
         .map(|key| key.values().map(plain).collect::<Vec<_>>().join(", "))
         .filter(|text| !text.is_empty());
     let label = exposure.title.clone().unwrap_or_else(|| entry.name.clone());
-    let summary = match key_text {
-        Some(key) => format!("{label}: {verb} {key}"),
-        None => label,
+    let summary = match (key_text, page_changed(facade, checked)) {
+        (Some(key), _) => format!("{label}: {verb} {key}"),
+        (None, Some(page)) => format!("{label}: {page}"),
+        (None, None) => label,
     };
     let mut snapshot = record
         .as_ref()
@@ -1250,6 +1251,24 @@ fn approval_request(
         facts,
         document: None,
     }
+}
+
+/// The page that an agent outside asks to change (`page_edit`), as its user knows it: the call has its id alone.
+fn page_changed(facade: &EntityFacade, checked: &Checked) -> Option<String> {
+    let service = "org.moqui.resource.CollabServices.change#Page";
+    let named = checked
+        .cleaned
+        .get("page")
+        .filter(|_| checked.service.name() == service)?;
+    let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
+    let called = crate::agent_watch::target::page_called(facade, moqui_lib::object::to_plain_string(named).trim());
+    if let Some(mark) = mark {
+        ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark));
+    }
+    called.unwrap_or_else(|error| {
+        tracing::warn!("the page an agent asks to change could not be named for its approval: {error}");
+        None
+    })
 }
 
 pub(super) fn plain(value: &Json) -> String {
