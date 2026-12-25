@@ -169,6 +169,13 @@ impl Draft {
         }
     }
 
+    /// The same draft with versions after `clock`: those of a draft made later are then later than any of this one.
+    #[must_use]
+    pub fn begun_at(mut self, clock: u64) -> Self {
+        self.clock = self.clock.max(clock);
+        self
+    }
+
     fn next(&self) -> Version {
         Version {
             clock: self.clock + 1,

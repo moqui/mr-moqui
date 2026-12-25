@@ -98,7 +98,8 @@ impl Server {
                         "c": [line("E", "memo", "Memo", "textArea", json!({ "editorType": "md" })), line("E", "name", "Name", "textLine", json!({})), button("E")] }] },
                 { "t": "formList", "id": "L", "name": "L", "transitionUrl": "/apps/app/Task/item", "writes": true,
                     "columns": [{ "title": "Item" }, { "title": "Quantity" }, { "title": "" }], "rows": rows.collect::<Vec<Value>>() },
-                { "t": "link", "id": "Next", "text": "Next", "url": "/apps/app/Other" }
+                { "t": "link", "id": "Next", "text": "Next", "url": "/apps/app/Other" },
+                { "t": "link", "id": "Start", "text": "Start", "url": "/apps/app/Task/start", "kind": "hidden-form", "method": "post" }
             ]
         })
         .to_string()
@@ -178,6 +179,11 @@ impl ScreenLink for Server {
     }
 }
 
+/// What he says to be let in: the ways of writing a value that he knows go along.
+fn join() -> Value {
+    json!({ "form": "join", "kinds": ["text", "plain", "number", "long", "choice", "choices", "instant", "date", "masked"] })
+}
+
 /// Ben at his terminal.
 struct Ben {
     server: Server,
@@ -200,7 +206,7 @@ impl Ben {
     fn together(values: Value) -> Self {
         let mut ben = Self::new();
         ben.alt_e();
-        assert_eq!(ben.sent(0), [json!({ "form": "join" })]);
+        assert_eq!(ben.sent(0), [join()]);
         ben.joined(values, &[]);
         ben
     }
@@ -312,7 +318,7 @@ impl Ben {
     /// The connection was gone and is there again; Ben asks to be let in anew.
     fn reconnected(&mut self) {
         self.push(json!({ "watch": "open" }));
-        assert_eq!(self.sent(400), [json!({ "form": "join" })]);
+        assert_eq!(self.sent(400), [join()]);
     }
 
     /// The question about a field both typed in: whose text is which.
@@ -359,7 +365,7 @@ fn discard_leaves_the_others_text_alone() {
     ben.session.focus_key("Edit");
     ben.press(Key::Enter);
     ben.alt_e();
-    assert_eq!(ben.sent_of("k2", 0), [json!({ "form": "join" })]);
+    assert_eq!(ben.sent_of("k2", 0), [join()]);
     ben.joined_of("k2", json!({ "memo": ["One two", "2-2"] }), &[]);
     ben.typed("E.name", "!");
     assert_eq!(ben.sent_of("k2", 300).len(), 1);
@@ -423,7 +429,7 @@ fn coming_back_sends_only_what_the_user_typed() {
             assert_eq!(ben.sent(0), [json!({ "form": "leave" })]);
             ben.typed("F.memo", "!");
             ben.alt_e();
-            assert_eq!(ben.sent(0), [json!({ "form": "join" })]);
+            assert_eq!(ben.sent(0), [join()]);
         }
         // Ana saved it all, and more since
         ben.server.set("name", "Gate");
@@ -487,7 +493,7 @@ fn a_text_read_again_is_not_doubled() {
     ben.press(Key::F(5));
     assert_eq!(ben.shows("F.memo"), "One two");
     ben.alt_e();
-    assert_eq!(ben.sent(0), [json!({ "form": "join" })]);
+    assert_eq!(ben.sent(0), [join()]);
     ben.joined(json!({ "memo": ["One two three", "5-2"] }), &[]);
     assert_eq!(ben.shows("F.memo"), "One two three");
     assert!(ben.sent(300).is_empty());
@@ -561,7 +567,7 @@ fn a_closed_dialog_keeps_the_users_own_text_alone() {
     ben.session.focus_key("Edit");
     ben.press(Key::Enter);
     ben.alt_e();
-    assert_eq!(ben.sent_of("k2", 0), [json!({ "form": "join" })]);
+    assert_eq!(ben.sent_of("k2", 0), [join()]);
     ben.joined_of(
         "k2",
         json!({ "name": ["Wall", "1-2"], "memo": ["One two", "2-2"] }),
@@ -580,7 +586,7 @@ fn a_closed_dialog_keeps_the_users_own_text_alone() {
 
     ben.session.focus_key("Edit");
     ben.press(Key::Enter);
-    assert_eq!(ben.sent_of("k2", 0), [json!({ "form": "join" })]);
+    assert_eq!(ben.sent_of("k2", 0), [join()]);
     ben.joined_of(
         "k2",
         json!({ "name": ["Wall street", "4-2"], "memo": ["One two! three", "5-2"] }),
@@ -652,6 +658,179 @@ fn a_draft_from_before_a_save_does_not_come_back() {
         "{sent:?}"
     );
     assert_eq!(ben.question(), None);
+}
+
+/// A save while the user is not back in the room yet is told to the others when they are: what the draft has from before it
+/// goes over nothing that was saved, whether the screen or the draft comes first.
+#[test]
+fn a_save_without_the_room_is_told_later() {
+    for screen_first in [true, false] {
+        let mut ben = Ben::together(json!({}));
+        *ben.server.goes_to.lock().unwrap() = PATH;
+        ben.typed("F.name", "s");
+        let sent = ben.sent(300);
+        ben.acked(&sent[0], "2-1");
+        ben.push(json!({ "watch": "open" }));
+        ben.typed("F.name", "!");
+        ben.session.focus_key("F.save");
+        ben.session.on_key(&KeyPress::plain(Key::Enter));
+        let requests = ben.session.take_requests();
+        assert_eq!(requests.len(), 1, "it does not wait for the room");
+        let draft = json!({ "name": ["Fences", "2-1"] });
+        if !screen_first {
+            assert_eq!(ben.sent(400), [join()]);
+            ben.joined(draft.clone(), &[]);
+        }
+        let reply = ben.server.answer(&requests[0]);
+        ben.session.on_reply(requests[0].id, reply);
+        ben.session.run_now(&ben.server);
+        // the form of the screen that came joins again
+        assert_eq!(ben.sent(400).last(), Some(&join()));
+        ben.joined(draft, &[]);
+        assert_eq!((ben.shows("F.name"), ben.question()), ("Fences!", None));
+        let mut sent = ben.sent(300);
+        sent.retain(|frame| frame["form"] == "set");
+        assert_eq!((sent.len(), &sent[0]["value"]), (1, &json!("Fences!")), "{sent:?}");
+        ben.acked(&sent[0], "3-1");
+        let said = ben.sent(300);
+        let saved = said.iter().rev().find(|frame| frame["form"] == "saved");
+        assert_eq!(
+            saved.map(|frame| &frame["fields"]["name"]),
+            Some(&json!("3-1")),
+            "{said:?}"
+        );
+    }
+}
+
+/// A text that is too long to share is saved with what the draft has of it, which does not come back.
+#[test]
+fn a_text_too_long_to_share_is_saved() {
+    let mut ben = Ben::together(json!({ "memo": ["Notes:", "1-2"] }));
+    ben.session
+        .set_buffer("F.memo", format!("Notes:{}", " word".repeat(5000)));
+    for round in 0..2 {
+        let sent = ben.sent(5000);
+        assert_eq!(sent.len(), 1, "{round}: {sent:?}");
+        assert_eq!(sent[0].get("from").is_some(), round == 1, "then with the text itself");
+        ben.told(json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "refused": true }));
+    }
+    assert!(ben.session.message().contains("Memo"));
+    ben.typed("F.memo", "!");
+    for round in 0..2 {
+        let sent = ben.sent(5000);
+        assert_eq!(sent.len(), 1, "{round}: {sent:?}");
+        ben.told(json!({ "form": "ack", "field": "memo", "no": sent[0]["no"], "refused": true }));
+    }
+    ben.session.focus_key("F.save");
+    ben.press(Key::Enter);
+    let mut said = ben.sent(0);
+    ben.session.run_now(&ben.server);
+    said.extend(ben.sent(0));
+    assert!(
+        said.iter()
+            .any(|frame| frame["form"] == "saved" && frame["fields"]["memo"] == "1-2"),
+        "{said:?}"
+    );
+}
+
+/// What was typed without a connection goes in the text the others saved meanwhile, though the server made another text of the
+/// change that was on its way than either of them had; a short field both typed in is asked about.
+#[test]
+fn what_was_typed_goes_in_what_the_others_saved() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.memo", " mine");
+    let sent = ben.sent(300);
+    ben.typed("F.memo", " more");
+    ben.typed("F.name", "s");
+    ben.reconnected();
+    ben.told(json!({ "form": "joined", "fields": { "memo": "long", "name": "text" }, "values": {}, "saved": ["memo", "name"],
+        "kept": { "memo": ["his One mine", "4-2"], "name": ["Gate", "5-2"] }, "arrived": { "memo": sent[0]["no"] }, "draft": "1",
+        "peers": [], "saving": null }));
+    assert_eq!(ben.shows("F.memo"), "his One mine more");
+    let sent = ben.sent(300);
+    assert_eq!(
+        (&sent[0]["base"], &sent[0]["edit"]),
+        (&json!("4-2"), &json!([[12, 0, " more"]])),
+        "{sent:?}"
+    );
+    assert_eq!(ben.question(), Some(("Fences".to_string(), "Gate".to_string())));
+}
+
+/// Of a draft that is gone, as the server was started again, who is back first gives the next one all that their form has,
+/// and what the others have of it too is there once.
+#[test]
+fn a_draft_that_is_gone_is_made_again_of_what_each_has() {
+    let joined = |draft: &str, values: Value| {
+        json!({ "form": "joined", "fields": { "memo": "long" }, "values": values, "saved": [], "kept": {}, "arrived": null, "draft": draft,
+            "peers": [], "saving": null })
+    };
+    let mut ben = Ben::new();
+    ben.alt_e();
+    ben.sent(0);
+    ben.told(joined("1", json!({})));
+    ben.ana("memo", "One two", "2-2");
+    ben.reconnected();
+    ben.told(joined("5", json!({})));
+    let sent = ben.sent(300);
+    assert_eq!(
+        (&sent[0]["from"], &sent[0]["edit"]),
+        (&json!("One"), &json!([[3, 0, " two"]])),
+        "{sent:?}"
+    );
+    ben.acked(&sent[0], "6-1");
+    ben.typed("F.memo", " three");
+    ben.reconnected();
+    ben.told(joined("8", json!({ "memo": ["Now One two", "9-2"] })));
+    assert_eq!(ben.shows("F.memo"), "Now One two three");
+    assert_eq!(ben.sent(300)[0]["edit"], json!([[11, 0, " three"]]));
+}
+
+/// Half a date typed as the save of the empty field was on its way is no part of it.
+#[test]
+fn half_a_date_is_not_what_was_saved() {
+    let mut ben = Ben::together(json!({}));
+    ben.cleared("F.at");
+    ben.session.focus_key("F.save");
+    ben.press(Key::Enter);
+    let sent = ben.sent(0);
+    ben.acked(&sent[0], "2-1");
+    let requests = ben.session.take_requests();
+    ben.typed("F.at", "2026-1");
+    for request in requests {
+        let reply = ben.server.answer(&request);
+        ben.session.on_reply(request.id, reply);
+    }
+    ben.session.run_now(&ben.server);
+    assert_eq!((ben.shows("F.at"), ben.session.is_dirty("F.at")), ("2026-1", true));
+    // nor of another's
+    ben.sent(300);
+    ben.ana_saved(json!({ "at": "2-1" }));
+    ben.sent(300);
+    ben.session.run_now(&ben.server);
+    assert_eq!((ben.shows("F.at"), ben.session.is_dirty("F.at")), ("2026-1", true));
+}
+
+/// The changes of a tab are numbered on over the screens it shows: the server knows its last by the number.
+#[test]
+fn changes_are_numbered_on() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("F.memo", " two");
+    let first = ben.sent(300);
+    ben.acked(&first[0], "2-1");
+    ben.session.focus_key("Next");
+    ben.press(Key::Enter);
+    ben.answer(1);
+    assert_eq!(ben.session.path(), "/apps/app/Other");
+    ben.sent(300);
+    std::thread::sleep(Duration::from_millis(2));
+    ben.session.on_key(&KeyPress::with_alt(Key::Left));
+    ben.session.run_now(&ben.server);
+    ben.alt_e();
+    ben.sent(0);
+    ben.joined(json!({}), &[]);
+    ben.typed("F.memo", "!");
+    let sent = ben.sent(300);
+    assert!(sent[0]["no"].as_u64() > first[0]["no"].as_u64(), "{first:?} {sent:?}");
 }
 
 /// A text changed in more places than are taken at once goes as one change, and one that is not taken stays the user's.
@@ -727,6 +906,72 @@ fn save_on_leaving_is_of_the_users_own_form() {
         (saved[0].0.as_str(), saved[0].1["comment"].as_str()),
         ("/apps/app/Task/comment", "Seen")
     );
+}
+
+/// Nor one that only the others typed in when the user's own text is in no form: that of a row that is gone.
+#[test]
+fn save_on_leaving_leaves_the_others_form_alone() {
+    let mut ben = Ben::together(json!({ "name": ["Wall", "1-2"] }));
+    ben.session.focus_key("L");
+    ben.press(Key::Char('e'));
+    ben.typed("L.quantity.0", "7");
+    *ben.server.items.lock().unwrap() = vec![("B", "2")];
+    ben.press(Key::F(5));
+    ben.session.focus_key("Next");
+    ben.press(Key::Enter);
+    assert!(ben.asked_to_leave());
+    ben.answer(2);
+    assert!(ben.server.saved.lock().unwrap().is_empty());
+    assert_eq!(ben.session.path(), PATH);
+}
+
+/// Of two who save at nearly the same time each save goes, and one that is not sent after all does not hold the others.
+#[test]
+fn a_save_that_waits_goes_or_is_called_off() {
+    for whole in [true, false] {
+        let mut ben = Ben::together(json!({}));
+        ben.typed("F.memo", " two");
+        ben.session.focus_key("F.save");
+        ben.press(Key::Enter);
+        let sent = ben.sent(0);
+        assert_eq!(sent.last(), Some(&json!({ "form": "saving" })), "{sent:?}");
+        ben.told(json!({ "form": "saving", "by": "m2" }));
+        if !whole {
+            ben.typed("F.due", "2026-1");
+        }
+        ben.acked(&sent[0], "2-1");
+        ben.session.run_now(&ben.server);
+        assert_eq!(ben.server.saved.lock().unwrap().len(), usize::from(whole));
+        let called_off = json!({ "form": "saved", "ok": false, "fields": {} });
+        assert_eq!(ben.sent(0).contains(&called_off), !whole);
+    }
+}
+
+/// While a save waits nothing else is submitted in its place, and it waits for another transition without asking the time.
+#[test]
+fn a_save_that_waits_is_not_dropped() {
+    let mut ben = Ben::together(json!({}));
+    ben.typed("G.comment", "Seen");
+    ben.typed("F.memo", " two");
+    ben.session.focus_key("F.save");
+    ben.press(Key::Enter);
+    ben.session.focus_key("G.save");
+    ben.press(Key::Enter);
+    assert!(ben.server.saved.lock().unwrap().is_empty());
+    ben.session.focus_key("Start");
+    ben.session.on_key(&KeyPress::plain(Key::Enter));
+    let requests = ben.session.take_requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    ben.sent(3000);
+    assert_eq!(ben.session.timer(&Timer::Together), None);
+    let reply = ben.server.answer(&requests[0]);
+    ben.session.on_reply(requests[0].id, reply);
+    ben.sent(3000);
+    ben.session.run_now(&ben.server);
+    let saved = ben.server.saved.lock().unwrap();
+    let urls: Vec<&str> = saved.iter().map(|(url, _)| url.as_str()).collect();
+    assert_eq!(urls, ["/apps/app/Task/start", "/apps/app/Task/update"]);
+    assert_eq!(saved[1].1["memo"], "One two");
 }
 
 /// What the user typed on during their own save is not someone else's change of it.
@@ -846,7 +1091,7 @@ fn a_terminal_in_no_window_is_not_there() {
     assert!(ben.sent(60_000).is_empty(), "it does not come back by itself");
     assert!(ben.session.timer(&Timer::Together).is_none());
     ben.session.set_window(Window::Shown);
-    assert_eq!(ben.sent(400), [json!({ "form": "join" })]);
+    assert_eq!(ben.sent(400), [join()]);
     ben.told(json!({ "form": "joined", "fields": { "memo": "long", "name": "text" }, "values": { "memo": ["One two", "3-1"], "name": ["Gate", "4-2"] },
         "saved": [], "peers": [["m2", ""]], "saving": null, "had": sent[0]["no"] }));
     assert_eq!((ben.shows("F.memo"), ben.shows("F.name")), ("One two", "Gate"));

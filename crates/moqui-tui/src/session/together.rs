@@ -144,8 +144,10 @@ impl Session {
             .values()
             .filter(|_| here)
             .filter_map(|share| share.room.due());
-        let waits = self.together.waiting.as_ref().map(|waiting| waiting.until);
-        match due.chain(waits).min() {
+        // while another transition is on its way it goes with the answer to that
+        let free = !self.lanes.busy(&Purpose::Transition);
+        let waits = self.together.waiting.as_ref().filter(|_| free);
+        match due.chain(waits.map(|waiting| waiting.until)).min() {
             Some(at) => self.set_timer(Timer::Together, at),
             None => {
                 self.timers.remove(&Timer::Together);
@@ -193,7 +195,7 @@ impl Session {
                 form: form.id.clone(),
                 record,
                 shown: self.form_is_shown(form),
-                room: Room::default(),
+                room: Room::new(),
                 posted: BTreeMap::new(),
             };
             // of two that are one form of one record, the one on screen
@@ -553,8 +555,12 @@ impl Session {
             .find(|share| share.form == form && share.room.is_joined())
     }
 
-    /// Who is saving the form now, so it is not sent.
+    /// Who is saving the form now, so it is not sent. A save that waited goes though another began one meanwhile: they
+    /// have the same draft, and neither would go else.
     pub(super) fn together_held(&self, form: &str) -> Option<String> {
+        if self.together.going {
+            return None;
+        }
         let by = self.share_of(form)?.room.saving_by(Instant::now())?;
         Some(self.name_of_mark(by))
     }
@@ -596,15 +602,33 @@ impl Session {
         }
     }
 
+    /// Whether a save waits: it is as one on its way, so nothing else is submitted.
+    pub(super) fn together_is_waiting(&self) -> bool {
+        self.together.waiting.is_some() && !self.together.going
+    }
+
+    /// A transition was answered: a save that waited longer than that goes now.
+    pub(super) fn together_goes_on(&mut self) {
+        if self.together.waiting.is_some() {
+            self.set_timer(Timer::Together, Instant::now());
+        }
+    }
+
     /// Send the form that waits, as the user goes to another screen.
     pub(super) fn together_go_now(&mut self) {
         if self.lanes.busy(&Purpose::Transition) {
             return;
         }
-        if let Some(waiting) = self.together.waiting.take() {
-            self.together.going = true;
-            self.save_anyway(waiting.save);
-            self.together.going = false;
+        let Some(waiting) = self.together.waiting.take() else {
+            return;
+        };
+        let form = waiting.save.form.clone();
+        self.together.going = true;
+        self.save_anyway(waiting.save);
+        self.together.going = false;
+        // it was not sent after all: the others wait for it no more
+        if !self.lanes.busy(&Purpose::Transition) {
+            self.together_save(&form, |room, _| room.not_sent().into_iter().collect());
         }
     }
 
@@ -631,11 +655,8 @@ impl Session {
     }
 
     fn together_save(&mut self, form: &str, say: impl FnOnce(&mut Room, &mut Values) -> Vec<Json>) -> BTreeSet<String> {
-        let found = self
-            .together
-            .shares
-            .iter()
-            .find(|(_, share)| share.form == form && share.room.is_joined());
+        // out of the room too, or without a connection: what was saved is told to the others later
+        let found = self.together.shares.iter().find(|(_, share)| share.form == form);
         let Some((key, mut share)) = found.map(|(key, share)| (key.clone(), share.clone())) else {
             return BTreeSet::new();
         };

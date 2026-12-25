@@ -699,6 +699,9 @@ pub struct FormList {
     pub columns: Vec<Column>,
     #[serde(default)]
     pub rows: Vec<ListRow>,
+    /// The key fields of the entity whose records the rows are, when they are of one: a row is known by them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_fields: Vec<String>,
     #[serde(default)]
     pub paging: Paging,
     /// Find fields drawn above the rows, not as a second form.

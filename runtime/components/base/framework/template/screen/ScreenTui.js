@@ -1393,6 +1393,9 @@ try {
             $list.transitionUrl = $transitionUrl;
             if ($listWrites) $list.writes = true;
             ${multi ? "$list.multi = true;\n            " : ""}if ($listHidden.length) $list.hidden = $listHidden;
+            // what is typed in a row stays with its record, which the client knows by them
+            const $keyFields = Array.from(sri.formListKeyFields($info));
+            if ($keyFields.length) $list.keyFields = $keyFields;
             ${buttons ? `if ($info.count > 0) {
                 const $buttons = [];
                 ${buttons}if ($buttons.length) $list.buttons = $buttons;

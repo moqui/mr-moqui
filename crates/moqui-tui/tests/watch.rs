@@ -501,7 +501,8 @@ fn together(session: &mut Session, server: &Server, values: Value) -> String {
     // the turn of the loop in which the screen came
     session.take_frames();
     session.press(&KeyPress::with_alt(Key::Char('e')), server);
-    assert_eq!(forms(session, &tab, 0), [json!({ "form": "join" })]);
+    let kinds = json!(["text", "plain", "number", "long", "choice", "choices", "instant", "date", "masked"]);
+    assert_eq!(forms(session, &tab, 0), [json!({ "form": "join", "kinds": kinds })]);
     let joined = json!({ "form": "joined", "fields": { "name": "text", "note": "text", "memo": "long" }, "values": values,
         "peers": [["m2", "name"]], "saving": null, "had": null });
     said(session, &tab, joined);
@@ -550,7 +551,7 @@ fn a_form_is_filled_in_with_the_others() {
     said(
         &mut session,
         &tab,
-        json!({ "form": "ack", "field": "memo", "no": 1, "version": "2-1" }),
+        json!({ "form": "ack", "field": "memo", "no": sent[1]["no"], "version": "2-1" }),
     );
     said(
         &mut session,
@@ -594,16 +595,14 @@ fn a_field_both_typed_in_is_asked_about_as_the_user_joins() {
     press(&mut session, &server, Key::Enter);
     assert_eq!(session.buffer("F.name"), "Fences");
     let sent = forms(&mut session, &tab, 400);
-    assert!(
-        sent.contains(&json!({ "form": "set", "field": "name", "no": 1, "value": "Fences" })),
-        "{sent:?}"
-    );
+    let set = sent.iter().find(|frame| frame["form"] == "set").unwrap();
+    assert_eq!((&set["field"], &set["value"]), (&json!("name"), &json!("Fences")));
 
     // F5 keeps the draft, and asks nothing about what another typed
     said(
         &mut session,
         &tab,
-        json!({ "form": "ack", "field": "name", "no": 1, "version": "2-1" }),
+        json!({ "form": "ack", "field": "name", "no": set["no"], "version": "2-1" }),
     );
     said(
         &mut session,
@@ -654,12 +653,18 @@ fn a_save_is_of_the_one_draft() {
     session.focus_key("F.save");
     session.on_key(&KeyPress::plain(Key::Enter));
     let sent = forms(&mut session, &tab, 0);
-    let note = json!({ "form": "set", "field": "note", "no": 1, "value": "Along the road!" });
-    assert_eq!(sent[sent.len() - 2..], [note, json!({ "form": "saving" })]);
+    let [.., note, saving] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(
+        (&note["field"], &note["value"]),
+        (&json!("note"), &json!("Along the road!"))
+    );
+    assert_eq!(*saving, json!({ "form": "saving" }));
     said(
         &mut session,
         &tab,
-        json!({ "form": "ack", "field": "note", "no": 1, "version": "5-1" }),
+        json!({ "form": "ack", "field": "note", "no": note["no"], "version": "5-1" }),
     );
     session.focus_key("F.memo");
     typed(&mut session, &server, "More ");

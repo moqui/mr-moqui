@@ -54,6 +54,9 @@ const MAX_MEMBERS: usize = 50;
 const MAX_PLACES: usize = 300;
 /// The bytes of one frame: a value and what names it.
 const MAX_FRAME: usize = moqui_collab::form::MAX_VALUE * 2;
+/// How a value may be written that every page knows. One that knows others says so as it joins (`kinds`): the script of a page
+/// that was open over an update has only these, and is told of no field it could not write.
+const FIRST_KINDS: [&str; 7] = ["text", "plain", "number", "long", "choice", "choices", "instant"];
 
 /// A tab in a room.
 struct Member {
@@ -62,6 +65,8 @@ struct Member {
     mark: u64,
     /// The field its user is in; empty for none.
     field: String,
+    /// How its page can write a value: the first words of a field's kind.
+    kinds: Vec<String>,
     /// It has the draft: not before the other members of the cluster answered, and not after its queue was full.
     told: bool,
 }
@@ -74,12 +79,17 @@ struct Elsewhere {
 
 struct Room {
     draft: Draft,
+    /// When the draft was begun, in milliseconds, after which its versions count: what a tab knows of an earlier one, of
+    /// before a restart or a time with nobody in the room, says nothing of this.
+    began: u64,
+    /// What each field was saved with, by the version that was: a tab that was away then has its user's words put in that.
+    saved: BTreeMap<String, (Json, Version)>,
     /// The record the form is about, which a user's mark is made for.
     record: u64,
     members: Vec<Member>,
     elsewhere: HashMap<String, Elsewhere>,
-    /// The number of the last change of a longer text each tab made here, for one that lost its connection before the answer.
-    edits: HashMap<TabKey, u64>,
+    /// The number of the last change each tab made here of each field, for one that lost its connection before the answer.
+    arrived: HashMap<TabKey, BTreeMap<String, u64>>,
     /// Whose save is on its way, from which socket here, and until when it is waited for.
     saving: Option<(u64, Option<u64>, Instant)>,
     /// When the other members were asked for their draft.
@@ -91,12 +101,15 @@ struct Room {
 
 impl Room {
     fn new(member: u32, record: u64) -> Self {
+        let began = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or_default();
         Self {
-            draft: Draft::new(member),
+            draft: Draft::new(member).begun_at(began),
+            began,
+            saved: BTreeMap::new(),
             record,
             members: Vec::new(),
             elsewhere: HashMap::new(),
-            edits: HashMap::new(),
+            arrived: HashMap::new(),
             saving: None,
             asked: None,
             empty: Some(Instant::now()),
@@ -106,6 +119,35 @@ impl Room {
 
     fn at(&mut self, tab: &TabKey) -> Option<&mut Member> {
         self.members.iter_mut().find(|member| member.tab == *tab)
+    }
+
+    /// The change `no` of a field the tab made is in the draft.
+    fn arrives(&mut self, tab: &TabKey, field: &str, no: Option<u64>) {
+        let Some(no) = no else { return };
+        if self.arrived.len() > MAX_MEMBERS * 4 {
+            let members: Vec<&TabKey> = self.members.iter().map(|member| &member.tab).collect();
+            self.arrived.retain(|tab, _| members.contains(&tab));
+        }
+        let fields = self.arrived.entry(tab.clone()).or_default();
+        fields.insert(field.to_string(), no);
+    }
+
+    /// The fields were saved as they were at these versions.
+    fn save(&mut self, saved: &[(String, Version)]) {
+        let held = self.draft.entries().filter_map(|(field, entry)| {
+            let (_, version) = saved.iter().find(|(name, _)| name == field)?;
+            let value = entry.value.clone().filter(|_| entry.version <= *version)?;
+            Some((field.to_string(), (value, entry.version)))
+        });
+        let held: Vec<_> = held.collect();
+        self.saved.extend(held);
+        self.draft.saved(saved);
+    }
+
+    /// What a field was saved with, while nothing was typed in it since.
+    fn saved_value(&self, field: &str, entry: &Entry) -> Option<&Json> {
+        let (value, version) = self.saved.get(field)?;
+        (entry.value.is_none() && *version == entry.version).then_some(value)
     }
 
     fn anyone(&self) -> bool {
@@ -288,32 +330,47 @@ impl At<'_> {
             self.out(room, tab, "lapsed");
             return;
         };
+        let kinds = &room.members[at].kinds;
+        let knows = |kind: &str| kinds.iter().any(|one| Some(one.as_str()) == kind.split(' ').next());
         let fields: BTreeMap<&str, &str> = shown
             .form
             .fields
             .iter()
             .map(|(name, kind)| (&**name, &**kind))
+            .filter(|(_, kind)| knows(kind))
             .collect();
+        let shares = |field: &str, entry: &Entry| fields.get(field) == Some(&entry.kind.as_str());
         let values: BTreeMap<&str, Json> = room
             .draft
             .unsaved()
-            .filter(|(field, _, entry)| shown.form.kind(field) == Some(entry.kind.as_str()))
+            .filter(|(field, _, entry)| shares(field, entry))
             .map(|(field, value, entry)| (field, json!([value, entry.version.to_string()])))
             .collect();
-        // of what is saved the name: a tab that comes back is not to send it as unsaved
-        let saved: Vec<&str> = room
+        // what is saved, which a tab that comes back is not to send as unsaved, by name and with the value it was saved with
+        let is_saved = |(field, entry): &(&str, &Entry)| entry.value.is_none() && shares(field, entry);
+        let saved: Vec<&str> = room.draft.entries().filter(is_saved).map(|(field, _)| field).collect();
+        let kept: BTreeMap<&str, Json> = room
             .draft
             .entries()
-            .filter(|(field, entry)| entry.value.is_none() && shown.form.kind(field) == Some(entry.kind.as_str()))
-            .map(|(field, _)| field)
+            .filter(is_saved)
+            .filter_map(|(field, entry)| {
+                let value = room.saved_value(field, entry)?;
+                Some((field, json!([value, entry.version.to_string()])))
+            })
             .collect();
+        let arrived = room.arrived.get(tab);
+        // the script of a page open over an update asks for the last of a longer text alone
+        let of_texts = arrived.into_iter().flatten();
+        let of_texts = of_texts.filter(|(field, _)| shown.form.kind(field) == Some(LONG));
+        let had = of_texts.map(|(_, no)| *no).max();
         let peers: Vec<Json> = room
             .peers(Some(tab))
             .map(|(mark, field)| peer(&shown, mark, field))
             .collect();
         let frame = json!({
             "form": "joined", "mark": form_text(room.members[at].mark), "fields": fields, "values": values, "saved": saved, "peers": peers,
-            "saving": room.saving.map(|(mark, ..)| form_text(mark)), "had": room.edits.get(tab),
+            "saving": room.saving.map(|(mark, ..)| form_text(mark)), "had": had,
+            "kept": kept, "arrived": arrived, "draft": room.began.to_string(),
         });
         room.members[at].told = self.push(socket, tab, frame);
     }
@@ -415,7 +472,17 @@ pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user
     let held = rooms(factory);
     let mut held = lock(&held.rooms);
     if kind == "join" {
-        join(&at, &mut held, tab, id);
+        let kinds = message.get("kinds").and_then(Json::as_array);
+        let kinds = kinds.map(|kinds| {
+            kinds
+                .iter()
+                .filter_map(Json::as_str)
+                .take(50)
+                .map(str::to_string)
+                .collect()
+        });
+        let kinds = kinds.unwrap_or_else(|| FIRST_KINDS.map(str::to_string).into());
+        join(&at, &mut held, tab, id, kinds);
         return true;
     }
     let Some(room) = held.get_mut(&key) else {
@@ -455,7 +522,7 @@ pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user
     true
 }
 
-fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, tab: TabKey, socket: u64) {
+fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, tab: TabKey, socket: u64, kinds: Vec<String>) {
     let Some(shown) = at.shown(&tab, socket) else {
         at.push(socket, &tab, json!({ "form": "left", "why": "unknown" }));
         return;
@@ -489,6 +556,7 @@ fn join(at: &At<'_>, held: &mut HashMap<u64, Room>, tab: TabKey, socket: u64) {
         socket,
         mark,
         field,
+        kinds,
         told: false,
     });
     if room.asked.is_none() {
@@ -539,6 +607,7 @@ fn set(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json) 
         version,
         kind,
     };
+    room.arrives(tab, field, no.as_u64());
     at.push(
         socket,
         tab,
@@ -563,12 +632,7 @@ fn edit(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json)
     match made {
         Some(Ok(edited)) => {
             answer["version"] = json!(edited.entry.version.to_string());
-            if let Some(no) = message.get("no").and_then(Json::as_u64) {
-                if room.edits.len() > MAX_MEMBERS * 4 {
-                    room.edits.clear();
-                }
-                room.edits.insert(tab.clone(), no);
-            }
+            room.arrives(tab, field, message.get("no").and_then(Json::as_u64));
             if edited.merged {
                 answer["value"] = json!(edited.entry.value);
             }
@@ -647,7 +711,7 @@ fn saved(at: &At<'_>, room: &mut Room, tab: &TabKey, socket: u64, message: &Json
         _ => Vec::new(),
     };
     room.saving = None;
-    room.draft.saved(&saved);
+    room.save(&saved);
     at.send_saved(room, Some(tab), mark, ok, &saved);
     at.publish(json!({ "op": "saved", "ok": ok, "mark": mark, "fields": versions(&saved) }));
 }
@@ -718,8 +782,14 @@ fn hear(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
                     one
                 })
                 .collect();
+            let saved = room.saved.iter();
+            let saved: BTreeMap<&str, Json> = saved
+                .map(|(field, (value, version))| (field.as_str(), json!([value, version.to_string()])))
+                .collect();
             if !room.members.is_empty() {
-                at.publish(json!({ "op": "state", "target": from, "entries": entries }));
+                at.publish(
+                    json!({ "op": "state", "target": from, "entries": entries, "began": room.began, "saved": saved }),
+                );
             }
         }
         "set" | "state" => {
@@ -748,6 +818,23 @@ fn hear(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
                 }
             }
             if op == "state" {
+                // it is one draft with that member's
+                room.began = room
+                    .began
+                    .min(body.get("began").and_then(Json::as_u64).unwrap_or(room.began));
+                for (field, one) in body.get("saved").and_then(Json::as_object).into_iter().flatten() {
+                    let version = one
+                        .get(1)
+                        .and_then(Json::as_str)
+                        .and_then(|version| version.parse().ok());
+                    let value = one.get(0).filter(|value| allowed(value));
+                    if let (Some(value), Some(version)) = (value, version) {
+                        let held = room.saved.get(field).is_some_and(|(_, held)| *held >= version);
+                        if !held {
+                            room.saved.insert(field.clone(), (value.clone(), version));
+                        }
+                    }
+                }
                 answered(&at, room);
             }
         }
@@ -770,7 +857,7 @@ fn hear(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
                 .collect();
             let ok = body.get("ok").and_then(Json::as_bool).unwrap_or_default();
             room.saving = None;
-            room.draft.saved(&saved);
+            room.save(&saved);
             at.send_saved(room, None, mark.unwrap_or_default(), ok, &saved);
         }
         _ => {}

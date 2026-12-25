@@ -1000,7 +1000,7 @@ impl Session {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.lanes.any_busy()
+        self.lanes.any_busy() || self.together_is_waiting()
     }
 
     /// Requests in flight and waiting.

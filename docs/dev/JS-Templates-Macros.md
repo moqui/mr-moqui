@@ -297,6 +297,7 @@ Forms and lists:
 | `openFormList(name, streamed)` | The list's handle `{id, count}`. With `streamed` true the rows are read as they are written and `count` is null |
 | `startFormListRow(info, index)` | Pushes a frame holding the row and `_formMap`. False, with no frame, past the last row, which ends a streamed loop |
 | `endFormListRow()` | Pops the row's context |
+| `formListKeyFields(info)` | The names of the key fields of the entity whose values the rows are, by which a client knows a row's record again. Empty for rows a script made, and for groups |
 | `formListSubRowCount(info, index)` | The sub-rows of a row of an aggregated list |
 | `startFormListSubRow(info, index, subIndex)`, `endFormListSubRow()` | A sub-row's context |
 | `safeCloseList(info)` | Closes the list and its cursor |

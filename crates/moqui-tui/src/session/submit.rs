@@ -59,7 +59,7 @@ impl Session {
     }
 
     pub(super) fn submit_form_with(&mut self, form_id: &str, then: Option<Then>, pressed: Option<String>) {
-        if self.lanes.busy(&Purpose::Transition) {
+        if self.lanes.busy(&Purpose::Transition) || self.together_is_waiting() {
             return;
         }
         let Some(form) = self.index.forms.get(form_id).cloned() else {
@@ -218,6 +218,7 @@ impl Session {
 
     pub(super) fn transition_reply(&mut self, result: Result<TransitionOutcome, LinkError>) {
         let submitted = self.submitted.take();
+        self.together_goes_on();
         let done = matches!(&result, Ok(outcome)
             if outcome.messages.errors.is_empty() && outcome.messages.validation_errors.is_empty());
         // the fields others fill in too: they keep what they show, which is of the draft
@@ -451,8 +452,7 @@ impl Session {
             let node = key.split('#').next().unwrap_or(key);
             self.index.form_of(node).map(|form| form.id.clone())
         };
-        let own = self.own_edits().find_map(form);
-        own.or_else(|| self.edits.dirty_keys().find_map(form))
+        self.own_edits().find_map(form)
     }
 
     /// After a field changed: drop-downs that depend on it fetch their options, and fields shown by its value appear.

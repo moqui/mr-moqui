@@ -258,6 +258,104 @@ fn a_save_ends_what_it_saved() {
     assert_eq!((kinds(&told), &told[0]["ok"]), (vec!["saved"], &json!(false)));
 }
 
+/// Who comes back is told which of their changes arrived, which draft it is, and what was saved meanwhile with its version,
+/// in which what they typed since is put.
+#[test]
+fn who_comes_back_is_told_what_was_saved() {
+    const NOTE: (&str, &str) = ("note", "long");
+    let server = Server::open();
+    let (mut ada, mut bob) = (server.page("ada", &[NAME, NOTE]), server.page("bob", &[NAME, NOTE]));
+    server.say(&ada, "join", json!({}));
+    server.say(&bob, "join", json!({}));
+    let draft = ada.told()[0]["draft"].clone();
+    server.say(
+        &bob,
+        "set",
+        json!({ "field": "note", "from": "One", "edit": [[0, 0, "his "]], "no": 1 }),
+    );
+    server.say(
+        &ada,
+        "set",
+        json!({ "field": "note", "from": "One", "edit": [[3, 0, " mine"]], "no": 7 }),
+    );
+    server.say(&ada, "set", json!({ "field": "name", "value": "Lin", "no": 8 }));
+    server.say(
+        &ada,
+        "set",
+        json!({ "field": "note", "from": "never", "edit": [[90, 9, "x"]], "no": 9 }),
+    );
+    socket_closed(&server.factory, ada.slot.id);
+    let _ = ada.all();
+    let version = |told: &[Json], field: &str| {
+        let sets = told
+            .iter()
+            .rev()
+            .filter(|frame| frame["form"] == "set" && frame["field"] == field);
+        sets.map(|frame| frame["version"].clone()).next().unwrap()
+    };
+    let told = bob.told();
+    let (note, name) = (version(&told, "note"), version(&told, "name"));
+    let clock = |version: &Json| {
+        version
+            .as_str()
+            .unwrap()
+            .split('-')
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    assert!(
+        clock(&note) > draft.as_str().unwrap().parse().unwrap(),
+        "later than all of a draft before it"
+    );
+    server.say(
+        &bob,
+        "saved",
+        json!({ "ok": true, "fields": { "note": note, "name": name } }),
+    );
+    server.say(&bob, "set", json!({ "field": "name", "value": "Lee", "no": 2 }));
+    server.say(&ada, "join", json!({}));
+    let told = ada.told();
+    let joined = &told[0];
+    assert_eq!(joined["kept"], json!({ "note": ["his One mine", note] }));
+    assert_eq!(
+        (&joined["saved"], &joined["values"]["name"][0]),
+        (&json!(["note"]), &json!("Lee"))
+    );
+    assert_eq!(
+        joined["arrived"],
+        json!({ "note": 7, "name": 8 }),
+        "not the one that was refused"
+    );
+    assert_eq!((&joined["draft"], &joined["had"]), (&draft, &json!(7)));
+    server.say(
+        &ada,
+        "set",
+        json!({ "field": "note", "base": note, "edit": [[12, 0, " more"]], "no": 10 }),
+    );
+    assert_eq!(bob.told().last().unwrap()["value"], "his One mine more");
+}
+
+/// A field written in a way that a page's script does not know, as it was open over an update, is not shared with it.
+#[test]
+fn a_page_shares_the_fields_it_can_write() {
+    let server = Server::open();
+    let day = ("day", "date YYYY-MM-DD");
+    let (mut old, mut new) = (server.page("ada", &[NAME, day]), server.page("bob", &[NAME, day]));
+    server.say(&old, "join", json!({}));
+    server.say(&new, "join", json!({ "kinds": ["text", "date"] }));
+    assert_eq!(old.told()[0]["fields"], json!({ "name": "text" }));
+    assert_eq!(
+        new.told()[1]["fields"],
+        json!({ "name": "text", "day": "date YYYY-MM-DD" })
+    );
+    server.say(&new, "set", json!({ "field": "day", "value": "2026-01-05" }));
+    server.say(&old, "join", json!({}));
+    let told = old.told();
+    assert_eq!(told.last().unwrap()["values"], json!({}));
+}
+
 /// A tab is out of the room once its page no longer shows the form, or no longer lets its user edit it.
 #[test]
 fn a_tab_whose_page_has_no_such_form_is_out() {

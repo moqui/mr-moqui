@@ -17,8 +17,11 @@ const FIELDS = { name: "text", count: "number", kind: "choice", part: "choice", 
 
 // The server's room: one value a field, the last one set, in the order they came (notws/form.rs).
 const room = {
-    clock: 0, draft: {}, saved: new Set(), members: new Map(), log: [], texts: {}, had: {},
-    reset() { this.clock = 0; this.draft = {}; this.saved.clear(); this.texts = {}; this.had = {}; this.members.clear(); this.log = []; },
+    // saved: what each field was saved with; arrived: the last change of each field by who made it; id: which draft it is
+    id: 1, clock: 0, draft: {}, saved: {}, members: new Map(), log: [], texts: {}, arrived: {},
+    anew() { this.id++; this.draft = {}; this.saved = {}; this.texts = {}; this.arrived = {}; },
+    reset() { this.anew(); this.clock = 0; this.members.clear(); this.log = []; },
+    arrives(mark, field, no) { this.arrived[mark] = Object.assign({}, this.arrived[mark], { [field]: no }); },
     tell(except, message) { this.members.forEach((tell, mark) => { if (mark !== except) tell(message); }); },
     peers() { this.members.forEach((tell, mark) => tell({ form: "peers", peers: Array.from(this.members.keys()).filter((one) => one !== mark).map((one) => [one, this.focus && this.focus[one] || ""]) })); },
     take(mark, tell, message) {
@@ -26,7 +29,8 @@ const room = {
         const { form, field, value, no } = message;
         if (form === "join") {
             this.members.set(mark, tell);
-            tell({ form: "joined", mark, fields: FIELDS, values: JSON.parse(JSON.stringify(this.draft)), saved: Array.from(this.saved), peers: [], saving: null, had: this.had[mark] });
+            tell({ form: "joined", mark, fields: FIELDS, values: JSON.parse(JSON.stringify(this.draft)), saved: Object.keys(this.saved), kept: JSON.parse(JSON.stringify(this.saved)), peers: [], saving: null,
+                arrived: this.arrived[mark] || null, draft: String(this.id) });
             this.peers();
         } else if (!this.members.has(mark)) tell({ form: "left", why: "gone" });
         else if (this.deaf) return;
@@ -35,23 +39,24 @@ const room = {
             // a longer text: the change is put where it belongs now (moqui-collab form/long.rs)
             const base = message.base ? this.texts[message.base] : message.from;
             const mine = message.edit.reduce((text, [at, out, put]) => text.slice(0, at) + put + text.slice(at + out), base);
-            const now = this.draft[field] ? this.draft[field][0] : base;
+            const now = this.draft[field] ? this.draft[field][0] : this.saved[field] && message.base ? this.saved[field][0] : base;
             const [text, version] = [together.merge(base, mine, now), ++this.clock + "-0"];
             this.texts[version] = text;
             this.draft[field] = [text, version];
-            this.saved.delete(field);
-            this.had[mark] = no;
+            delete this.saved[field];
+            this.arrives(mark, field, no);
             tell(Object.assign({ form: "ack", field, no, version }, now === base ? {} : { value: text }));
             this.tell(mark, { form: "set", field, value: text, version, by: mark });
         } else if (form === "set") {
             const version = ++this.clock + "-0";
             this.draft[field] = [value, version];
-            this.saved.delete(field);
+            delete this.saved[field];
+            this.arrives(mark, field, no);
             tell({ form: "ack", field, no, version });
             this.tell(mark, { form: "set", field, value, version, by: mark });
         } else if (form === "saving") this.tell(mark, { form: "saving", by: mark });
         else if (form === "saved") {
-            Object.entries(message.fields).forEach(([name, version]) => { if (this.draft[name] && parseInt(this.draft[name][1], 10) <= parseInt(version, 10)) { delete this.draft[name]; this.saved.add(name); } });
+            Object.entries(message.fields).forEach(([name, version]) => { if (this.draft[name] && parseInt(this.draft[name][1], 10) <= parseInt(version, 10)) { this.saved[name] = this.draft[name]; delete this.draft[name]; } });
             this.tell(mark, { form: "saved", ok: message.ok, by: mark, fields: message.fields });
         } else if (form === "leave") { this.members.delete(mark); this.peers(); }
         else if (form === "focus") { this.focus = Object.assign({}, this.focus, { [mark]: field }); this.peers(); }
@@ -321,7 +326,7 @@ test("a save is everyone's, one at a time, and keeps what was typed after it", a
     answer({});
     const saved = await until("what was saved", () => room.log.find(([mark, message]) => mark === "me" && message.form === "saved"));
     assert.equal(saved[1].ok, true);
-    assert.ok(!("name" in saved[1].fields) && !("count" in saved[1].fields), "not what came after the form was sent");
+    ["name", "count"].forEach((name) => assert.ok(parseInt(saved[1].fields[name], 10) < parseInt(room.draft[name][1], 10), "not what came after the form was sent"));
     assert.deepEqual(Object.keys(room.draft).sort(), ["count", "name"]);
     assert.equal(form().fields.name, "Later");
 });
@@ -420,7 +425,7 @@ test("who is back after the others saved sends nothing of theirs, and what was t
     await again();
     await until("mine", () => setsOf("note", before).length);
     const [mine] = setsOf("note", before);
-    assert.deepEqual([mine.from, mine.edit], ["Bob's. " + noted, [[("Bob's. " + noted).length, 0, "Mine."]]]);
+    assert.deepEqual([mine.base, mine.edit], [room.log.filter(([mark, message]) => mark === "bob" && message.form === "saved").pop()[1].fields.note, [[("Bob's. " + noted).length, 0, "Mine."]]]);
     await sleep(260);
     assert.deepEqual(setsOf("name", before), [], "theirs is saved, and no word of the user's");
     assert.equal(room.draft.note[0], "Bob's. " + noted + "Mine.");
@@ -444,7 +449,7 @@ test("what does not arrive is sent again, and a draft that is gone gets the user
     // a server started anew has no draft
     bob({ form: "set", field: "kind", value: "table", no: 50 });
     await sleep(300);
-    room.draft = {}; room.saved.clear(); room.texts = {}; room.had = {};
+    room.anew();
     before = sets().length;
     await again();
     await until("the user's own", () => setsOf("name", before).length && setsOf("note", before).length);
@@ -521,4 +526,49 @@ test("a text changed in many places goes as one, and one the server does not tak
     moqui.notifyMessages = notify;
     await type("note", "short");
     await until("the next", () => room.draft.note[0] === "short");
+});
+
+test("what the others saved while the user was out is taken once, and what the user saved without a connection is not undone", async () => {
+    // the user stops, takes the page that the others saved, types on, and is back
+    await press("together-stop");
+    bob({ form: "set", field: "note", edit: [[5, 0, " and four"]], base: room.draft.note[1], no: 70 });
+    bob({ form: "saved", ok: true, fields: { note: room.draft.note[1] } });
+    vm.shown = false;
+    await settle();
+    vm.first = Object.assign({}, vm.first, { note: "short and four", name: "From the record" });
+    vm.shown = true;
+    await until("the page", () => form() && form().fields.note === "short and four");
+    await type("note", "short and four mine");
+    let before = sets().length;
+    await press("together");
+    await until("mine", () => room.draft.note && room.draft.note[0] === "short and four mine");
+    assert.equal(form().fields.note, "short and four mine");
+    assert.deepEqual(setsOf("name", before), []);
+
+    // a save whose word the others do not get, as there is no connection
+    await type("name", "Ab");
+    await until("sent", () => room.draft.name && room.draft.name[0] === "Ab");
+    client.open = false;
+    room.members.delete("me");
+    await type("name", "Abc");
+    answer = null;
+    // the button of the save before this one is off for a while
+    form().submitForm();
+    await until("the save", () => answer);
+    answer({});
+    await until("saved", () => !watch.typedNames(form()).includes("name"));
+    client.open = true;
+    await again();
+    await until("said", () => room.saved.name && room.saved.name[0] === "Abc" && !room.draft.name);
+    assert.equal(form().fields.name, "Abc");
+    assert.equal($("[data-conflict=name]"), null);
+});
+
+test("a field written in a way this script does not know is left alone", async () => {
+    const own = form().fields.day;
+    client.hear({ form: "joined", fields: Object.assign({}, FIELDS, { day: "of tomorrow" }), values: { day: ["2027-01-01", "990-0"] }, saved: [], kept: {}, peers: [], saving: null, arrived: null, draft: String(room.id) });
+    await settle();
+    assert.equal(form().fields.day, own);
+    const joins = room.log.filter(([mark, message]) => mark === "me" && message.form === "join");
+    assert.deepEqual(joins.pop()[1].kinds.slice().sort(), ["choice", "choices", "date", "instant", "long", "masked", "number", "plain", "text"]);
 });
