@@ -24,8 +24,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="DbView.csv" method="get"><default-response url="../ViewDbView/DbView.csv"/></transition>
     <transition name="update" method="post"><service-call name="update#moqui.entity.view.DbViewEntity"/>
         <default-response url="."/></transition>
-    <transition name="setMasterEntity" method="post"><service-call name="store#moqui.entity.view.DbViewEntityMember"/>
-        <default-response url="."/></transition>
+    <transition name="setMasterEntity" method="post">
+        <actions>
+            <set field="entityRefusal" from="entityName ? ec.resource.script('component://tools/template/DataViews.js').entityRefusal(entityName) : null"/>
+            <if condition="entityRefusal"><message error="true">${entityRefusal}</message><return/></if>
+            <service-call name="store#moqui.entity.view.DbViewEntityMember" in-map="context"/>
+        </actions>
+        <default-response url="."/>
+    </transition>
 
     <transition name="setMasterFields" method="post">
         <actions>
@@ -36,6 +42,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="entityAlias" value="MASTER"/>
             </entity-find-one>
             <set field="masterEntityName" from="masterDbViewEntityMember.entityName"/>
+            <set field="entityRefusal" from="ec.resource.script('component://tools/template/DataViews.js').entityRefusal(masterEntityName)"/>
+            <if condition="entityRefusal"><message error="true">${entityRefusal}</message><return/></if>
 
             <!-- clean out moqui.entity.view.DbViewEntity* records -->
             <entity-delete-related value-field="dbViewEntity" relationship-name="moqui.entity.view.DbViewEntityAlias"/>
@@ -52,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                 const masterEd = ec.entity.getEntityDefinition(masterEntityName)
 
+                const {fieldRefusal} = ec.resource.script('component://tools/template/DataViews.js')
                 const members = {}
                 let memberIndex = 1
                 const aliasIndexes = {}
@@ -80,6 +89,9 @@ along with this software (see the LICENSE.md file). If not, see
                         ec.message.addError(ec.resource.expand('No relationship definition found for name ${relationshipName}',''))
                         continue
                     }
+
+                    const refusal = fieldRefusal(entityName, fieldName)
+                    if (refusal) { ec.message.addError(refusal); continue }
 
                     // ec.logger.log(ec.logger.WARN_INT, "relationshipName: ${relationshipName}, entityName: ${entityName}, fieldName: ${fieldName}", null)
                     let memberValue = (relationshipName == masterDbViewEntityMember.entityName) ?
