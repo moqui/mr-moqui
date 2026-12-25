@@ -146,8 +146,8 @@ fn render(template: &str, vars: Vec<(String, Value)>) -> crate::Result<String> {
 /// template over a long conversation uses a small fraction of it.
 const FUEL: u64 = 2_000_000;
 
-/// The longest template read. The published ones have at most some tens of thousands of bytes.
-const MAX_TEMPLATE: usize = 128 * 1024;
+/// The longest template read. The published ones have at most some tens of thousands of bytes, and one of a speech model 156,000.
+const MAX_TEMPLATE: usize = 256 * 1024;
 
 /// How deep macros, includes and nested expressions may go.
 const RECURSION_LIMIT: usize = 50;

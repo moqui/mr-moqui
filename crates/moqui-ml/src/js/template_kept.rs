@@ -35,9 +35,9 @@ const MAX_NEST: usize = 128;
 /// The values that may be looked through in a render: a list of 4,000 made an item at a time.
 const MAX_LOOKS: usize = 10_000_000;
 
-/// The most tokens of one tag. A published template has some tens in one, a hundred or two in the longest; the parser and the
-/// compiler go down a chain (`a.b.b`, `1+1+1`) again for each link of it.
-const MAX_TAG: usize = 4_000;
+/// The most tokens of one tag. A published template has some tens in one, and a map of languages over 2,000; the parser and
+/// the compiler go down a chain (`a.b.b`, `1+1+1`) again for each link of it.
+const MAX_TAG: usize = 10_000;
 
 /// The names of the two lookups, for an attribute and for another variable.
 const ATTRIBUTE: &str = "moqui_kept_";

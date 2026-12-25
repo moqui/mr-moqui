@@ -64,14 +64,18 @@ fn a_long_chain_in_a_template_is_read_and_a_longer_tag_or_template_is_not() {
     let vars = || vec![("x".to_string(), minijinja::Value::from(1))];
     let render = |template: String| super::chat_template(&template, vars()).map_err(|e| e.to_string());
     for first in ["1", "x"] {
-        assert_eq!(render(chain(first, 1_900)).unwrap(), "1901");
-        let refused = render(chain(first, 2_100)).unwrap_err();
-        assert!(refused.contains("more than 4000 names"), "{refused}");
+        assert_eq!(render(chain(first, 4_900)).unwrap(), "4901");
+        let refused = render(chain(first, 5_100)).unwrap_err();
+        assert!(refused.contains("more than 10000 names"), "{refused}");
     }
-    let refused = render(" ".repeat(140_000)).unwrap_err();
-    assert!(refused.contains("at most 131072 are read"), "{refused}");
+    let refused = render(" ".repeat(270_000)).unwrap_err();
+    assert!(refused.contains("at most 262144 are read"), "{refused}");
+    // a map in one tag, as of the languages a model translates
+    let languages: Vec<String> = (0..1_200).map(|n| format!("'l{n}': 'Language {n}'")).collect();
+    let map = format!("{{% set names = {{{}}} %}}{{{{ names['l7'] }}}}", languages.join(", "));
+    assert_eq!(render(map).unwrap(), "Language 7");
     // as many of the longest tags as fit
-    render(chain("x", 1_900).repeat(34)).unwrap();
+    render(chain("x", 4_900).repeat(26)).unwrap();
     assert!(
         start.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",
