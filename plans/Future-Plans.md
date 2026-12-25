@@ -926,8 +926,6 @@ From [Order-Task-Screens](archive/Order-Task-Screens.md), found in its reviews i
 - **Late charges and discounts** (new). A purchase's late charge is not billed by itself, and a late discount alone blocks a return until it is reversed.
   A late charge under a line already credited in part is not credited. A supplier's returned piece worth less than the smallest coin cannot be settled
   alone; with the next piece it can.
-- **A capture by hand on a cancelled order** charges a released card again without a word, for who may edit payments or the order, over REST or on a stale
-  page of Marble's. Refusing it once the order has ended is advised; the owner's choice.
 - **An order line written directly** (entity REST, a script), not by Mantle's services, can deadlock with a rule of its order. A shipment made while its
   order is invoiced and packed at once may fail to pack; pressed again it goes.
 - **Two older cancel services**, `cancel#InvoiceAndPayments` and `cancel#PaymentAndInvoices`, are called by specs alone, now that a person's cancel goes
