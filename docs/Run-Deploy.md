@@ -1016,7 +1016,7 @@ On a shared Linux dev server, `terminal@run-as="person"` runs each user's host s
    `/usr/local/libexec/moqui/moqui` and name it in `run-as-exec`. Install the copy again at each upgrade, with the
    server's binary: with a copy of another version host sessions end as they start (`term-exec: --run-as needs …`).
 3. Install the sudoers line with `visudo -f /etc/sudoers.d/moqui-term`: the server's user may run only
-   `<moqui> term-exec *` as root, with no password and `!use_pty`.
+   `<moqui> term-exec --run-as *` as root, with no password and `!use_pty`.
 4. Write `/etc/moqui/run-as.conf`, owned by root and writable by no one else: the `group` whose members may be used,
    any `account` named one by one, and the `server` account, which never is.
 5. Set `<terminal run-as="person"/>` (with `run-as-exec` when step 2 made a copy), and on System › Terminal Sessions
