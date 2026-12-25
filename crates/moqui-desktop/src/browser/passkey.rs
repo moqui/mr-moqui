@@ -383,8 +383,10 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
         let gone = json!({ "error": "AbortError", "message": "Another request of the page took its place" });
         reply(&devtools, ask.context, ask.page_id, &gone);
     }
-    // the tab may have gone to another document while this one was read, before there was an ask to take away
+    // the tab may have gone to another document while this one was read, before there was an ask to take away; a page
+    // that is still there, but did not say so in time, goes on with the browser's own
     if !still_there(&devtools, &ask) {
+        answer(json!({ "fallback": true }));
         moqui_lib::sync::lock(&state.asks).retain(|kept| kept.id != ask.id);
     }
     super::chrome::tell(app);
