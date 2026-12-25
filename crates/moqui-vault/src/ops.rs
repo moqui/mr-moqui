@@ -54,6 +54,8 @@ use crate::Error;
 mod otp_ops;
 #[path = "ops_passkey.rs"]
 mod passkey_ops;
+#[path = "ops_stream.rs"]
+mod stream_ops;
 #[path = "ops_json.rs"]
 pub mod shapes;
 
@@ -492,6 +494,13 @@ impl Session {
             "delivery_send" => self.delivery_send(args, rng),
             "delivery_open" => self.delivery_open(args),
             "instance_share_open" => self.instance_share_open(args),
+            "stream_header_new" => stream_ops::stream_header_new(args, rng),
+            "stream_header_parse" => stream_ops::stream_header_parse(args),
+            "stream_range" => stream_ops::stream_range(args),
+            "stream_encrypt" => self.stream_encrypt(args, rng),
+            "stream_decrypt" => self.stream_decrypt(args),
+            "stream_encrypt_chunk" => self.stream_encrypt_chunk(args),
+            "stream_decrypt_chunk" => self.stream_decrypt_chunk(args),
             _ => Err(Error::Format("unknown op")),
         }
     }
