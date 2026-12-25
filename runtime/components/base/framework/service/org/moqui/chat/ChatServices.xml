@@ -4223,7 +4223,8 @@ along with this software (see the LICENSE.md file). If not, see
             the commit), XmppServices attach#Upload. At most a quarter of the service workers (tools worker-pool-max) make
             those of one user at a time, and half of them those of all users, each waiting up to ten minutes for the helper; a
             file past them waits its turn with no worker held for it, as a call of its own that is given to the workers when one
-            before it ends, and the call answers the file as it is. What waits when the server stops is not made. Out:
+            before it ends, and the call answers the file as it is. What waits when the server stops is not made, nor what waits
+            of a user whose next file is refused (the account disabled since). Out:
             the file as it is now, with its media.</description>
         <in-parameters>
             <parameter name="chatAttachmentId" required="true"/>

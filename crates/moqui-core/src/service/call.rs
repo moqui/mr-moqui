@@ -1542,18 +1542,23 @@ pub fn register_on_end(name: &str, parameters: &BTreeMap<String, Value>, when: O
 pub struct HeldCall {
     factory: std::sync::Weak<crate::context::ExecutionContextFactory>,
     call: super::pool::CheckedCall,
+    /// Of what held it, and not of what submits it.
+    trace_context: Option<crate::telemetry::TraceContext>,
 }
 
 impl HeldCall {
-    /// Run it on a service worker as the user it was held for, without waiting for it, as an async call.
+    /// Run it on a service worker as the user it was held for, without waiting for it, as an async call. `told` hears once
+    /// what became of it, on the thread where that is known: this one when it is not queued.
     ///
     /// # Errors
     ///
     /// Returns an error when its server is gone, or the call can neither be queued nor stored.
-    pub fn submit(self) -> Result<(), Error> {
+    pub fn submit(self, told: impl FnOnce(super::HeldEnd) + Send + 'static) -> Result<(), Error> {
+        let told = super::pool::HeldBy::new(told);
         let gone = || Error::new(format!("the server of the call of {} is gone", self.call.name));
         let factory = self.factory.upgrade().ok_or_else(gone)?;
-        factory.service_pools().submit_checked(&factory, self.call)
+        let job = super::pool::CallJob::held(self.call, Arc::clone(&factory), self.trace_context, told);
+        factory.service_pools().submit_job(job)
     }
 }
 
@@ -1571,6 +1576,7 @@ pub fn hold_call(name: &str, parameters: &BTreeMap<String, Value>) -> Result<Opt
         AsyncCall::Run(call) => Some(HeldCall {
             factory: Arc::downgrade(&factory),
             call,
+            trace_context: crate::telemetry::capture(),
         }),
         AsyncCall::Skip(_) => None,
     })

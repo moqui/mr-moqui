@@ -316,9 +316,8 @@ fn make_attachment_media(
         turn,
         most,
         || {
-            moqui_core::service::hold_call(MAKE, parameters).unwrap_or_else(|error| {
-                tracing::error!("Chat file {id} cannot wait for its media: {error}");
-                None
+            moqui_core::service::hold_call(MAKE, parameters).map_err(|error| {
+                tracing::error!("Chat file {id} cannot wait for its media, and gets none: {error}");
             })
         },
         || make(&id, &asked),
@@ -327,18 +326,25 @@ fn make_attachment_media(
     made.map_or_else(|| as_it_is(facade, &id), Ok)
 }
 
-/// Gives a file that waited its turn to the service workers; whether they took it.
-fn hand_on(next: moqui_core::service::HeldCall) -> bool {
-    next.submit()
-        .inspect_err(|error| tracing::error!("A chat file that waited gets no media: {error}"))
-        .is_ok()
+/// Gives a file that waited its turn to the service workers. When it is over there, whatever became of it, the next is
+/// given.
+fn hand_on(ticket: turns::Ticket, next: moqui_core::service::HeldCall) {
+    use moqui_core::service::HeldEnd;
+    let told = move |end| {
+        if let Some((user, count)) = TURNS.over(ticket, end == HeldEnd::Failed, hand_on) {
+            tracing::warn!("A chat file of user {user} was refused when its turn came: {count} more of theirs that waited get no media");
+        }
+    };
+    if let Err(error) = next.submit(told) {
+        tracing::error!("A chat file that waited gets no media: {error}");
+    }
 }
 
 fn give_again_on_ticks(factory: &ExecutionContextFactory) {
     let server = std::ptr::from_ref(factory) as usize;
     factory
         .service_pools()
-        .add_tick_hook(move || TURNS.give_again(server, hand_on));
+        .add_tick_hook(move || TURNS.give(server, hand_on));
 }
 
 fn forget_waiting(factory: &ExecutionContextFactory) {

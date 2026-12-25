@@ -338,7 +338,7 @@ pub(crate) enum JobWork {
 }
 
 pub(crate) enum Work {
-    Call(CallJob),
+    Call(Box<CallJob>),
     Job(Box<super::jobs::JobRun>),
     Closure(ClosureJob),
     Rules(Box<RulesJob>),
@@ -403,6 +403,57 @@ pub(crate) struct CallJob {
     factory: Arc<ExecutionContextFactory>,
     trace_context: Option<crate::telemetry::TraceContext>,
     reply: Option<Sender<Result<BTreeMap<String, Value>, Error>>>,
+    held: Option<HeldBy>,
+}
+
+/// What became of a held call that was submitted ([`super::HeldCall::submit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldEnd {
+    Ran,
+    /// Its service failed, or was refused before it began.
+    Failed,
+    /// It did not run on this server's queue: it is stored for later, or lost.
+    NotRun,
+}
+
+/// Told once what became of a held call, also when that is dropped.
+pub(super) struct HeldBy(Option<Box<dyn FnOnce(HeldEnd) + Send>>);
+
+impl HeldBy {
+    pub(super) fn new(told: impl FnOnce(HeldEnd) + Send + 'static) -> Self {
+        Self(Some(Box::new(told)))
+    }
+
+    fn tell(mut self, end: HeldEnd) {
+        if let Some(told) = self.0.take() {
+            told(end);
+        }
+    }
+}
+
+impl Drop for HeldBy {
+    fn drop(&mut self) {
+        if let Some(told) = self.0.take() {
+            told(HeldEnd::NotRun);
+        }
+    }
+}
+
+impl CallJob {
+    pub(super) fn held(
+        call: CheckedCall,
+        factory: Arc<ExecutionContextFactory>,
+        trace_context: Option<crate::telemetry::TraceContext>,
+        held: HeldBy,
+    ) -> Self {
+        Self {
+            call,
+            factory,
+            trace_context,
+            reply: None,
+            held: Some(held),
+        }
+    }
 }
 
 /// The agent run the current context works for, carried with async work so its writes keep their origin.
@@ -445,12 +496,13 @@ impl Work {
         factory: Arc<ExecutionContextFactory>,
         reply: Option<Sender<Result<BTreeMap<String, Value>, Error>>>,
     ) -> Self {
-        Work::Call(CallJob {
+        Work::Call(Box::new(CallJob {
             call,
             factory,
             trace_context: crate::telemetry::capture(),
             reply,
-        })
+            held: None,
+        }))
     }
 }
 
@@ -774,26 +826,41 @@ impl ServicePools {
         factory: &Arc<ExecutionContextFactory>,
         call: CheckedCall,
     ) -> Result<(), Error> {
-        super::call::note_pending(&call.name);
+        self.submit_job(CallJob {
+            call,
+            factory: Arc::clone(factory),
+            trace_context: crate::telemetry::capture(),
+            reply: None,
+            held: None,
+        })
+    }
+
+    /// [`Self::submit_checked`] of a call that nobody waits for.
+    pub(super) fn submit_job(&self, job: CallJob) -> Result<(), Error> {
+        super::call::note_pending(&job.call.name);
         if let Some(inline) = &self.inline {
-            lock(&inline.queue).push_back(Work::service(call, Arc::clone(factory), None));
+            lock(&inline.queue).push_back(Work::Call(Box::new(job)));
             return Ok(());
         }
         let shared = self.running()?;
-        let call = {
+        let job = {
             let mut state = lock(&shared.state);
             // A stopping pool stores the call too: the database is still up while the queue drains (HL-025).
             if !state.stop && state.queue.len() < shared.queue_cap {
-                state.queue.push_back(Work::service(call, Arc::clone(factory), None));
+                state.queue.push_back(Work::Call(Box::new(job)));
                 state.idle.wake_one();
                 return Ok(());
             }
-            call
+            job
         };
         // stored with its caller, as a queued call carries them
+        let CallJob {
+            call, factory, held, ..
+        } = job;
+        let _held = held;
         let name = call.name;
         super::jobs::persist_queued(
-            factory,
+            &factory,
             &super::jobs::QueuedCall {
                 service: name.clone(),
                 parameters: call.parameters,
@@ -1279,7 +1346,7 @@ fn run_work(shared: &Shared, work: Work) {
 
 fn call_job(work: Work) -> Option<CallJob> {
     match work {
-        Work::Call(job) => Some(job),
+        Work::Call(job) => Some(*job),
         Work::Job(_) | Work::Closure(_) | Work::Rules(_) => None,
         #[cfg(test)]
         Work::Task(task) => {
@@ -1308,6 +1375,7 @@ fn run_call(job: CallJob) {
             invoke(&job.factory, &job.call, false)
         })))
     };
+    let end = end_of(&outcome);
     match job.reply {
         Some(reply) => {
             let _ = reply.send(outcome);
@@ -1318,6 +1386,17 @@ fn run_call(job: CallJob) {
                 tracing::error!(service = %job.call.name, error = %err, "async service call failed");
             }
         }
+    }
+    if let Some(held) = job.held {
+        held.tell(end);
+    }
+}
+
+fn end_of<T>(outcome: &Result<T, Error>) -> HeldEnd {
+    if outcome.is_ok() {
+        HeldEnd::Ran
+    } else {
+        HeldEnd::Failed
     }
 }
 
@@ -1394,6 +1473,7 @@ fn run_inline(work: Work) {
             let _trace = crate::telemetry::attach(job.trace_context.clone());
             let result = catch_unwind(AssertUnwindSafe(|| invoke(&job.factory, &job.call, false)));
             let outcome = unwind_result(result);
+            let end = end_of(&outcome);
             drop(cleanup);
             match job.reply {
                 Some(reply) => {
@@ -1404,6 +1484,9 @@ fn run_inline(work: Work) {
                         tracing::error!(service = %job.call.name, error = %err, "async service call failed");
                     }
                 }
+            }
+            if let Some(held) = job.held {
+                held.tell(end);
             }
         }
         Work::Closure(job) => {
@@ -1522,7 +1605,7 @@ fn fail_one(work: Work) {
                 tracing::warn!(service = %job.call.name, "the service worker pool stopped before a waited-for call ran");
                 let _ = reply.send(Err(stopped));
             }
-            None => spill_call(job),
+            None => spill_call(*job),
         },
         Work::Closure(job) => {
             if let Some(what) = job.what {
