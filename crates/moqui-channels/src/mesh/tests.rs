@@ -929,6 +929,11 @@ fn a_channel_ended_while_the_server_was_down_is_cleared_and_another_s_left_alone
     *bed.session.borrow_mut() = None;
     bed.hq.set_channel(1, "#old", hashtag_secret("#old"));
     bed.hq.set_channel(2, "#mine", hashtag_secret("#mine"));
+    // one of the name of a channel the bridge had, with a secret of its person's; one that ended long before the radio's
+    // last session
+    bed.hq.set_channel(3, "#old", [7; 16]);
+    bed.hq.set_channel(4, "#long", hashtag_secret("#long"));
+    channel_mapping(&bed, "MRB_LONG", "ch:#long", Some(now() - 2 * 86_400_000));
     channel_mapping(&bed, "MRB_OLD", "ch:#old", Some(now() - 1_000));
     channel_mapping(&bed, "MRB_OPS", "ch:#ops", None);
     bed.open();
@@ -939,7 +944,7 @@ fn a_channel_ended_while_the_server_was_down_is_cleared_and_another_s_left_alone
         names
     };
     let until = Instant::now() + WAIT;
-    while names() != ["#mine", "#ops"] {
+    while names() != ["#long", "#mine", "#old", "#ops"] || bed.hq.channel_name(1) == "#old" {
         assert!(Instant::now() < until, "{:?}", names());
         bed.step();
     }

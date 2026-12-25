@@ -21,7 +21,7 @@
 //! favourite contacts and key custody are [`MeshCore`]'s implementation of the network trait.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -113,23 +113,33 @@ fn lora_preset(core: &MeshCore) -> LoraPreset {
 /// A slot the radio has set: its number, the channel's name and secret.
 type Kept = (u8, String, [u8; 16]);
 
-/// The slots of the channels the radio has now but the public one's: what it kept while the server did not run, so what
-/// waits on the radio for a channel is still that channel's. False with them when a slot was not read.
-fn slots_kept(core: &MeshCore, bridge_id: &str, max: u8) -> (Vec<Kept>, bool) {
-    let mut kept = Vec::new();
+/// The slots of a radio but the public channel's, as far as they were read.
+#[derive(Default)]
+struct Slots {
+    /// Those set.
+    kept: Vec<Kept>,
+    /// Those read, set or not: a new channel goes on no other.
+    read: HashSet<u8>,
+}
+
+/// The slots the radio has now but the public channel's: what it kept while the server did not run, so what waits on the
+/// radio for a channel is still that channel's, and what its person set. It stops at a slot that is not read.
+fn slots_kept(core: &MeshCore, bridge_id: &str, max: u8) -> Slots {
+    let mut slots = Slots::default();
     for slot in 1..max {
         match core.request(Command::GetChannel(slot)) {
             Ok(Reply::Frame(Event::ChannelInfo { name, secret, .. })) if secret != [0; 16] => {
-                kept.push((slot, name, secret));
+                slots.kept.push((slot, name, secret));
             }
             Ok(_) => {}
             Err(error) => {
                 tracing::debug!("Mesh radio of bridge {bridge_id}: slot {slot} was not read: {error}");
-                return (kept, false);
+                return slots;
             }
         }
+        slots.read.insert(slot);
     }
-    (kept, true)
+    slots
 }
 
 /// Whether the radio has `name` with `secret` on `slot` already, so it is not written again.
@@ -139,12 +149,13 @@ fn is_set(core: &MeshCore, slot: u8, name: &str, secret: [u8; 16]) -> bool {
 }
 
 /// The slot of each of `wanted` (a room with its channel's secret) from 1 within `max`: the one it has in `before`, else
-/// the one the radio `kept` for it, else a free one. A slot of `before` whose room is not wanted any longer is given to
+/// the one the radio `kept` for it, else a free one of those `read`. A slot of `before` whose room is not wanted any longer is given to
 /// no other room now, as what was heard on it may still be on its way; one with no slot left is left out.
 fn slots_for<'a>(
     wanted: &[(&'a str, [u8; 16])],
     before: &HashMap<String, ChannelRef>,
     kept: &[(u8, [u8; 16])],
+    read: &HashSet<u8>,
     max: u8,
 ) -> HashMap<&'a str, u8> {
     let set_before = |slot: u8| before.values().any(|at| *at == ChannelRef::Slot(slot));
@@ -165,7 +176,8 @@ fn slots_for<'a>(
         if slots.contains_key(room) {
             continue;
         }
-        let is_free = |slot: &u8| !set_before(*slot) && !slots.values().any(|taken| taken == slot);
+        let is_free =
+            |slot: &u8| read.contains(slot) && !set_before(*slot) && !slots.values().any(|taken| taken == slot);
         // one the radio keeps for a channel of no room now is taken last
         let slot = (1..max)
             .filter(is_free)
@@ -179,8 +191,9 @@ fn slots_for<'a>(
 
 impl RadioDriver for MeshCore {
     /// `ch:Public` on slot 0, the others from 1 within the radio's slots, each on the slot it has while it is mapped
-    /// ([`slots_for`]); a slot set before and left over is cleared, and one the radio kept for a channel of `ended`. A
-    /// channel the radio has that was never this bridge's is left as it is.
+    /// ([`slots_for`]); a slot set before and left over is cleared, and one the radio kept for a channel of `ended`, known
+    /// by its secret (by its name only where the bridge has no secret for it any more). A channel the radio has that was
+    /// never this bridge's is left as it is. The radio's slots are read whenever a channel has none yet.
     fn sync_channels(
         &self,
         bridge: &BridgeInfo,
@@ -213,15 +226,16 @@ impl RadioDriver for MeshCore {
             }
         }
         let numbered: Vec<(&str, [u8; 16])> = channels.iter().copied().filter(|(room, _)| !is_public(room)).collect();
-        let kept = if (before.is_empty() && !numbered.is_empty()) || !ended.is_empty() {
-            let (kept, read) = slots_kept(self, bridge_id, max);
-            whole &= read;
-            kept
+        let is_new = |(room, _): &(&str, [u8; 16])| !before.contains_key(*room);
+        let Slots { kept, read } = if numbered.iter().any(is_new) || !ended.is_empty() {
+            let slots = slots_kept(self, bridge_id, max);
+            whole &= slots.read.len() + 1 >= usize::from(max);
+            slots
         } else {
-            Vec::new()
+            Slots::default()
         };
         let held: Vec<(u8, [u8; 16])> = kept.iter().map(|(slot, _, secret)| (*slot, *secret)).collect();
-        let numbers = slots_for(&numbered, before, &held, max);
+        let numbers = slots_for(&numbered, before, &held, &read, max);
         for (room, secret) in channels {
             let name = room.trim_start_matches("ch:");
             let slot = if is_public(room) {
@@ -263,7 +277,7 @@ impl RadioDriver for MeshCore {
         for (slot, name, secret) in &kept {
             let room = ended.iter().find(|room| {
                 let of = room.trim_start_matches("ch:");
-                of == name || channel_secret(bridge, of) == Some(*secret)
+                channel_secret(bridge, of).map_or(of == name, |of| of == *secret)
             });
             if let Some(room) = room.filter(|_| over.iter().all(|(at, _)| at != slot)) {
                 over.push((*slot, room.as_str()));
@@ -365,7 +379,7 @@ impl dyn RadioDriver {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use moqui_mesh::ChannelRef;
 
@@ -388,19 +402,20 @@ mod tests {
             ("ch:c", SECRET(3)),
             ("ch:d", SECRET(4)),
         );
-        let first = slots_for(&[a, b, c], &HashMap::new(), &[], 8);
+        let all = HashSet::from_iter(1..8);
+        let first = slots_for(&[a, b, c], &HashMap::new(), &[], &all, 8);
         assert_eq!(first, HashMap::from([("ch:a", 1), ("ch:b", 2), ("ch:c", 3)]));
-        let ended = slots_for(&[b, c], &set(&first), &[], 8);
+        let ended = slots_for(&[b, c], &set(&first), &[], &all, 8);
         assert_eq!(ended, HashMap::from([("ch:b", 2), ("ch:c", 3)]));
         // one ended and one mapped at once: the new one waits for no slot, and does not take the ended one's
-        let both = slots_for(&[b, d], &set(&ended), &[], 8);
+        let both = slots_for(&[b, d], &set(&ended), &[], &all, 8);
         assert_eq!(both, HashMap::from([("ch:b", 2), ("ch:d", 1)]));
-        let swapped = slots_for(&[a, d], &set(&both), &[], 8);
+        let swapped = slots_for(&[a, d], &set(&both), &[], &all, 8);
         assert_eq!(swapped, HashMap::from([("ch:a", 3), ("ch:d", 1)]));
         // a radio with no other slot: the new one gets the ended one's at the next look
-        let full = slots_for(&[b, c], &set(&both), &[], 3);
+        let full = slots_for(&[b, c], &set(&both), &[], &all, 3);
         assert_eq!(full, HashMap::from([("ch:b", 2)]));
-        let next = slots_for(&[b, c], &set(&full), &[], 3);
+        let next = slots_for(&[b, c], &set(&full), &[], &all, 3);
         assert_eq!(next, HashMap::from([("ch:b", 2), ("ch:c", 1)]));
     }
 
@@ -412,6 +427,7 @@ mod tests {
             &[("ch:b", SECRET(2)), ("ch:c", SECRET(3)), ("ch:d", SECRET(4))],
             &HashMap::new(),
             &kept,
+            &HashSet::from_iter(1..8),
             8,
         );
         assert_eq!(slots, HashMap::from([("ch:b", 2), ("ch:c", 3), ("ch:d", 4)]));
@@ -419,8 +435,18 @@ mod tests {
             &[("ch:b", SECRET(2)), ("ch:d", SECRET(4))],
             &HashMap::new(),
             &kept[..2],
+            &HashSet::from_iter(1..3),
             3,
         );
         assert_eq!(one_left, HashMap::from([("ch:b", 2), ("ch:d", 1)]));
+        // a slot that was not read is given to no new channel
+        let unread = slots_for(
+            &[("ch:b", SECRET(2)), ("ch:d", SECRET(4))],
+            &HashMap::new(),
+            &kept[1..2],
+            &HashSet::from([2]),
+            8,
+        );
+        assert_eq!(unread, HashMap::from([("ch:b", 2)]));
     }
 }
