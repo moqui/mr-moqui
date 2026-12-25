@@ -1401,9 +1401,11 @@ fn start_share(app: &AppHandle, account: &str, share: &crate::location::ShareAsk
 }
 
 /// The page extended a share sent from this phone: its new end, read from the server with the account's device key, is
-/// agreed to with no question (`LocationShare.extendedHere`), as the person chose it here. Only after a tap of theirs
-/// ([`crate::download_ask`], which the native code says); without one, or when anything else of the share changed, the
-/// phone asks about the later end as about one made elsewhere. Whether it was taken.
+/// agreed to with no question (`LocationShare.extendedHere`), as the person chose it here. What counts as the person's
+/// Extend is a tap of theirs anywhere in the page shortly before ([`crate::download_ask`], which the native code says),
+/// each tap once: the phone does not see which button it was, but the page is the account's server's, which says the
+/// share's end and whom it is with. Without a tap, or when anything else of the share changed, the phone asks about the
+/// later end as about one made elsewhere. Whether it was taken.
 #[tauri::command]
 pub(crate) async fn location_share_extended(
     app: AppHandle,
