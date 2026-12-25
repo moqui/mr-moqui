@@ -14,8 +14,8 @@
 
 //! A session's output kept as an asciicast v2 file (plans/archive/Terminal-Fancy2.md §4.5, D2): a header line, then an `"o"`
 //! event for each piece of output and an `"r"` for each resize, with its time. What is typed is never recorded, and the
-//! terminal's queries (device attributes, cursor and status reports, the color queries) are left out, so a playback
-//! answers nothing. The server's pump writes a session in process, the holder a held one, so a restart of the server
+//! terminal's queries (device attributes, cursor and status reports, the color queries) and what a program copies to the
+//! clipboard are left out, so a playback answers and copies nothing. The server's pump writes a session in process, the holder a held one, so a restart of the server
 //! loses nothing. At its size limit a recording stops. In history mode (the `thread` kind, D10) it keeps rolling
 //! segments of at most [`HISTORY_MAX`] of output in all, the oldest removed first, at code-point edges. Nothing here reads
 //! the factory, so the holder runs it too.
@@ -371,20 +371,21 @@ fn csi_query(params: &[u8], last: u8) -> bool {
     }
 }
 
-/// Whether an OSC with `payload` asks for an answer: a color query (`10;?`, `11;?`, `12;?`, `4;n;?`) or the
-/// clipboard's contents (`52;c;?`).
-fn osc_query(payload: &[u8]) -> bool {
-    payload.ends_with(b";?")
-        && (payload.starts_with(b"10;")
-            || payload.starts_with(b"11;")
-            || payload.starts_with(b"12;")
-            || payload.starts_with(b"4;")
-            || payload.starts_with(b"52;"))
+/// Whether an OSC with `payload` is for the terminal as it was written and not one it is shown again: a color query
+/// (`10;?`, `11;?`, `12;?`, `4;n;?`), or the clipboard's (`52;`), its contents asked for or written.
+fn osc_of_its_time(payload: &[u8]) -> bool {
+    payload.starts_with(b"52;")
+        || (payload.ends_with(b";?")
+            && (payload.starts_with(b"10;")
+                || payload.starts_with(b"11;")
+                || payload.starts_with(b"12;")
+                || payload.starts_with(b"4;")))
 }
 
-/// `bytes` without the terminal's queries ([`csi_query`], [`osc_query`]): the bytes kept, and the end of `bytes` held
+/// `bytes` without the terminal's queries and copies ([`csi_query`], [`osc_of_its_time`]): the bytes kept, and the end of `bytes` held
 /// back when a sequence is not finished there (none when `whole`, where an unfinished sequence is kept as it is). The
-/// ring's replay to a new window takes them out too: an answer to an old query, typed into the program, is garbage.
+/// ring's replay to a new window takes them out too: an answer to an old query, typed into the program, is
+/// garbage, and an old copy would take the place of what the user has copied since.
 pub(crate) fn strip_queries(bytes: &[u8], whole: bool) -> (Vec<u8>, &[u8]) {
     let mut kept = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -442,7 +443,7 @@ pub(crate) fn strip_queries(bytes: &[u8], whole: bool) -> (Vec<u8>, &[u8]) {
                     }
                     return (kept, &bytes[start..]);
                 };
-                if !osc_query(&bytes[at + 2..payload_end]) {
+                if !osc_of_its_time(&bytes[at + 2..payload_end]) {
                     kept.extend_from_slice(&bytes[start..after]);
                 }
                 at = after;

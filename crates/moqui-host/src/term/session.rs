@@ -1650,8 +1650,8 @@ impl Pump {
     }
 }
 
-/// The kept output of a replay without the terminal's queries (plans/archive/Terminal-Fancy2.md §4.5): a new window's terminal
-/// would answer an old query, and the answer, typed into the program, is garbage.
+/// The kept output of a replay without the terminal's queries and what programs copied
+/// ([`super::record::strip_queries`]): a new window's terminal would answer an old query, and copy an old copy again.
 fn without_queries(kept: &[u8]) -> Vec<u8> {
     #[cfg(all(feature = "devtools", unix))]
     {

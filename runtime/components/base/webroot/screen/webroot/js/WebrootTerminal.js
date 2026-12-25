@@ -27,7 +27,8 @@
  * replays when it is shown again.
  *
  * A link a session writes (OSC 8) opens in a new tab when it is a web link or a path of this site. Text it copies (a
- * mouse drag, OSC 52) goes to the clipboard, or to a dialog to copy by hand where the browser refuses. xterm.js and its
+ * mouse drag, OSC 52) goes to the clipboard, or to a dialog to copy by hand where the browser refuses; not in a window
+ * that watches, nor from what a window is shown again as it attaches. xterm.js and its
  * addons load on the first session. The keys of the terminal's own actions (Ctrl+Shift chords, moqui.keymap) are
  * passed over by xterm.js, so the shell's keymap gets them.
  *
@@ -147,10 +148,12 @@
     }
 
     // A copy from the session (a drag selects text, OSC 52 "c;<base64>"): to the clipboard, which a browser allows shortly
-    // after the mouse release that ended the drag, on a secure page or localhost; else the dialog to copy by hand.
-    function onCopy(data) {
+    // after the mouse release that ended the drag, on a secure page or localhost; else the dialog to copy by hand. It is
+    // for the window that types: one that watches keeps its user's clipboard, and what is drawn again as a window attaches
+    // was copied when it was new. No control character but a line's end and a tab goes with the text.
+    function onCopy(session, data) {
         const at = data.indexOf(";");
-        if (at < 0) return true;
+        if (at < 0 || session.viewer || session.replaying) return true;
         let text;
         try {
             const bytes = Uint8Array.from(atob(data.slice(at + 1)), (ch) => ch.charCodeAt(0));
@@ -158,7 +161,7 @@
         } catch (e) {
             return true;
         }
-        copyText(text);
+        copyText(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ""));
         return true;
     }
 
@@ -317,11 +320,18 @@
         if (vm.$q && vm.$q.notify) vm.$q.notify({ type: "negative", message: (err && err.errors) || String(err) });
     }
 
+    // What an attached window is shown again comes between the server's `attached` and its first `state` (or `ended`): over
+    // once the terminal has drawn it.
+    function replayed(session) {
+        if (session.replaying) session.term.write("", () => { session.replaying = false; });
+    }
+
     function onControl(session, message) {
         const info = state.sessions[session.key];
         if (message.type === "attached") {
             session.attached = true;
             session.everAttached = true;
+            session.replaying = true;
             session.viewer = !!message.viewer;
             Object.assign(view(session.key), { watching: session.viewer, takenAway: false, owner: message.owner || "" });
             if (message.reset) {
@@ -347,6 +357,7 @@
                 takenAway: session.viewer && message.reason !== "shared to watch" });
             if (!session.viewer) fit(session);
         } else if (message.type === "state") {
+            replayed(session);
             sizeToSession(session, message.cols, message.rows);
             if (info && Array.isArray(message.viewers)) info.viewers = message.viewers;
             if (info && message.recording !== undefined) info.recording = !!message.recording;
@@ -359,6 +370,7 @@
                 if (message.unseen !== undefined) info.unseen = message.unseen;
             }
         } else if (message.type === "ended") {
+            replayed(session);
             if (info) Object.assign(info, { state: "ended", exitStatus: message.status, reason: message.reason });
         }
     }
@@ -840,7 +852,7 @@
                 session.search = new root.SearchAddon.SearchAddon();
                 term.loadAddon(session.search);
             }
-            term.parser.registerOscHandler(52, onCopy);
+            term.parser.registerOscHandler(52, (data) => onCopy(session, data));
             term.attachCustomKeyEventHandler((event) => {
                 // copy and paste (§9.5): Ctrl+Shift+C copies a selection, Ctrl+Shift+V pastes; the program gets neither
                 if (event.type === "keydown" && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {

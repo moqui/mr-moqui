@@ -28,6 +28,9 @@ fn the_terminals_queries_are_left_out_and_a_split_one_waits_for_its_end() {
     );
     assert_eq!(kept, b"a b c d e\x1b[31mred\x1b]0;title\x07");
     assert!(rest.is_empty());
+    // what a program copied to the clipboard is not copied again
+    let (kept, _) = strip_queries(b"f\x1b]52;c;aGk=\x07 g\x1b]52;c;?\x1b\\ h\x1b]8;;/x\x07", true);
+    assert_eq!(kept, b"f g h\x1b]8;;/x\x07");
     let (kept, rest) = strip_queries(b"ok\x1b[3", false);
     assert_eq!((kept.as_slice(), rest), (&b"ok"[..], &b"\x1b[3"[..]));
     let (kept, rest) = strip_queries(b"ok\x1b[3", true);
