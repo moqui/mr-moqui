@@ -285,8 +285,8 @@ apps session cannot be driven.
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
-  them and nothing else). A session opened with such a key keeps its scope: `apps` and the command line in it have no
-  sealed permission but the terminal's own.
+  them and nothing else). They open no session: a key made for the terminal acts in the sessions it drives with the
+  rights those were opened with, so give one only to a program that may do what those sessions may.
 - **What a wait matches.** Only what came after the last input a program sent: a pattern on the output since then, a
   prompt marked since then, so a quick command that ended before its wait counts, and the end marker of the command
   before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. A
