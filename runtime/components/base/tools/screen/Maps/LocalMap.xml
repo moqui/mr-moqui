@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         its type, gzipped as stored when the client takes it (Content-Encoding gzip) or decompressed, a strong ETag of the
         revision and the tile (304 for If-None-Match), Cache-Control private for resource-facade@pinned-max-age, immutable;
         no such tile is 204 for vector tiles (an empty tile) and 404 for images. -->
-    <transition name="tile" method="get" read-only="true">
+    <transition name="tile" allow-extra-path="true" method="get" read-only="true">
         <actions><script><![CDATA[
             const extra = Array.from(sri.getScreenUrlInfo().extraPathNameList || []).map(String)
             const header = name => String(ec.web.request?.getHeader(name) ?? '')
@@ -141,7 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         (MapSourceServices.get#ProviderAsset: one of the provider's layers offered to them, outside requests on, a path its
         last test recorded) and asks the provider's origin with its key added on the server, never returned. Always
         Cache-Control private. A proxy hides the user's address from the provider, not the area they view. -->
-    <transition name="providerProxy" method="get" read-only="true">
+    <transition name="providerProxy" allow-extra-path="true" method="get" read-only="true">
         <actions><script><![CDATA[
             const extra = Array.from(sri.getScreenUrlInfo().extraPathNameList || []).map(String)
             const out = ec.service.sync().name('org.moqui.maps.MapSourceServices.get#ProviderAsset')

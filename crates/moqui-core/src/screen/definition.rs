@@ -350,6 +350,8 @@ pub struct TransitionDef {
     pub authz_explicit: bool,
     pub parameters: Vec<ParameterDef>,
     pub path_parameters: Vec<String>,
+    /// The transition reads the path names after its own (`allow-extra-path`), however many ([`Self::takes_path_names`]).
+    pub allow_extra_path: bool,
     pub condition: Option<Condition>,
     /// The `service-call` shortcut, compiled on its own. Its script returns when the call leaves an
     /// error, and that return must not skip [`Self::actions`].
@@ -430,6 +432,7 @@ impl TransitionDef {
             authz_explicit: true,
             parameters: Vec::new(),
             path_parameters: Vec::new(),
+            allow_extra_path: false,
             condition: None,
             service_actions: None,
             actions: None,
@@ -444,6 +447,19 @@ impl TransitionDef {
             error_response: None,
             implicit,
         }
+    }
+
+    /// Whether a request may name `count` path names after the transition's: any number when it says it reads them
+    /// (`allow-extra-path`), else one for each `path-parameter`, and one, a form of the screen, for the `actions` every
+    /// screen has. Another is no page of the transition's: answered as if it were, a cache could take the answer for the
+    /// file the path names (OWASP ASVS 14.2.5), and a rule or limit on the path would not match it (SEC-WEB-81).
+    pub fn takes_path_names(&self, count: usize) -> bool {
+        self.allow_extra_path
+            || count
+                <= self
+                    .path_parameters
+                    .len()
+                    .max((self.implicit == Implicit::Actions).into())
     }
 
     /// The methods a transition of method `any` runs for: with `method="any"` written, as the REST transitions that
@@ -571,6 +587,7 @@ impl TransitionDef {
                 .filter_map(|parameter| parameter.attribute("name"))
                 .filter(|text| !text.is_empty())
                 .collect(),
+            allow_extra_path: node.attribute_is("allow-extra-path", "true"),
             condition,
             service_actions,
             actions,

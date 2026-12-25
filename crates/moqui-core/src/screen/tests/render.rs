@@ -3638,7 +3638,7 @@ fn the_menu_data_of_a_proposed_path_runs_its_actions_locked() {
     write(
         "Root.xml",
         r#"<screen require-authentication="false">
-    <transition name="menuData" read-only="true"><actions><script><![CDATA[
+    <transition name="menuData" read-only="true" allow-extra-path="true"><actions><script><![CDATA[
         const menuDataList = sri.getMenuData(sri.getScreenUrlInfo().extraPathNameList)
         if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
     ]]></script></actions><default-response type="none"/></transition>

@@ -28,7 +28,7 @@ fn screen_authz_conf() -> &'static str {
 
 /// A root screen with the `menuData` transition of webroot.xml.
 const ROOT: &str = r#"<screen require-authentication="false">
-    <transition name="menuData" read-only="true"><actions><script><![CDATA[
+    <transition name="menuData" read-only="true" allow-extra-path="true"><actions><script><![CDATA[
         const menuDataList = sri.getMenuData(sri.getScreenUrlInfo().extraPathNameList)
         if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
     ]]></script></actions><default-response type="none"/></transition>
