@@ -399,7 +399,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 14 | Payments: a lost answer of a capture, void or refund, and one authorization a payment | merged 2026-12-24 |
 | 15 | Orders: a new card through the processor's vault (O12) | merged 2026-12-24: each entry has a customer record of its own at the gateway; PayTrace's fields stay off in production until they have a host name of their own; sandbox checks in Testing-Needed |
 | 16 | Security: encrypted fields (a card's number, an account's code and PIN) left out of service answers | the application part and Marble's account codes (O14) merged 2026-12-23; the framework part and O16 merged 2026-12-24 |
-| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | built, with one order of locks for an order's records; reviewed, fixes in the works |
+| 17 | Quantity: what the reviews of 13 found that master has too: supplier returns without the line's discount, order discounts on returns, deadlocks | merged 2026-12-24, with one order of locks for an order's records; one follow-up on a cancel beside a capture is in work |
 | 18 | Orders: an approved order changes only by a proposal in Marble and over REST too (O13) | merged 2026-12-24, with Un-approve (O15) |
 
 Batch 12 was added on 2026-12-23 at the user's request, from the review of batch 3: cancelling part of an order line lowers its

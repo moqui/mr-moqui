@@ -314,6 +314,65 @@ fn a_fetch_and_its_record_need_no_transaction_to_last() {
     assert!(!left.exists());
 }
 
+/// An import has no transaction while it fetches and scans, so a scan may take longer than one would have; what it writes
+/// is in one of its own, or in its caller's, whose failure takes it along.
+#[test]
+fn an_import_needs_no_transaction_for_its_scan() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let scanner = StandIn::start().unwrap();
+    let fixture = scanned_fixture("malware-import", &scanner);
+    let services = moqui_core::context::framework_dir().join("service/org/moqui/git/GitServices.xml");
+    {
+        let _entered = fixture.context.enter();
+        let failures = moqui_core::service::lint(&[services]).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let home = fixture.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let url = source(&fixture, &home, "source", "ordinary");
+    define(&fixture, "copy", "db");
+    define(&fixture, "undone", "db");
+    let import = |id: &str, options: &moqui_core::service::call::CallOptions| {
+        let parameters = [
+            ("repositoryId".to_string(), Value::string(id)),
+            ("source".to_string(), Value::string(&url)),
+            ("trustedSource".to_string(), Value::Bool(true)),
+        ]
+        .into();
+        let name = "org.moqui.git.GitServices.import#GitRepository";
+        let out = moqui_core::service::call::sync_with(name, &parameters, options);
+        let errors = fixture.context.message().errors_text().join("; ");
+        fixture.context.message().clear();
+        (out, errors)
+    };
+    let main = "refs/heads/main";
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        scanner.slow(Duration::from_millis(1200));
+        let options = moqui_core::service::call::CallOptions {
+            timeout: Some(Duration::from_secs(1)),
+            ..Default::default()
+        };
+        let (out, errors) = import("copy", &options);
+        assert!(errors.is_empty(), "{errors}");
+        assert!(out.unwrap().contains_key("headCommitId"));
+        scanner.slow(Duration::ZERO);
+        let transactions = fixture.entity.transactions_for(crate::GIT_REPOSITORY).unwrap();
+        let ran = transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+            let (_, errors) = import("undone", &Default::default());
+            assert!(errors.is_empty(), "{errors}");
+            Err::<(), _>(moqui_lib::error::Error::new("the caller's own work fails"))
+        });
+        assert!(ran.is_err());
+    }
+    assert!(head_of(&fixture, "copy", main).is_some());
+    assert_eq!(head_of(&fixture, "undone", main), None);
+}
+
 #[test]
 fn an_lfs_object_that_is_refused_is_not_kept() {
     let scanner = StandIn::start().unwrap();
