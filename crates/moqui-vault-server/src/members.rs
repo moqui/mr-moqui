@@ -360,6 +360,20 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
     if recovery {
         vault.set("recoveryOn", Value::string("Y"));
     }
+    // what the vault holds counts for its owner, who can no longer manage it: the manager who demoted them has it, as after
+    // a removal, or another manager when they demoted themselves
+    let mut handed = String::new();
+    if member.role != Role::Manage && field(&vault, "ownerUserId") == member.user_id {
+        let managers: Vec<&str> = crate::recovery::people(&entry)
+            .filter(|m| m.role == Role::Manage)
+            .map(|m| m.user_id.as_str())
+            .collect();
+        let owner = managers.iter().find(|user| **user == me).or(managers.first());
+        if let Some(owner) = owner {
+            vault.set("ownerUserId", Value::string(*owner));
+            handed = format!("; the vault is {owner}'s now");
+        }
+    }
     bump_revision(facade, &mut vault)?;
     events::write(
         facade,
@@ -372,7 +386,7 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
             detail: Some(if recovery {
                 "recovery turned on".to_string()
             } else {
-                format!("role {}", member.role.as_str())
+                format!("role {}{handed}", member.role.as_str())
             }),
             ..Event::default()
         },

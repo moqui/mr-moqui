@@ -511,3 +511,39 @@ fn a_removed_owners_vault_goes_to_the_manager_who_removed_them() {
     let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
     assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
 }
+
+/// An owner who no longer manages their vault hands it to the manager who demoted them, as a removal does.
+#[test]
+fn a_demoted_owners_vault_goes_to_the_manager_who_demoted_them() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "manage")]);
+    open_vault(&mut bob, &vault_id).unwrap();
+    let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["vault"]["ownerUserId"], json!("alice"));
+    let checks = bob.checks();
+    let members = json!([alice.member("write"), bob.member("manage")]);
+    let entry = bob
+        .op(
+            json!({ "op": "key_version_next", "entries": vault["entries"], "key_checks": checks, "members": members,
+                    "version": 1, "revision": 2 }),
+        )
+        .unwrap();
+    let to = |client: &Client| {
+        json!({ "op": "vault_key_wrap_member", "vault_id": vault_id, "key_version": 1, "member_user_id": client.user,
+                "member_key_id": client.key_id, "member_public": client.public, "key_checks": checks })
+    };
+    let (to_alice, to_bob) = (to(&alice), to(&bob));
+    let wrap = bob.op(to_alice).unwrap();
+    let rewrap = bob.op(to_bob).unwrap();
+    bob.call(
+        "add#VaultMember",
+        json!({ "vaultId": vault_id, "expectedRevision": vault["vault"]["revision"], "entry": entry, "wrap": wrap,
+                "rewraps": [rewrap] }),
+    )
+    .unwrap();
+    let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
+}
