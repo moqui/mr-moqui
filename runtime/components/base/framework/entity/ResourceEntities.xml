@@ -860,6 +860,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_SHARE_USER"><index-field name="userId"/></index>
         <index name="RES_SHARE_TOKEN"><index-field name="linkTokenHash"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Drive#dp275 -->
     <entity entity-name="ResourceShareDecline" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A user's own answer no to a share made with one of their groups or their party (decline#Share): it gives
             that user nothing, and the others what it gave. With no declinedDate they accepted it since.</description>
