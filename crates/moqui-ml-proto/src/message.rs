@@ -242,6 +242,10 @@ pub struct Status {
     pub queued: Vec<Queued>,
     pub memory: Memory,
     pub devices: Vec<DeviceInfo>,
+    /// How the system holds the helper to its directories and from new sockets, in words for an administrator; absent
+    /// from a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -19,7 +19,7 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   keep the engine in their own process (`moqui_client::speech`).
 - **The helper reads models and scripts, and writes only its caches** (`src/sandbox.rs`). Once configured, before
   its first session, it holds its process with Landlock (Linux; on a kernel before Landlock's ABI 8 not the threads a GPU
-  driver has started by then) to:
+  driver has started by then, which its log, its status and System › LLM › Built-in say) to:
   - **reading**, never executing: the models (`ml@models-location`, `ml@model-roots`, and each catalog model's own
     files location, `LlmLocalModel.filesLocation`, resolved and checked by the server, each kept only while it still
     resolves to itself), the components' script libraries and model scripts, its own executable file (not the
@@ -149,7 +149,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 | `ask_fit` → `fit` | server → helper | model, need → `fits`, `tight`, `too-large` |
 | `ask_place` → `placed` | server → helper | spec → fit, device, need, free, total, note, plan |
 | `unload` → `unloaded` | server → helper | model → sessions unloaded |
-| `ask_status` → `status` | server → helper | loaded, queued, memory, devices |
+| `ask_status` → `status` | server → helper | loaded, queued, memory, devices, and how its process is held (`held`, below; absent from an older helper) |
 | `log` | helper | a model script's `ec.logger` line: level, model, text |
 | `error` | either | a message not read or not served, with its call when it named one |
 | `shutdown` | server | |

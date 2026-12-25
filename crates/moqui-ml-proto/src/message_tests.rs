@@ -401,6 +401,7 @@ fn every_message_round_trips() {
             }],
             memory,
             devices: vec![device],
+            held: Some("held to its directories".to_string()),
         }),
         Body::Log(LogRecord {
             level: LogLevel::Warn,

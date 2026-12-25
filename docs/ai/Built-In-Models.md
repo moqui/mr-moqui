@@ -985,7 +985,9 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   which a caller may try again, every session it held is closed (a live transcription's next push answers the same),
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
   minute). The next call opens its session in the new helper; a model loads there again at its first use.
-- **Confined** (Linux): once configured, before its first session, the helper holds itself with
+- **Confined** (Linux): once configured, before its first session, the helper holds itself (every thread of it; on a
+  kernel before Landlock's ABI 8 not the threads a GPU driver started at its hello; the
+  Built-in page says which) with
   Landlock to reading the models (`ml@models-location`, `ml@model-roots`, each catalog model's own files location),
   the components' script libraries and model
   scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
