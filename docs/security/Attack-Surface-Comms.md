@@ -433,7 +433,9 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
 - **Failed digests block the source.** `authFailureLimit` failures in `authFailureWindowSeconds` from one address
   block it for `authBlockSeconds`: its SIP datagrams and stream messages are
   dropped before a transaction is made, no SIP answer is sent (a STUN Binding request on the UDP port is still
-  answered, and its TCP and TLS connections stay open within the connection caps), and the block is kept in
+  answered, as is a UDP datagram that reads as a request but is malformed: rsipstack answers it 400 itself, before the
+  block and the source's rate are asked, one short answer to one datagram; its TCP and TLS connections stay open within
+  the connection caps), and the block is kept in
   `VoiceAuthFailure` across
   restarts (the engine counts failures in memory and writes only the block). The blocks an edge node's engine reports
   are kept as `edge:<address>` rows apart from the local engines', never handed to them, removed once ended and
