@@ -1275,7 +1275,7 @@ fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(Vec<u8>, bool), 
     let waited = nesting::waiting(doc);
     let applied = nesting.apply_taken(doc, checked, &mut taken);
     // counted also when nothing shows of it yet ([`nesting::waiting`])
-    let more = !taken.is_empty() || nesting::waiting(doc) > waited;
+    let more = !taken.is_empty() || nesting::waiting(doc) != waited;
     if more {
         room.state_bytes = room.state_bytes.saturating_add(update.len());
         room.touched();

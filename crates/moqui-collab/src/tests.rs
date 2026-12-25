@@ -1253,11 +1253,30 @@ fn an_update_the_board_holds_already_counts_for_nothing() {
     let whole = document.transact().encode_state_as_update_v1(&StateVector::default());
     assert!(super::apply(&key, "again", &whole).unwrap().is_empty());
     {
-        let mut room = super::lock(&room);
+        let room = super::lock(&room);
         assert!(room.unsaved.is_empty() && room.dirty.is_none());
         assert_eq!(room.state_bytes, counted);
-        room.touched();
     }
+    // the same of one that waits for another: it counts once, and one more that waits counts too
+    let drawn = ["one", "two", "six"].map(|background| {
+        let scene = json!({"type":"excalidraw","elements":[],"appState":{"viewBackgroundColor":background}});
+        board_edit(&document, &scene)
+    });
+    let counts = |update: &[u8]| {
+        assert!(super::apply(&key, "again", update).unwrap().is_empty());
+        let mut room = super::lock(&room);
+        let marked = (
+            room.dirty.take().is_some(),
+            !std::mem::take(&mut room.unsaved).is_empty(),
+        );
+        assert_eq!(marked.0, marked.1);
+        marked.0
+    };
+    assert_eq!(
+        [1, 1, 2, 2, 1].map(|at| counts(&drawn[at])),
+        [true, false, true, false, false]
+    );
+    super::lock(&room).touched();
     super::leave_as(&key, Some("again"));
     super::tick();
     let _ = super::take_events();

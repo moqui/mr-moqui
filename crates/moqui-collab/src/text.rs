@@ -487,7 +487,7 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, 
     let waited = crate::nesting::waiting(&room.doc);
     let applied = nesting.apply_taken(&room.doc, checked, &mut taken);
     // counted also when yrs stopped part way, or nothing shows of it yet; not what the document held already
-    if !taken.is_empty() || crate::nesting::waiting(&room.doc) > waited {
+    if !taken.is_empty() || crate::nesting::waiting(&room.doc) != waited {
         let size = update.len();
         room.state_bytes = room.state_bytes.saturating_add(size);
         TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);

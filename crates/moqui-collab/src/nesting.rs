@@ -460,15 +460,13 @@ impl Nesting {
     }
 }
 
-/// The bytes of what `doc` keeps waiting for an update it did not get: items, and deletions of items it does not have. They
+/// What `doc` keeps waiting for an update it did not get, written out: items, and deletions of items it does not have. They
 /// are in memory and in its state as it is written, and an update that only adds to them changes nothing one sees.
-pub(crate) fn waiting(doc: &Doc) -> usize {
+pub(crate) fn waiting(doc: &Doc) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
     let txn = doc.transact();
     let store = txn.store();
-    let items = store
-        .pending_update()
-        .map_or(0, |pending| pending.update.encode_v1().len());
-    items + store.pending_ds().map_or(0, |deleted| deleted.encode_v1().len())
+    let items = store.pending_update().map(|pending| pending.update.encode_v1());
+    (items, store.pending_ds().map(Encode::encode_v1))
 }
 
 /// Refuse `items` that skip clocks past the document's `state` for a client: yrs would put a hole before them, which a
