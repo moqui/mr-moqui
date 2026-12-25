@@ -297,6 +297,7 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
     assert!(probe.input.starts_with(&probe.dirs.inputs[0]));
     assert!(!probe.input.starts_with(&*source.parent().unwrap().to_string_lossy()));
     assert_eq!(probe.dirs.max_input_bytes, Some(1024 * 1024));
+    assert!(probe.dirs.max_output_bytes.is_some());
     assert_eq!(scratch.jobs_left(), 0);
 }
 

@@ -279,6 +279,10 @@ pub struct JobDirs {
     /// The most bytes an input may be (`media@max-input-mb`): the helper refuses a larger one. None: no limit said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input_bytes: Option<u64>,
+    /// The most bytes the job's output may have: the helper writes none past them and answers `unsupported`. None: no
+    /// limit said. A helper that does not know it writes on, and the server ends the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_bytes: Option<u64>,
 }
 
 impl JobDirs {

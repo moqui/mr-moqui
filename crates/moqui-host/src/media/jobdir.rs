@@ -116,12 +116,13 @@ impl JobDir {
         self
     }
 
-    /// The job's directories as the helper is told them, with the most bytes of an input.
+    /// The job's directories as the helper is told them, with the most bytes of an input and of the output.
     pub(crate) fn dirs(&self) -> JobDirs {
         JobDirs {
             inputs: vec![text(&self.inputs)],
             work: text(&self.work),
             max_input_bytes: Some(self.max_input),
+            max_output_bytes: (self.max_output < u64::MAX).then_some(self.max_output),
         }
     }
 

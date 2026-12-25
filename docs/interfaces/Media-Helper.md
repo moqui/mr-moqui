@@ -75,8 +75,9 @@ Each line is checked after it is read and refused as a field error when it break
   error of a job carries it. The helper runs one job at a time; a second while one runs is answered `busy`. The server
   runs a pool of helpers (`media@workers`).
 - **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source), `work`, the
-  job's own directory, read and written, and `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
-  the helper refuses a larger one). Each directory is absolute, with no `..`, not the root, and inside one of the
+  job's own directory, read and written, `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
+  the helper refuses a larger one), and `max_output_bytes`, the most the job may write (the helper writes no byte past it,
+  leaves no file and answers `unsupported`; the server looks at the directory's size too as the job runs). Each directory is absolute, with no `..`, not the root, and inside one of the
   helper's roots.
 - **The helper opens inputs itself** through FFmpeg's custom I/O, so no path reaches FFmpeg, and writes an output to
   a temporary name in the work directory and renames it when done. An MP4 is written without faststart (its index at
