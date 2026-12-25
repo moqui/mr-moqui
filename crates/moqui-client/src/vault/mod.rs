@@ -27,8 +27,10 @@
 //!   removal, when another account becomes current, and on the host's word (the device's sleep or screen lock, the
 //!   phone's activity leaving the screen).
 //! - **Rollback memory** (decision (d) of §9): the highest key version, revision and member-list hash accepted for each
-//!   vault are kept here and handed to the module in place of the page's, and the highest revision seen of each item
-//!   ([`seen`]): `item_open` of a lower revision is refused, and `revisions_seen` tells a list's. Never lowered.
+//!   vault are kept here and handed to the module in place of the page's, and so is the highest revision of each item
+//!   opened ([`seen`]), as it is sealed in the item's body and not as the server's row names it: an older body is
+//!   refused, and `revisions_seen` tells a list's. Never lowered; a refusal says how the person starts it again after
+//!   the server was restored from a backup ([`SEEN_AGAIN`]).
 //! - **Device memory** (§3.5): on the user's word, the open personal key wrapped for a time the user chooses, at most
 //!   [`MAX_MEMORY_MINUTES`] and what the server allows, under a key made of two halves: the device's, in the host's key
 //!   store ([`memory`]), and the server record's secret, which the server hands out only while the record is live
@@ -78,8 +80,20 @@ const CHAIN_OPS: [&str; 6] = [
     "recovery_rekey",
 ];
 
-/// The ops that open an item, whose revision (when the page names it) is checked against the highest seen.
-const ITEM_OPS: [&str; 3] = ["item_open", "item_summary", "item_otp"];
+/// The ops that open an item, whose body's revision is checked against the highest opened before, and the one that
+/// seals its next, which is above it.
+const ITEM_OPS: [&str; 5] = ["item_open", "item_summary", "item_otp", "passkey_assert", "item_seal"];
+
+/// The module's refusals of what is older than the app has seen.
+const OLDER_REFUSALS: [&str; 3] = [
+    moqui_vault::ops::OLDER_ITEM,
+    moqui_vault::keyversion::OLDER_CHAIN,
+    moqui_vault::keyversion::OTHER_CHAIN,
+];
+/// What such a refusal adds: the server may have been restored from a backup, which only the person can know, and the
+/// app starts its memory again when they take the account off and add it.
+pub const SEEN_AGAIN: &str = "(if the server was restored from a backup, remove this account from the app and add it \
+                              again: the app then forgets what it saw)";
 
 /// The ops a page makes on a timer, not on the user's word: they do not count as use, so a list of one-time codes left
 /// open still locks at the idle time.
@@ -335,7 +349,9 @@ impl Vaults {
             _ => {}
         }
         let chain_vault = CHAIN_OPS.contains(&op).then(|| vault_of(&args)).flatten();
-        let item = ITEM_OPS.contains(&op).then(|| item_of(&args)).flatten();
+        let item = (ITEM_OPS.contains(&op) && moqui_vault::ops::is_current(&args))
+            .then(|| item_of(&args))
+            .flatten();
         {
             let _seen = moqui_lib::sync::lock(&self.seen_lock);
             let seen = seen::load(&self.dir, account);
@@ -343,11 +359,8 @@ impl Vaults {
                 // the app's memory, never the page's, which the server's code could have set
                 args["remembered"] = kept.clone();
             }
-            if let Some((vault, item, revision)) = &item {
-                let kept = seen.items.get(vault).and_then(|items| items.get(item)).copied();
-                if kept.is_some_and(|kept| kept > *revision) {
-                    return Err("refused: an older revision of the item than one already seen".to_string());
-                }
+            if let Some((vault, item)) = &item {
+                args["seen_revision"] = json!(seen.item(vault, item));
             }
         }
         args["op"] = Value::String(op.to_string());
@@ -384,6 +397,9 @@ impl Vaults {
             {
                 return Err(format!("{error} {LOCKED_BY_APP}"));
             }
+            if OLDER_REFUSALS.iter().any(|older| error == format!("refused: {older}")) {
+                return Err(format!("{error} {SEEN_AGAIN}"));
+            }
             return Err(error.to_string());
         }
         let result = parsed["result"].take();
@@ -396,37 +412,42 @@ impl Vaults {
             if let Some(order) = seen::order(remembered) {
                 // read again under the lock: another call may have kept a higher one since, which stays
                 self.change_seen(account, |seen| {
-                    let kept = seen.vaults.get(&vault).and_then(seen::order);
-                    if kept.is_none_or(|kept| order >= kept) {
-                        seen.vaults.insert(vault.clone(), remembered.clone());
+                    let kept = seen.vaults.get(&vault);
+                    if kept == Some(remembered) || kept.and_then(seen::order).is_some_and(|kept| order < kept) {
+                        return false;
                     }
+                    seen.vaults.insert(vault.clone(), remembered.clone());
+                    true
                 });
             }
         }
-        if let Some((vault, item, revision)) = item {
+        if let (Some((vault, item)), Some(revision)) = (item, result["revision"].as_u64()) {
             self.change_seen(account, |seen| seen.raise(&vault, &item, revision));
         }
         Ok(result)
     }
 
-    /// Load what `account` has seen, change it, and keep it, under the one lock.
-    fn change_seen(&self, account: &str, change: impl FnOnce(&mut seen::Seen)) {
+    /// Load what `account` has seen, change it, and keep it when `change` says it changed, under the one lock.
+    fn change_seen(&self, account: &str, change: impl FnOnce(&mut seen::Seen) -> bool) {
         let _seen = moqui_lib::sync::lock(&self.seen_lock);
         let mut seen = seen::load(&self.dir, account);
-        change(&mut seen);
+        if !change(&mut seen) {
+            return;
+        }
         if let Err(err) = seen::save(&self.dir, account, &seen) {
             tracing::error!("What this app has seen of a vault was not kept: {err}");
         }
     }
 
-    /// The items of a list whose revision is lower than one seen before (`older`), and the highest of each kept.
-    fn revisions_seen(&self, account: &str, args: &Value) -> Result<Value, String> {
+    /// The items of a list whose row names a lower revision than the highest body opened here (`older`). The rows are
+    /// the server's word, so nothing of them is kept; an item's row is never behind its body.
+    pub(super) fn revisions_seen(&self, account: &str, args: &Value) -> Result<Value, String> {
         let vault = args["vault_id"]
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or("vault_id is required")?;
         let _seen = moqui_lib::sync::lock(&self.seen_lock);
-        let mut seen = seen::load(&self.dir, account);
+        let seen = seen::load(&self.dir, account);
         let mut older = Vec::new();
         for row in args["items"].as_array().map(Vec::as_slice).unwrap_or_default() {
             let (Some(id), Some(revision)) = (row["item_id"].as_str(), row["revision"].as_u64()) else {
@@ -434,11 +455,8 @@ impl Vaults {
             };
             if seen.item(vault, id).is_some_and(|kept| kept > revision) {
                 older.push(Value::String(id.to_string()));
-            } else {
-                seen.raise(vault, id, revision);
             }
         }
-        seen::save(&self.dir, account, &seen)?;
         Ok(json!({ "older": older }))
     }
 
@@ -864,12 +882,11 @@ fn vault_of(args: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The vault, item and revision an item op names, when the page gives the revision.
-fn item_of(args: &Value) -> Option<(String, String, u64)> {
+/// The vault and item an item op names.
+fn item_of(args: &Value) -> Option<(String, String)> {
     let vault = args["vault_id"].as_str().filter(|id| !id.is_empty())?;
     let item = args["item_id"].as_str().filter(|id| !id.is_empty())?;
-    let revision = args["revision"].as_u64()?;
-    Some((vault.to_string(), item.to_string(), revision))
+    Some((vault.to_string(), item.to_string()))
 }
 
 /// The sweep's period.

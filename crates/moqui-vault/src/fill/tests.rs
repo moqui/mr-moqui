@@ -348,8 +348,22 @@ fn a_site_is_taken_only_from_a_known_browser() {
     let bank = vec![ItemUri::new("https://bank.example", Match::Domain)];
     let evil_app = vec![ItemUri::new(app_uri("com.evil.app", APP_CERT).unwrap(), Match::Domain)];
     let items = vec![bank, evil_app];
-    let in_chrome = for_request("com.android.chrome", &chrome, Some("login.bank.example"), None, &items);
-    assert_eq!(in_chrome.iter().map(|c| c.item).collect::<Vec<_>>(), [0]);
+    // only a stated https is taken as https: with no scheme the item is offered with the warning, and on http not at all
+    let in_chrome = |scheme: Option<&str>| {
+        for_request(
+            "com.android.chrome",
+            &chrome,
+            Some("login.bank.example"),
+            scheme,
+            &items,
+        )
+        .iter()
+        .map(|c| (c.item, c.insecure))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(in_chrome(Some("https")), [(0, false)]);
+    assert_eq!(in_chrome(None), [(0, true)]);
+    assert_eq!(in_chrome(Some("http")), []);
     // the evil app says it shows the bank: it gets its own item, never the bank's
     let certs = vec![APP_CERT.to_string()];
     let evil = for_request("com.evil.app", &certs, Some("bank.example"), None, &items);

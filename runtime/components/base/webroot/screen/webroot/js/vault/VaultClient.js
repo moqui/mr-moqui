@@ -62,10 +62,11 @@
             this.native = nativeVault();
             this.nativeReady = false;
             this.reload = o.reload || (() => global.location.reload());
-            // the highest revision seen of each item: the app keeps it; a browser in this client, and in localStorage per user
-            // (options.userId) and vault, so a page loaded anew keeps it too (§3.12)
+            // the highest revision of each item opened, as its body holds it: the app keeps it; a browser in this client, and in
+            // localStorage per user (options.userId) and vault, so a page loaded anew keeps it too (§3.12)
             this.revisions = new Map();
             this.userId = o.userId || "";
+            if (!this.native && this.userId && global.addEventListener) global.addEventListener("storage", (event) => this.storeChanged(event));
         }
 
         async fetchChecked(url, integrity) {
@@ -227,38 +228,94 @@
             }, this.clipboardMs);
         }
 
+        /** Where a browser keeps the revisions of `vault`'s items it opened; null without a userId (this client only). */
+        revisionsKey(vault) { return this.userId ? "moquiVault.revisions." + this.userId + "." + vault : null; }
+
         /**
-         * The items of a list ({vault_id, items: [{item_id, revision}]}) whose revision is lower than one seen before
-         * ({older: [item_id]}), the highest of each kept: by the app across runs, in a browser in localStorage under the
-         * client's userId (for this client only without one).
+         * The highest revision opened of each item of `vault` ({itemId: revision} as a Map), read from localStorage at each call:
+         * another tab may have opened a later one since. The higher of the two stays; what was kept there and is gone was forgotten.
+         */
+        revisionsKept(vault) {
+            let seen = this.revisions.get(vault);
+            if (!seen) this.revisions.set(vault, seen = new Map());
+            try {
+                const key = this.revisionsKey(vault);
+                const kept = key && global.localStorage ? global.localStorage.getItem(key) : null;
+                // the same text as last time is not read again: a list opens many items
+                if (kept === (seen.kept || null)) return seen;
+                if (kept == null) seen.clear();
+                for (const [itemId, revision] of Object.entries(JSON.parse(kept || "{}") || {})) {
+                    if ((Number(revision) || 0) > (seen.get(itemId) || 0)) seen.set(itemId, Number(revision));
+                }
+                seen.kept = kept;
+            } catch (e) {
+                // a private window or a refused store keeps it for this client only
+            }
+            return seen;
+        }
+
+        /** Another tab had a vault forgotten (forgetSeen), or the site's data was cleared: this one forgets it too. */
+        storeChanged(event) {
+            if (event.newValue != null) return;
+            for (const vault of Array.from(this.revisions.keys())) {
+                if (event.key == null || event.key === this.revisionsKey(vault)) this.revisions.delete(vault);
+            }
+        }
+
+        /**
+         * One of the calls that open an item. Its answer's `revision` is the one sealed in the body, so a browser tells an older
+         * copy whatever the server's row says: `older` is true when a later one was opened before. The app refuses such a copy by
+         * itself. With {current: false} the body is not the item's current row (an earlier version, an export) and nothing is
+         * compared or kept.
+         */
+        async opened(op, args, options) {
+            const out = await this.call(op, args, options);
+            if (this.native || !args || args.current === false || !out || !out.revision) return out;
+            const vault = args.vault_id || "";
+            const seen = this.revisionsKept(vault);
+            const kept = seen.get(args.item_id) || 0;
+            if (out.revision < kept) return Object.assign(out, { older: true });
+            if (out.revision > kept) {
+                seen.set(args.item_id, out.revision);
+                try {
+                    const key = this.revisionsKey(vault);
+                    const text = JSON.stringify(Object.fromEntries(seen));
+                    if (key && global.localStorage) {
+                        global.localStorage.setItem(key, text);
+                        seen.kept = text;
+                    }
+                } catch (e) {
+                    // as above
+                }
+            }
+            return out;
+        }
+
+        /**
+         * The items of a list ({vault_id, items: [{item_id, revision}]}) whose row names a lower revision than the highest body
+         * opened before ({older: [item_id]}), kept by the app across runs, in a browser in localStorage under the client's userId.
          */
         async revisionsSeen(args) {
             if (this.native) return this.call("revisions_seen", args);
+            const seen = this.revisionsKept((args && args.vault_id) || "");
+            return { older: ((args && args.items) || []).filter((row) => (seen.get(row.item_id) || 0) > (row.revision || 0)).map((row) => row.item_id) };
+        }
+
+        /**
+         * A browser forgets the revisions it kept of a vault's items ({vault_id}), on the user's word that the server was restored
+         * from a backup. The app forgets only when its account is taken off the device and added again, never on a page's word.
+         */
+        async forgetSeen(args) {
             const vault = (args && args.vault_id) || "";
-            const key = this.userId ? "moquiVault.revisions." + this.userId + "." + vault : null;
-            let seen = this.revisions.get(vault);
-            if (!seen) {
-                seen = new Map();
-                try {
-                    const kept = key && global.localStorage ? JSON.parse(global.localStorage.getItem(key) || "{}") : {};
-                    for (const [itemId, revision] of Object.entries(kept || {})) seen.set(itemId, Number(revision) || 0);
-                } catch (e) {
-                    // a private window or a refused store keeps it for this client only
-                }
-                this.revisions.set(vault, seen);
-            }
-            const older = [];
-            for (const row of (args && args.items) || []) {
-                const kept = seen.get(row.item_id) || 0;
-                if (kept > (row.revision || 0)) older.push(row.item_id);
-                else seen.set(row.item_id, row.revision || 0);
-            }
+            if (this.native) return { forgotten: false };
+            this.revisions.delete(vault);
             try {
-                if (key && global.localStorage) global.localStorage.setItem(key, JSON.stringify(Object.fromEntries(seen)));
+                const key = this.revisionsKey(vault);
+                if (key && global.localStorage) global.localStorage.removeItem(key);
             } catch (e) {
-                // as above
+                // nothing was kept there
             }
-            return { older };
+            return { forgotten: true };
         }
 
         /** Device memory in the app: {available, kind, until, open, maxMinutes}; a browser has none. */
@@ -309,14 +366,22 @@
         depositKeyNew(args) { return this.call("deposit_key_new", args); }
         /** A deposited item taken in: its key rewrapped by the vault key ({vault_id, item_id, key_version, label, deposit_wrapped_private, wrapped_item_key}). */
         depositAdopt(args) { return this.call("deposit_adopt", args); }
-        itemSeal(args) { return this.call("item_seal", args); }
-        itemOpen(args) { return this.call("item_open", args); }
+        /** Seals an item's body ({..., revision, opened_revision, body}): `revision` is the one this write makes, 1 for a new
+         * item, else one above the row's; `opened_revision` is what the open of the item's body answered. */
+        itemSeal(args) {
+            // the app gives its own; a browser's is the highest it kept
+            if (this.native || !args) return this.call("item_seal", args);
+            const seen = this.revisionsKept(args.vault_id || "").get(args.item_id) || 0;
+            return this.call("item_seal", Object.assign({}, args, { seen_revision: seen }));
+        }
+        /** An item's {body, revision}; see opened. */
+        itemOpen(args) { return this.opened("item_open", args); }
         /** An item's name, type, URIs, tags and unmasked fields for a list ({...item_open's args, masked: [field names],
          *  otp_fields: [the TOTP field names]}), and `otp`, what its one-time code seed is (issuer, account, digits, period), never the seed. */
-        itemSummary(args) { return this.call("item_summary", args); }
+        itemSummary(args) { return this.opened("item_summary", args); }
         /** An item's one-time codes at `now` (epoch ms): {code, next, remaining_ms, period, digits}; the seed stays in the module.
          *  Passive: a page refreshing its codes does not hold the vault open past its idle time. */
-        itemOtp(args) { return this.call("item_otp", args, { passive: true }); }
+        itemOtp(args) { return this.opened("item_otp", args, { passive: true }); }
         /** What a user scanned or pasted ({text, now}: an otpauth URI, a bare secret, or a Google Authenticator export):
          *  {entries: [{issuer, account, algorithm, digits, period, seed, code, next, remaining_ms}]}, seed the otpauth URI to seal. */
         otpParse(args) { return this.call("otp_parse", args); }

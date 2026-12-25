@@ -55,6 +55,28 @@ pub(crate) struct Event<'a> {
     pub(crate) detail: Option<String>,
 }
 
+/// The details of as many events as it takes to name every one of `names` after `prefix`: a row holds 250 characters.
+pub(crate) fn naming(prefix: &str, names: impl Iterator<Item = String>) -> Vec<String> {
+    const MOST: usize = 250;
+    let mut details: Vec<String> = Vec::new();
+    for name in names {
+        let room = MOST - prefix.chars().count();
+        // a name longer than a row goes on in the next one
+        let letters: Vec<char> = name.chars().collect();
+        for (at, part) in letters.chunks(room).enumerate() {
+            let part: String = part.iter().collect();
+            match details.last_mut() {
+                Some(last) if at == 0 && last.chars().count() + 2 + part.chars().count() <= MOST => {
+                    last.push_str(", ");
+                    last.push_str(&part);
+                }
+                _ => details.push(format!("{prefix}{part}")),
+            }
+        }
+    }
+    details
+}
+
 #[cfg(test)]
 thread_local! {
     /// The tests' fault switch: while set on a thread, every event write there fails, as a database that refuses the

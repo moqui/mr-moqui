@@ -81,6 +81,8 @@ mod conf_cmd;
 // `moqui models`: the built-in engine's catalog, store and hardware report (plans/archive/Machine-Learning.md §2.3)
 mod detach;
 mod devtools_cmd;
+#[cfg(any(unix, all(windows, feature = "vault")))]
+mod echo;
 #[cfg(feature = "tui")]
 #[doc(hidden)]
 pub mod devtools_remote;

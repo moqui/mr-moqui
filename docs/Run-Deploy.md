@@ -4146,9 +4146,12 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   so the manager cannot put a key of its own in a holder's place. It seals each share to one holder (one each, and one
   key each, so no place holds two) and sends it as a delivery signed with its link key; only on a link the manager takes
   as unsealed. The holder runs `moqui vault --server <manager> --user <them> shares --vault <their personal vault>`: the
-  delivery is checked against the instance's link key as the manager pinned it, the share filed as a `recovery-share`
-  item ("Recovery share 2 of 5, <instance>") with that link key's fingerprint, the holder's own anchor of the instance
-  from then on, and a confirmation signed with their key goes back, which the instance checks itself. The held shares
+  delivery is checked against the instance's link key as the manager pinned it and against the link key fingerprint the
+  instance sealed with the share, which the manager cannot read or change: a delivery for which the manager names another
+  key is refused. The share is filed as a `recovery-share` item ("Recovery share 2 of 5, <instance>") with that
+  fingerprint, the holder's own anchor of the instance from then on, and a confirmation over both, signed with their key,
+  goes back, which the instance checks itself. An instance that pairs again has a new link key, so it sends its holders a
+  new set. The held shares
   stay on the operator socket (`init --take-shares`) until every share is confirmed; init is complete then. The instance
   logs the unconfirmed ones, and `get#InstanceLink` lists each share with its holder and whether it is confirmed. When
   fewer holders have a checked key than there are shares, nothing is sent and the shares wait on the socket, printed.

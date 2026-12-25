@@ -194,12 +194,19 @@ class AutofillActivity : Activity() {
         if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
         val items = answer.optJSONArray("items")
         val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
+        // items the vault left out as older copies than this phone has seen: the one looked for may be among them
+        val leftOut = answer.optString("leftOut", "").takeIf { it.isNotBlank() && it != "null" }?.let { "\n$it" } ?: ""
         if (items == null || items.length() == 0) {
-            note.text = if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app"
+            note.text = (if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app") + leftOut
             if (site == null) showOthers()
             return
         }
-        note.text = getString(R.string.autofill_pick) + (site?.let { " for $it" } ?: "")
+        note.text = getString(R.string.autofill_pick) + (site?.let { " for $it" } ?: "") + when (answer.optString("connection")) {
+            // said before the pick: over http, or where the browser does not say, others on the network may read it
+            "http" -> "\n" + getString(R.string.autofill_connection_http)
+            "unknown" -> "\n" + getString(R.string.autofill_connection_unknown)
+            else -> ""
+        } + leftOut
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
             list.addView(button(itemLabel(item)) { pick(item.optString("vaultId"), item.optString("itemId")) })
@@ -215,7 +222,11 @@ class AutofillActivity : Activity() {
         if (answer.has("error")) { note.text = answer.optString("error"); return }
         if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
         val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
-        note.text = getString(R.string.autofill_save) + (site?.let { " for $it" } ?: "")
+        note.text = getString(R.string.autofill_save) + (site?.let { " for $it" } ?: "") + when (answer.optString("connection")) {
+            "http" -> "\n" + getString(R.string.autofill_connection_http)
+            "unknown" -> "\n" + getString(R.string.autofill_save_unknown)
+            else -> ""
+        }
         nameField?.takeIf { it.text.isNullOrBlank() }?.setText(defaultName(site))
         val typed = saving?.username ?: ""
         val items = answer.optJSONArray("items")

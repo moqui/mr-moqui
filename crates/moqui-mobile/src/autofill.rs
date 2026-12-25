@@ -85,6 +85,12 @@ impl Request {
         })
     }
 
+    /// What a known browser that names its site says of the page's connection; `None` for an app.
+    pub(crate) fn connection(&self) -> Option<&'static str> {
+        self.site()
+            .map(|_| moqui_vault::fill::app::Connection::of(self.web_scheme.as_deref()).as_str())
+    }
+
     /// The site the request is for, when a known browser names it.
     pub(crate) fn site(&self) -> Option<String> {
         moqui_vault::fill::app::trusted_web_domain(&self.package, &self.certificates, self.web_domain.as_deref())
@@ -255,8 +261,31 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
                     "insecure": candidate.insecure })
         })
         .collect();
-    json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(),
-            "vaults": open_vaults(&vaults.host_status(&account)) })
+    let status = vaults.host_status(&account);
+    json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(), "connection": request.connection(),
+            "vaults": open_vaults(&status), "leftOut": left_out(&status) })
+}
+
+/// What a host session's status says of items left out as older copies than this phone has seen, a line for each vault: an
+/// item missing from the matches may be one. Null when none is.
+pub(crate) fn left_out(status: &Value) -> Value {
+    let lines: Vec<String> = status["vaults"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|vault| {
+            let said = vault["leftOut"].as_str()?;
+            Some(match vault["name"].as_str().filter(|name| !name.is_empty()) {
+                Some(name) => format!("{name}: {said}"),
+                None => said.to_string(),
+            })
+        })
+        .collect();
+    if lines.is_empty() {
+        Value::Null
+    } else {
+        json!(lines.join("\n"))
+    }
 }
 
 /// The open vaults of a host session's status, by id and name: where a new sign-in can be saved.
@@ -398,8 +427,9 @@ impl Save {
     }
 }
 
-/// The website or app a sign-in saved from a request is for: a known browser's site as `https://<site>` (`http` when
-/// the browser said so), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. A known browser that names
+/// The website or app a sign-in saved from a request is for: a known browser's site as `https://<site>` or
+/// `http://<site>`, as the browser said; empty when it did not say which (the save screen tells the person, who adds the
+/// address to the item once they checked it), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. A known browser that names
 /// no site, or a site that is not a host name, is refused: the sign-in would be saved for the browser.
 pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
     if let Some(site) = request.site() {
@@ -410,11 +440,10 @@ pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
         if !host_name {
             return Err("The browser named a site that is not a host name".to_string());
         }
-        let scheme = match request.web_scheme.as_deref() {
-            Some("http") => "http",
-            _ => "https",
-        };
-        return Ok(format!("{scheme}://{site}"));
+        return Ok(match request.web_scheme.as_deref() {
+            Some(scheme) => format!("{scheme}://{site}"),
+            None => String::new(),
+        });
     }
     // a known browser by its signature, naming no site: never the browser's own sign-in
     if moqui_vault::fill::app::trusted_web_domain(&request.package, &request.certificates, Some("site")).is_some() {

@@ -22,10 +22,9 @@
 
 use serde_json::{json, Value};
 
-use super::shapes::{bytes_of, i64_of, label_of, scrub, str_of, u64_of};
+use super::shapes::{i64_of, scrub, str_of};
 use super::Session;
 use crate::otp::{self, Seed};
-use crate::vault::{self, ItemRef};
 use crate::Error;
 
 /// The field an item keeps its seed in when the page names none: the login type's.
@@ -81,19 +80,16 @@ fn codes_json(seed: &Seed, now: i64) -> Value {
 impl Session {
     /// `item_otp`: the item's codes at `now` (epoch milliseconds, the page's clock).
     pub(super) fn item_otp(&self, args: &Value) -> Result<Value, Error> {
-        let item = ItemRef {
-            vault_id: str_of(args, "vault_id")?,
-            item_id: str_of(args, "item_id")?,
-            key_version: u64_of(args, "key_version")?,
-            label: label_of(args)?,
-        };
         let now = i64_of(args, "now")?;
-        let vault_key = self.vault_key(item.vault_id, item.key_version)?;
-        let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
-        let body = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
-        let mut parsed: Value = serde_json::from_slice(&body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
+        let opened = self.opened_item(args)?;
+        let mut parsed: Value =
+            serde_json::from_slice(&opened.body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
         let answer = match seed_text(&parsed, args) {
-            Some(text) => otp::parse(text).map(|seed| codes_json(&seed, now)),
+            Some(text) => otp::parse(text).map(|seed| {
+                let mut codes = codes_json(&seed, now);
+                codes["revision"] = json!(opened.revision);
+                codes
+            }),
             None => Err(Error::Format("the item has no one-time code seed")),
         };
         scrub(&mut parsed);

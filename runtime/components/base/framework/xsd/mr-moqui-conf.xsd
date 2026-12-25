@@ -4384,6 +4384,32 @@ along with this software (see the LICENSE.md file). If not, see
                 The longest a desktop or mobile app may remember a user's open personal key (plans/archive/Vault-Instances.md
                 §3.5, V5), in hours, at most 24; 0 offers no device memory. A device asks for its time and gets the
                 shorter. Read at each remember#VaultDeviceMemory.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-vaults" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                personal vaults one user owns; 0 is no limit. An operational vault counts for nobody. Read at each
+                create#Vault.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-items" type="xs:string" default="5000"><xs:annotation><xs:documentation>The most items
+                in the personal vaults one user owns, whoever wrote them; 0 is no limit. Read at each write of an
+                item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-revisions" type="xs:string" default="50"><xs:annotation><xs:documentation>The most
+                earlier revisions kept of an item of any vault, the oldest deleted first, but none replaced within
+                keep-revision-days: up to four times as many are kept then, and a further write is refused; 0 is no limit.
+                Read at each write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="keep-revision-days" type="xs:string" default="30"><xs:annotation><xs:documentation>The
+                days an earlier revision of an item stays after it was replaced, before max-revisions or max-megabytes
+                deletes it, so that nobody who may write writes it away at once; 0 keeps none for its age. Read at each
+                write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-megabytes" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                megabytes of sealed items and their earlier revisions in the personal vaults one user owns; 0 is no limit.
+                Above it a new item is refused, and a new revision of one when the item's own oldest revisions (past
+                keep-revision-days) do not make room; the first write of an item after a member was removed is not. What is
+                stored stays readable and removable. Read at each write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-unfiled-deliveries" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most deliveries of one sender that wait unfiled with one recipient; 0 is no limit. Read at each
+                send#VaultDelivery.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-waiting-leases" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most leases one user asked for that wait for an approval at once, in all vaults, a deploy's and a
+                rotation's too; 0 is no limit. A lease of machine access waits for nobody and is not counted. Read at each
+                lease asked for.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-names" type="xs:string" default="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys">
                 <xs:annotation><xs:documentation>The screen names, comma-separated, of the vault screens: a request whose
                 path resolves to one (not an extra-path name) gets screen-policy, and the /qapps shell loads a vault screen

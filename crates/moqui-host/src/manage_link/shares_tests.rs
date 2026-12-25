@@ -201,6 +201,7 @@ fn each_share_is_sealed_to_one_holder_only_and_confirmed_by_that_holder() {
         &ShareValue {
             instance_id: "prod-1".to_string(),
             instance_name: String::new(),
+            link_fingerprint: set.link_fingerprint.clone(),
             set_id: set.set_id.clone(),
             index: 3,
             of: 3,
@@ -220,6 +221,10 @@ fn each_share_is_sealed_to_one_holder_only_and_confirmed_by_that_holder() {
     // a replaced holder makes a new set due
     assert!(!holder_replaced(&set, &holders));
     assert!(holder_replaced(&set, &holders[..2]));
+    // and so does another link key: the holders filed this one
+    let fingerprint = |key: &SigningKey| managed::link_fingerprint(key.verifying_key().as_bytes());
+    assert!(!link_changed(&set, &fingerprint(&link)));
+    assert!(link_changed(&set, &fingerprint(&SigningKey::random(&mut OsRng))));
 }
 
 /// The held shares of an automatic init go to the holders, and a new split where none is held and none ever went; a set

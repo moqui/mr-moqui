@@ -44,6 +44,7 @@ use std::collections::BTreeMap;
 
 use moqui_core::extension::RustServiceFn;
 
+pub mod accounts;
 mod common;
 pub mod deliveries;
 pub mod deposit;
@@ -51,6 +52,7 @@ pub mod device_memory;
 pub mod events;
 pub mod items;
 pub mod lease;
+mod limits;
 pub mod machine;
 pub mod members;
 pub mod personal;
@@ -87,6 +89,7 @@ moqui_core::vault_hooks::submit! {
 
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     personal::register(map)?;
+    accounts::register(map)?;
     vaults::register(map)?;
     items::register(map)?;
     members::register(map)?;

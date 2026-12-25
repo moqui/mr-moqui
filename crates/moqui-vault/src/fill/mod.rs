@@ -94,7 +94,7 @@ pub struct Candidate {
     pub uri: String,
     /// 0 for an origin or prefix match, 1 for the host, 2 for the domain.
     pub rank: u8,
-    /// An `http` origin: the picker warns.
+    /// An `http` origin, or a page whose browser did not say its scheme: the picker warns.
     pub insecure: bool,
 }
 

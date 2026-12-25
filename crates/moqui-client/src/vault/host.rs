@@ -189,6 +189,8 @@ struct HeldVault {
     shared: bool,
     /// Why it did not open, when it did not.
     error: Option<String>,
+    /// How many of its items the server gave as an older copy than this app has seen: they are left out.
+    older: usize,
 }
 
 struct HeldItem {
@@ -292,8 +294,8 @@ const REVEAL_ROLE: &str = "VrReveal";
 const SHARED_KEY: &str = "VlSharedKey";
 const SINGLE_SECRET: &str = "VlSingleSecret";
 
-/// The module's arguments that name an item row of `vault_id` (`list#VaultItems`), as `item_open` takes them, with its
-/// revision, which the rollback memory checks.
+/// The module's arguments that name an item row of `vault_id` (`list#VaultItems`), as `item_open` takes them, with the
+/// revision the server names for it, which the next write follows.
 pub fn item_args(vault_id: &str, row: &Value) -> Value {
     let text = |name: &str| row[name].as_str().unwrap_or("").to_string();
     let label = match text("itemName") {
@@ -301,7 +303,7 @@ pub fn item_args(vault_id: &str, row: &Value) -> Value {
         name => json!({ "item_type": text("vaultItemTypeId"), "binding": text("bindingKey"), "name": name }),
     };
     json!({ "vault_id": vault_id, "item_id": text("vaultItemId"), "key_version": row["keyVersion"], "label": label,
-            "revision": row["revision"], "wrapped_item_key": row["wrappedItemKey"], "sealed_body": row["bodyCipher"] })
+            "row_revision": row["revision"], "wrapped_item_key": row["wrappedItemKey"], "sealed_body": row["bodyCipher"] })
 }
 
 /// A website of an item for a site's `origin`: by its site (the default), or for an `http` origin by its origin, the
@@ -326,6 +328,7 @@ pub struct NewLogin {
     pub name: String,
     pub username: String,
     pub password: Zeroizing<String>,
+    /// The site it is for; empty for none, which the user adds to the item themselves.
     pub origin: String,
 }
 
@@ -394,8 +397,15 @@ impl Vaults {
                         (SINGLE_SECRET, _) => "password",
                         _ => "personal",
                     };
+                    let left_out = (vault.older > 0).then(|| {
+                        format!(
+                            "{} of its items are left out: the server gave an older copy than this app has seen {}",
+                            vault.older,
+                            super::SEEN_AGAIN
+                        )
+                    });
                     json!({ "vaultId": vault.id, "name": vault.name, "open": vault.open, "opensWith": opens_with,
-                            "error": vault.error })
+                            "error": vault.error, "leftOut": left_out })
                 })
                 .collect();
             (vaults, held.items.len())
@@ -563,6 +573,7 @@ impl Vaults {
                 key_version,
                 shared: before.is_some_and(|(_, shared, _)| *shared),
                 error: None,
+                older: 0,
             };
             if rotated && !vault.open && vault.lock != SHARED_KEY {
                 vault.error = Some("Its key was changed on another device: open it again".to_string());
@@ -610,9 +621,20 @@ impl Vaults {
                 }
             }
             if vault.open {
-                match rest.send("GET", &format!("/vaults/{}/items", segment(&vault.id)), None) {
-                    Ok(answer) => {
-                        for row in answer["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                let path = format!("/vaults/{}/items", segment(&vault.id));
+                let listed = rest.send("GET", &path, None).and_then(|mut answer| {
+                    moqui_vault::listed::whole_items(&mut answer, |ids| {
+                        rest.send("GET", &format!("{path}?itemIds={}", segment(ids)), None)
+                    })
+                });
+                match listed {
+                    Ok(rows) => {
+                        let older = self.older_rows(account, &vault.id, &rows);
+                        for row in &rows {
+                            if row["vaultItemId"].as_str().is_some_and(|id| older.contains(id)) {
+                                vault.older += 1;
+                                continue;
+                            }
                             let args = item_args(&vault.id, row);
                             if operational {
                                 // its clear columns only: a deposited item the user's client has not taken in
@@ -636,10 +658,13 @@ impl Vaults {
                                     operational: false,
                                     revealed_until: None,
                                 }),
-                                Err(err) => tracing::info!(
-                                    "An item of the vault {} does not open for the app's tools: {err}",
-                                    vault.id
-                                ),
+                                Err(err) => {
+                                    vault.older += usize::from(err.contains(moqui_vault::ops::OLDER_ITEM));
+                                    tracing::info!(
+                                        "An item of the vault {} does not open for the app's tools: {err}",
+                                        vault.id
+                                    );
+                                }
                             }
                         }
                     }
@@ -678,6 +703,25 @@ impl Vaults {
             }
         }
         Ok(self.host_status(account))
+    }
+
+    /// The ids of the rows the server names at a lower revision than the body this app opened (`revisions_seen`).
+    fn older_rows(&self, account: &str, vault_id: &str, rows: &[Value]) -> std::collections::BTreeSet<String> {
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|row| json!({ "item_id": row["vaultItemId"], "revision": row["revision"] }))
+            .collect();
+        match self.revisions_seen(account, &json!({ "vault_id": vault_id, "items": items })) {
+            Ok(seen) => seen["older"]
+                .as_array()
+                .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect())
+                .unwrap_or_default(),
+            Err(err) => {
+                // each body is still held to what was seen when it is opened
+                tracing::error!("The item revisions seen of the vault {vault_id} were not compared: {err}");
+                std::collections::BTreeSet::new()
+            }
+        }
     }
 
     /// Open a shared-key vault's key of its current version through its chain, as a page does. Answers whether
@@ -1061,7 +1105,7 @@ impl Vaults {
         let item_id = format!("i-{}", moqui_vault::text::hex(&bytes));
         let mut value = json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
                                     "username": sign_in.username, "password": sign_in.password.as_str() },
-                                "uris": [site_entry(&sign_in.origin)] });
+                                "uris": if sign_in.origin.is_empty() { json!([]) } else { json!([site_entry(&sign_in.origin)]) } });
         let body = Zeroizing::new(moqui_vault::ops::shapes::to_text(&value));
         // the body's value cleared once it is text, as the text is when it goes
         moqui_vault::ops::shapes::scrub(&mut value);
@@ -1069,7 +1113,8 @@ impl Vaults {
             account,
             HOST_PAGE,
             "item_seal",
-            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "body": body.as_str() }),
+            json!({ "vault_id": vault_id, "item_id": item_id, "key_version": key_version, "revision": 1,
+                    "body": body.as_str() }),
         )?;
         let create = json!({ "vaultItemId": item_id, "keyVersion": key_version,
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
@@ -1096,8 +1141,10 @@ impl Vaults {
             return Err("An operational item is changed in its vault, not from here".to_string());
         }
         let args = self.held_args(account, vault_id, item_id)?;
+        let row_revision = args["row_revision"].as_u64().unwrap_or(0);
         let mut opened = self.call(account, HOST_PAGE, "item_open", args.clone())?;
         let text = Zeroizing::new(opened["body"].as_str().unwrap_or("").to_string());
+        let opened_revision = opened["revision"].take();
         moqui_vault::ops::shapes::scrub(&mut opened);
         let mut parsed: Value = serde_json::from_str(&text).map_err(|_| "the item does not read".to_string())?;
         change(&mut parsed);
@@ -1109,9 +1156,11 @@ impl Vaults {
             HOST_PAGE,
             "item_seal",
             json!({ "vault_id": vault_id, "item_id": item_id, "key_version": args["key_version"],
-                    "body": body.as_str() }),
+                    "revision": row_revision + 1, "opened_revision": opened_revision, "body": body.as_str(), "wrapped_item_key": args["wrapped_item_key"],
+                    "wrapped_key_version": args["key_version"] }),
         )?;
-        let update = json!({ "expectedRevision": args["revision"], "keyVersion": args["key_version"],
+        let update = json!({ "expectedRevision": row_revision, "keyVersion": args["key_version"],
+                             "newItemKey": sealed["new_item_key"],
                              "wrappedItemKey": sealed["wrapped_item_key"], "bodyCipher": sealed["sealed_body"] });
         rest.send("PUT", &format!("/items/{}", segment(item_id)), Some(&update))
             .map_err(|err| err.to_string())?;

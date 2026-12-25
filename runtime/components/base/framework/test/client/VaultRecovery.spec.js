@@ -79,7 +79,7 @@ feature("two of two holders recover a member's vault to the member's new key, wh
         const wrap = m.c.call("vault_key_wrap_member", { vault_id: vaultId, key_version: 1, member_user_id: m.userId,
             member_key_id: m.keyId, member_public: m.public })
         ok(api(m, "POST", "/vaults", { vaultId, vaultKindEnumId: "VkPersonal", lockEnumId: "VlSharedKey", entry, memberWraps: [wrap] }), "create#Vault")
-        const sealed = m.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, body: JSON.stringify(BODY) })
+        const sealed = m.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, revision: 1, body: JSON.stringify(BODY) })
         ok(api(m, "POST", `/vaults/${vaultId}/items`, { vaultItemId: itemId, keyVersion: 1, wrappedItemKey: sealed.wrapped_item_key,
             bodyCipher: sealed.sealed_body }), "create#VaultItem")
         check(m, r1)

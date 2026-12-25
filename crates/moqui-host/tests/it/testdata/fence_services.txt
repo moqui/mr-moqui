@@ -33,7 +33,7 @@ org.moqui.admin.AuditServices: purge#EntityAuditLog purge#SecretAccessLog
 org.moqui.admin.ConstitutionServices: record#ConstitutionChange
 org.moqui.admin.IdentityServices: fill#CanonicalUsernames
 org.moqui.admin.OperationServices: lift#WebBan
-org.moqui.agent.AgentAdminServices: cancel#AgentRun clean#AgentData clean#LlmCallContent make#LlmApiClientKey probe#Model review#AgentLesson rollup#LlmUsage set#ModelCapability store#AgentDefinition store#AgentSkill store#AgentToolExposure store#LlmApiClient sync#AgentSkills test#Endpoint
+org.moqui.agent.AgentAdminServices: cancel#AgentRun clean#AgentData clean#LlmCallContent make#LlmApiClientKey probe#Model review#AgentLesson rollup#LlmUsage set#ModelCapability stop#AgentWatch store#AgentDefinition store#AgentSkill store#AgentToolExposure store#LlmApiClient sync#AgentSkills test#Endpoint
 org.moqui.agent.AgentEvalServices: record#UserFeedback
 org.moqui.agent.AgentServices: abandon#AgentHandoff cancel#AgentRun decide#AgentApproval decide#ChatCard decide#MeshApproval handle#ChatMessage record#AgentRunUsage start#AgentRun start#ChatCommandAssist submit#AgentInput
 org.moqui.agent.AgentTriggerServices: delete#TriggerDocument fire#AgentTrigger receive#TriggerDocuments reset#AgentTriggerBreaker store#AgentTrigger
@@ -78,7 +78,7 @@ org.moqui.monitor.MonitorServices: add#IncidentNote approve#RecoveryDecision can
 org.moqui.monitor.TelemetryServices: clean#TelemetryData partition#TelemetryTables rollup#Metrics run#Checks
 org.moqui.resource.ResourceServices: gc#ContentBlobs migrate#DbResourceBlobs upload#RichTextImage
 org.moqui.resource.SpreadsheetServices: calculate#Spreadsheet load#SpreadsheetEntity
-org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#VaultLease ask#VaultLease ask#VaultMachineAccess cancel#VaultRecovery complete#VaultRecovery create#Vault create#VaultItem create#VaultRecoveryKey delete#Vault delete#VaultItem deliver#VaultRecoveryShare file#VaultDelivery forget#VaultDeviceMemory record#VaultItemUse remember#VaultDeviceMemory remove#VaultMember replace#PersonalKey reveal#VaultItem revoke#VaultLease revoke#VaultMachineAccess rewrap#PersonalKey send#VaultDelivery set#VaultDepositKey set#VaultItemRotation setup#PersonalKey start#VaultRecovery store#KeyCheck take#VaultDeposit update#VaultHeader update#VaultItem update#VaultSecretWrap
+org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#VaultLease ask#VaultLease ask#VaultMachineAccess cancel#VaultRecovery complete#VaultRecovery create#Vault create#VaultItem create#VaultRecoveryKey delete#Vault delete#VaultItem deliver#VaultRecoveryShare file#VaultDelivery forget#VaultDeviceMemory leave#Vault record#VaultItemUse remember#VaultDeviceMemory remove#VaultMember replace#PersonalKey reveal#VaultItem revoke#VaultLease revoke#VaultMachineAccess rewrap#PersonalKey send#VaultDelivery set#VaultDepositKey set#VaultItemRotation setup#PersonalKey start#VaultRecovery store#KeyCheck take#VaultDeposit tell#VaultManagers update#VaultHeader update#VaultItem update#VaultSecretWrap
 org.moqui.sso.AuthServices: confirm#AppLogin exchange#AppCode handle#Callback issue#AppCode login#User logout#User start#AppLogin
 org.moqui.sso.RecentAuthServices: reauthenticate#User require#RecentAuth send#ReauthCode send#ReauthEmailCode
 org.moqui.ui.ShellServices: call#Providers publish#ShellCounts set#UserScreenTheme

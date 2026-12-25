@@ -211,7 +211,7 @@ fn with_notes(fleet: &mut Fleet, facade: &EntityFacade, binding: &str) {
         .vault
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
+            json!({ "op": "item_seal", "revision": 2, "opened_revision": 1, "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
                     "label": label, "body": body.to_string() }),
         )
         .unwrap();
@@ -679,7 +679,7 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
                 "update#VaultItem",
                 json!({ "vaultItemId": text("vaultItemId"), "expectedRevision": text("revision").parse::<i64>().unwrap(),
                         "keyVersion": 1, "wrappedItemKey": text("wrappedItemKey"), "bodyCipher": text("bodyCipher"),
-                        "rotated": rotated }),
+                        "newItemKey": true, "rotated": rotated }),
             )
             .unwrap();
         sys(|| rotate::due::list(&facade, &fleet.environment, moqui_core::user::now_millis()))

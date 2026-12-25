@@ -23,6 +23,8 @@
 //!   the session, wait for K − 1 other holders' shares, combine them here and complete.
 //! - `share <recoverySessionId>`: as another holder, see what the session recovers and seal this holder's share to it.
 //! - `replace <vaultId> --key ID`: as a manager, list a new recovery key in place of a used one, in one rotation.
+//!
+//! `moqui vault remove <vaultId> <username>` is the same rotation without a person.
 
 use std::time::{Duration, Instant};
 
@@ -188,51 +190,192 @@ fn make(
 /// vault's deposit key go to the new key version.
 fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &str) -> Result<(), Error> {
     open_key(remote, client)?;
+    let state = super::state::State::read(&super::state::state_file()?);
+    replace_open(remote, client, &state, vault_id, key)
+}
+
+/// [`replace`] with the personal key open in `client`.
+fn replace_open(
+    remote: &mut Remote,
+    client: &mut VaultClient,
+    state: &super::state::State,
+    vault_id: &str,
+    key: &str,
+) -> Result<(), Error> {
     let chosen = recovery_keys(remote)?
         .into_iter()
         .find(|row| text(row, "recoveryKeyId") == key)
         .ok_or_else(|| Error::new("No such recovery key"))?;
-    let vault = remote.get(&format!("/vaults/{}", segment(vault_id)), &[])?;
+    let vault = open_vault(remote, client, state, vault_id)?;
     let key_checks = checks(remote)?;
-    let version = vault["vault"]["keyVersion"].as_u64().unwrap_or(0);
-    let wrap = vault["wraps"]
-        .as_array()
-        .and_then(|wraps| wraps.iter().find(|wrap| wrap["key_version"].as_u64() == Some(version)))
-        .cloned()
-        .ok_or_else(|| Error::new("You hold no wrap of this vault's current key version"))?;
-    let path = super::state::state_file()?;
-    let state = super::state::State::read(&path);
-    client
-        .call(
-            "vault_key_open",
-            json!({ "entries": vault["entries"], "key_checks": key_checks,
-                    "remembered": state.remembered(remote.base(), vault_id), "wrap": wrap }),
-        )
-        .map_err(vault_err)?;
     let member = client
         .call(
             "recovery_member",
             json!({ "record": chosen["record"], "maker_public": chosen["makerPublic"], "key_checks": key_checks }),
         )
         .map_err(vault_err)?;
-    let latest = vault["entries"]
-        .as_array()
-        .and_then(|e| e.last())
-        .cloned()
-        .unwrap_or(Value::Null);
-    let old = latest["members"]
-        .as_array()
-        .and_then(|members| members.iter().find(|m| text(m, "user_id").starts_with("recovery:")))
+    let old = listed_members(&vault)
+        .iter()
         .map(|m| text(m, "user_id"))
+        .find(|user_id| user_id.starts_with("recovery:"))
         .ok_or_else(|| Error::new("This vault has no recovery key to replace: moqui vault recovery on"))?;
-    let mut members: Vec<Value> = latest["members"]
+    rotate_out(remote, client, vault_id, &vault, &old, Some(member))?;
+    println!(
+        "Recovery key {} replaces {} in {}; the vault key was rotated.",
+        shown(key),
+        shown(&old),
+        shown(vault_id)
+    );
+    Ok(())
+}
+
+/// `moqui vault remove <vaultId> <username>`: as a manager, a person taken out of a vault, whoever left it with them, by
+/// a new vault key; what they knew is named, to change at its source.
+pub(super) fn remove(
+    remote: &mut Remote,
+    client: &mut VaultClient,
+    vault_id: &str,
+    username: &str,
+) -> Result<(), Error> {
+    open_key(remote, client)?;
+    let state = super::state::State::read(&super::state::state_file()?);
+    println!(
+        "The vault gets a new key, which {} never receives. A copy they made of an item before stays theirs.",
+        shown(username)
+    );
+    let yes = ask(
+        &format!("Remove {} from {}? [y/N]", shown(username), shown(vault_id)),
+        false,
+    )?;
+    if !matches!(yes.trim(), "y" | "Y" | "yes") {
+        return Err(Error::new("Nobody was removed"));
+    }
+    remove_open(remote, client, &state, vault_id, username)
+}
+
+/// [`remove`] with the personal key open in `client`, after the person's yes.
+fn remove_open(
+    remote: &mut Remote,
+    client: &mut VaultClient,
+    state: &super::state::State,
+    vault_id: &str,
+    username: &str,
+) -> Result<(), Error> {
+    let vault = open_vault(remote, client, state, vault_id)?;
+    // a user id, which a member list names a person by, or a username
+    let named =
+        |user_id: &str| !user_id.is_empty() && listed_members(&vault).iter().any(|m| text(m, "user_id") == user_id);
+    let user_id = if named(username) {
+        username.to_string()
+    } else {
+        text(&remote.get("/publicKey", &[("username", username)])?, "userId")
+    };
+    if !named(&user_id) || user_id.starts_with("recovery:") {
+        return Err(Error::new(format!(
+            "{} is not a member of this vault. A member with no active personal key is found by their user id, not by \
+             their username",
+            shown(username)
+        )));
+    }
+    let removed = rotate_out(remote, client, vault_id, &vault, &user_id, None)?;
+    println!(
+        "{} is removed from {}; the vault key was rotated.",
+        shown(username),
+        shown(vault_id)
+    );
+    let offered = removed["rotationOffer"]
         .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if !offered.is_empty() {
+        println!("They may have kept what the vault held. Change these at their source:");
+    }
+    for item in offered {
+        let how = if item["rotatable"] == json!(true) {
+            "the instance manager can rotate it".to_string()
+        } else {
+            shown_field(item, "byHand")
+        };
+        println!(
+            "  {}  {}  {how}",
+            shown_field(item, "bindingKey"),
+            shown_field(item, "itemName")
+        );
+    }
+    Ok(())
+}
+
+/// The members of the vault's latest member list.
+fn listed_members(vault: &Value) -> Vec<Value> {
+    vault["entries"]
+        .as_array()
+        .and_then(|entries| entries.last())
+        .and_then(|latest| latest["members"].as_array())
         .cloned()
         .unwrap_or_default()
+}
+
+/// The recovery keys the caller is shown whose maker's key they checked, as the vault crate takes them: they check the
+/// member lists that name them.
+fn known_recovery_keys(remote: &mut Remote, client: &mut VaultClient, key_checks: &Value) -> Result<Value, Error> {
+    let mut known = Vec::new();
+    for key in recovery_keys(remote)? {
+        let record = json!({ "record": key["record"], "maker_public": key["makerPublic"], "key_checks": key_checks });
+        if client.call("recovery_member", record).is_ok() {
+            known.push(json!({ "record": key["record"], "maker_public": key["makerPublic"] }));
+        }
+    }
+    Ok(Value::Array(known))
+}
+
+/// The vault as the server gives it, its current key opened in `client` through its member list.
+fn open_vault(
+    remote: &mut Remote,
+    client: &mut VaultClient,
+    state: &super::state::State,
+    vault_id: &str,
+) -> Result<Value, Error> {
+    let vault = remote.get(&format!("/vaults/{}", segment(vault_id)), &[])?;
+    let version = vault["vault"]["keyVersion"].as_u64().unwrap_or(0);
+    let wrap = vault["wraps"]
+        .as_array()
+        .and_then(|wraps| wraps.iter().find(|wrap| wrap["key_version"].as_u64() == Some(version)))
+        .cloned()
+        .ok_or_else(|| Error::new("You hold no wrap of this vault's current key version"))?;
+    let key_checks = checks(remote)?;
+    let recovery = known_recovery_keys(remote, client, &key_checks)?;
+    client
+        .call(
+            "vault_key_open",
+            json!({ "entries": vault["entries"], "key_checks": key_checks, "recovery_keys": recovery,
+                    "remembered": state.remembered(remote.base(), vault_id), "wrap": wrap }),
+        )
+        .map_err(|err| super::older_err(&err, vault_id))?;
+    Ok(vault)
+}
+
+/// One rotation of an open vault that takes `old` out of its member list, whoever left it with them, and lists `added`
+/// (a recovery key) when given: every item key and member's wrap, the header and an operational vault's deposit key go
+/// to the new key version. The server's answer.
+fn rotate_out(
+    remote: &mut Remote,
+    client: &mut VaultClient,
+    vault_id: &str,
+    vault: &Value,
+    old: &str,
+    added: Option<Value>,
+) -> Result<Value, Error> {
+    let gone = |user: &str| {
+        user == old
+            || vault["leftUserIds"]
+                .as_array()
+                .is_some_and(|left| left.iter().any(|id| id.as_str() == Some(user)))
+    };
+    let members: Vec<Value> = listed_members(vault)
         .into_iter()
-        .filter(|m| text(m, "user_id") != old)
+        .filter(|m| !gone(&text(m, "user_id")))
+        .chain(added)
         .collect();
-    members.push(member);
     let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
     let rows: Vec<Value> = items["itemList"]
         .as_array()
@@ -245,31 +388,46 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
                 name => json!({ "item_type": text(item, "vaultItemTypeId"), "binding": text(item, "bindingKey"), "name": name }),
             };
             json!({ "item_id": item["vaultItemId"], "wrapped_item_key": item["wrappedItemKey"], "label": label,
-                    "deposited": text(item, "itemKeyWrapEnumId") == "VwDeposit" })
+                    "deposited": text(item, "itemKeyWrapEnumId") == "VwDeposit", "deposit_signature": item["depositSignature"],
+                    "revision": item["revision"], "body_hash": item["bodyHash"] })
         })
         .collect();
     let operational = text(&vault["vault"], "vaultKindEnumId") == "VkOperational";
-    let recovery = recovery_keys_arg(&chosen);
+    let lease_key = remote.get("/leaseKey", &[])?;
+    let key_checks = checks(remote)?;
+    let recovery = known_recovery_keys(remote, client, &key_checks)?;
     let rotated = client
         .call(
             "vault_rotate",
             json!({ "entries": vault["entries"], "members": members, "items": rows, "operational": operational,
                     "key_checks": key_checks, "recovery_keys": recovery, "header_cipher": vault["vault"]["headerCipher"],
-                    "deposit_wrapped_private": vault["depositWrappedPrivate"] }),
+                    "deposit_wrapped_private": vault["depositWrappedPrivate"], "lease_key": lease_key["leaseKey"] }),
         )
-        .map_err(vault_err)?;
-    remote.post(
+        .map_err(|err| {
+            Error::new(format!(
+                "{err}. Everyone who stays, and who made the vault's recovery key, is checked first (moqui vault key check)"
+            ))
+        })?;
+    let answer = remote.post(
         &format!("/vaults/{}/removeMember", segment(vault_id)),
         &json!({ "userId": old, "expectedRevision": vault["vault"]["revision"], "entry": rotated["entry"],
                  "itemKeys": rotated["item_keys"], "memberWraps": rotated["member_wraps"],
                  "headerCipher": rotated["header_cipher"], "deposit": rotated["deposit"]["deposit"],
                  "depositWrappedPrivate": rotated["deposit"]["wrapped_private"] }),
     )?;
-    println!(
-        "Recovery key {key} replaces {} in {vault_id}; the vault key was rotated.",
-        shown(&old)
-    );
-    Ok(())
+    for item in rotated["unproved"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let why = match text(item, "origin").as_str() {
+            "refuted" => "the server's lease key did not sign it",
+            "otherKey" => "the server's lease key is another than the one you checked",
+            _ => "you have not checked the server's lease key",
+        };
+        println!(
+            "Taken in without proof that the server deposited it: item {} ({why}). Check its value at its source before \
+             you approve a lease of it.",
+            shown(&text(item, "item_id"))
+        );
+    }
+    Ok(answer)
 }
 
 /// `on`: as a manager, the recovery key listed in the vault's member list (its maker's key checked) and the vault key
@@ -313,7 +471,7 @@ fn turn_on(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
         .map_err(|err| {
             Error::new(format!(
                 "{err}: check the key of {}, who made the recovery key, first (moqui vault key check)",
-                text(&chosen["record"], "maker_user_id")
+                shown_field(&chosen["record"], "maker_user_id")
             ))
         })?;
     let entries = vault["entries"].as_array().cloned().unwrap_or_default();
@@ -356,6 +514,18 @@ fn post_recent(remote: &mut Remote, user: &str, path: &str, body: &Value) -> Res
             eprintln!("Your sign-in is no longer recent: sign in again.");
             sign_in(remote, user)?;
             remote.post(path, body)
+        }
+        other => other,
+    }
+}
+
+/// As [`post_recent`], for the session of a recovery: once the shares are in, its wrap needs a recent sign-in.
+fn get_recent(remote: &mut Remote, user: &str, path: &str) -> Result<Value, Error> {
+    match remote.get(path, &[]) {
+        Err(err) if err.to_string().contains("reauthRequired") => {
+            eprintln!("The shares are in, and your sign-in is no longer recent: sign in again.");
+            sign_in(remote, user)?;
+            remote.get(path, &[])
         }
         other => other,
     }
@@ -406,12 +576,25 @@ fn start(
     println!("Waiting for their shares (keep this running; its key is only in this process)...");
     let path = format!("/recoveries/{}", segment(&session_id));
     let began = Instant::now();
+    let mut told = Vec::new();
     let open = loop {
-        let open = remote.get(&path, &[])?;
-        let count = open["deliveries"].as_array().map_or(0, Vec::len) as u64;
-        if count >= needed {
+        let open = get_recent(remote, user, &path)?;
+        // the server sends the recovery key's wrap once the shares that count are enough
+        if open["recoveryWrap"].is_object() {
             break open;
         }
+        let not_counted: Vec<String> = open["notCounted"]
+            .as_array()
+            .map(|ids| ids.iter().filter_map(Value::as_str).map(shown).collect())
+            .unwrap_or_default();
+        for holder in not_counted.iter().filter(|holder| !told.contains(*holder)) {
+            println!(
+                "The share of {holder} does not count: they no longer hold VAULT_RECOVERY. Another holder is needed."
+            );
+        }
+        let given = open["deliveries"].as_array().map_or(0, Vec::len);
+        let count = given.saturating_sub(not_counted.len());
+        told = not_counted;
         if began.elapsed() > WAIT {
             return Err(Error::new(format!(
                 "{count} of {needed} shares after 30 minutes: start the recovery again"
@@ -517,3 +700,7 @@ fn share(remote: &mut Remote, client: &mut VaultClient, session_id: &str) -> Res
     println!("Your share is sealed to recovery {session_id}.");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "recovery_tests.rs"]
+mod tests;
