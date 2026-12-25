@@ -23,7 +23,7 @@
 // hemp: dev-aide:outline/Sessions
 use moqui_core::entity::Condition;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_llm::approval::{ActPlace, ApprovalRequest, PreviewMode, TargetKind};
+use moqui_llm::approval::{ApprovalRequest, PreviewMode, TargetKind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::tasks::{Added, Giving, TaskAdds};
@@ -476,19 +476,16 @@ pub(super) fn take(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome
     }
     let message = message_of(&found);
     let held: Vec<Json> = lands.iter().map(|one| one.held(&message)).collect();
-    let into = context
-        .root(&lands[0].pair.into.id)
-        .map_err(|err| ToolError::new("git", err.to_string()))?;
-    let (mut place, mut runs) = super::act_place::of_merge(&context, into);
-    // what the merge brings may have git run it: a hook of the worker's that the settings point at
+    let mut merges = Vec::new();
     for one in &lands {
-        runs.extend(one.runs.iter().cloned());
+        let into = context
+            .root(&one.pair.into.id)
+            .map_err(|err| ToolError::new("git", err.to_string()))?;
+        merges.push(super::act_place::of_merge(&context, into));
+        // what the merge brings may have git run it: a hook of the worker's that the settings point at
+        merges.push(super::act_place::by_what_runs(Ok(one.runs.clone())));
     }
-    runs.sort();
-    runs.dedup();
-    if !runs.is_empty() && place == ActPlace::Worktree {
-        place = ActPlace::WorktreeHost;
-    }
+    let (place, runs) = super::act_place::of_all(merges);
     let files: usize = lands.iter().map(|one| one.files.len()).sum();
     let commits: usize = lands.iter().map(|one| one.commit_count).sum();
     let mut request = ApprovalRequest {
