@@ -144,7 +144,7 @@ fn check_key_ages(
             localized("This server has no seal, so the age of its keys is not known"),
         ),
         Some(ring) => {
-            let kept = secrets::ages(&ring.facade).map_err(|err| LibError::new(err.message()))?;
+            let kept = secrets::ages(&ring.keeper, &ring.facade).map_err(|err| LibError::new(err.message()))?;
             let purposes = purposes_of(&ring, now, policy)?;
             let past: Vec<String> = overdue(&purposes, &kept, now, policy)
                 .iter()

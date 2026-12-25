@@ -382,6 +382,9 @@ fn secrets_out_of_the_runtime(seeded: &Seeded, socket: &Path) {
         secrets::named("ops-relay-token").unwrap().as_str(),
         "the-relay-token-value"
     );
+    // no stored secret is from before what the seal names
+    let accepted = call(socket, json!({"command": "secret-accept", "name": "all"})).unwrap();
+    assert_eq!((&accepted["accepted"], &accepted["failed"]), (&json!([]), &json!([])));
     let removed = call(socket, json!({"command": "secret-rm", "name": "ops-relay-token"})).unwrap();
     assert_eq!(removed["removed"], true);
     assert!(secrets::named("ops-relay-token").is_none());

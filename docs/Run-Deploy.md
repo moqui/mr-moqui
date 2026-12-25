@@ -1955,8 +1955,8 @@ another user when that one is not there, or `--socket PATH`; it reads no conf fo
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
 ...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
-the listeners) act on a running server and say that they need one, but `end-links`, which works on the stopped
-server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
+the listeners) act on a running server and say that they need one, but `end-links` and `secret accept`, which work on
+the stopped server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
 refused to a user other than the owner of `runtime/db`, so root never leaves a `seal.json` the server cannot read.
@@ -1988,6 +1988,7 @@ moqui operator init --from FILE          # restore a bundle on a clean runtime, 
 moqui operator secret put NAME           # keep a secret (echo off, stdin, or --file PATH); never printed
 moqui operator secret list               # the kept secrets' names, kinds and generations
 moqui operator secret rm NAME
+moqui operator secret accept all         # after a restored backup: use the stored secrets the database holds
 moqui operator listeners                 # each listener: state, address, since when and why, connections
 moqui operator factor-recovery           # recoveries of a lost second factor that wait for a second administrator
 moqui operator factor-recovery start ada --verified in-person --note "..."   # the only administrator's own: prints a code
@@ -2064,7 +2065,8 @@ process property (`-D`, as `./moq run -D` and the Desktop app's node pass it) st
 from `seal.json`, so a restored bundle cannot name a program to run.
 
 **The file's MAC.** Outside the wrapped values, `seal.json` is plain text: its method and the method's settings (a
-passphrase's Argon2 cost among them), its generation, zone, `v2_only` list and keyring generations. Each write the
+passphrase's Argon2 cost among them), its generation, zone, `v2_only` list and the generations of the keyring and the
+stored secrets. Each write the
 server makes sets `mac`, an HMAC-SHA256 of the rest of the file under a key derived from the root key, and each unseal
 checks it once the root key is unwrapped: a file edited by anything but the server is refused ("changed outside the
 keeper"), by the method and by the recovery shares alike; put back the file the server wrote, or restore the recovery
@@ -2073,7 +2075,7 @@ is refused then, with an alert in the log, and the server goes on with the keys 
 file, and one with no MAC. A change of the method is `moqui operator rekey`, never an edit of the file. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
 only when its recovery shares open it (`moqui operator unseal --recovery`), since its own method is refused while it
 has none. A recovery bundle carries the MAC. The MAC does not cover a whole `seal.json` put back from before (its own
-MAC is valid, so an older file undoes a `rekey` or lowers the keyring generations), nor a whole file replaced by one
+MAC is valid, so an older file undoes a `rekey` or lowers those generations), nor a whole file replaced by one
 made under a root key its writer knows; keep `db/` writable by the server's user alone ([Remaining-Work, the
 seal](../plans/Remaining-Work.md#sessions-notifications-and-security)).
 
@@ -2217,7 +2219,7 @@ No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../pla
 | What | Where | Kept by |
 |---|---|---|
 | Bootstrap secrets, needed before the database opens: `entity-facade@crypt-pass` and `@crypt-pass-old`, each datasource's `password` (the embedded Postgres superuser's is the transactional datasource's), the embedded cluster's other roles' (`embedded-app-password`, `embedded-replication-password`, and `search-cluster-...` for a search cluster of its own), a cluster member's own edge key (`edge-member-key`) | `seal.json`, sealed under a key derived from the root key | `init` makes the crypt pass, the first start the embedded passwords and the edge key; an operator puts the others |
-| Every other secret: the generated keys (`session-config@cookie-key`, `ssh-server@host-key`, `git-server@lfs-token-key`, the cluster TLS pair, `edge@link-key`, `acme@account-key`, `push/web@vapid-key`, the DKIM key, ...), what pairing and the edge setup write, and what an operator puts | the `moqui.security.SecretValue` table, AES-256-GCM under the SecretValue data key with the name and generation as associated data | Made on first use; shared by every member of a cluster through the database |
+| Every other secret: the generated keys (`session-config@cookie-key`, `ssh-server@host-key`, `git-server@lfs-token-key`, the cluster TLS pair, `edge@link-key`, `acme@account-key`, `push/web@vapid-key`, the DKIM key, ...), what pairing and the edge setup write, and what an operator puts | the `moqui.security.SecretValue` table, AES-256-GCM under the SecretValue data key with the name and generation as associated data; `seal.json` names the newest generation of each | Made on first use; shared by every member of a cluster through the database; a row put back to an earlier generation is refused (below) |
 | The keyring's data keys (the encrypted entity fields' key first) | `moqui.security.SecretKeyring` rows, each wrapped under the keyring key, which `seal.json` keeps under the root key, with the newest generation of each purpose | Made on first use; a row dropped or put back is refused (below) |
 | ACME certificates' keys | their `AcmeCertificate` row, encrypted | Served from memory; only `fullchain.pem` is written |
 | An operator's own TLS key | the secret `tls-key/<name>` beside `runtime/cert/<name>.crt` | `moqui operator secret put tls-key/<name> --file <key>`; a key file still serves, and is named in a warning |
@@ -2237,6 +2239,19 @@ media keys, the VAPID key, the DKIM key, the ACME seed, the edge link key, the c
 FCM service account, the terminal token key and `component-deploy@attestation-secret` (so one an operator puts is
 what attested deploys check) among them. A new DKIM key is made only by a running server and kept in its store, never
 in `runtime/.env`.
+
+`seal.json` also names the newest generation of each stored secret, and each member of a cluster records it as it reads
+the secret. A row of an earlier generation is not used: the log has an alert, `secret list` marks it, and what needs the
+secret fails with an error naming it. That is what a database restored from a backup looks like for each secret that was
+put, removed or made again since the backup. If you restored it, run `moqui operator secret accept all` (or give one
+name): each such secret is used as the database holds it, for every member of the cluster; run it on one member, and on
+another too if that one still names a secret. With the server stopped it works on the database itself, for a server that
+does not start as the restored database holds an earlier cluster certificate. If nobody restored the database, do not
+accept: someone wrote to it. Put each secret named again (`moqui operator secret put NAME`), or for a generated one
+remove it (`secret rm`), and the server makes a new one at its next use (where the server does not start for the
+cluster's certificate, accept it, start, and remove `cluster-member@tls-cert` and `cluster-member@tls-key`). A removed secret leaves a row with no value, so
+that every member refuses the one from before. A generated secret whose row is gone, as in a cleaned database under a
+kept seal, is made again with a warning.
 
 The keyring holds a versioned key for each purpose: `field` (the encrypted entity fields), `vault-machine` (the
 vault items under machine access), `mesh-radio-key` (the mesh radios' kept private keys,
@@ -2354,7 +2369,9 @@ from the shares. After a `rotate-root` (or the rekey off the `dev` seal) the ear
 database, only a backup made before it, which in turn opens with no later bundle (the recovery shares are the same):
 keep that bundle as long as the backup. To restore on a clean host: start the new server (it waits for init), `moqui operator init --from
 bundle.json`, `moqui operator unseal --recovery` with the threshold of shares, then `moqui operator rekey --method tpm`
-for the new host's TPM. The old host's TPM is not needed.
+for the new host's TPM. The old host's TPM is not needed. Where the bundle, or the `seal.json` kept, is newer than the
+database backup, the stored secrets changed between the two wait for `moqui operator secret accept all`
+([where secrets live](#where-secrets-live)).
 
 ### Podman and Quadlet
 
@@ -2376,6 +2393,11 @@ memory for each build and some 20 GB of the container engine's disk for each of 
 first. On a shared dev server it is used once an administrator sets `dev-aide@agent-container` to `true`.
 
 ### Upgrading
+
+**`seal.json` names the stored secrets' generations** since late December 2026 (`secret_generations`, recorded as the
+server reads each secret). An earlier build does not know the field, takes the file for a changed one and refuses it: put
+the new build on every member of a cluster, keep the recovery bundle of before the upgrade in case you go back, and
+export it again after.
 
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
 organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels

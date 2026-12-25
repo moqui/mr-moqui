@@ -99,11 +99,21 @@ fn a_secret_value_is_sealed_under_its_name_and_generation_and_a_moved_row_does_n
     assert!(listed.contains(&Listed {
         name: "ops-token".to_string(),
         kind: "value",
-        generation: 2
+        generation: 2,
+        recorded: None
     }));
     assert!(remove_from(&again, Some(&facade), "ops-token").unwrap());
-    assert!(row(&facade, "ops-token").is_none());
     assert!(read_from(&again, &facade, "ops-token").unwrap().is_none());
+    let left = |listed: Vec<Listed>| listed.iter().any(|one| one.name == "ops-token");
+    assert!(!left(list_from(&again, Some(&facade)).unwrap()));
+    assert!(ages(&again, &facade)
+        .unwrap()
+        .iter()
+        .all(|(name, _)| name != "ops-token"));
+    assert!(
+        !remove_from(&again, Some(&facade), "ops-token").unwrap(),
+        "removed once"
+    );
 }
 
 #[test]
@@ -236,12 +246,11 @@ fn a_generated_pair_is_made_in_one_transaction_and_a_lost_race_takes_the_winners
     let scratch = Scratch::new();
     let keeper = opened(&scratch, "dev");
     let facade = crate::testing::open();
-    let key = keeper.secret_value_key().unwrap();
     let first = make(CLUSTER_CERT, Made::ClusterPair).unwrap();
-    assert!(create_rows(&key.write, &facade, &first).unwrap());
+    assert!(create_rows(&keeper, &facade, &first).unwrap());
     // the second member's pair finds the rows there and writes neither half
     let second = make(CLUSTER_KEY, Made::ClusterPair).unwrap();
-    assert!(!create_rows(&key.write, &facade, &second).unwrap());
+    assert!(!create_rows(&keeper, &facade, &second).unwrap());
     let ctx = ExecutionContextFactory::test_context_with_conf(
         r#"<moqui-conf><cluster-member tls-cert="CHANGEME" tls-key="CHANGEME"/></moqui-conf>"#,
     );
@@ -285,6 +294,140 @@ fn a_seal_under_which_no_stored_secret_opens_is_refused_with_an_alert() {
     let second = opened(&second_dir, "dev");
     let err = read_from(&second, &facade, "ops-token").unwrap_err();
     assert!(err.to_string().contains("not the one"), "{err}");
+}
+
+/// The keeper of another member of the cluster: the same seal in a runtime of its own.
+fn member_of(scratch: &Scratch, member: &Scratch) -> Arc<Keeper> {
+    let own = file::path_in(&member.0);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::copy(file::path_in(&scratch.0), own).unwrap();
+    opened(member, "dev")
+}
+
+/// The row `backup` as a restored database has it.
+fn restore(facade: &EntityFacade, backup: &crate::entity::EntityValue) {
+    let mut row = facade.make_value(ENTITY).unwrap();
+    for name in ["secretName", "generation", "sealedValue"] {
+        row.set(name, backup.get(name).unwrap().clone());
+    }
+    row.update(facade).unwrap();
+}
+
+/// Read the rows again, as [`REFRESH`] has a server do.
+fn read_again(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Option<String>, Error> {
+    lock(&keeper.secret_values).clear();
+    Ok(read_from(keeper, facade, name)?.map(|value| value.to_string()))
+}
+
+fn recorded(keeper: &Keeper, name: &str) -> Option<u64> {
+    keeper.seal_file().unwrap().secret_generations.get(name).copied()
+}
+
+/// `seal.json` names the newest generation of each stored secret, on the member that put it and on the others as they
+/// read it; a database of an earlier time is taken by an operator, once for the whole cluster, or by another put.
+#[test]
+fn a_stored_secret_of_an_earlier_generation_waits_for_an_operator_to_take_it() {
+    let (scratch, member_dir) = (Scratch::new(), Scratch::new());
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    write_to(&keeper, Some(&facade), "other-token", "another").unwrap();
+    let member = member_of(&scratch, &member_dir);
+    let backup = row(&facade, "ops-token").unwrap();
+    write_to(&keeper, Some(&facade), "ops-token", "the second").unwrap();
+    assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+    assert_eq!(recorded(&member, "ops-token"), Some(1));
+    assert_eq!(
+        read_again(&member, &facade, "ops-token").unwrap().as_deref(),
+        Some("the second")
+    );
+    assert_eq!(recorded(&member, "ops-token"), Some(2));
+    // a restart names it still
+    assert_eq!(recorded(&opened(&scratch, "dev"), "ops-token"), Some(2));
+    // nothing waits: accept has nothing to do
+    assert!(operator_accept(&keeper, &facade, "ops-token").is_err());
+    assert_eq!(operator_accept(&keeper, &facade, "all").unwrap(), (vec![], vec![]));
+
+    // the database is restored from the backup
+    restore(&facade, &backup);
+    for server in [&keeper, &member] {
+        let waits = read_again(server, &facade, "ops-token").unwrap_err().to_string();
+        assert!(waits.contains("moqui operator secret accept ops-token"), "{waits}");
+        assert!(row_value(server, &facade, "ops-token").is_err());
+        assert_eq!(
+            read_again(server, &facade, "other-token").unwrap().as_deref(),
+            Some("another"),
+            "the others serve"
+        );
+    }
+    let listed = list_from(&keeper, Some(&facade)).unwrap();
+    let one = listed.iter().find(|one| one.name == "ops-token").unwrap();
+    assert_eq!((one.generation, one.recorded), (1, Some(2)));
+
+    let (taken, failed) = operator_accept(&member, &facade, "all").unwrap();
+    assert_eq!((taken, failed), (vec!["ops-token".to_string()], vec![]));
+    for server in [&keeper, &member] {
+        assert_eq!(
+            read_again(server, &facade, "ops-token").unwrap().as_deref(),
+            Some("the first")
+        );
+        assert_eq!(recorded(server, "ops-token"), Some(3));
+    }
+    // or the secret is put again
+    restore(&facade, &backup);
+    assert!(read_again(&keeper, &facade, "ops-token").is_err());
+    write_to(&keeper, Some(&facade), "ops-token", "the third").unwrap();
+    assert_eq!(
+        read_from(&keeper, &facade, "ops-token").unwrap().unwrap().as_str(),
+        "the third"
+    );
+    assert_eq!(generation_of(&row(&facade, "ops-token").unwrap()), 4);
+}
+
+/// A removed secret stays removed on every member, whichever row a restored backup brings, until it is put again.
+#[test]
+fn a_removed_secret_stays_removed_on_every_member() {
+    let (scratch, member_dir) = (Scratch::new(), Scratch::new());
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    write_to(&keeper, Some(&facade), "ops-token", "the first").unwrap();
+    let member = member_of(&scratch, &member_dir);
+    let backup = row(&facade, "ops-token").unwrap();
+    assert!(remove_from(&keeper, Some(&facade), "ops-token").unwrap());
+    assert!(read_again(&member, &facade, "ops-token").unwrap().is_none());
+    restore(&facade, &backup);
+    for server in [&keeper, &member] {
+        assert!(read_again(server, &facade, "ops-token").is_err());
+    }
+    write_to(&member, Some(&facade), "ops-token", "the second").unwrap();
+    assert_eq!(
+        read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+        Some("the second")
+    );
+}
+
+/// A clean database under a kept seal has its generated secrets made again, above the generation the seal names.
+#[test]
+fn a_generated_secret_is_made_again_above_the_generation_the_seal_names() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let name = "push/web@vapid-key";
+    let first = crate::testing::open();
+    let made = row_or_create(&keeper, &first, name, || random_secret().unwrap()).unwrap();
+    let clean = crate::testing::open();
+    let again = row_or_create(&keeper, &clean, name, || random_secret().unwrap()).unwrap();
+    assert_ne!(made, again);
+    assert_eq!(generation_of(&row(&clean, name).unwrap()), 2);
+    assert_eq!(recorded(&keeper, name), Some(2));
+    assert_eq!(row_or_create(&keeper, &clean, name, || unreachable!()).unwrap(), again);
+    // one that was removed is made again too
+    assert!(remove_from(&keeper, Some(&clean), name).unwrap());
+    row_or_create(&keeper, &clean, name, || random_secret().unwrap()).unwrap();
+    assert_eq!(generation_of(&row(&clean, name).unwrap()), 4);
+    // the database from before is kept as it is, for an operator to take
+    assert!(row_or_create(&keeper, &first, name, || random_secret().unwrap()).is_err());
+    assert_eq!(operator_accept(&keeper, &first, name).unwrap().0, [name]);
+    assert_eq!(row_or_create(&keeper, &first, name, || unreachable!()).unwrap(), made);
 }
 
 /// A script's `System.getProperty` answers no name the store keeps (SEC-SCR-03 extended to SecretValue names).

@@ -15,9 +15,10 @@
 //! `moqui operator` on a runtime's files, with no server (plans/archive/Sealed-Secrets.md §3.3): the commands that need
 //! only `seal.json` (`status`, `init`, `rekey`, `rotate-root`, `export-seal`) run in this process on the keeper of the
 //! runtime in the working directory, under the seal file's lock, by the same handler the operator socket runs
-//! ([`super::commands::run`]), and `end-links` works on the runtime's database ([`super::end_links::stopped`]). The others act on a running server and say so. When a server answers on a socket of the
-//! runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the files are
-//! not touched: that server holds the seal, and `--socket` reaches it.
+//! ([`super::commands::run`]), and `end-links` and `secret-accept` work on the runtime's database
+//! ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
+//! of the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the
+//! files are not touched: that server holds the seal, and `--socket` reaches it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -104,6 +105,17 @@ impl Files {
             let ask = super::end_links::Ask::of(&request)?;
             self.check_owner()?;
             return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
+        }
+        if command == "secret-accept" {
+            let name = request["name"].as_str().unwrap_or_default().trim().to_string();
+            self.check_owner()?;
+            // a server that does not start for a secret its restored database holds from before is helped here
+            return super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
+                let keeper = factory
+                    .seal_keeper()
+                    .ok_or_else(|| Error::new("this runtime has no seal: it keeps no secret"))?;
+                super::commands::accept(&keeper, factory.entity(), &name).map_err(|err| Error::new(err.message()))
+            });
         }
         let refused = if !ON_FILES.contains(&command.as_str()) || request["take_shares"] == Value::Bool(true) {
             Some(Error::new(format!(

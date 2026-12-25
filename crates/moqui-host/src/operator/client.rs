@@ -192,6 +192,31 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                     listed["kind"].as_str().unwrap_or_default(),
                     listed["generation"]
                 );
+                if let Some(recorded) = listed["recorded"].as_u64() {
+                    println!(
+                        "    not used: seal.json names generation {recorded}. Put it again, or after a restored backup take \
+                         this one with `moqui operator secret accept`"
+                    );
+                }
+            }
+            Ok(())
+        }
+        ["secret", "accept", name] => {
+            let answer = to.call(json!({"command": "secret-accept", "name": name}))?;
+            let names =
+                |field: &str| -> Vec<String> { answer[field].as_array().into_iter().flatten().map(text_of).collect() };
+            let (accepted, failed) = (names("accepted"), names("failed"));
+            for name in &accepted {
+                println!("In use as the database holds it: {name}");
+            }
+            for failure in &failed {
+                eprintln!("Not taken: {failure}");
+            }
+            if !failed.is_empty() {
+                return Err(Error::new("some stored secrets were not taken"));
+            }
+            if accepted.is_empty() {
+                println!("No stored secret of the database waits to be taken.");
             }
             Ok(())
         }

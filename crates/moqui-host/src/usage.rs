@@ -1007,7 +1007,7 @@ moqui operator <command> [--socket PATH | --files]
     runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
     the socket's group run the rest. With no server answering there, the command works on the files of the
     runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root,
-    export-seal and end-links; the others say they need the running server. --files asks for the files, and is refused
+    export-seal, secret accept and end-links; the others say they need the running server. --files asks for the files, and is refused
     while a server answers. A write there is refused to a user other than the owner of runtime/db.
     Passphrases and shares are read with echo off, or a line each from standard input when it is not a
     terminal.
@@ -1042,8 +1042,12 @@ moqui operator <command> [--socket PATH | --files]
                              A bootstrap secret goes to seal.json, any other to the SecretValue table. The value
                              is read with echo off, from standard input, or from PATH, and is never printed.
                              A new entity-facade@crypt-pass needs --force; the old one becomes crypt-pass-old
-    secret list              The kept secrets' names, kinds (bootstrap or value) and generations
+    secret list              The kept secrets' names, kinds (bootstrap or value) and generations, and which of them
+                             the server does not use, as the database holds an earlier one than seal.json names
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
+    secret accept NAME|all   After you restored the database from a backup: use the secret it holds, or every one,
+                             though seal.json names a later generation. On a cluster run it on one member. With the
+                             server stopped it works on the database itself, as end-links does
     rotate PURPOSE|all [--emergency] [--force]
                              A new version of a keyring purpose (field, vault-machine, session, pass-handle,
                              email-view, server-grant, bounce-tag, mcp-state; all: each the database holds), active at
@@ -1497,7 +1501,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | secret accept NAME|all | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
              [--socket PATH | --files]"

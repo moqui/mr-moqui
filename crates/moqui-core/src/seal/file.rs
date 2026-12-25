@@ -21,10 +21,10 @@
 //! part of one, and a crash before the rename leaves the old file in use.
 //!
 //! Every field outside the wrapped values is plain text, so the file carries a MAC under a key from the root key
-//! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and keyring
-//! generations are not changed by a writer of the file who has not the root key. Each write the keeper makes sets it
-//! ([`stage`]); each unseal checks it (`super::check_root`), and so does each read before a write while the server is
-//! unsealed (`Keeper::refresh`).
+//! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and the
+//! generations of the keyring and the stored secrets are not changed by a writer of the file who has not the root key.
+//! Each write the keeper makes sets it ([`stage`]); each unseal checks it (`super::check_root`), and so does each read
+//! before a write while the server is unsealed (`Keeper::refresh`).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -66,6 +66,10 @@ pub struct SealFile {
     /// The data key of `SecretValue` rows, wrapped by the root key (S4 uses it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_value_key: Option<SealedValue>,
+    /// The newest generation of each `SecretValue` row, by the secret's name (`super::secrets`), so a row put back to an
+    /// earlier one is seen, and one made again after its row went counts on from it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secret_generations: BTreeMap<String, u64>,
     /// The keyring's part of the seal (S1, `super::keyring`): its id, the key its rows are wrapped under, and the
     /// newest generation of each purpose's data key.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1152,6 +1152,7 @@ impl Keeper {
                 1,
                 &moqui_vault::keys::Key32::random(&mut moqui_vault::rng::OsRng),
             )),
+            secret_generations: std::collections::BTreeMap::new(),
             // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
             keyring: Some(keyring::initial(&root)),
             previous: Vec::new(),

@@ -13,8 +13,8 @@
  */
 
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
-//! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and
-//! `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
+//! `seal`, `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list`, `secret-rm` and `secret-accept` (S4),
+//! `rotate` and `keyring-reset` (S1, S2), `end-links` ([`super::end_links`]), `factor-recovery`
 //! (docs/security/Factor-Recovery.md), and `listeners` and `listener`
 //! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
@@ -319,6 +319,10 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 tracing::info!("Operator: the secret {name} was removed");
             }
             Ok(json!({"ok": true, "removed": removed}))
+        }
+        "secret-accept" => {
+            let name = secret_name(request.name)?;
+            accept(keeper, database(keeper), &name)
         }
         "listeners" => {
             let factory = serving(keeper)?;
@@ -720,11 +724,22 @@ fn settled(keeper: &Keeper) -> Option<String> {
     answer
 }
 
+/// `secret-accept`: the stored secrets a restored database holds from before are taken, `name`'s or `all`.
+pub(super) fn accept(
+    keeper: &Keeper,
+    facade: Option<moqui_core::entity::EntityFacade>,
+    name: &str,
+) -> Result<Value, Error> {
+    let facade = facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))?;
+    let (taken, failed) = secrets::operator_accept(keeper, &facade, name)?;
+    Ok(json!({"ok": true, "accepted": taken, "failed": failed}))
+}
+
 /// The name a `secret` command gives.
 fn secret_name(name: Option<String>) -> Result<String, Error> {
     name.map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
-        .ok_or_else(|| Error::new("name the secret: secret put|rm <name>"))
+        .ok_or_else(|| Error::new("name the secret: secret put|rm|accept <name>"))
 }
 
 /// The entity facade of the server this keeper's runtime runs, once its database is open: where a SecretValue is kept.

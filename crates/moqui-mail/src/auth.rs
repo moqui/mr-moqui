@@ -261,7 +261,9 @@ pub fn key() -> Result<Option<Arc<DkimKey>>, String> {
     static KEY: Mutex<Option<Arc<DkimKey>>> = Mutex::new(None);
     let mut kept = lock(&KEY);
     // the handle (plans/archive/Sealed-Secrets.md §3.1): the conf's own key, or the one the seal's store keeps
-    let given = moqui_core::context::conf_env::secret_set(DKIM_KEY);
+    let given = moqui_core::context::conf_env::try_secret(DKIM_KEY)
+        .map_err(|err| format!("{DKIM_KEY} could not be read, and none is made in its place: {err}"))?
+        .filter(|text| !moqui_core::seal::secrets::left_to_store(text));
     if let Some(key) = kept
         .as_ref()
         .filter(|key| given.as_deref().is_some_and(|text| key.text == *text))
