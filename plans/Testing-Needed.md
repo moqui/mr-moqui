@@ -344,6 +344,9 @@ The parts of the security review's last findings that need a device, a build or 
 | On Linux: `moqui operator` and `moqui vault` are not dumpable and leave no core file; root at a runtime of the user `moqui`: the command's record is in the journal (`journalctl -t moqui`) | [Security-Review2](Security-Review2.md#findings-by-area) SEC-DAT-216, SEC-DAT-218 |
 | `moqui operator recovery-shares` by a member of the operator group; a managed instance that never had a set for its holders makes one and sends it; and a holder replaced over a live link gets a share of a new split | [Run-Deploy](../docs/Run-Deploy.md) |
 | BOSS's payment run page, a person: a run whose supplier's bank account changed after its approval shows the payment left out, Release the payments left out frees its bill, and Resume finishes the run | [Security-Review2](Security-Review2.md#findings-by-area) SEC-BOS-252 |
+| In a browser, two tabs of one user while another signs in in the same browser: a plain tab reloads; one with a changed form, and one in a call or with a call held, says so at its top edge, its text can be copied and the call ended. The same by "Login as" with another tab of the administrator open | [Qvt-Client](../docs/ui/Qvt-Client.md) |
+| In a browser: diagrams in light and dark, with front matter, a picture of this site and one of another host; a README with images of other hosts; a linked mail with images in a record's Chatter; the cost history chart and a project's donut | [Security-Review2](Security-Review2.md#findings-by-area) SEC-CLI-208 |
+| A meeting by a room's call link: a guest while it is recorded; the link's owner leaves the room, the room's chat and board go and the call goes on | [Security-Review2](Security-Review2.md#findings-by-area) SEC-COM-254 |
 | Product search: the time of the shop's and the catalog's search on a large catalog | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Build and release

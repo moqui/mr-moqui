@@ -18,8 +18,8 @@
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 114 Medium findings listed from it are fixed, and 136 Low ones are fixed or accepted, each with its row;
-> 96 Low and 122 Info are open.
+> 15 High and 114 Medium findings listed from it are fixed, and 146 Low ones are fixed or accepted, each with its row;
+> 85 Low and 122 Info are open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 96, by area ([below](#open-low-findings)), and about 72 smaller points from the
+- **The open Low findings**: 85, by area ([below](#open-low-findings)), and about 63 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -859,11 +859,11 @@ is added later, and the counts with it.
 | AI | | 6 | 8 | 18 | 19 | 51 |
 | BAP | 3 | 8 | 26 | | 5 | 42 |
 | BOS | 2 | 24 | 27 | | 10 | 63 |
-| CLI | | 4 | 1 | 22 | 18 | 45 |
+| CLI | | 4 | 2 | 21 | 18 | 45 |
 | CLU | 1 | 2 | 2 | 7 | 3 | 15 |
-| COM | | 16 | 9 | 14 | 10 | 49 |
+| COM | | 16 | 17 | 5 | 10 | 48 |
 | DAT | | 5 | 25 | 1 | 17 | 48 |
-| DEV | 1 | 4 | 2 | 10 | 11 | 28 |
+| DEV | 1 | 4 | 3 | 9 | 11 | 28 |
 | FIL | 1 | 6 | 1 | 9 | 4 | 21 |
 | GIT | | 7 | 7 | 1 | 2 | 17 |
 | MAIL | | 1 | 1 | | | 2 |
@@ -876,7 +876,7 @@ is added later, and the counts with it.
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 8 | 6 | 8 | 35 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **114** | **136** | **96** | **122** | **483** |
+| **All** | **15** | **114** | **146** | **85** | **122** | **482** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -1033,6 +1033,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-CLI-205 | `moqui-client-tauri/src/vault.rs` | The apps did not tell well enough which page is the vault's own | Medium | confirmed, fixed 2026-12-23: only the window's main page counts, by a mark that no page can set. To be checked by a person on a phone (U8-1) |
 | SEC-CLI-206 | `moqui-mobile` `MoquiAutofillService.kt`; `moqui-mobile/src/autofill.rs` | The phone's autofill took one site for the whole screen | Medium | confirmed, fixed 2026-12-23: it fills and saves the fields of one site, that of the field in focus. To be checked by a person on a phone (U8-2, X3-1) |
 | SEC-CLI-207 | `tauri-plugin-sim-dialer`: `SimCallActivity.kt`, `SimInCallService.kt` | A press of Answer for one carrier call could answer a later one | Low | confirmed, fixed 2026-12-24: Answer, Decline and Reply name their call and act once. To be checked by a person on a phone (U7-1) |
+| SEC-CLI-208 | `webroot/js/WebrootVue.qvt.js` | Reading a Markdown text loaded the images it named from other hosts | Low | confirmed, fixed 2026-12-25: they are links, and a diagram draws none and names nothing outside itself in its CSS (G6a-2) |
 | SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
 | SEC-CLU-202 | `moqui-host/src/lan/mod.rs` | Any TLS client can ask for the link key's certificate, which names the product | Info | reported, open (F10-7) |
 | SEC-CLU-203 | `moqui-host/src/manage_link/accept.rs`, `edge_link/accept.rs` | A pairing or check connection may send messages of the link's full size (4 and 16 MiB), decoded before the call is refused. The manager's is on the default HTTPS port. Round 1 rated this class Low (SEC-TLS-17, SEC-AI-88); Medium here, as it needs no credential | Medium | confirmed in code, fixed 2026-12-22: 64 KiB a message until the caller is known (F15-1) |
@@ -1102,6 +1103,14 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-COM-251 | our fork of stun-proto; `turn-server-proto` | The limit on what the TURN server keeps for unknown addresses does not hold for those that have signed in | Low | confirmed, fixed 2026-12-23: theirs expire too (N24-5) |
 | SEC-COM-252 | `moqui-host/src/command/chat.rs` | The chat command that shows records does not see that a view renames an encrypted field | Low | confirmed, fixed 2026-12-23: it goes by the field itself (N11b-6) |
 | SEC-COM-253 | `moqui-channels/src/mesh/inbound.rs`, `moqui-mesh`; the GPL helper | A message of a radio that runs Meshtastic, heard again later, counted as a new one | Medium | confirmed, fixed 2026-12-24: a message is known by its sender's key and its own packet's id, not by when it was heard, and unlocking the admin commands on such a network asks for a code or a command key (U4-1, X2-2) |
+| SEC-COM-254 | framework `call/Calls.js` | A call link kept its room after its maker had left it, for Assist's answers and the call's posts there | Low | confirmed, fixed 2026-12-25: while its owner is out of the room a link's meeting is not the room's, and the room's boards in it close (G6c-1, P3b-3) |
+| SEC-COM-255 | framework `call/Voicemail.js` | A voicemail box opened by its PIN, and took messages, after its owner's account had ended | Low | confirmed, fixed 2026-12-25: the box, calls, queues and transfers ask whether the account is open; a short password lock changes nothing (P3b-4) |
+| SEC-COM-256 | framework `call/CallRecordings.js` | A member of a number's room could see that a colleague's phone call was recorded | Low | confirmed, fixed 2026-12-25: a recording shows by the call's own rule (G6b-2) |
+| SEC-COM-257 | framework `chat/ChatServices.xml` | Search found messages of a room that was public once | Low | confirmed, fixed 2026-12-25: it takes the rooms that are public now (G6b-3) |
+| SEC-COM-258 | basic-comms `ComposeServices.xml` | The mail window's recipient search named accounts that chat hides from the user | Low | confirmed, fixed 2026-12-25: it offers those the user may reach (G6c-3) |
+| SEC-COM-259 | framework `chat/ChatBridgeServices.xml` | A bridged room's link could have any scheme | Low | confirmed, fixed 2026-12-25: it is an http or https address, and a page follows no other (G6a-4) |
+| SEC-COM-260 | framework `maps/LocationShares.js` | Positions a phone kept while offline reached people added to the share since they were taken | Low | confirmed, fixed 2026-12-25: a share is read by when a position was taken, too (G5a-3) |
+| SEC-COM-261 | framework `maps/LocationShares.js` | A batch of positions made as many trail rows as it held | Low | confirmed, fixed 2026-12-25: points go on a trail no closer than half of `min-interval-seconds` (G5a-4) |
 | SEC-DAT-201 | `moqui-vault-server/src/personal.rs` | Any signed-in user can test usernames and get their user ids | Low | reported, fixed 2026-12-23: an account with no key is answered as one that does not exist, and look-ups by username are counted, 30 a minute; who has a key can still be asked, by the owner's decision (F15-6) |
 | SEC-DAT-202 | `moqui-core/src/seal/keyring.rs`, `bootstrap.rs` | A new root key keeps the data keys that the old one wrapped | Medium | confirmed, fixed 2026-12-23: a new root key brings new ones, and the rows move to them once every live cluster member has it (K1a-1) |
 | SEC-DAT-203 | `moqui-core/src/seal/mod.rs` | A running server takes a changed seal file from disk without checking that the seal's own key signed it | Medium | confirmed, fixed 2026-12-23: the file's authentication code is checked first, and `dev` is refused on a production instance (K1a-2) |
@@ -1142,6 +1151,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-DEV-207 | `moqui-core/src/context/factory.rs`; `moqui-lib/src/env.rs` | Reading another project's files took over some of that project's settings into the running server | Medium | confirmed, fixed 2026-12-23: the server's own settings, locale and time zone stay (N9-2) |
 | SEC-DEV-208 | `moqui-devkit/src/index/` | Making the artifact index asked servers for the addresses that files name | Low | confirmed, fixed 2026-12-23: an address is taken as written (N9-3) |
 | SEC-DEV-209 | `moqui-devkit/src/index/mod.rs` | The index's walk followed links out of the component | Low | confirmed, fixed 2026-12-23: links to folders are not followed, and one to a file only inside the component (N9-4) |
+| SEC-DEV-210 | `dev-aide/service/org/moqui/devaide/Boards.js` | A board's image was written for a login by an API key | Low | confirmed, fixed 2026-12-25: it is written once its directory may be (G2c-2) |
 | SEC-FIL-201 | `moqui-host/src/termws.rs` | `/termws` sets no message size, so the library's 64 MiB stands for a signed-in user | Low | fixed: 1 MiB, and the browser sends a long paste in pieces |
 | SEC-FIL-202 | framework `FileServices.xml` `list#` and `download#PublicShare` | A folder link's `path` may hold a `#`, which `get#DriveAccess` refuses: earlier versions of its files can be read, and the walk for a zip counts files but not folders | Medium | confirmed, fixed 2026-12-22: one path check for users and links, and a walk that counts folders, 32 deep at most (F3-2) |
 | SEC-FIL-203 | `FileServices.xml` `check#PublicShareToken`; `call/Calls.js` | File links and call links go on working after the account that made them is disabled. Whether a leaver's file links should end is the owner's to say | Low | reported, fixed 2026-12-23: call links end with their maker's account; file links stay, and an administrator lists and ends them (the owner's choice) (F3-3) |
@@ -1344,25 +1354,25 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-96 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 72 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+85 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
+about 63 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
 | --- | --- | ---: |
 | ADM | Accounts and the administrator's tools | 3 |
 | AI | Agents, models and the model helper | 18 |
-| CLI | The browser pages, the desktop app and the phone app | 22 |
+| CLI | The browser pages, the desktop app and the phone app | 21 |
 | CLU | Managed instances and links between servers | 7 |
-| COM | Chat, calls, location sharing and mesh radios | 14 |
+| COM | Chat, calls, location sharing and mesh radios | 5 |
 | DAT | The seal, vaults and stored credentials | 1 |
-| DEV | Dev AIDE and components | 10 |
+| DEV | Dev AIDE and components | 9 |
 | FIL | Files, shares and the terminal | 9 |
 | GIT | Hosted repositories | 1 |
 | OUT | Media and the browser worker | 4 |
 | SCR | Reading data files | 1 |
 | TLS | Maps, workbooks, co-editing and the data tools | 6 |
-| **All** | | **96** |
+| **All** | | **85** |
 
 ### Info findings of December 23
 
