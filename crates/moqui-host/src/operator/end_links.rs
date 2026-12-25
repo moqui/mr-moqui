@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{framework_thread, BootOptions, ExecutionContextFactory, Executor};
 use moqui_core::entity::datasource::DatasourceKind;
-use moqui_core::entity::{DdlConf, EntityFacade};
+use moqui_core::entity::DdlConf;
 use moqui_core::script;
 use moqui_lib::error::Error;
 use serde_json::{json, Value};

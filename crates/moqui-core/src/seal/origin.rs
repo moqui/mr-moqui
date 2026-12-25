@@ -140,7 +140,10 @@ pub(super) fn take_over(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Er
     if facade.sim_active() || marks.iter().any(|mark| mark.starts_with(keyring::ROWS_MARK)) {
         return Ok(());
     }
-    keyring::mark_database(facade, &first_mark(keeper)?)
+    keyring::mark_database(facade, &first_mark(keeper)?)?;
+    // that the stored secrets were another seal's is not remembered over it
+    moqui_lib::sync::lock(&keeper.secret_values).clear();
+    Ok(())
 }
 
 fn first_mark(keeper: &Keeper) -> Result<String, Error> {
