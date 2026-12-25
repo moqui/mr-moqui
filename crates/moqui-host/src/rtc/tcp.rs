@@ -116,29 +116,50 @@ impl Frame {
     }
 }
 
+/// The most of a connection's data that waits in its send buffer: about a second of video. What the system would let it
+/// grow to is many seconds, all of them late.
+const SEND_BUFFER: usize = 256 * 1024;
+/// A connection that takes nothing for this long is closed: its browser is gone, or tries again.
+const STUCK: Duration = Duration::from_secs(5);
+/// How long a connection that took nothing is passed over where a write waits for it a moment ([`write_now`]), so one
+/// that is full does not hold up the driver at each datagram.
+const PASSED_OVER: Duration = if cfg!(any(target_os = "linux", target_os = "android")) {
+    Duration::ZERO
+} else {
+    Duration::from_millis(50)
+};
+
 /// The writing half of a connection.
 pub(crate) struct Writer {
     stream: TcpStream,
     /// The end of a frame of which the send buffer took the start: it goes before any other, or the browser would read
     /// the next frame's bytes as this one's.
     rest: Vec<u8>,
+    /// Since when it takes nothing, and when it was last tried.
+    full: Option<(Instant, Instant)>,
 }
 
 impl Writer {
     fn new(stream: TcpStream) -> Self {
+        let _ = socket2::SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1)));
         Writer {
             stream,
             rest: Vec::new(),
+            full: None,
         }
     }
 
-    /// Writes `data` framed, as far as the send buffer takes it now; false when it has no room and the datagram is
-    /// dropped.
-    fn send(&mut self, len: u16, data: &[u8]) -> std::io::Result<bool> {
+    /// Writes `data` framed at `now`, as far as the send buffer takes it; false when it has no room and the datagram is
+    /// dropped, an error once it took nothing for [`STUCK`].
+    fn send(&mut self, len: u16, data: &[u8], now: Instant) -> std::io::Result<bool> {
+        if self.full.is_some_and(|(_, tried)| now < tried + PASSED_OVER) {
+            return Ok(false);
+        }
         if !self.rest.is_empty() {
             let written = write_now(&self.stream, &self.rest)?;
+            self.took(written, now)?;
             self.rest.drain(..written);
             if !self.rest.is_empty() {
                 return Ok(false);
@@ -148,11 +169,26 @@ impl Writer {
         frame.extend_from_slice(&len.to_be_bytes());
         frame.extend_from_slice(data);
         let written = write_now(&self.stream, &frame)?;
+        self.took(written, now)?;
         if written > 0 {
             frame.drain(..written);
             self.rest = frame;
         }
         Ok(written > 0)
+    }
+
+    /// The connection took `written` bytes at `now`; an error when it took none for [`STUCK`].
+    fn took(&mut self, written: usize, now: Instant) -> std::io::Result<()> {
+        if written > 0 {
+            self.full = None;
+            return Ok(());
+        }
+        let since = self.full.map_or(now, |(since, _)| since);
+        self.full = Some((since, now));
+        if now.duration_since(since) >= STUCK {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        Ok(())
     }
 }
 
@@ -186,12 +222,12 @@ fn write_now(mut stream: &TcpStream, data: &[u8]) -> std::io::Result<usize> {
 /// The writing half of each connection, by the browser's address.
 pub(crate) type Streams = Arc<Mutex<HashMap<SocketAddr, Writer>>>;
 
-/// Writes one datagram to the browser at `to`, framed, without waiting for it; a connection that fails is closed.
+/// Writes one datagram to the browser at `to`, framed, without waiting for it; a connection that fails or is stuck is closed.
 pub(crate) fn send(streams: &Streams, to: SocketAddr, data: &[u8]) {
     let Ok(len) = u16::try_from(data.len()) else { return };
     let mut all = lock(streams);
     let Some(writer) = all.get_mut(&to) else { return };
-    if writer.send(len, data).is_err() {
+    if writer.send(len, data, Instant::now()).is_err() {
         // its reader too: a browser that hears nothing more tries again
         let _ = writer.stream.shutdown(Shutdown::Both);
         all.remove(&to);
@@ -367,7 +403,7 @@ mod tests {
     use super::{start, start_within, Pace, Streams, Writer, RATE};
 
     /// A browser that reads slowly: the driver never waits for it, and every frame it reads is whole and one that was
-    /// sent, in order.
+    /// sent, in order. One that reads nothing more is given up.
     #[test]
     fn a_connection_that_is_full_drops_whole_datagrams_and_goes_on() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -379,9 +415,11 @@ mod tests {
             data[..4].copy_from_slice(&n.to_be_bytes());
             data
         };
-        // sent until one is dropped
+        // sent until one is dropped, each a hundredth of a second after the one before
+        let start = Instant::now();
+        let at = |n: u32| start + Duration::from_millis(10) * n;
         let mut sent = 0u32;
-        while writer.send(1_200, &datagram(sent)).unwrap() {
+        while writer.send(1_200, &datagram(sent), at(sent)).unwrap() {
             sent += 1;
             assert!(sent < 1_000_000, "the send buffer never filled");
         }
@@ -399,8 +437,17 @@ mod tests {
             assert!(last.is_none_or(|last| last < n), "{last:?} then {n}");
             last = Some(n);
             sent += 1;
-            writer.send(1_200, &datagram(sent)).unwrap();
+            writer.send(1_200, &datagram(sent), at(sent)).unwrap();
         }
+        // full again, and nothing read
+        sent += 100;
+        while writer.send(1_200, &datagram(sent), at(sent)).unwrap() {
+            sent += 1;
+        }
+        assert!(!writer
+            .send(1_200, &datagram(sent), at(sent) + super::STUCK / 2)
+            .unwrap());
+        assert!(writer.send(1_200, &datagram(sent), at(sent) + super::STUCK).is_err());
     }
 
     /// A connection whose datagram a leg took stays open past the time it had for that.
