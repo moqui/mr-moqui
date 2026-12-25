@@ -83,6 +83,8 @@ object LocationShare {
     private const val PREFS = "moqui-location"
     /** The shares sent from here, kept for a phone restart ([save]). */
     private const val SAVED = "active"
+    /** The paused shares, kept beside them ([keepPaused]). */
+    private const val PAUSED = "paused"
     /** Only one Resume dialog, even if the app briefly loses focus. */
     private var resuming = false
     internal const val RESTART_ID = 7308
@@ -129,7 +131,17 @@ object LocationShare {
         val stopDeadline get() = if (ongoing) Long.MAX_VALUE else thruMs
         val key: String get() = LocationRules.stopKey(account, shareId)
 
+        /** The share as it is kept on the phone: as Rust gave it, with its server's later end and what was said to it. */
+        fun kept(): String =
+            runCatching { JSONObject(json).put("laterMs", laterMs).put("refusedMs", refusedMs).toString() }.getOrDefault(json)
+
         companion object {
+            /** A share as it was [kept]; null when not one. */
+            fun ofKept(text: String): Sent? {
+                val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
+                return of(text)?.copy(laterMs = o.optLong("laterMs"), refusedMs = o.optLong("refusedMs"))
+            }
+
             /** A share as Rust gives it, all of it the server's (`read_share`), with its account; null when not one. */
             fun of(json: String): Sent? = try {
                 val o = JSONObject(json)
@@ -197,9 +209,11 @@ object LocationShare {
 
     /**
      * The shares whose audience grew after the person's Send (a script, or another device, adding people or a group):
-     * not sent until the person confirms the new audience in the app ([confirmPaused]).
+     * not sent until the person confirms the new audience in the app ([confirmPaused]); and those at the end the person
+     * agreed to while their server says a later one. Reached by [paused], which reads those kept first.
      */
-    private val paused = LinkedHashMap<String, Sent>()
+    private val pausedShares = LinkedHashMap<String, Sent>()
+    private var pausedRead = false
     internal const val PAUSED_ID = 7306
     /** How long a page of this app has to say that the person extended a share in it, before they are asked. */
     private const val EXTENDED_HERE_MS = 5_000L
@@ -221,7 +235,7 @@ object LocationShare {
         revision++
         LocationRules.parseStopKey(key)?.let { held.revoke(it.first) }
         val gone = shares.remove(key)
-        paused.remove(key)
+        if (context == null) pausedShares.remove(key) else if (paused(context).remove(key) != null) keepPaused(context)
         context?.let {
             save(it, key)
             LocationQueue.drop(it.applicationContext, key)
@@ -245,25 +259,54 @@ object LocationShare {
      */
     @Synchronized
     private fun save(context: Context, removed: String? = null) {
-        val kept = (stored(context) + sent()).associateBy { it.key }
-        val list = JSONArray()
-        kept.values.forEach { if (it.key != removed && it.json.isNotEmpty()) list.put(it.json) }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SAVED, list.toString()).apply()
+        keep(context, SAVED, (stored(context) + sent()).associateBy { it.key }.values.filter { it.key != removed })
     }
 
-    /** The shares kept by [save] that have not ended on the phone at `nowMs`. */
+    /**
+     * The shares kept by [save] that have not ended on the phone at `nowMs`. One that ended while its server says a later
+     * end is dealt with as the service does at the end: stopped on its server after a Not now, else paused and asked about.
+     */
     @Synchronized
     internal fun saved(context: Context, nowMs: Long = System.currentTimeMillis()): List<Sent> {
         val (expired, live) = stored(context).partition { LocationRules.endsHere(it.ongoing, it.thruMs, nowMs) }
-        expired.forEach { remove(it.key, context) }
+        for (share in expired) {
+            remove(share.key, context)
+            if (LocationRules.stopsAtEnd(share.ongoing, share.thruMs, share.laterMs, nowMs, share.refusedMs))
+                LocationStops.add(context, share.account, share.shareId, share.laterMs)
+            else if (LocationRules.asksAtEnd(share.ongoing, share.thruMs, share.laterMs, nowMs, share.refusedMs))
+                hold(context, share, extended = true)
+        }
         return live
     }
 
-    private fun stored(context: Context): List<Sent> {
-        val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SAVED, null) ?: return emptyList()
+    private fun stored(context: Context): List<Sent> = kept(context, SAVED)
+
+    /** The shares kept under the preference `name`. */
+    private fun kept(context: Context, name: String): List<Sent> {
+        val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(name, null) ?: return emptyList()
         val list = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        return (0 until list.length()).mapNotNull { Sent.of(list.optString(it)) }
+        return (0 until list.length()).mapNotNull { Sent.ofKept(list.optString(it)) }
     }
+
+    private fun keep(context: Context, name: String, shares: Collection<Sent>) {
+        val list = JSONArray()
+        shares.forEach { if (it.json.isNotEmpty()) list.put(it.kept()) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(name, list.toString()).apply()
+    }
+
+    /** The paused shares, those kept before Android ended the process too. */
+    @Synchronized
+    private fun paused(context: Context): LinkedHashMap<String, Sent> {
+        if (!pausedRead) {
+            pausedRead = true
+            for (share in kept(context, PAUSED)) pausedShares.putIfAbsent(share.key, share)
+        }
+        return pausedShares
+    }
+
+    /** [paused] written to the preferences, after each change of it. */
+    @Synchronized
+    private fun keepPaused(context: Context) = keep(context, PAUSED, paused(context).values)
 
     /**
      * The shares the person had on before a phone restart or the end of the process (`why`): sent from here again, each
@@ -294,6 +337,8 @@ object LocationShare {
             restored.add(share)
         }
         if (restored.isNotEmpty()) Log.i(TAG, "${restored.size} shares are sent again ($why)")
+        // a later end heard before the process ended and not answered yet
+        for (share in restored) if (asksAhead(share)) laterHeard(appContext, share.key)
         return restored
     }
 
@@ -312,21 +357,21 @@ object LocationShare {
      * nobody answered ([LocationRules.asksAtEnd]).
      */
     internal fun moved(key: String, thruMs: Long) {
-        val changed = synchronized(this) {
+        val ongoing = synchronized(this) {
             val share = shares[key] ?: return
             if (!share.ongoing) {
                 val later = if (thruMs > share.thruMs) thruMs else 0L
                 if (later == share.laterMs) return
                 shares[key] = share.copy(laterMs = later)
-                false
             } else {
                 if (thruMs <= share.thruMs) return
                 shares[key] = share.copy(thruMs = thruMs, json = runCatching { JSONObject(share.json).put("thruDate", thruMs).toString() }.getOrDefault(share.json))
-                true
             }
+            share.ongoing
         }
         val context = app ?: return
-        if (changed) save(context) else laterHeard(context, key)
+        save(context)
+        if (!ongoing) laterHeard(context, key)
     }
 
     private fun asksAhead(share: Sent): Boolean =
@@ -349,7 +394,7 @@ object LocationShare {
 
     /** With no share left to ask about, the notice that asks to open the app goes. */
     private fun quiet(context: Context) {
-        if (synchronized(this) { paused.isEmpty() && shares.values.none { asksAhead(it) } })
+        if (synchronized(this) { paused(context).isEmpty() && shares.values.none { asksAhead(it) } })
             context.getSystemService(NotificationManager::class.java)?.cancel(PAUSED_ID)
     }
 
@@ -362,9 +407,10 @@ object LocationShare {
     fun extendedHere(context: Context, json: String): Boolean {
         val app = context.applicationContext
         val share = Sent.of(json) ?: return false
+        this.app = app
         val taken = synchronized(this) {
             val sent = shares[share.key]
-            val stopped = paused[share.key]
+            val stopped = paused(app)[share.key]
             when {
                 sent != null && LocationRules.extends(sent.scope, share.scope) -> {
                     shares[share.key] = share.copy(generation = sent.generation)
@@ -372,7 +418,8 @@ object LocationShare {
                 }
                 stopped != null && LocationRules.extends(stopped.scope, share.scope) &&
                     runCatching { Native.beginLocation(json) }.getOrDefault(false) -> {
-                    paused.remove(share.key)
+                    paused(app).remove(share.key)
+                    keepPaused(app)
                     shares[share.key] = share
                     true
                 }
@@ -522,7 +569,7 @@ object LocationShare {
             val previous = shares[share.key] ?: stored(app).find { it.key == share.key }
             if (previous != null && previous.scope != share.scope) LocationQueue.drop(app, share.key)
             shares[share.key] = share
-            paused.remove(share.key)
+            if (paused(app).remove(share.key) != null) keepPaused(app)
         }
         save(app)
         quiet(app)
@@ -600,8 +647,14 @@ object LocationShare {
      */
     @Synchronized
     internal fun pause(context: Context, share: Sent, extended: Boolean = false) {
-        if (!remove(share.key)) return
-        synchronized(this) { paused[share.key] = share }
+        if (remove(share.key, context.applicationContext)) hold(context.applicationContext, share, extended)
+    }
+
+    /** `share`, no longer sent, kept to ask the person about, with the notice that says so. */
+    @Synchronized
+    private fun hold(context: Context, share: Sent, extended: Boolean) {
+        paused(context)[share.key] = share
+        keepPaused(context)
         if (extended) pausedNotice(context, R.string.location_extended_title, R.string.location_extended_text)
         else pausedNotice(context, R.string.location_paused_title, R.string.location_paused_text)
         // the app in front: asked at once, not at its next resume
@@ -632,8 +685,11 @@ object LocationShare {
 
     /** The share as it is now, paused or sent, while it is still the one [was] was read of. */
     @Synchronized
-    private fun still(key: String, was: Sent): Sent? =
-        (paused[key] ?: shares[key])?.takeIf { it.generation === was.generation }
+    private fun still(context: Context, key: String, was: Sent): Sent? =
+        (paused(context)[key] ?: shares[key])?.takeIf { it.generation === was.generation }
+
+    /** A run of [confirmPaused] waits for the one before it to end: a second one would ask nothing more. */
+    private var confirmWaits = false
 
     /**
      * The app in front ([MainActivity.onResume]) with shares paused for a grown audience or a later end, or with a later
@@ -645,13 +701,18 @@ object LocationShare {
      */
     fun confirmPaused(context: Context) {
         val app = context.applicationContext
-        if (synchronized(this) { paused.isEmpty() && shares.values.none { asksAhead(it) } }) return
+        this.app = app
+        synchronized(this) {
+            if (confirmWaits || paused(app).isEmpty() && shares.values.none { asksAhead(it) }) return
+            confirmWaits = true
+        }
         // on a thread of its own, which waits for the person's answer: never the location thread the reports use
         confirming {
+            synchronized(this) { confirmWaits = false }
             val dir = Native.dataDir(app)
-            val keys = synchronized(this) { paused.keys + shares.values.filter { asksAhead(it) }.map { it.key } }
+            val keys = synchronized(this) { paused(app).keys + shares.values.filter { asksAhead(it) }.map { it.key } }
             for (key in keys) {
-                val was = synchronized(this) { paused[key] ?: shares[key]?.takeIf { asksAhead(it) } } ?: continue
+                val was = synchronized(this) { paused(app)[key] ?: shares[key]?.takeIf { asksAhead(it) } } ?: continue
                 val read = try {
                     JSONObject(Native.readLocationShare(dir, was.account, was.shareId) ?: "{}")
                 } catch (err: Throwable) {
@@ -662,7 +723,12 @@ object LocationShare {
                 when (LocationRules.readOutcome(read.optString("state"), share != null)) {
                     "gone" -> {
                         // one still sent learns it from its next report
-                        synchronized(this) { if (paused[key]?.generation === was.generation) paused.remove(key) }
+                        synchronized(this) {
+                            if (paused(app)[key]?.generation === was.generation) {
+                                paused(app).remove(key)
+                                keepPaused(app)
+                            }
+                        }
                         Log.i(TAG, "Share ${was.shareId} is no longer this device's to send: let go")
                         continue
                     }
@@ -672,18 +738,22 @@ object LocationShare {
                         continue
                     }
                 }
-                if (share == null || share.key != key || still(key, was) == null) continue
+                if (share == null || share.key != key || still(app, key, was) == null) continue
                 // its later end was taken back meanwhile
-                if (synchronized(this) { paused[key] == null } && !share.ongoing && share.thruMs <= was.thruMs) continue
+                if (synchronized(this) { paused(app)[key] == null } && !share.ongoing && share.thruMs <= was.thruMs) continue
                 val said = if (notificationsShown(app) && permitted(app)) confirm(app, share) else AppQuestion.Said.NOT_SHOWN
                 if (said == AppQuestion.Said.NO) {
                     val stops = synchronized(this) {
-                        val now = still(key, was)
+                        val now = still(app, key, was)
                         when {
                             now == null -> false
-                            paused.remove(key) != null -> true
+                            paused(app).remove(key) != null -> {
+                                keepPaused(app)
+                                true
+                            }
                             else -> {
                                 shares[key] = now.copy(laterMs = share.thruMs, refusedMs = share.thruMs)
+                                save(app)
                                 false
                             }
                         }
@@ -699,11 +769,11 @@ object LocationShare {
                     continue
                 }
                 val resumed = synchronized(this) {
-                    if (still(key, was) == null || !runCatching { Native.beginLocation(json) }.getOrDefault(false)) false
+                    if (still(app, key, was) == null || !runCatching { Native.beginLocation(json) }.getOrDefault(false)) false
                     else {
                         // positions kept for what was agreed to before are not sent to other people
                         if (shares[key]?.let { it.scope.copy(thru = share.thruMs) } != share.scope) LocationQueue.drop(app, key)
-                        paused.remove(key)
+                        if (paused(app).remove(key) != null) keepPaused(app)
                         shares[key] = share
                         save(app)
                         true
@@ -904,7 +974,7 @@ object LocationShare {
     fun forgetAccount(context: Context, account: String) {
         revision++
         held.revoke(account)
-        val keys = (stored(context) + sent() + paused.values).distinctBy { it.key }.filter { it.account == account }.map { it.key }
+        val keys = (stored(context) + sent() + paused(context).values).distinctBy { it.key }.filter { it.account == account }.map { it.key }
         keys.forEach { remove(it, context.applicationContext) }
         if (keys.isNotEmpty()) changed(context.applicationContext)
     }
@@ -918,7 +988,7 @@ object LocationShare {
         revision++
         held.revoke()
         app = context.applicationContext
-        val sent = (sent() + paused.values + stored(context)).distinctBy { it.key }
+        val sent = (sent() + paused(context).values + stored(context)).distinctBy { it.key }
         for (share in sent) {
             remove(share.key)
             LocationStops.add(context, share.account, share.shareId, share.stopDeadline)
