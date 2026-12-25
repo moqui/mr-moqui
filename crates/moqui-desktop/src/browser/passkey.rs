@@ -17,8 +17,8 @@
 //! ES256 public-key credential of the top document goes to the host by a DevTools binding ([`BINDING`]); anything else
 //! (another algorithm, a frame, conditional mediation) goes on to Chromium's own.
 //!
-//! The host takes the request's origin from Chromium (the binding's execution context, its frame in the frame tree),
-//! never from the page, checks the relying party id against it (`moqui_vault::fill::rp_id_valid`), and asks in the
+//! The host takes the request's origin from Chromium (the binding's execution context, its frame in the frame tree, the
+//! document's own origin in an isolated world), never from the page, checks the relying party id against it (`moqui_vault::fill::rp_id_valid`), and asks in the
 //! chrome: which vault to make a passkey in, which passkey to sign in with. The click is the user's presence and the
 //! open vault the verification. The host makes the client data itself (the type, the page's challenge, that origin)
 //! and answers the page with what the vault module made (`passkey_create`, `passkey_assert`), after reading the
@@ -33,7 +33,7 @@ use moqui_vault::passkey::{base64url, client_data, from_base64url};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-use super::fill::{origin_of, tab_devtools, Devtools};
+use super::fill::{origin_of, own_origin, tab_devtools, Devtools};
 use crate::tools::host::host;
 
 /// The binding the wrapper calls with a request.
@@ -225,6 +225,14 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
         answer(json!({ "fallback": true }));
         return;
     };
+    // a sandboxed document is of no site, whatever its address: Chromium's own answers it
+    let document = devtools
+        .world(&top.id)
+        .and_then(|world| devtools.evaluate(world, "self.origin"));
+    if !document.is_ok_and(|document| own_origin(&top.url, document.as_str().unwrap_or(""))) {
+        answer(json!({ "fallback": true }));
+        return;
+    }
     let text = |name: &str| request[name].as_str().unwrap_or("").trim().to_string();
     let rp_id = text("rpId");
     if !moqui_vault::fill::rp_id_valid(&origin, &rp_id) {

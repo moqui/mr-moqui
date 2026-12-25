@@ -344,6 +344,7 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
         focused,
         tokens: Vec::new(),
         fresh: 0,
+        origin: String::new(),
     };
     assert_eq!(fill::pick(&[]), None);
     assert_eq!(fill::pick(&[(0, found(false, false, true))]), None, "no field");
@@ -370,6 +371,21 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     assert_eq!(fill::origin_of("about:blank"), None);
     assert_eq!(fill::origin_of("file:///x.html"), None);
 
+    // a frame is a site's when its document is, as Chromium says: not a sandboxed one, nor one of no address
+    assert!(fill::own_origin(
+        "https://auth.shop.example/frame",
+        "https://auth.shop.example"
+    ));
+    assert!(fill::own_origin("http://192.168.1.1:8080/a", "http://192.168.1.1:8080"));
+    for (address, origin) in [
+        ("https://shop.example/user-content/1", "null"),
+        ("https://shop.example/", ""),
+        ("https://shop.example/", "https://auth.shop.example"),
+        ("about:srcdoc", "https://shop.example"),
+    ] {
+        assert!(!fill::own_origin(address, origin), "{address} {origin}");
+    }
+
     // the value and the field's name are JSON text in the script, and the field is found in the script that sets it
     let script = fill::put_script(fill::Field::Kept("pass"), "a \"quoted\" value");
     assert!(script.contains(r#"const field = () => f["pass"];"#), "{script}");
@@ -377,6 +393,7 @@ fn the_fill_reads_the_frames_picks_one_and_names_the_site() {
     // the find script keeps its fields in the isolated world and answers only what it found
     assert!(fill::FIND_SCRIPT.contains("window.__moquiFill = { user, pass, otp, named, fresh }"));
     assert!(!fill::FIND_SCRIPT.contains("value ="), "it reads no value of the page");
+    assert!(fill::FIND_SCRIPT.contains(".filter(shown).filter(drawn)"));
 }
 
 /// §3.10: a link keeps the page's title (its marks escaped) and address; a page named is `SPACE/path`, else today's
@@ -613,6 +630,7 @@ fn a_frame_of_another_site_is_read_for_a_card_alone() {
         pass: true,
         otp: true,
         focused: true,
+        origin: "https://pay.example".to_string(),
         tokens: vec![
             "email".to_string(),
             "cc-number".to_string(),
