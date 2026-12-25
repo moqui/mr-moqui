@@ -92,6 +92,16 @@ impl Ops for HostOps<'_> {
         }
     }
 
+    fn size(&self, location: &str) -> Option<u64> {
+        match self.factory.resource().stat(location) {
+            Ok(stat) => stat.map(|stat| stat.size),
+            Err(error) => {
+                tracing::warn!("Chat media: {location} was not found: {}", error.message());
+                None
+            }
+        }
+    }
+
     fn write(&self, location: &str, bytes: &[u8]) -> Result<(), String> {
         self.factory
             .resource()

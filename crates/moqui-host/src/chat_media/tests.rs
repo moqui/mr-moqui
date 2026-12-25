@@ -67,6 +67,9 @@ impl Ops for Fake {
     fn read(&self, location: &str) -> Option<Vec<u8>> {
         self.files.borrow().get(location).cloned()
     }
+    fn size(&self, location: &str) -> Option<u64> {
+        self.files.borrow().get(location).map(|bytes| bytes.len() as u64)
+    }
     fn write(&self, location: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.borrow_mut().insert(location.to_string(), bytes.to_vec());
         Ok(())
