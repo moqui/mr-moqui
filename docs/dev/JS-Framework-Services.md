@@ -174,7 +174,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
 | `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference |
-| `end#UserVisit` | `visitId*` → `sessionCount`: end another session of the current user |
+| `end#UserVisit` | `visitId*` (or a session's key, `ec.user.sessionKey`) → `sessionCount`: end another session of the current user |
 | `get#UserAuthcFactorInfo` | `userId*` → `secondFactorRequired`, `factorTypeEnumIds`, `userAuthcFactorList`, `sendableFactors` |
 | `get#ExternalUserAuthcFactorInfo` | The factors the sign-in or password change waiting in this session takes, `sendableFactors` with a masked `factorOption` before the sign-in; send a code by `factorId` |
 | `create#UserAuthcFactorEmail`, `create#UserAuthcFactorSms` | `userId*`, `factorOption*` (the address or number) → `factorId` |

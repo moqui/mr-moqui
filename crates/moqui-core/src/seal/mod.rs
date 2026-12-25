@@ -48,6 +48,7 @@ pub mod file;
 pub mod keyring;
 pub mod memory;
 pub mod methods;
+mod origin;
 mod recovery;
 pub mod report;
 pub mod rotate;
@@ -520,6 +521,8 @@ pub struct Keeper {
     secret_values: Mutex<secrets::Cache>,
     /// Whether [`settle::start`] runs for this seal.
     settling: AtomicBool,
+    /// The wrap of the root key this process last looked up in the database ([`origin::beat`]).
+    told_wrap: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -776,6 +779,7 @@ impl Keeper {
             next_watch: AtomicU64::new(1),
             secret_values: Mutex::default(),
             settling: AtomicBool::new(false),
+            told_wrap: Mutex::default(),
         };
         drop(keeper.inner());
         Ok(keeper)
@@ -792,6 +796,14 @@ impl Keeper {
     /// The marker of a seal an operator closed: present, a start waits for `unseal` whatever the method.
     fn marker(&self) -> PathBuf {
         marker_of(&self.path)
+    }
+
+    fn told_wrap(&self) -> Option<String> {
+        lock(&self.told_wrap).clone()
+    }
+
+    fn tell_wrap(&self, wrap: String) {
+        *lock(&self.told_wrap) = Some(wrap);
     }
 
     /// Where the seal file is.

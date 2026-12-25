@@ -713,6 +713,12 @@
             memory-available-warning="10" memory-available-critical="5" cpu-load-warning="80" cpu-load-critical="100"
             open-files-warning="80" open-files-critical="95" swap-warning="50" swap-critical=""
             certificate-days-warning="30" certificate-days-critical="7"/>
+    <!-- What the server keeps of who uses it. visit-enabled: a moqui.server.Visit for each session, with its client's
+        browser and address; false keeps none, so the lists of sessions name no device or address and there is no notice of a
+        sign-in from a new one (docs/security/Attack-Surface-Admin.md); a session is still listed while it lives, and ended.
+        visitor-enabled: a Visitor for each browser, known again by its moqui.visitor cookie for a year; false makes neither.
+        visit-ip-info-on-login: a sign-in asks org.moqui.impl.ServerServices.get#VisitClientIpData where the visit's
+        address is; the framework's own service asks nobody, a component's of that name may. -->
     <server-stats visit-enabled="true" visit-ip-info-on-login="true" visitor-enabled="true"/>
 
     <webapp-list>
@@ -2120,8 +2126,8 @@
         before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
         address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
-        "hidden" for each IP address in a line but loopback's, for a server whose log is to have none of its clients'
-        (a public demo); an operator needs them to see who was refused. -->
+        "hidden" for each IP address in a line but loopback's, and in a stored request trace, for a server that is to
+        keep none of its clients' there (a public demo); an operator needs them to see who was refused. -->
     <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
             client-address="true"/>
 

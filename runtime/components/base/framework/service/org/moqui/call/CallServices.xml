@@ -153,6 +153,9 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId"/>
+            <parameter name="generation" type="Integer"><description>The connection (bind#Connection) of the page the leg is left
+                for, when an app leaves for a page it lost: the leg is not left (reasonCode cameBack) once a later connection
+                was made, as a leave may come after the person is back in the call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="call" type="Map"/>

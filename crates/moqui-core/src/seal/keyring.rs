@@ -32,6 +32,8 @@ use moqui_vault::rng::OsRng;
 
 use super::bootstrap::root_as_key;
 use super::file::{self, KeyringSeal, SealedValue};
+use super::origin;
+use super::secrets;
 use super::settle::{self, RowKeys};
 use super::{decode, encode, Keeper, RootKey};
 use crate::context::Error;
@@ -260,11 +262,20 @@ pub(super) fn rewrap_key(sealed: &SealedValue, old_root: &RootKey, new_root: &Ro
     ))
 }
 
+/// A root key `seal.json` names before its own ([`super::file::PreviousKeys`]), with the keys it holds for that one.
+struct NamedRoot {
+    root_id: String,
+    keyring: Option<Key32>,
+    values: Option<Key32>,
+}
+
 /// The keyring as `seal.json` holds it, opened.
 pub struct OpenKeyring {
     pub id: String,
-    /// The root keys whose keys it holds ([`super::file::SealFile::root_ids`]).
-    pub(super) roots: Vec<String>,
+    /// The id of the root key it is under, which the unseal checked.
+    pub(super) root: String,
+    /// The root keys the file names before that one, while rows may be under their keys.
+    named: Vec<NamedRoot>,
     /// The keys its rows are wrapped under.
     pub key: RowKeys,
     pub generations: BTreeMap<String, u64>,
@@ -296,9 +307,28 @@ impl Keeper {
                 .filter_map(|before| Some((before.keyring.as_ref()?, before.switched.is_some())))
                 .map(|(sealed, switched)| Ok((open_keyring_key(root, sealed)?, switched)))
                 .collect::<Result<Vec<_>, Error>>()?;
+            let named = seal
+                .previous
+                .iter()
+                .map(|before| {
+                    let values = before.secret_value_key.as_ref();
+                    Ok(NamedRoot {
+                        root_id: before.root_id.clone(),
+                        keyring: before
+                            .keyring
+                            .as_ref()
+                            .map(|sealed| open_keyring_key(root, sealed))
+                            .transpose()?,
+                        values: values
+                            .map(|sealed| super::bootstrap::open_secret_value_key(root, sealed))
+                            .transpose()?,
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
             return Ok(OpenKeyring {
                 id: keyring.id.clone(),
-                roots: seal.root_ids(),
+                root: seal.root_id.clone(),
+                named,
                 key: RowKeys::new(open_keyring_key(root, &keyring.key)?, before),
                 generations: keyring.generations.clone(),
                 floors: keyring.floors.clone(),
@@ -307,7 +337,8 @@ impl Keeper {
         let keyring = initial(root);
         let opened = OpenKeyring {
             id: keyring.id.clone(),
-            roots: seal.root_ids(),
+            root: seal.root_id.clone(),
+            named: Vec::new(),
             key: RowKeys::new(open_keyring_key(root, &keyring.key)?, Vec::new()),
             generations: BTreeMap::new(),
             floors: BTreeMap::new(),
@@ -712,6 +743,7 @@ fn create_version_in(
         ))
     })?;
     let id = key_id(purpose, generation);
+    let roots = keyring.proven_roots(facade)?;
     let mut another = None;
     let made = facade
         .transactions_for(ENTITY)?
@@ -723,7 +755,7 @@ fn create_version_in(
                 .use_cache(false)
                 .one()?;
             // read after the row: the mark is there before the first row it speaks of
-            another = another_root(&keyring.roots, facade)?;
+            another = another_root(&roots, facade)?;
             if another.is_some() {
                 return Ok(false);
             }
@@ -872,7 +904,7 @@ const MACHINE_ACCESS: &str = "moqui.security.vault.VaultMachineAccess";
 const MESH_RADIO: &str = "moqui.chat.MeshRadio";
 
 /// A refusal of the keyring's: logged as an alert, and the error ([`super::refusal`]).
-fn refused(message: String) -> Error {
+pub(super) fn refused(message: String) -> Error {
     tracing::error!("Alert: {message}");
     super::refusal(message)
 }
@@ -882,26 +914,36 @@ fn refused_for(root: &str) -> Error {
     refused(format!(
         "this server's seal is not of the root key the database's keys and stored secrets are under ({root}): a \
          seal.json from before a new root key, or a database copied from another server or put back from another time. \
-         Restore this server's seal from a recovery bundle of that root key (moqui operator init --from, on a clean \
-         runtime). With no seal and no bundle of it left anywhere, restore the database's backup from before that root \
-         key, which this seal opens"
+         Restore this server's seal from a recovery bundle of that root key: with the server stopped move db/seal.json \
+         aside, `moqui operator init --from FILE`, start, `moqui operator unseal --recovery`. With no seal and no \
+         bundle of it left anywhere, restore the database's backup from before that root key, which this seal opens"
     ))
 }
 
 /// The root key the database's rows are under, when it is none of `roots` (by its id): a row that does not open here is
-/// then another server's and in use, not a lost one. Run with authorization off.
+/// then another server's and in use, not a lost one. A mark in a database with no key and no stored secret names nothing
+/// (one loaded from another server's export). Run with authorization off.
 fn another_root(roots: &[String], facade: &EntityFacade) -> Result<Option<String>, moqui_lib::error::Error> {
-    Ok(rows_root(facade)?.filter(|root| !roots.contains(root)))
+    let Some(root) = rows_root(facade)?.filter(|root| !roots.contains(root)) else {
+        return Ok(None);
+    };
+    for entity in [ENTITY, secrets::ENTITY] {
+        if facade.find(entity)?.use_cache(false).count()? > 0 {
+            return Ok(Some(root));
+        }
+    }
+    Ok(None)
 }
 
-/// Refuse where the database's rows are under a root key that is none of `roots`, those this seal has: nothing is made
-/// or written there with its keys.
-pub(super) fn refuse_another_root(roots: &[String], facade: &EntityFacade) -> Result<(), Error> {
+/// Refuse where the database's rows are under a root key this seal does not have ([`OpenKeyring::proven_roots`]): nothing
+/// is made or written there with its keys.
+pub(super) fn refuse_another_root(keyring: &OpenKeyring, facade: &EntityFacade) -> Result<(), Error> {
+    let roots = keyring.proven_roots(facade)?;
     let another = facade
         .transactions_for(ACK_ENTITY)?
         .run(TransactionAttribute::ForceNew, None, || {
             let _authz = (moqui_entity::hooks::get().disable_authz)();
-            another_root(roots, facade)
+            another_root(&roots, facade)
         })?;
     another.map_or(Ok(()), |root| Err(refused_for(&root)))
 }
@@ -909,10 +951,51 @@ pub(super) fn refuse_another_root(roots: &[String], facade: &EntityFacade) -> Re
 /// The cause of a start that finds no stored secret: this server's seal is not of the root key the database's rows are
 /// under, so none of them opens here. None when it is.
 pub(crate) fn earlier_seal(keeper: &Keeper, facade: &EntityFacade) -> Option<Error> {
-    let keyring = keeper.keyring().ok()?;
-    refuse_another_root(&keyring.roots, facade)
-        .err()
-        .filter(super::is_refusal)
+    origin::check(keeper, facade).err().filter(super::is_refusal)
+}
+
+impl OpenKeyring {
+    /// The root keys this seal has, by their ids: its own, which its unseal checked, and those `seal.json` names before it
+    /// where a key it holds for one of them opens a row of the database. With none that does they are only what whoever
+    /// wrote the file says, and its MAC proves no more than that they hold the file's own root key. All of them count then,
+    /// not that one alone: after two new root keys in a row the database can name the first while no row was moved to its
+    /// keys yet.
+    ///
+    /// While the rows are moved after a new root key (one pass of [`settle::settle`]), those not moved yet open under the
+    /// keys from before, so whoever holds the old root key and its file may name the new one until that pass is done.
+    pub(super) fn proven_roots(&self, facade: &EntityFacade) -> Result<Vec<String>, Error> {
+        let mut roots = vec![self.root.clone()];
+        for named in &self.named {
+            let keys = |key: &Key32| RowKeys::new(key.clone(), Vec::new());
+            let proven = match &named.keyring {
+                Some(key) => opens_any(&keys(key), facade)?.1,
+                None => false,
+            } || match &named.values {
+                Some(key) => secrets::opens_any(&keys(key), facade)?.1,
+                None => false,
+            };
+            if proven {
+                roots.extend(self.named.iter().map(|named| named.root_id.clone()));
+                break;
+            }
+        }
+        Ok(roots)
+    }
+}
+
+/// A member's start: its `seal.json` is looked at now, not at its first heartbeat, so one that is changed within the first
+/// minute is known too ([`origin::beat`]).
+pub(crate) fn member_started(keeper: &Keeper, facade: &EntityFacade, instance_id: &str) {
+    origin::beat(keeper, facade, instance_id);
+}
+
+/// How many key rows the database holds, and whether one of them opens under `keys`; a row that does not is not logged.
+pub(super) fn opens_any(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize, bool), Error> {
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
+    let opens = rows
+        .iter()
+        .any(|row| open_row(keys, &text(row, "purpose"), row).is_some());
+    Ok((rows.len(), opens))
 }
 
 /// The versions of `purpose`: the active one first (the newest generation that opens, which must be active), then the
@@ -944,7 +1027,7 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
     let recorded = keyring.generations.get(name).copied().unwrap_or(0);
     let mut read = read_versions(&keyring.key, facade, name)?;
     if read.opened.is_empty() {
-        refuse_another_root(&keyring.roots, facade)?;
+        origin::claim(keeper, facade)?;
         if recorded == 0 {
             if read.rows > 0 {
                 return Err(refused(format!(
@@ -964,10 +1047,11 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                 return Err(refused(format!(
                     "the database holds a {name} key of generation {}, which does not open under this server's seal, \
                      and seal.json names generation {recorded}: this seal.json is an older one, or the row is another \
-                     seal's. Restore the seal from its newest recovery bundle (moqui operator init --from, on a clean \
-                     runtime); no key is made over that one. Where the database is a copy of another server's, to be \
-                     used under this seal, give up what is under that key: moqui operator keyring-reset {name} --accept \
-                     (refused where that server has had a rotate-root, whose newer root key its rows are under)",
+                     seal's. Restore the seal from its newest recovery bundle (with the server stopped move \
+                     db/seal.json aside, moqui operator init --from FILE); no key is made over that one. Where the \
+                     database is a copy of another server's, to be used under this seal, give up what is under that \
+                     key: moqui operator keyring-reset {name} --accept (refused where that server has had a rotate-root, \
+                     whose newer root key its rows are under)",
                     read.highest
                 )));
             }
@@ -1004,7 +1088,7 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
     }
     let newest = read.newest();
     if newest < recorded {
-        refuse_another_root(&keyring.roots, facade)?;
+        refuse_another_root(&keyring, facade)?;
         return Err(refused(format!(
             "the keyring's newest {name} key in the database that opens is generation {newest}, but this server's \
              seal.json names generation {recorded}: a key row was dropped or put back to an older one; restore the \
@@ -1125,6 +1209,7 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
     // lost one; a row that does not open cannot push it further. A signing key's is at least 2, so the key from the conf
     // (which verifies only while the floor is at most 1) verifies nothing after it.
     let signing = def.kind != Kind::Encryption;
+    origin::claim_empty(keeper, facade)?;
     let first = read.newest().max(recorded).max(u64::from(signing)).saturating_add(1);
     let now = now_millis();
     let previous_until = signing.then_some(now);
@@ -1143,6 +1228,7 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
             "the {name} key of generation {first} was not made; try again"
         )));
     };
+    origin::take_over(keeper, facade)?;
     keeper.record_keyring_reset(name, generation)?;
     for version in read.opened.iter().filter(|version| version.generation < generation) {
         let until = match def.kind {
@@ -1171,6 +1257,37 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
         keeper.clear_v2_only()?;
     }
     Ok(key_id(name, generation))
+}
+
+/// `moqui operator keyring-reset all`: [`accept_reset`] of each purpose with rows in the database of which none opens, and
+/// where the keys and stored secrets were another seal's the database is this one's from now on. The new keys' ids, and the
+/// names of the stored secrets that do not open, which stay for the seal they are of.
+///
+/// # Errors
+///
+/// As [`accept_reset`]; the purposes before the one refused are reset.
+pub fn accept_reset_all(keeper: &Keeper, facade: &EntityFacade) -> Result<(Vec<String>, Vec<String>), Error> {
+    let keyring = keeper.keyring()?;
+    let mut made = Vec::new();
+    for def in PURPOSES {
+        let read = read_versions(&keyring.key, facade, def.name)?;
+        if read.rows > 0 && read.opened.is_empty() {
+            made.push(accept_reset(keeper, facade, def.name)?);
+        }
+    }
+    refuse_another_root(&keyring, facade)?;
+    origin::take_over(keeper, facade)?;
+    Ok((made, unopened_secrets(keeper, facade)?))
+}
+
+/// The names of the stored secrets that do not open under this seal, which an operator who gave up another seal's keys is
+/// told of.
+///
+/// # Errors
+///
+/// Sealed, or the rows cannot be read.
+pub fn unopened_secrets(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    secrets::unopened(&keeper.secret_value_key()?, facade)
 }
 
 /// What starts the rewrap of an encryption purpose's values after a rotation (the S1.5 rewrap job registers it): given
@@ -1748,8 +1865,8 @@ fn members_without_protocol(facade: &EntityFacade, members: &[String]) -> Vec<St
 /// The mark that names the root key the database's rows are under since the last new one, written before the first row
 /// moves to its keys ([`settle`]): an acknowledgement row of this start and the root key's id, with [`ROWS_HOLDER`] for
 /// the member, the one such row there is. So a server with the seal from before knows the rows are not lost.
-const ROWS_MARK: &str = "rows.";
-const ROWS_HOLDER: &str = "database";
+pub(super) const ROWS_MARK: &str = "rows.";
+pub(super) const ROWS_HOLDER: &str = "database";
 
 /// The root key [`mark_rows`] named last; none in a database no new root key was made for. Run with authorization off.
 fn rows_root(facade: &EntityFacade) -> Result<Option<String>, moqui_lib::error::Error> {
@@ -1765,26 +1882,80 @@ fn rows_root(facade: &EntityFacade) -> Result<Option<String>, moqui_lib::error::
 
 /// Name `root_id` as the root key the database's rows are under, in place of the one named before.
 pub(super) fn mark_rows(facade: &EntityFacade, root_id: &str) -> Result<(), Error> {
+    mark_database(facade, &format!("{ROWS_MARK}{root_id}"))
+}
+
+/// The marks of the database itself, not of a member ([`ROWS_HOLDER`]), the earliest first.
+pub(super) fn database_marks(facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let marks = member_marks(facade, ROWS_HOLDER, "")?;
+    Ok(marks.into_iter().rev().map(|(mark, _)| mark).collect())
+}
+
+/// Make `mark` the database's only one.
+pub(super) fn mark_database(facade: &EntityFacade, mark: &str) -> Result<(), Error> {
     facade
         .transactions_for(ACK_ENTITY)?
         .run(TransactionAttribute::ForceNew, None, || {
             let _authz = (moqui_entity::hooks::get().disable_authz)();
-            if rows_root(facade)?.as_deref() == Some(root_id) {
-                return Ok(());
-            }
             let held = facade
                 .find(ACK_ENTITY)?
                 .eq("instanceId", Value::string(ROWS_HOLDER))
                 .use_cache(false)
                 .list()?;
+            if held.len() == 1 && held.iter().all(|row| text(row, "secretKeyringId") == mark) {
+                return Ok(());
+            }
             for row in held.iter() {
                 row.clone().delete(facade)?;
             }
             let mut row = facade.make_value(ACK_ENTITY)?;
-            row.set("secretKeyringId", Value::string(format!("{ROWS_MARK}{root_id}")));
+            row.set("secretKeyringId", Value::string(mark));
             row.set("instanceId", Value::string(ROWS_HOLDER));
             row.set("ackDate", Value::Timestamp(jiff::Timestamp::now()));
             row.create(facade)?;
+            Ok(())
+        })?;
+    Ok(())
+}
+
+/// The marks of `instance_id` that start so, each with its time (epoch milliseconds), the newest first; of one time, the
+/// later id.
+pub(super) fn member_marks(facade: &EntityFacade, instance_id: &str, start: &str) -> Result<Vec<(String, i64)>, Error> {
+    let rows = unchecked(|| {
+        Ok(facade
+            .find(ACK_ENTITY)?
+            .eq("instanceId", Value::string(instance_id))
+            .use_cache(false)
+            .list()?)
+    })?;
+    let mut marks: Vec<(String, i64)> = rows
+        .iter()
+        .map(|row| {
+            let at = match row.get("ackDate") {
+                Some(Value::Timestamp(at)) => at.as_millisecond(),
+                _ => 0,
+            };
+            (text(row, "secretKeyringId"), at)
+        })
+        .filter(|(mark, _)| mark.starts_with(start))
+        .collect();
+    marks.sort_by(|a, b| (b.1, &b.0).cmp(&(a.1, &a.0)));
+    Ok(marks)
+}
+
+/// Write `mark` of `instance_id`, at the time now but no earlier than `after` (epoch milliseconds).
+pub(super) fn put_member_mark(facade: &EntityFacade, mark: &str, instance_id: &str, after: i64) -> Result<(), Error> {
+    let at = jiff::Timestamp::from_millisecond(now_millis().max(after))
+        .map_err(|err| Error::new(format!("the time of a seal's mark: {err}")))?;
+    facade
+        .transactions_for(ACK_ENTITY)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            let _authz = (moqui_entity::hooks::get().disable_authz)();
+            let mut row = facade.make_value(ACK_ENTITY)?;
+            row.set("secretKeyringId", Value::string(mark));
+            row.set("instanceId", Value::string(instance_id));
+            row.set("ackDate", Value::Timestamp(at));
+            row.create_or_update(facade)?;
             Ok(())
         })?;
     Ok(())
@@ -1856,6 +2027,7 @@ pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, l
     // this member's build knows a pending rotation: a rotation may wait on it
     acknowledge_version(facade, PROTOCOL_MARK, instance_id);
     settle::acknowledge(keeper, facade, instance_id);
+    origin::beat(keeper, facade, instance_id);
     let rows = match unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?)) {
         Ok(rows) => rows,
         Err(err) => {

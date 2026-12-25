@@ -460,7 +460,8 @@ function issueDelegation(p) {
         userId: ua.userId,
         clientId: p.clientId,
         siteId: p.siteId,
-        visitId: ec.user.visitId,
+        // the session it is issued in: its visit, or its key where no visits are kept, which ends the delegation with it
+        visitId: ec.user.sessionKey,
         credentialHash: digest(
             String(ua.currentPassword || '') +
                 '|' +
@@ -512,7 +513,8 @@ function authenticateDelegation(token, clientId, siteId) {
         )
         fail('AuthenticationRequired', ec.l10n.localize('Session expired'))
     }
-    if (v.visitId) {
+    // one of a session with a key in a visit's place is revoked as that session ends (user/session.rs end_delegations)
+    if (v.visitId && !v.visitId.startsWith('session:')) {
         const visit = ec.entity
             .find('moqui.server.Visit')
             .condition('visitId', v.visitId)

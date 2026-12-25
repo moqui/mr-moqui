@@ -161,6 +161,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "nowTimestamp", [], None, leaf, now_timestamp),
         method!("ec.user", "visitId", [], None, leaf, visit_id),
         method!("ec.user", "visit", [], None, visit),
+        method!("ec.user", "sessionKey", [], None, leaf, session_key),
         method!("ec.user", "username", [], None, leaf, username),
         method!("ec.user", "userId", [], None, leaf, user_id),
         method!("ec.user", "loginKeyKind", [], None, leaf, login_key_kind),
@@ -494,6 +495,12 @@ fn set_effective_time(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// The `moqui.server.Visit` id of this session, or null (Java's `getVisitId`).
 fn visit_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
     text_or_null(crate::user::visit_id())
+}
+
+/// What names this session in the list of a user's sessions: its visit's id, or a key of its own where the server keeps
+/// no visits ([`crate::user::session_key`]); null outside one.
+fn session_key(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::user::session_key().into())
 }
 
 /// The `moqui.server.Visit` of this session as a map, or null (Java's `getVisit`).

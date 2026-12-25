@@ -69,10 +69,11 @@ call's media may be on another member; a frame for media that is off is answered
 4. The media node answers. As other people's tracks arrive, it offers them to the page, and the page answers. Video
    goes in three simulcast layers (rids `l`, `m`, `h`), and each subscriber gets the one that fits its bandwidth
    estimate.
-5. Leaving (`leave#Call`, or the socket's `leave`) closes the leg. A direct call ends with either side, and a group call
-   with its last leg. A socket that closes keeps its leg for a minute, so a phone that loses its network comes back to
-   the call with no new ring. A reconnect joins again with the next generation, and the media node refuses the old
-   connection's frames.
+5. Leaving (`leave#Call`, or the socket's `leave`) closes the leg. With `generation`, the connection of a page that an
+   app lost and leaves for, the leg stays (`cameBack`) once a later connection was bound to it. A direct call ends with
+   either side, and a group call with its last leg. A socket that closes keeps its leg for a minute, so a phone that
+   loses its network comes back to the call with no new ring. A reconnect joins again with the next generation, and the
+   media node refuses the old connection's frames.
 
 ## The call's flow
 

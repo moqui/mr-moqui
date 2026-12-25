@@ -15,8 +15,8 @@
 //! `moqui operator` on a runtime's files, with no server (plans/archive/Sealed-Secrets.md §3.3): the commands that need
 //! only `seal.json` (`status`, `init`, `rekey`, `rotate-root`, `export-seal`) run in this process on the keeper of the
 //! runtime in the working directory, under the seal file's lock, by the same handler the operator socket runs
-//! ([`super::commands::run`]), and `end-links` and `secret-accept` work on the runtime's database
-//! ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
+//! ([`super::commands::run`]), and `end-links`, `secret-accept` and `keyring-reset` work on the runtime's
+//! database ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
 //! of the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the
 //! files are not touched: that server holds the seal, and `--socket` reaches it. What a command changes or gives out is
 //! recorded in the runtime's log files, as a server records it, or for a user who does not own the runtime in the
@@ -142,6 +142,30 @@ impl Files {
             let ask = super::end_links::Ask::of(&request)?;
             self.check_owner()?;
             return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
+        }
+        if command == "keyring-reset" {
+            if request["force"] != Value::Bool(true) {
+                return Err(Error::new(super::commands::RESET_UNACCEPTED));
+            }
+            self.check_owner()?;
+            self.log(true);
+            // the way on where the server does not start, as the database's keys and secrets are of a seal that is lost
+            let purpose = request["name"].as_str().unwrap_or_default().trim().to_string();
+            let opened = Arc::new(AtomicBool::new(false));
+            let (given_up, seen) = (purpose.clone(), Arc::clone(&opened));
+            let answer = super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
+                let keeper = factory
+                    .seal_keeper()
+                    .filter(|keeper| keeper.is_unsealed())
+                    .ok_or_else(|| Error::new("this runtime's seal is not open"))?;
+                seen.store(true, Ordering::SeqCst);
+                super::commands::reset_stopped(&keeper, factory.entity(), &given_up, uid)
+                    .map_err(|err| Error::new(err.message()))
+            });
+            if answer.is_err() && !opened.load(Ordering::SeqCst) {
+                super::commands::reset_not_opened(&purpose, uid);
+            }
+            return answer;
         }
         if command == "secret-accept" {
             let name = moqui_core::seal::secrets::given_name(request["name"].as_str().unwrap_or_default())

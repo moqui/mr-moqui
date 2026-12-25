@@ -269,6 +269,9 @@ const SIP_DEVICE = "moqui.call.SipDevice"
 const FACTOR = "moqui.security.UserAuthcFactor"
 const WEB_PUSH = "moqui.security.user.WebPushSubscription"
 const ACCOUNT = "moqui.security.UserAccount"
+// what a session has for its visitId where the server keeps no visits (server-stats@visit-enabled; user/session.rs): a key
+// of its own, with nothing of the client
+const SESSION_KEY = "session:"
 const DAY = 86400000
 const MESH_ADDRESS = "moqui.chat.ChatAddress"
 // What revoke#AccountAccess ends of one account.
@@ -364,10 +367,29 @@ function accountsLike(term) {
         row => row.userId
     )
 }
+// When a web session's user signed in (user/session.rs SIGNED_IN); nothing else of the session is read.
+function signedInAt(session) {
+    try {
+        return ms(JSON.parse(session.attributes || "{}").moquiSignedInAt)
+    } catch (error) {
+        return null
+    }
+}
+// Whose the named sessions are: {sessionKey, userId} for each visit, or session with a key in a visit's place, there is.
+function sessionOwners(keys) {
+    const visitIds = keys.filter(key => !key.startsWith(SESSION_KEY))
+    const own = keys.filter(key => key.startsWith(SESSION_KEY))
+    const found = visitIds.length ? Array.from(find(VISIT).condition("visitId", "in", visitIds).list()) : []
+    const sessions = own.length ? Array.from(find(SESSION).condition("visitId", "in", own).list()) : []
+    // two rows of one session, when a re-authentication just gave it a new id, are one key
+    const owners = new Map([...found, ...sessions].map(row => [row.visitId, row.userId]))
+    return Array.from(owners, ([sessionKey, userId]) => ({sessionKey, userId}))
+}
 // find#Sessions: the sessions of an account (its visits, the live ones those with a web session), newest first; for the
 // caller's own account any signed-in user, for another or all accounts ADMIN_IDENTITY_VIEW (all accounts narrowed by text to
 // those whose username or name holds it). A session is named by its visit (sessionKey), never by its cookie or token, and its
-// client by a summary and address.
+// client by a summary and address. Where the server keeps no visits a live session has a key of its own and says that its
+// client is not recorded; one that ended is in no list.
 function findSessions(p) {
     const me = signedInUser()
     const listed = Array.from(p.userIdList || [])
@@ -384,25 +406,29 @@ function findSessions(p) {
     const days = Math.max(1, Math.min(365, Number(p.sinceDays || 30)))
     const limit = Math.max(1, Math.min(500, Number(p.limit || 100)))
     const now = nowMs()
-    const current = String(ec.user.visitId || "")
+    const current = String(ec.user.sessionKey || "")
     // the live web sessions, by visit: the last time each was written stands for when it was last seen
     let sessions = find(SESSION).condition("visitId", "is-not-null", null)
     if (userIds) sessions = sessions.condition("userId", "in", userIds.length ? userIds : ["_NA_"])
     else sessions = sessions.condition("userId", "is-not-null", null)
     const live = new Map()
+    const keyed = new Map()
     for (const row of Array.from(sessions.list())) {
         const seen = ms(row.lastUpdatedStamp) ?? 0
+        if (row.visitId.startsWith(SESSION_KEY)) keyed.set(row.visitId, {userId: row.userId, signedIn: signedInAt(row)})
         if (!live.has(row.visitId) || live.get(row.visitId) < seen) live.set(row.visitId, seen)
     }
     // the caller's own session is live whatever its row says: web sessions are written in the background, so one just
     // signed in has no row yet (its own account page did not list it)
     if (current && !live.has(current)) live.set(current, now)
+    if (current.startsWith(SESSION_KEY) && !keyed.has(current) && (!userIds || userIds.includes(me)))
+        keyed.set(current, {userId: me, signedIn: now})
     let visits = find(VISIT)
     if (userIds) visits = visits.condition("userId", "in", userIds.length ? userIds : ["_NA_"])
     else visits = visits.condition("userId", "is-not-null", null)
     if (activeOnly) visits = visits.condition("visitId", "in", live.size ? Array.from(live.keys()) : ["_NA_"])
     else visits = visits.condition("fromDate", ">=", new Date(now - days * DAY).toISOString())
-    const rowsFound = Array.from(visits.orderBy("-fromDate").limit(limit).list()).map(visit => {
+    const visitRows = Array.from(visits.orderBy("-fromDate").limit(limit).list()).map(visit => {
         const active = live.has(visit.visitId) && !visit.thruDate
         const names = userName(visit.userId)
         return {
@@ -421,6 +447,24 @@ function findSessions(p) {
             current: !!current && visit.visitId === current && visit.userId === me
         }
     })
+    const keyedRows = Array.from(keyed, ([sessionKey, {userId, signedIn}]) => ({
+        sessionKey,
+        userId,
+        username: userName(userId).username,
+        userFullName: userName(userId).userFullName,
+        startedDate: signedIn,
+        lastSeenDate: live.get(sessionKey) ?? null,
+        endedDate: null,
+        clientSummary: ec.l10n.localize("Device not recorded"),
+        clientAddress: "",
+        clientPlace: "",
+        state: "active",
+        active: true,
+        current: sessionKey === current && userId === me
+    }))
+    const rowsFound = keyedRows.length
+        ? [...visitRows, ...keyedRows].sort((a, b) => (b.startedDate ?? 0) - (a.startedDate ?? 0)).slice(0, limit)
+        : visitRows
     return {sessionList: rowsFound, activeCount: rowsFound.filter(row => row.active).length}
 }
 
@@ -444,8 +488,7 @@ function revokeSessions(p) {
         // a visit of another account than the one named, or another user's without the permission or of an account holding
         // access the caller lacks, is refused
         const held = new Map()
-        for (const visit of Array.from(find(VISIT).condition("visitId", "in", keys).list())) {
-            const owner = visit.userId
+        for (const {sessionKey, userId: owner} of sessionOwners(keys)) {
             if (
                 !owner ||
                 (owner !== me && !ec.user.hasPermission(IDENTITY_MANAGE)) ||
@@ -457,7 +500,7 @@ function revokeSessions(p) {
                 if (held.get(owner)) continue
             }
             if (!byUser.has(owner)) byUser.set(owner, [])
-            byUser.get(owner).push(visit.visitId)
+            byUser.get(owner).push(sessionKey)
         }
         refusedCount = keys.length - Array.from(byUser.values()).reduce((sum, list) => sum + list.length, 0)
     }
@@ -1105,7 +1148,7 @@ function endBrowserPushes(me, notEnded) {
     const devices = find(WEB_PUSH, {}).selectFields("webPushSubscriptionId,userId,visitId,pushProviderEnumId").list()
     const browsers = Array.from(devices).filter(
         row => (row.pushProviderEnumId || "PushWeb") === "PushWeb" &&
-            !(me && row.userId === me && row.visitId && row.visitId === ec.user.visitId)
+            !(me && row.userId === me && row.visitId && row.visitId === ec.user.sessionKey)
     )
     endInGroups(browsers, row => row.delete(), (row, error) =>
         notEnded("a browser's pushes to " + row.userId + " were not ended", error)
@@ -1132,7 +1175,7 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
     if (kind === "sessions") {
         if (countOnly)
             return Array.from(find(SESSION, {}).selectFields("sessionId,userId,visitId").list())
-                .filter(row => row.userId && !(me && row.userId === me && row.visitId === ec.user.visitId)).length
+                .filter(row => row.userId && !(me && row.userId === me && row.visitId === ec.user.sessionKey)).length
         let ended = 0
         const users = new Set(rows(SESSION, {}).map(row => row.userId).filter(Boolean))
         for (const userId of users) {
@@ -1141,10 +1184,10 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         }
         // the caller's own other visits; the one asking is kept
         const others = me ? rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId) : []
-        if (others.length)
-            ended += endOf("the caller's other sessions were not ended", () =>
-                UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId))
-            )
+        const keyed = me ? rows(SESSION, {userId: me}).filter(row => row.visitId?.startsWith(SESSION_KEY) && row.visitId !== ec.user.sessionKey) : []
+        const otherKeys = Array.from(new Set([...others, ...keyed].map(row => row.visitId)))
+        if (otherKeys.length)
+            ended += endOf("the caller's other sessions were not ended", () => UserSecurityChecks.endUserSessions(me, otherKeys))
         // the caller too is signed out of an SSH connection by password, as one by key is (sshKeys)
         endAll(ACCOUNT, row => row.userId !== me, {hasLoggedOut: "Y", accessEndedDate: now})
         if (me)
@@ -1395,6 +1438,7 @@ const operations = {
     grantWindow,
     heldBeyond,
     clientSummary,
+    sessionOwners,
     endKeysOnPasswordChange,
     endClosedAccess,
     execute: (op, parameters) => {

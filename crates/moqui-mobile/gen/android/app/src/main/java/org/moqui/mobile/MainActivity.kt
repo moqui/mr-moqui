@@ -116,6 +116,7 @@ class MainActivity : TauriActivity() {
     Native.work {
       Native.ensure(applicationContext)
       Push.start(applicationContext)
+      Downloads.sweep(applicationContext)
     }
     // The pages (the shell, a server's app) are laid out for a window of their own: the webview stays clear of the
     // status and navigation bars and the keyboard, rather than under them.
@@ -222,6 +223,19 @@ class MainActivity : TauriActivity() {
     super.onPause()
   }
 
+  /**
+   * The page asks for the camera or the microphone: a call answered on the phone waits for the person's answer, and one
+   * they refused at that Answer is not asked a second time to join it ([CallManager.askedPage]).
+   */
+  override fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
+    if (CallManager.refusedAtAnswer(permissions.asList())) return listener(false)
+    CallManager.askedPage(true)
+    super.requestPermissions(permissions) { granted ->
+      CallManager.askedPage(false)
+      listener(granted)
+    }
+  }
+
   /** The system's permission dialog has gone: the full-screen intent's question may come now. */
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -290,6 +304,20 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  private val tapWatch by lazy { TapWatch(android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat()) }
+
+  /** A tap in the page, told before the page has it: the one file it may save then needs no question ([DownloadQuestion]). */
+  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+    if (tapWatch.taps(event.actionMasked, event.x, event.y, LocationRules.obscured(event.flags))) Native.pageTappedSafe()
+    return super.dispatchTouchEvent(event)
+  }
+
+  /** The same with a keyboard or a pad. */
+  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0 && TapWatch.presses(event.keyCode)) Native.pageTappedSafe()
+    return super.dispatchKeyEvent(event)
+  }
+
   /**
    * Android's back asks the page first (docs/ui/Mobile-Client.md "Back"): a dialog, menu, sheet, pane or room it
    * opened, then the shell's own history. When the page closes nothing, Tauri's own back (its app plugin: the webview's
@@ -299,6 +327,8 @@ class MainActivity : TauriActivity() {
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    // called by Rust, so its library is there: the page of a WebView before this one (a renderer gone) is no more
+    Native.webViewMade()
     shellExtension.attach(webView)
     val main = Handler(Looper.getMainLooper())
     val callback = object : OnBackPressedCallback(true) {
@@ -328,6 +358,9 @@ class MainActivity : TauriActivity() {
     }
     onBackPressedDispatcher.addCallback(this, callback)
   }
+
+  /** The page's renderer went, and the activity is about to be made again or to end: the page's calls are left for it. */
+  override fun onRendererGone() = CallManager.rendererGone(this)
 
   /** A server page's media plays in the background ([MediaPlayback]): the webview is not paused with the activity. */
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active

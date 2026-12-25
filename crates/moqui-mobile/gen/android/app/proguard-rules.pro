@@ -52,6 +52,9 @@
 -keep class org.moqui.mobile.ScreenSecurity { *; }
 -keep class org.moqui.mobile.CalendarIntent { *; }
 -keep class org.moqui.mobile.ExternalLinks { *; }
+# ... and the pages' downloads (src/android.rs PhoneDownloads)
+-keep class org.moqui.mobile.Downloads { *; }
+-keep class org.moqui.mobile.DownloadQuestion { *; }
 # ... and live location from the phone (src/android.rs location_allow, location_start, location_stop,
 # location_forget_account; plans/archive/Location-Sharing.md §3.4)
 -keep class org.moqui.mobile.LocationShare { *; }

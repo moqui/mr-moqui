@@ -967,7 +967,10 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `mail-delivery@mx-override`, `mail-delivery@dns-offline` | empty | Testing and staging only: `domain=host:port` pairs (`*` for any) used in place of the MX, and `true` for no DNS query |
 | `logging@level`, `logging@dir` | `info`, `runtime://log` | The console level, and the directory of `moqui.log` and `moqui-error.log` |
 | `logging@request-log` | `false` | `true` logs one line per HTTP request (`moqui_host::request_log`): method, redacted path, status, time, user, client address and route, no query and no headers; for tracing a client's failing calls |
-| `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line but loopback's, for a server whose log is to have none of its clients' (a public demo); an operator needs them to see who signed in, failed to or was refused |
+| `logging@client-address` | `true` | `false` writes `hidden` for each IP address in a log line and in a stored request trace but loopback's, for a server that is to keep none of its clients' there (a public demo); an operator needs them to see who signed in, failed to or was refused |
+| `server-stats@visit-enabled` | `true` | `false` keeps no `moqui.server.Visit`, the row of a session's browser and address. A session is still listed while it lives, as "Device not recorded", and can be ended; the lists show none that ended, the sign-in history does not say where a successful sign-in came from (it names the session by a key of its own, `UserLoginHistory.sessionKey`), and there is no [notice of a new device](security/Attack-Surface-Admin.md#the-new-device-notice) |
+| `server-stats@visitor-enabled` | `true` | `false` makes no `moqui.server.Visitor` and no `moqui.visitor` cookie, which knows a browser again for a year |
+| `server-stats@visit-ip-info-on-login` | `true` | A sign-in calls `org.moqui.impl.ServerServices.get#VisitClientIpData` for the place of its visit's address. The framework's own service asks nobody; a component's of the same name may ask another party, which `false` turns off |
 | `resource-facade@outbound-hosts` | empty | The hosts the server may call when a user or a stored row gives the address (a link's preview, a webhook, a browser's push service, a remote, a script's `rest()` that has not asked for the private network with `allowInternal()`, a mail server, a git remote): `api.example.com`, `api.example.com:8443`, `*.example.com`, or a URL and the paths below it, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. With a list, put on it every such host, those inside your network too. Empty is no list, only the refusal of internal addresses ([Attack-Surface-Outbound](security/Attack-Surface-Outbound.md#the-internal-address-guard)) |
 | `resource-facade@outbound-max-uri-length`, `outbound-max-header-bytes` | `16384`, `65536` | The longest URL, and the most bytes of headers, of a request to another server; a longer one fails here, and its error says so. `0` is no limit |
 | `resource-facade@outbound-max-connections` | `512` | The requests to other servers open at once in a server, each until its answer is read (a model's streamed one too); one more waits up to its connect timeout, 10 seconds, then fails. `0` is no limit |
@@ -1073,7 +1076,7 @@ reported has no level.
 | `moqui [options]` | Start the server in the foreground |
 | `moqui serve [options]` | Start it in the background. It returns once the server is listening and prints the address and process id; logs go only to the files. Stop it with SIGTERM |
 | `moqui load [name=value ...]` | Load data files into the configured database, then exit |
-| `moqui save-db <cluster-dir> <dump-file>` | `pg_dump` of an embedded cluster, usually `runtime/db/embedded` |
+| `moqui save-db <cluster-dir> <dump-file>` | `pg_dump` of an embedded cluster, usually `runtime/db/embedded`. A server may start or stop while it runs: the last of them to end stops the postmaster, and the server has the settings it was started with (a command's: 200 connections, no `pg_stat_statements`) until it starts again with no other process using it, and warns where they are not its own |
 | `moqui load-save <cluster-dir> <dump-file>` | `pg_restore` into an embedded cluster; stop the server first |
 | `moqui tui [--path P] [--user U]` | The apps in this terminal, on this runtime; `--server URL` reaches a running server instead ([TUI](ui/TUI.md)) |
 | `moqui test`, `moqui test-client` | Component specs ([Testing](Build-Test.md#component-specs), [JS-Test-Client](dev/JS-Test-Client.md)) |
@@ -1963,7 +1966,7 @@ the runtime is another user's (root at a runtime of `moqui`) to the system's log
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
 ...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
-the listeners) act on a running server and say that they need one, but `end-links` and `secret accept`, which work on
+the listeners) act on a running server and say that they need one, but `end-links`, `secret accept` and `keyring-reset`, which work on
 the stopped server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
@@ -2112,10 +2115,35 @@ bundle. A running server checks it too each time it reads the file again before 
 is refused then, with an alert in the log, and the server goes on with the keys it holds; `rotate-root` refuses such a
 file, and one with no MAC. A change of the method is `moqui operator rekey`, never an edit of the file. A seal written before the MAC gets one at its first unseal: the `dev` seal at its next start; any other seal
 only when its recovery shares open it (`moqui operator unseal --recovery`), since its own method is refused while it
-has none. A recovery bundle carries the MAC. The MAC does not cover a whole `seal.json` put back from before (its own
-MAC is valid, so an older file undoes a `rekey` or lowers those generations), nor a whole file replaced by one
-made under a root key its writer knows; keep `db/` writable by the server's user alone ([Remaining-Work, the
-seal](../plans/Remaining-Work.md#sessions-notifications-and-security)).
+has none. A recovery bundle carries the MAC.
+
+**A whole other file.** A `seal.json` put back from before, or one made under another root key, has a valid MAC of its own.
+The database tells them (`moqui.security.SecretKeyringAck`, `crates/moqui-core/src/seal/origin.rs`):
+
+- *Another root key.* The first key or stored secret names the database's root key. A server whose seal does not have it
+  makes no key and writes no stored secret there, and says so; in a database from before this, one row that opens says it is
+  this seal's. A seal that was given up (below) is refused so too, though its rows stay and open with it; whoever holds its
+  root key could still change its file to pass, so where that key is no longer trusted remove its rows. What the file says of root keys before its own counts only where a row opens under what it holds for them,
+  and a name in a database with no key and no stored secret counts for nothing. A server refused so may not start at all.
+  The way back is the database's own seal: with the server stopped move `db/seal.json` aside,
+  `moqui operator init --from FILE` with its recovery bundle, start, and `moqui operator unseal --recovery`. Where
+  that seal is lost, or the database is a copy to be used under this one, `moqui operator keyring-reset all --accept`
+  gives the database to this seal, with the values under the other's keys lost to it. It works with the server stopped too,
+  and names the stored secrets to put again; the cluster's certificate is made again by itself (after a `rotate-root` no
+  command does: see [Where secrets live](#where-secrets-live)). The embedded database does not open under another seal at
+  all, as its superuser's password is in `seal.json` too: there the seal's own bundle is the only way, or a dump loaded into
+  a new database.
+- *An earlier file of the same root key*, from before a `rekey` or new recovery shares: it opens as it did then, and
+  each start logs an alert and the security event `earlier_seal`. It is not refused: new recovery shares do not open the
+  earlier file, so a refusal would shut out an owner who has only those, and whoever opens it holds the root key, which a
+  `rekey` keeps. Put the newer file back, or `moqui operator rekey`, after which there is no more alert; when the
+  earlier passphrase or method is known to someone else, `rotate-root`. Each member of a cluster is told of its own files
+  alone, by its `instance@id` or `db/instance_id`. The generations and floors of the keyring, and the generations of the stored
+  secrets, that an earlier file has lower are raised again from the newest rows as they are first read.
+
+A lost `seal.json` is made again from a recovery bundle and the recovery shares; the shares alone open nothing, as the root key
+they open is inside the file. An older bundle, or an older copy of the file, of the same root key does too (with the alert until
+the `rekey` that follows a restore). Keep `db/` writable by the server's user alone.
 
 **Zones** (`seal@zone`, plans/archive/Sealed-Secrets.md §1, S6): `inner` for BOSS (the system of record), `outer` for PASS or
 an edge node, `all-in-one` (the default) for both in one process. The zone is recorded in `seal.json` at init and fixed
@@ -2389,8 +2417,10 @@ replaced so, as it says that this `seal.json` is an older one. One that lost its
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
 the values under the lost key read as `_DECRYPT_FAILED_` and a random part. It replaces no key row that does not open, so
-the seal those rows are of, restored from its recovery bundle, still reads the values under them. A database copied from
-another server, to be used under this one's seal, is taken so, one purpose at a time as the log names them. That too is refused where the rows are
+the seal those rows are of, restored from its recovery bundle, still reads the values under them; once the database is this
+seal's it makes no key and writes no secret there any more. A database copied from
+another server, to be used under this one's seal, is taken so, with `all` for each purpose whose keys none opens, and with the
+server stopped where it does not start. That too is refused where the rows are
 under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest
 recovery bundle, so make the bundle again after each `rotate-root`. With no seal and no bundle of that root key left, no
 command makes the rows readable or gives them up: restore the database's backup from before the `rotate-root`, which the

@@ -283,6 +283,51 @@ feature("an identity operator reads another user's sessions and ends one, a view
     }
 })
 
+// With server-stats@visit-enabled false a session has a key of its own in its visit's place (user/session.rs): it names no
+// device, and is listed and ended by the same rules, the PASS delegation issued in it too.
+feature("where the server keeps no visits a live session is still listed, and ended by who may", {
+    when() {
+        const keyed = {target: "session:" + "a1".repeat(16), other: "session:" + "b2".repeat(16)}
+        for (const [name, userId] of [["target", targetId], ["other", sealedId]]) {
+            make("moqui.server.HttpSession", {sessionId: "SPEC_SES_KEYED_" + name, userId, visitId: keyed[name],
+                sessionToken: "secret-" + name, attributes: JSON.stringify({moquiSignedInAt: 1700000000000})})
+            make("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_SES_DELEGATED_" + name, userId, visitId: keyed[name]})
+        }
+        const kept = () => one("moqui.server.HttpSession", {sessionId: "SPEC_SES_KEYED_target"}) != null
+        const row = found => found.sessionList.find(session => session.sessionKey == keyed.target)
+        const viewer = as("spec.sessions.viewer", () => ({
+            found: row(invoke(S + "find#Sessions", {userId: targetId})),
+            revoked: invoke(S + "revoke#Sessions", {sessionKeyList: [keyed.target]})
+        }))
+        const refusedKept = kept()
+        const target = as("spec.sessions.target", () => ({
+            foreign: invoke(S + "revoke#Sessions", {sessionKeyList: [keyed.other]}),
+            ended: invoke(S + "revoke#Sessions", {sessionKeyList: [keyed.target]}),
+            left: row(invoke(S + "find#Sessions"))
+        }))
+        const delegated = name => one("moqui.security.public.DelegatedSession", {delegatedSessionId: "SPEC_SES_DELEGATED_" + name})
+        const ended = {own: delegated("target").revokedDate, other: delegated("other").revokedDate}
+        const otherKept = one("moqui.server.HttpSession", {sessionId: "SPEC_SES_KEYED_other"}) != null
+        for (const name of ["target", "other"]) {
+            ec.entity.find("moqui.security.public.DelegatedSession").condition({delegatedSessionId: "SPEC_SES_DELEGATED_" + name}).disableAuthz().deleteAll()
+            ec.entity.find("moqui.server.HttpSession").condition({sessionId: "SPEC_SES_KEYED_" + name}).disableAuthz().deleteAll()
+        }
+        return {viewer, refusedKept, target, ended, otherKept, keptAfter: kept()}
+    },
+    then({viewer, refusedKept, target, ended, otherKept, keptAfter}) {
+        viewer.found.state == "active" && viewer.found.userId == targetId && !viewer.found.current
+        viewer.found.clientSummary == "Device not recorded" && viewer.found.clientAddress == ""
+        viewer.found.startedDate == 1700000000000
+        viewer.revoked.refusedCount == 1 && viewer.revoked.sessionCount == 0
+        refusedKept
+        target.foreign.refusedCount == 1 && target.foreign.sessionCount == 0
+        otherKept && ended.other == null
+        target.ended.sessionCount == 1 && target.ended.refusedCount == 0
+        target.left == null && !keptAfter
+        ended.own != null
+    }
+})
+
 feature("revoke#AccountAccess ends another user's sessions, keys, app passwords, SSH keys and triggers at once", {
     when() {
         const refused = as("spec.sessions.viewer", () => invoke(S + "revoke#AccountAccess", {userId: targetId}))

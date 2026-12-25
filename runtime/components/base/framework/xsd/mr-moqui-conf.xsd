@@ -545,9 +545,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Deprecated and ignored: ArtifactHitBin is gone, and artifact metrics
                     are minute documents rolled up to hours and days (see telemetry).</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="visit-enabled" type="boolean" default="true"/>
-            <xs:attribute name="visit-ip-info-on-login" type="boolean" default="true"/>
-            <xs:attribute name="visitor-enabled" type="boolean" default="true"/>
+            <xs:attribute name="visit-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>false keeps no moqui.server.Visit: a session has a key of its own in its place, by which it is listed while it lives and ended, with no device or address, and no notice of a sign-in from a new device is sent.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="visit-ip-info-on-login" type="boolean" default="true"><xs:annotation><xs:documentation>A sign-in calls org.moqui.impl.ServerServices.get#VisitClientIpData for its visit, on a service worker, when the visit has an address and no place. The framework's own service asks nobody; a component's of the same name may.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="visitor-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>false makes no moqui.server.Visitor and no moqui.visitor cookie, and reads none that a browser sends.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stats-skip-condition" type="xs:string">
                 <xs:annotation><xs:documentation>Not read; deprecated, and a warning is logged at startup when it is
                     set. Configure artifact telemetry with telemetry/artifact.</xs:documentation></xs:annotation>
@@ -3947,7 +3947,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-size-mb" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>A file rolls over to moqui.yyyy-MM-dd.N.log (UTC) at this size or when the day changes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-files" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>Only this many of the newest rolled files of each kind are kept.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="request-log" type="boolean" default="false"><xs:annotation><xs:documentation>true logs one info line per HTTP request (target moqui_host::request_log): method, path redacted as the request span's, status, milliseconds, user, client address and route; no query and no headers. For tracing a client's failing calls. Read once.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, for a server whose log is to have none of its clients', such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, and in the spans of a request trace, for a server that is to keep none of its clients' there, such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

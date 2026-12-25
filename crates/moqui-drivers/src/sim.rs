@@ -104,6 +104,7 @@ mod overlay {
                 settings: moqui_core::entity::datasource::EmbeddedSettings::default(),
                 // a throwaway cluster of this process, removed by the next: its password files go with it
                 passwords: ClusterPasswords::default(),
+                command: false,
             };
             let (cluster, driver) = EmbeddedCluster::start_with(&dir, &options)?;
             let pool = PoolConfig {
