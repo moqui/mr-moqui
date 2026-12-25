@@ -922,6 +922,51 @@ test("the browser's tabs share a user's session token, and a tab of another user
     } finally { moqui.sessionToken = saved; }
 });
 
+test("a page tells the other tabs whose session it has as it loads, the one after a login as another user too", () => {
+    const sent = [], channels = [];
+    const saved = { channel: window.BroadcastChannel, token: moqui.sessionToken, vue: moqui.webrootVue, on: moqui.onSessionToken };
+    window.BroadcastChannel = class { constructor(name) { channels.push(name); } postMessage(message) { sent.push(message); } close() {} };
+    try {
+        for (const [userId, sessionToken] of [["U1", "T1"], ["U2", "T2"], ["", "T3"]]) {
+            const config = { basePath: "/apps", linkBasePath: "/qapps", appRootPath: "", userId, sessionToken };
+            const vm = makeRoot(config, { $q: { dark: { set() {} } }, addPluginsWait() {}, shellKeyBindings: () => [] });
+            qvt.rootOptions(config).created.call(vm);
+        }
+        assert.deepEqual(sent, [{ token: "T1", userId: "U1" }, { token: "T2", userId: "U2" }]);
+        assert.equal(new Set(channels).size, 1);
+    } finally {
+        window.BroadcastChannel = saved.channel;
+        moqui.sessionToken = saved.token; moqui.webrootVue = saved.vue; moqui.onSessionToken = saved.on;
+    }
+});
+
+test("a tab of the user before loads anew at once, but with something typed in it or a call going on once its user says so; it sends nothing", async () => {
+    const saved = { reload: moqui.reloadPage, call: moqui.call, watch: moqui.watch, fetch: window.fetch };
+    const asked = async (watch, call) => {
+        let reloads = 0, fetched = 0, shown = null, press = null;
+        moqui.reloadPage = () => { reloads++; };
+        window.fetch = () => { fetched++; return new Promise(() => {}); };
+        Object.assign(moqui, { watch, call });
+        const vm = makeRoot({ sessionToken: "T1" }, { userId: "U1", $q: { dialog: (options) => { shown = options; return { onOk(run) { press = run; } }; } } });
+        try {
+            vm.receiveBcCsrfToken({ data: { token: "T2", userId: "U2" } });
+            vm.receiveBcCsrfToken({ data: { token: "T3", userId: "U2" } });
+            moqui.watch = saved.watch;
+            moqui.request("/rest/anything", { method: "POST" });
+            const atOnce = reloads;
+            if (press) press();
+            return [atOnce, !!shown && shown.persistent && !shown.cancel, reloads, fetched];
+        } finally { moqui.requestsStopped = false; }
+    };
+    try {
+        assert.deepEqual(await asked({ editing: () => false }, { state: { current: null } }), [1, false, 1, 0]);
+        assert.deepEqual(await asked({ editing: () => true }, null), [0, true, 1, 0], "something typed");
+        assert.deepEqual(await asked(undefined, { state: { current: "C1" } }), [0, true, 1, 0], "a call");
+    } finally {
+        moqui.reloadPage = saved.reload; moqui.call = saved.call; moqui.watch = saved.watch; window.fetch = saved.fetch;
+    }
+});
+
 // Runs work with a shell that signs out: what it told, where it went, and what of the user it ended (push, the crypto store, a hook).
 const signingOut = async (scope, work) => {
     const saved = { scope: moqui.storageScope, request: moqui.request, push: moqui.push, crypto: moqui.crypto };

@@ -16,7 +16,7 @@ browser.runInPage({
 })
 
 // moqui.push.endHere, with a service worker's registration of the test's own
-feature("a sign-out ends the browser's push subscription and closes the notifications it has shown", {
+feature("a sign-out ends the browser's push subscription and closes the push notifications it has shown", {
     when() {
         const page = browser.newPage()
         page.setContent(`<!doctype html><html><head><script>

@@ -13867,15 +13867,24 @@
             shareSessionToken() {
                 if (this.sessionTokenBc && this.userId) this.sessionTokenBc.postMessage({ token: this.moquiSessionToken, userId: this.userId });
             },
-            // another user has signed in in this browser: a page of the user before is loaded anew, as the user of now, and
-            // sends nothing with their token
+            // another user has signed in in this browser: a page of the user before sends nothing more and is loaded anew, as
+            // the user of now
             receiveBcCsrfToken(event) {
                 const { token, userId } = event.data || {};
                 if (!token || !userId) return;
                 if (this.userId && this.userId !== userId) this.reloadForUser();
                 else if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
             },
-            reloadForUser() { root.location.reload(); },
+            // at once, but with something typed in it or a call going on, once the user says so
+            reloadForUser() {
+                if (moqui.requestsStopped) return;
+                moqui.requestsStopped = true;
+                const inCall = !!(moqui.call && moqui.call.state && moqui.call.state.current);
+                if (!inCall && !(moqui.watch && moqui.watch.editing())) { moqui.reloadPage(); return; }
+                this.$q.dialog({ title: locText("Another user has signed in"), persistent: true,
+                    message: locText("Another user has signed in in this browser. This page is of the user before and saves nothing more: copy what you need, then load it again."),
+                    ok: { label: this.labels.reloadPage || locText("Reload Page"), color: "primary", unelevated: true, noCaps: true } }).onOk(() => moqui.reloadPage());
+            },
             // a session that expired or that the server ended (a 401): the walk of [ and ] is dropped, as a sign-out drops it
             reLoginCheckShow() {
                 this.recordWalk = null;
