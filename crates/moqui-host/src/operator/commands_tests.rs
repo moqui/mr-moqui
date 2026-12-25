@@ -169,6 +169,26 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// An instance that is linked to a manager makes no recovery shares of its own, whoever asks: its manager gives them to
+/// the holders.
+#[cfg(feature = "manage")]
+#[test]
+fn a_managed_instance_leaves_its_recovery_shares_to_its_manager() {
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let (keeper, dir) = keeper("managed-shares");
+    let ran = |request: serde_json::Value| run(&keeper, Access::All, 0, &request.to_string());
+    ran(json!({"command": "init", "method": "passphrase", "passphrase": "the first passphrase"}));
+    let state = json!({"url": "https://manager.example:8443", "appInstanceId": "prod-1"});
+    std::fs::write(dir.join("db/manage_link.json"), state.to_string()).unwrap();
+    let refused = ran(json!({"command": "recovery-shares", "current_passphrase": "the first passphrase"}));
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.contains("https://manager.example:8443") && error.contains("recovery group"),
+        "{error}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A share that opens nothing yet is recorded as taken, and the last one as the unseal it is.
 #[test]
 fn a_share_entered_is_recorded_as_taken_until_the_last_one_unseals() {

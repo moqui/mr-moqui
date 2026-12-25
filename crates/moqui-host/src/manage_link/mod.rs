@@ -308,6 +308,15 @@ pub(crate) fn parse_url(url: &str) -> Result<(String, u16), String> {
     Ok((host, parts.port.unwrap_or(443)))
 }
 
+/// The manager the runtime in `runtime_dir` is linked to, or set to pair with, as the dialer takes it; none when it is
+/// not managed.
+pub(crate) fn manager_of(runtime_dir: &std::path::Path) -> Option<String> {
+    let kept = state::LinkState::load(&runtime_dir.join("db").join(STATE_FILE)).unwrap_or_default();
+    [kept.url, server_setting("manage@url")]
+        .into_iter()
+        .find(|url| !url.is_empty())
+}
+
 /// What [`start`] gives the HTTPS listener: the manager's hand-off of `moqui-manage/1`, on a manager.
 #[derive(Default)]
 pub(crate) struct Started {

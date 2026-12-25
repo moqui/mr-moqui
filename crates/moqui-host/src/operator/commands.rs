@@ -439,6 +439,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             }))
         }
         "recovery-shares" => {
+            not_managed(keeper)?;
             // what opens the seal now; an automatic method opens it for root, not for the operator group
             let auth = match (request.current_passphrase, request.shares) {
                 (Some(passphrase), _) => SharesAuth::Passphrase(passphrase),
@@ -886,6 +887,24 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
                  as the conf and runtime/.env say",
             )
         })
+}
+
+/// Refuse new recovery shares on an instance that a manager keeps: it seals each share to a holder and knows the set by
+/// them, so one made here would leave its holders with shares that open nothing.
+fn not_managed(keeper: &Keeper) -> Result<(), Error> {
+    let manager = keeper
+        .path()
+        .parent()
+        .and_then(|db| db.parent())
+        .and_then(crate::manage_link::manager_of);
+    match manager {
+        None => Ok(()),
+        Some(url) => Err(Error::new(format!(
+            "the recovery shares of this instance are its manager's to replace ({url}), which gives each to a holder: \
+             change there who is in the recovery group of its environment (recoveryUserGroupId, System › Instances), and \
+             the instance makes a new set for them (docs/Run-Deploy.md, Managed instances)"
+        ))),
+    }
 }
 
 /// Move the database's rows to the keys of a new root key now, where this server serves, and the rest of the way in the

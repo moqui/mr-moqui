@@ -2129,7 +2129,8 @@ Where they are lost, or a holder left, `moqui operator recovery-shares` makes a 
 and `rotate-root` ask for the old one: by the current passphrase, by the shares that unseal a `shamir` seal, or for an
 automatic method as root (not as a member of the operator group alone, as the shares open the seal by themselves). The
 old set then opens only the recovery bundles made before, so export a new one; each member of a cluster has a set of its
-own, and a managed instance's set is its manager's to replace ([Managed instances](#managed-instances)).
+own. A managed instance refuses it: its manager gives the shares to the holders, and the instance makes a new set when
+the recovery group of its environment changes there ([Managed instances](#managed-instances)).
 `moqui load` and other commands that boot a runtime open its seal with no operator: an automatic method, or on a
 production runtime with no seal yet a root key in memory only, never a seal of their own; a `passphrase` or `shamir`
 seal they open only at a terminal, which asks for its passphrase or recovery shares (with no terminal, they stop and
