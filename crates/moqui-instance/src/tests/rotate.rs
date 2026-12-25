@@ -679,7 +679,7 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
                 "update#VaultItem",
                 json!({ "vaultItemId": text("vaultItemId"), "expectedRevision": text("revision").parse::<i64>().unwrap(),
                         "keyVersion": 1, "wrappedItemKey": text("wrappedItemKey"), "bodyCipher": text("bodyCipher"),
-                        "rotated": rotated }),
+                        "newItemKey": true, "rotated": rotated }),
             )
             .unwrap();
         sys(|| rotate::due::list(&facade, &fleet.environment, moqui_core::user::now_millis()))
