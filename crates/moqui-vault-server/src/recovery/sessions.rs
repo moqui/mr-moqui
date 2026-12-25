@@ -223,6 +223,7 @@ fn start_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     if crate::members::left_people(facade, &vault, &latest)?.contains(subject) {
         return Err(fail(format!("{subject} left this vault: its manager adds them again")));
     }
+    crate::common::require_open_account(subject)?;
     let active = active_key(facade, subject)?
         .filter(|row| field(row, "personalKeyId") == session.subject_key_id)
         .ok_or_else(|| fail(format!("The key named for {subject} is not their active personal key")))?;
@@ -511,6 +512,7 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         ));
     }
     let session = session_of_row(&row)?;
+    crate::common::require_open_account(&session.subject_user_id)?;
     let key = key_row(facade, &session.recovery_key_id)?.ok_or_else(|| fail("The session's recovery key is gone"))?;
     let needed = others_needed(&key);
     let shares = counted_holders(facade, &session_id, &session.recovery_key_id, &me)?;

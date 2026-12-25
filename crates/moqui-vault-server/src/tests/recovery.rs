@@ -678,17 +678,35 @@ fn a_member_cancels_a_recovery_and_the_recovery_prefix_is_reserved() {
     )
     .unwrap();
     h1.check("bob");
+    let start = |h1: &mut Client, session_id: &str| {
+        let checks = h1.checks();
+        let session = h1
+            .op(
+                json!({ "op": "recovery_session_start", "session_id": session_id, "record": org.record,
+                        "maker_public": org.maker_public, "held": held("h1", &org.recovery_key_id),
+                        "vault_id": vault_id, "subject_user_id": "bob", "subject_key_id": bob2_key,
+                        "subject_public": made["public"], "key_checks": checks }),
+            )
+            .unwrap();
+        recent("h1", "start#VaultRecovery", json!({ "session": session }))
+    };
     let session_id = new_id("rs");
-    let checks = h1.checks();
-    let session = h1
-        .op(
-            json!({ "op": "recovery_session_start", "session_id": session_id, "record": org.record,
-                    "maker_public": org.maker_public, "held": held("h1", &org.recovery_key_id), "vault_id": vault_id,
-                    "subject_user_id": "bob", "subject_key_id": bob2_key, "subject_public": made["public"],
-                    "key_checks": checks }),
-        )
-        .unwrap();
-    recent("h1", "start#VaultRecovery", json!({ "session": session })).unwrap();
+    // nothing is recovered to an account that is closed, when it starts or when it completes
+    super::set_closed(&facade, "bob", true);
+    let refused = start(&mut h1, &session_id).unwrap_err();
+    assert!(refused.contains("account is closed"), "{refused}");
+    super::set_closed(&facade, "bob", false);
+    let session_id = new_id("rs");
+    start(&mut h1, &session_id).unwrap();
+    super::set_closed(&facade, "bob", true);
+    let refused = recent(
+        "h1",
+        "complete#VaultRecovery",
+        json!({ "recoverySessionId": session_id, "expectedRevision": 1, "entry": { "x": 1 }, "wrap": { "x": 1 } }),
+    )
+    .unwrap_err();
+    assert!(refused.contains("account is closed"), "{refused}");
+    super::set_closed(&facade, "bob", false);
     // a stranger cannot cancel it; Alice, a member who did not ask for it, can
     let carol = Client::new(&facade, "carol");
     let refused = carol
