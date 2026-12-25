@@ -706,11 +706,6 @@ and `contact_names`.
   `DELETED`; rows and photo of the dirty ones) go to Rust (`Native.contactsSync`), which answers a plan applied as the
   sync adapter in batches of 100: clean where `VERSION` is unchanged, groups, deletes, cards, photos last through
   `RawContacts.DisplayPhoto`. Read-only books' raw contacts are `RAW_CONTACT_IS_READ_ONLY`; the server wins a conflict.
-- **Many deletions** of one book in a sync (more than 5 and over a fifth of its cards, or more than 50: `plan::too_many`)
-  are not sent by themselves, as any app the person let write the contacts can delete them. The rest of the sync goes
-  on, the phone check counts them as not synced, and the next time the app is in front it asks (`ContactsSync.askHeld`):
-  Delete on the server, or Bring them back. Left unanswered it asks again; turning the sync off and on brings them back
-  too.
   No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
 - **Many deletions** of one book in a sync (more than 5 and over a fifth of its cards, or more than 50: `plan::too_many`)
   are not sent by themselves, as any app the person let write the contacts can delete them; those sent over the last
@@ -1212,7 +1207,8 @@ installed, a row (and a notice at the first start) says to remove it, so notific
 sign-out while MR Moqui is still the texting or phone app says so, with Change (Android's default apps settings). As
 the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
 arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen, with Copy code), and a text
-from a number on a Blocked list is kept but not notified, its thread under Spam and blocked. A block or unblock made
+from a number on a Blocked list is kept but not notified, its thread under Spam and blocked; a picture message from one
+is not fetched by itself and waits for Download. A block or unblock made
 on the phone fetches the Blocked list's copy again at once (`sim_state` `refreshScreening`). Taking the role first
 warns that RCS chats on this SIM fall back to SMS and MMS. With Texts on the server on, each thread syncs as a room, and
 a text written on the desktop goes out through the phone (a `simSend` push, or the 15-minute job). A read on the
