@@ -3388,8 +3388,8 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   act log (the runs' `AgentToolCall` rows). Its context block names the page, the size and the last requests' outcomes.
   When a run ends its request is done or failed with a one-line outcome, the session's token and cost totals move, and
   the next request starts; three failures in a row (`@failure-limit`) or the session cap pause the session.
-- **The `browser` tool** has an `action`: `open` (a screen path, checked as the screen tool checks one, or an http(s)
-  URL left to the worker's policy), `read` (the page's accessibility tree as text with a ref per element), `act` on a
+- **The `browser` tool** has an `action`: `open` (a screen path, checked as the screen tool checks one, also as an
+  address on this server, or another site's http(s) URL, left to the worker's policy), `read` (the page's accessibility tree as text with a ref per element), `act` on a
   ref of the last read (`click`, `type`, `select`, `check`, `scroll`, `press`; never a password, code or card field),
   `point`, `back`, `forward`, `find`, `size` (only when the host allowed it) and `screenshot` (the visible part, a `ref`, or
   with `full` the whole page up to three times its width, in a window made as high for that moment). In a picture of this server's pages what may not go to AI is

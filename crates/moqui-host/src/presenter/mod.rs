@@ -196,6 +196,10 @@ impl Presenter {
 struct Provider;
 
 impl BrowserSessions for Provider {
+    fn server_origin(&self) -> String {
+        server_origin()
+    }
+
     fn command(&self, run_id: &str, user_id: &str, command: &BrowserCommand) -> Result<BrowserAnswer, BrowserError> {
         let presenter = presenter().ok_or(BrowserError::NoSession)?;
         let factory = presenter.factory().ok_or(BrowserError::NoSession)?;

@@ -143,6 +143,10 @@ impl PresenterHooks for FakePresenter {
 struct FakeBrowser;
 
 impl BrowserSessions for FakeBrowser {
+    fn server_origin(&self) -> String {
+        "https://localhost:8443".to_string()
+    }
+
     fn command(&self, run_id: &str, user_id: &str, command: &BrowserCommand) -> Result<BrowserAnswer, BrowserError> {
         if run_id != CONTROL_KEY || user_id != HOST {
             return Err(BrowserError::NoSession);
@@ -485,6 +489,14 @@ fn a_host_starts_and_goes_and_a_non_host_is_refused() {
     assert_eq!(went["result"]["isError"], false, "{went}");
     assert!(text(&went).contains("<untrusted from=\"record\">"), "{went}");
     assert_eq!(stage().url, "https://localhost:8443/Thing?x=1");
+    // an address on this server is checked as its path is: a transition is no page
+    let sent = stage().commands.len();
+    for path in ["/Thing/save", "https://localhost:8443/Thing/save"] {
+        let (_, refused) = present(&bed, &host, json!({"action": "go", "path": path}), json!({}));
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert!(text(&refused).contains("not a screen"), "{refused}");
+    }
+    assert_eq!(stage().commands.len(), sent);
     // a read makes no run
     let runs = bed
         .factory
