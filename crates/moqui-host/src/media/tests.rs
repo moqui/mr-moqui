@@ -588,6 +588,44 @@ fn a_helper_not_installed_or_not_speaking_the_protocol_is_not_available() {
     }
 }
 
+/// A server that stops waits for no job that waits for a helper: its service worker is free within seconds, however long
+/// the job may wait.
+#[test]
+fn a_stop_waits_for_no_job_that_waits_for_a_helper() {
+    use moqui_core::context::ExecutionContextFactory;
+    let scratch = Scratch::new("stop-waits");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let first = {
+        let (pool, base) = (Arc::clone(&pool), base(&scratch));
+        let source = scratch.source("one.webm");
+        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+    };
+    wait_for("the first job runs", || pool.status().running == 1);
+    let conf = r#"<moqui-conf><tools worker-pool-max="2"/><service-facade scheduled-job-check-time="0"/></moqui-conf>"#;
+    let pools = moqui_core::service::start_pools(conf).unwrap();
+    let context = ExecutionContextFactory::test_context_in(conf, pools, PathBuf::from("."));
+    let outcome = Arc::new(std::sync::Mutex::new(None));
+    {
+        let (pool, base, outcome) = (Arc::clone(&pool), base(&scratch), Arc::clone(&outcome));
+        context.factory().service_pools().spawn("the job that waits", move || {
+            let made = |root: &Path| Ok((JobDir::new(root, 1024)?, Command::Shutdown));
+            let ended = pool.run(Duration::from_secs(600), &base, made, None).map(|_| ());
+            *outcome.lock().unwrap() = Some(ended);
+            Ok(())
+        });
+    }
+    wait_for("the second waits", || pool.status().queued == 1);
+    let started = Instant::now();
+    context.factory().shutdown();
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    let ended = outcome.lock().unwrap().take();
+    assert!(matches!(ended, Some(Err(JobError::NotAvailable(_)))), "{ended:?}");
+    pool.close();
+    assert!(first.join().unwrap().is_err());
+}
+
 /// What does not hold the helper goes from its hello to the readiness check: told anywhere, and in production to attend to.
 #[test]
 fn what_does_not_hold_the_helper_is_a_warning_in_production() {

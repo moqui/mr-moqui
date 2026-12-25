@@ -767,9 +767,12 @@ impl Pool {
         who: Option<String>,
         cancel: Option<&AtomicBool>,
     ) -> Result<Arc<Worker>, JobError> {
+        // the caller's server: its stop waits for the thread this waits on, and closes the pool only after that
+        let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()));
+        let stops = || factory.as_ref().is_some_and(|factory| factory.is_shutting_down());
         let until = Instant::now() + wait;
         let mut queue = lock(&self.shared.queue);
-        if queue.closed {
+        if queue.closed || stops() {
             return Err(JobError::NotAvailable("media processing is stopping".to_string()));
         }
         let most = self.config.queue;
@@ -802,8 +805,10 @@ impl Pool {
         let leave = |queue: &mut Queue| queue.leave(ticket);
         loop {
             queue.admit(most);
-            if queue.closed {
+            if queue.closed || stops() {
                 leave(&mut queue);
+                drop(queue);
+                self.shared.notify();
                 return Err(JobError::NotAvailable("media processing is stopping".to_string()));
             }
             if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
