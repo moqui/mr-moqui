@@ -1114,10 +1114,10 @@ async fn shares_step(
         return;
     }
     let state = shared.link.snapshot();
-    let held = managed.held_shares();
+    let held = managed.held_shares().is_some();
     let (threshold, count) = managed.recovery_counts();
     let count = usize::try_from(count).unwrap_or(usize::MAX);
-    if let Some(why) = super::shares::due(state.share_set.as_ref(), held.is_some(), count, check_holders) {
+    if let Some(why) = super::shares::due(state.share_set.as_ref(), held, count, check_holders) {
         let holders = match client.holders(HoldersRequest {}).await {
             Ok(reply) => reply.into_inner(),
             Err(status) => {
@@ -1150,14 +1150,14 @@ async fn shares_step(
                 );
             }
         } else if due {
-            make_and_send(config, managed, shared, client, &checked, threshold, held).await;
+            make_and_send(config, managed, shared, client, &checked, threshold, why).await;
         }
     }
     take_confirmations(managed, shared, client).await;
 }
 
-/// A new share set to `holders`: the held shares of an automatic init (`held`), kept to send until the manager takes
-/// them, or a new split, kept in the seal only once the manager took its deliveries.
+/// A new share set to `holders`: the held shares of an automatic init when no holder has one yet ([`Due::Held`]), kept
+/// to send until the manager takes them, else a new split, kept in the seal only once the manager took its deliveries.
 async fn make_and_send(
     config: &ManageConfig,
     managed: &Arc<dyn Managed>,
@@ -1165,29 +1165,24 @@ async fn make_and_send(
     client: &mut ManagerClient,
     holders: &[super::shares::Checked],
     threshold: u32,
-    held: Option<Vec<zeroize::Zeroizing<String>>>,
+    why: Due,
 ) {
     use prost::Message as _;
     let instance_id = shared.link.snapshot().app_instance_id;
-    let first = held.is_some();
-    let shares = match held {
-        Some(shares) => shares,
-        None => {
-            let prepared = {
-                let managed = Arc::clone(managed);
-                tokio::task::spawn_blocking(move || managed.prepare_new_shares()).await
-            };
-            match prepared {
-                Ok(Ok(shares)) => shares,
-                Ok(Err(err)) => {
-                    tracing::error!("Manager link: no new recovery shares: {err}");
-                    return;
-                }
-                Err(err) => {
-                    tracing::error!("Manager link: the new recovery shares were not made: {err}");
-                    return;
-                }
-            }
+    let first = why == Due::Held;
+    let split = {
+        let managed = Arc::clone(managed);
+        tokio::task::spawn_blocking(move || super::shares::split_for(managed.as_ref(), why)).await
+    };
+    let shares = match split {
+        Ok(Ok(shares)) => shares,
+        Ok(Err(err)) => {
+            tracing::error!("Manager link: no recovery shares for the holders: {err}");
+            return;
+        }
+        Err(err) => {
+            tracing::error!("Manager link: the recovery shares were not made: {err}");
+            return;
         }
     };
     let made = super::shares::make_set(

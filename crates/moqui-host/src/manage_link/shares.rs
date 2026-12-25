@@ -276,6 +276,17 @@ pub(crate) fn due(set: Option<&ShareSet>, held: bool, count: usize, check_holder
     }
 }
 
+/// The shares of the set that is due for `why`: the held ones only while no holder has one of them; otherwise a new
+/// split, which the seal keeps, and drops held ones for, once the manager took its deliveries.
+pub(crate) fn split_for(managed: &dyn super::commands::Managed, why: Due) -> Result<Vec<Zeroizing<String>>, String> {
+    match why {
+        Due::Held => managed
+            .held_shares()
+            .ok_or_else(|| "the ones held since the first start were read on the operator socket".to_string()),
+        Due::NeverSent | Due::Replaced => managed.prepare_new_shares(),
+    }
+}
+
 /// Whether a holder of `set` is no longer among `holders` with the key it was sent to: replaced, so a new set is due.
 pub(crate) fn holder_replaced(set: &ShareSet, holders: &[Checked]) -> bool {
     set.shares.iter().any(|share| {

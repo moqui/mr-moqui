@@ -4157,7 +4157,8 @@ A managed instance's seal (plans/archive/Vault-Instances.md §4.5, M6; [Sealed s
   wrote down then stop opening its seal. A
   set the manager refuses for good is dropped and a new one made for the current holders. When a holder is replaced (no
   longer among the checked holders), the instance makes a new split, sends it, and keeps it in its seal only once the
-  manager took its deliveries: then the old shares stop opening its seal. The manager chooses the holders among the
+  manager took its deliveries: then the old shares stop opening its seal, and any still held on the socket are dropped
+  (`init --take-shares` says that the holders have them). The manager chooses the holders among the
   users an approver checked; that the holders are the right people rests on the approvers' checks (§4.9).
 - **First-use proof keys.** For an environment whose method is tpm, passphrase or shamir the manager cannot derive the
   instance's proof key: the key the instance gives on its first unsealed link is held as pending, the administrators

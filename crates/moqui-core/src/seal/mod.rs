@@ -1592,7 +1592,9 @@ impl Keeper {
         ))
     }
 
-    /// Keep a prepared set of recovery shares in place of the old one: the old shares no longer open the seal.
+    /// Keep a prepared set of recovery shares in place of the old one: the old shares no longer open the seal, and
+    /// still open a recovery bundle made before. Held ones of an automatic first start ([`Self::held_shares`]) are
+    /// dropped. The method, the root key and every key under it stay.
     ///
     /// # Errors
     ///
@@ -1614,6 +1616,7 @@ impl Keeper {
         seal.generation += 1;
         self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
+        inner.held_shares = None;
         tracing::warn!("Kept a new set of recovery shares: the old ones no longer open this seal");
         Ok(())
     }

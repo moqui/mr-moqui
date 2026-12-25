@@ -848,6 +848,17 @@ fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_rec
         systemd_creds_command: command.clone(),
         ..SealConf::with_purpose("production")
     };
+    let replaced = Scratch::new();
+    let other = Keeper::open(&replaced.seal_path(), conf.clone()).unwrap();
+    assert_eq!(other.start(Mode::Operator).unwrap(), Start::Unsealed);
+    let (prepared, _) = other.prepare_recovery_shares().unwrap();
+    assert!(
+        other.status().shares_waiting,
+        "the held ones open the seal until the new set is kept"
+    );
+    other.commit_recovery_shares(prepared).unwrap();
+    assert!(other.take_shares().is_err() && !other.status().shares_waiting);
+
     let first = Keeper::open(&scratch.seal_path(), conf.clone()).unwrap();
     assert_eq!(first.start(Mode::Operator).unwrap(), Start::Unsealed);
     assert!(first.status().shares_waiting);
@@ -980,7 +991,7 @@ fn new_recovery_shares_are_made_while_unsealed_by_what_opens_the_seal() {
     };
     let kept = |keeper: &Keeper, auth: &SharesAuth| {
         let (prepared, shares) = keeper.new_recovery_shares(auth).unwrap();
-        keeper.keep_recovery_shares(prepared).unwrap();
+        keeper.commit_recovery_shares(prepared).unwrap();
         shares
     };
     methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);

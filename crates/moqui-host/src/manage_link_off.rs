@@ -39,6 +39,11 @@ pub(crate) fn manager_of(_runtime_dir: &std::path::Path) -> Option<String> {
     None
 }
 
+/// None: no manager gives this instance's recovery shares to holders.
+pub(crate) fn holders_of(_runtime_dir: &std::path::Path) -> Option<String> {
+    None
+}
+
 pub(crate) mod accept {
     use std::net::SocketAddr;
     use std::sync::{Arc, Weak};

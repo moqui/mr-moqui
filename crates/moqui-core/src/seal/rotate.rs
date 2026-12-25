@@ -279,8 +279,8 @@ impl Keeper {
     }
 
     /// Make a new set of recovery shares for the ones there, while unsealed, once `auth` is what opens this seal: for
-    /// shares that were lost, or never read. The old ones open the seal until [`Self::keep_recovery_shares`] keeps the
-    /// new set, which the operator does once they have it; dropped, nothing changes.
+    /// shares that were lost, or never read. The old ones open the seal until [`Self::commit_recovery_shares`] keeps
+    /// the new set, which the operator does once they have it; dropped, nothing changes.
     ///
     /// # Errors
     ///
@@ -332,19 +332,6 @@ impl Keeper {
         drop(held);
         drop(inner);
         self.prepare_recovery_shares()
-    }
-
-    /// Keep the set of [`Self::new_recovery_shares`] in place of the old one, whose shares no longer open this seal,
-    /// and still open a recovery bundle made before. The method, the root key and every key under it stay.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::commit_recovery_shares`].
-    pub fn keep_recovery_shares(&self, prepared: PreparedRecovery) -> Result<(), Error> {
-        self.commit_recovery_shares(prepared)?;
-        // the ones of an automatic first start that nobody read open nothing now
-        self.inner().held_shares = None;
-        Ok(())
     }
 
     /// The root key from the current `shamir` seal's own shares; a wrong one is counted as at `unseal`.

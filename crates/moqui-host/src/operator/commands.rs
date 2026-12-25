@@ -393,7 +393,16 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         "status" => Ok(json!({"ok": true, "status": status(keeper)})),
         "init" => {
             if request.take_shares {
-                let shares = keeper.take_shares()?;
+                let shares =
+                    keeper
+                        .take_shares()
+                        .map_err(|err| match of_runtime(keeper, crate::manage_link::holders_of) {
+                            Some(url) => Error::new(format!(
+                        "no recovery shares are held: the holders of this instance's environment have them, one each, \
+                         from its manager ({url})"
+                    )),
+                            None => err,
+                        })?;
                 return Ok(json!({"ok": true, "recovery_shares": texts(&shares), "status": status(keeper)}));
             }
             if let Some(bundle) = request.bundle {
@@ -512,7 +521,7 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                      ones from before still open the seal; run `moqui operator recovery-shares` again",
                 )
             })?;
-            keeper.keep_recovery_shares(shown.prepared).map_err(|err| {
+            keeper.commit_recovery_shares(shown.prepared).map_err(|err| {
                 Error::new(format!(
                     "these recovery shares are not kept: {err}. The ones from before still open the seal, and these open \
                      nothing: throw them away. Look at the owner, the mode and the free space of runtime/db, and run \
@@ -960,15 +969,15 @@ fn serving(keeper: &Keeper) -> Result<Arc<ExecutionContextFactory>, Error> {
         })
 }
 
+/// What `ask` says of the runtime directory of `keeper`'s seal.
+fn of_runtime(keeper: &Keeper, ask: fn(&std::path::Path) -> Option<String>) -> Option<String> {
+    keeper.path().parent()?.parent().and_then(ask)
+}
+
 /// Refuse new recovery shares on an instance that is paired with a manager: it seals each share to a holder and knows
 /// the set by them, so one made here would leave its holders with shares that open nothing.
 fn not_managed(keeper: &Keeper) -> Result<(), Error> {
-    let manager = keeper
-        .path()
-        .parent()
-        .and_then(|db| db.parent())
-        .and_then(crate::manage_link::manager_of);
-    match manager {
+    match of_runtime(keeper, crate::manage_link::manager_of) {
         None => Ok(()),
         Some(url) => Err(Error::new(format!(
             "the recovery shares of this instance are its manager's to replace ({url}), which gives each to a holder: \

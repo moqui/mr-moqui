@@ -33,6 +33,9 @@ struct Fake {
     sealed: AtomicBool,
     ran: AtomicUsize,
     secrets: Mutex<Vec<String>>,
+    /// The recovery shares held since an automatic init, and the new split of a set made after.
+    held: Option<String>,
+    prepared: AtomicUsize,
 }
 
 impl Managed for Fake {
@@ -81,6 +84,43 @@ impl Managed for Fake {
     fn store_bundle(&self, _values: &Values) -> Result<(), String> {
         Ok(())
     }
+    fn held_shares(&self) -> Option<Vec<Zeroizing<String>>> {
+        self.held.clone().map(|share| vec![Zeroizing::new(share)])
+    }
+    fn prepare_new_shares(&self) -> Result<Vec<Zeroizing<String>>, String> {
+        self.prepared.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![Zeroizing::new("new".to_string())])
+    }
+}
+
+/// The held shares go to the holders as long as none has one: at the first send, and again when that set was refused
+/// for good. A set in place of one that went is a new split, also while the first ones are held still.
+#[test]
+fn the_held_shares_go_only_to_the_first_holders() {
+    use super::shares::{due, split_for};
+    use super::state::ShareSet;
+    let held = Fake {
+        held: Some("held".to_string()),
+        ..Fake::default()
+    };
+    let lost = Fake::default();
+    let sent = |refused| ShareSet {
+        refused,
+        ..ShareSet::default()
+    };
+    for (managed, set, split) in [
+        (&held, None, "held"),
+        (&held, Some(sent(true)), "held"),
+        // a holder of it was replaced
+        (&held, Some(sent(false)), "new"),
+        (&lost, None, "new"),
+        (&lost, Some(sent(true)), "new"),
+    ] {
+        let why = due(set.as_ref(), managed.held.is_some(), 5, true).unwrap();
+        let shares = split_for(managed, why).unwrap();
+        assert_eq!(shares[0].as_str(), split, "{set:?}");
+    }
+    assert_eq!(held.prepared.load(Ordering::SeqCst), 1);
 }
 
 fn command(body: Body) -> Command {

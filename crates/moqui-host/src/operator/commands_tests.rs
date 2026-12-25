@@ -199,6 +199,13 @@ fn a_managed_instance_leaves_its_recovery_shares_to_its_manager() {
         error.contains("https://manager.example:8443") && error.contains("recovery group"),
         "{error}"
     );
+    // a set that went to the holders is what `init --take-shares` names, once none is held
+    let taken = || ran(json!({"command": "init", "take_shares": true}))["error"].to_string();
+    assert!(!taken().contains("the holders"));
+    let set = json!({"setId": "s", "threshold": 3, "shares": [], "refused": false});
+    let state = json!({"url": "https://manager.example:8443", "appInstanceId": "prod-1", "shareSet": set});
+    std::fs::write(dir.join("db/manage_link.json"), state.to_string()).unwrap();
+    assert!(taken().contains("the holders"), "{}", taken());
     let _ = std::fs::remove_dir_all(dir);
 }
 
