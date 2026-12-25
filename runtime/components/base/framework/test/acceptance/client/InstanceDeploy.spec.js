@@ -165,13 +165,15 @@ function takeIn() {
     const maker = users.maker
     const got = openVault(maker)
     const version = Number(got.vault.keyVersion)
+    const leaseKey = api(maker, "GET", "/leaseKey").leaseKey
     const items = (api(maker, "GET", `/vaults/${VAULT}/items`).itemList || []).filter((item) => item.itemKeyWrapEnumId === "VwDeposit")
     for (const item of items) {
         const adopted = maker.c.call("deposit_adopt", { vault_id: VAULT, item_id: item.vaultItemId, key_version: version,
             label: { item_type: item.vaultItemTypeId, binding: item.bindingKey, name: item.itemName },
-            deposit_wrapped_private: got.depositWrappedPrivate, wrapped_item_key: item.wrappedItemKey })
+            deposit_wrapped_private: got.depositWrappedPrivate, wrapped_item_key: item.wrappedItemKey, revision: item.revision,
+            body_hash: item.bodyHash, deposit_signature: item.depositSignature, lease_key: leaseKey, key_checks: checks(maker) })
         const res = post(maker, `${vaults}/TakeIn/take`, { vaultItemId: item.vaultItemId, expectedRevision: item.revision, keyVersion: version,
-            wrappedItemKey: adopted.wrapped_item_key })
+            wrappedItemKey: adopted.wrapped_item_key, origin: adopted.origin })
         if (res.status >= 400 || (res.text || "").includes("\"errors\"")) throw new Error(`take#VaultDeposit ${item.bindingKey}: ${res.text}`)
     }
     return items.length
