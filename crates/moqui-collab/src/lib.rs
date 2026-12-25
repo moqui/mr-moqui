@@ -1161,7 +1161,9 @@ fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(), (Refusal, boo
     let checked = check_change(room, update).map_err(|refusal| (refusal, false))?;
     let Room { doc, nesting, .. } = &mut *room;
     let (applied, went_in) = apply_and_tell(key, doc, || nesting.apply(doc, checked));
-    if went_in {
+    // counted also when nothing shows of it yet: yrs keeps what waits for an update it did not get, in memory and in the
+    // state as it is written
+    if applied.is_ok() || went_in {
         room.state_bytes = room.state_bytes.saturating_add(update.len());
         room.dirty = true;
         room.changed_at = Instant::now();

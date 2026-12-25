@@ -1182,6 +1182,44 @@ fn a_board_holds_its_update_and_document_limits_and_survives_a_malformed_update(
     let _ = super::take_events();
 }
 
+/// Board updates that each wait for one the server never got show nothing, and are kept for when it comes: they count
+/// against board@max-document-bytes too, are written with the board, and their editor is among its writers.
+#[test]
+fn board_updates_that_wait_for_another_count_against_the_documents_limit() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "waiter");
+    login("waiter");
+    let key = board_page("WAITING", &json!({"type":"excalidraw","elements":[],"files":{}}));
+    let document = client(&super::join(&key, "waiter", &[]).unwrap());
+    let mut drawn = (0..12).map(|n| {
+        // each value of one setting takes the place of the one before it, so it waits for that
+        let background = format!("{}{n}", "x".repeat(1000));
+        let scene = json!({"type":"excalidraw","elements":[],"appState":{"viewBackgroundColor":background}});
+        board_edit(&document, &scene)
+    });
+    let _never_sent = drawn.next();
+    let before = room_render(&key);
+    let setting = moqui_core::context::conf_env::env_name_of("board@max-document-bytes");
+    moqui_lib::env::set_property(&setting, "8192");
+    let codes: Vec<u16> = drawn
+        .map(|update| super::apply(&key, "waiter", &update).map_or_else(|refusal| refusal.code, |()| 200))
+        .collect();
+    moqui_lib::env::clear_property(&setting);
+    assert_eq!((codes[0], codes[codes.len() - 1]), (200, 413), "{codes:?}");
+    assert_eq!(room_render(&key), before, "nothing of them shows");
+    let room = super::room_of(&key).unwrap();
+    {
+        let room = super::lock(&room);
+        assert!(room.dirty && room.unsaved.contains("waiter"));
+    }
+    super::leave_as(&key, Some("waiter"));
+    super::tick();
+    let _ = super::take_events();
+}
+
 /// A board room that closes with every change in a version has its row's state cleared, and the next join seeds the
 /// board from the saved scene: its edit is there, and its deleted element stays deleted though a client that still
 /// holds it sends it again.
