@@ -189,11 +189,20 @@ This is what the `<service-call>` element does. A script that calls a service ta
 a map of its own (`report = null` first, as the Accounting reports of mr-boss do; `found = Object.assign({}, found || {},
 answer)` alone keeps the request's `found`).
 
-A call that a condition or a loop passes by sets nothing. In the `actions`, `always-actions` and `pre-actions` of a screen
-and the `actions` of a section, an `out-map` name (not `context`) of a `<service-call>` within another element is
-therefore null from their start when it is still what the request sent, so `<if condition="detail == null">` reads for a
-page that no parent screen gave `detail`. Declare a `<parameter>` for a name that the request is to give. In a
-transition's actions such a name keeps the request's value: set it to null before the condition.
+A call that a condition, a loop or an earlier `<return>` passes by sets nothing. In the `actions`, `always-actions` and
+`pre-actions` of a screen and the `actions` of a section, two kinds of `<service-call>` may be passed by: one within
+another element, and one after an element that holds a `<return>`. The `out-map` name (not `context`) of such a call is null
+from their start when it is still what the request sent, so `<if condition="detail == null">` reads for a page that no
+parent screen gave `detail`. Declare a `<parameter>` for a name that the request is to give. In a transition's actions such a
+name keeps the request's value: set it to null before the condition.
+
+This holds for the names of the element's own calls, from when it starts, and for the screens and widgets after it:
+
+- A screen on the path runs its `always-actions` before those of its subscreens. A name that only a subscreen's call
+  sets is therefore still the request's in the parent's `always-actions`, and one that the parent's call may set is the
+  parent's (its answer or null) in every subscreen.
+- A `<set>`, an `<entity-find>` or an `<entity-find-one>` that a condition passes by leaves its name as it is, the request's
+  value too. Set the name to null before the condition where the page reads it as its own.
 
 Declare as `<parameter>` what a screen takes under the name of a result that one of its calls may leave out.
 

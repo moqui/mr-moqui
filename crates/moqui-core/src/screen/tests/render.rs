@@ -1446,10 +1446,14 @@ fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
     let shown = |name: &str| format!(r#"<label text="{name}: ${{{name} ?? 'none'}};"/>"#);
     std::fs::write(
         dir.join("PassedBy.xml"),
-        r#"<screen require-authentication="false">
-            <actions><set field="above" from="'the parent'"/></actions>
-            <widgets><subscreens-active/></widgets>
-        </screen>"#,
+        format!(
+            r#"<screen require-authentication="false">
+                <always-actions>{}<set field="earlier" from="found"/></always-actions>
+                <actions><set field="above" from="'the parent'"/></actions>
+                <widgets><subscreens-active/></widgets>
+            </screen>"#,
+            skipped("first")
+        ),
     )
     .unwrap();
     std::fs::write(
@@ -1457,9 +1461,11 @@ fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
         format!(
             r#"<screen require-authentication="false">
                 <parameter name="asked"/>
-                <actions>{}{}{}</actions>
-                <widgets>{}{}{}{}
+                <actions>{}{}{}<if condition="read"><set field="other" value="set"/></if></actions>
+                <widgets>{}{}{}{}{}{}
                     <section name="Inner"><actions>{}</actions><widgets>{}</widgets></section>
+                    <section name="Ended"><actions><if condition="!read"><return/></if>
+                        <service-call name="get#Any" out-map="ended"/></actions><widgets>{}</widgets></section>
                 </widgets>
             </screen>"#,
             skipped("found"),
@@ -1469,8 +1475,11 @@ fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
             shown("above"),
             shown("asked"),
             shown("other"),
+            shown("first"),
+            shown("earlier"),
             skipped("inner"),
             shown("inner"),
+            shown("ended"),
         ),
     )
     .unwrap();
@@ -1483,6 +1492,8 @@ fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
             ("asked", "sent"),
             ("other", "sent"),
             ("inner", "sent"),
+            ("ended", "sent"),
+            ("first", "sent"),
         ]))
         .render()
         .unwrap();
@@ -1493,6 +1504,9 @@ fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
         "asked: sent;",
         "other: sent;",
         "inner: none;",
+        "ended: none;",
+        "first: none;",
+        "earlier: sent;",
     ] {
         assert!(text.contains(expected), "{expected} in {text}");
     }

@@ -85,27 +85,30 @@ impl XmlFragment {
 pub struct Actions {
     pub xml: Arc<str>,
     prepared: crate::script::PreparedActions,
-    /// The out-maps of service-calls that a condition or a loop may skip ([`Actions::of_screen`]).
+    /// The out-maps of service-calls that a condition, a loop or an earlier return may skip ([`Actions::of_screen`]).
     skippable: Arc<[String]>,
 }
 
-/// The out-map names, but `context`, of the service-calls below the elements of `actions`.
+/// The out-map names, but `context`, of the service-calls that `actions` may pass by: those below its elements, and those
+/// after an element that holds a `return`.
 fn skippable_out_maps(actions: &MNode) -> Vec<String> {
-    fn collect(node: &MNode, out: &mut BTreeSet<String>) {
-        for child in node.children() {
-            if child.name() == "service-call" {
-                out.extend(
-                    child
-                        .attribute("out-map")
-                        .filter(|name| !name.is_empty() && name != "context"),
-                );
-            }
-            collect(&child, out);
+    fn collect(node: &MNode, passed_by: bool, out: &mut BTreeSet<String>) -> bool {
+        if passed_by && node.name() == "service-call" {
+            out.extend(
+                node.attribute("out-map")
+                    .filter(|name| !name.is_empty() && name != "context"),
+            );
         }
+        let mut returns = node.name() == "return";
+        for child in node.children() {
+            returns |= collect(&child, true, out);
+        }
+        returns
     }
     let mut out = BTreeSet::new();
+    let mut returned = false;
     for child in actions.children() {
-        collect(&child, &mut out);
+        returned |= collect(&child, returned, &mut out);
     }
     out.into_iter().collect()
 }
