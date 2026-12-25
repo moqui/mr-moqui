@@ -20,11 +20,13 @@ use std::net::IpAddr;
 use tauri::Url;
 
 /// Whether a web tab's frame, or a service worker of its site, may make a request to `url` (any request: a navigation,
-/// a subresource, a fetch). The address is checked as it is written. The app's own origins are out of reach: no `*.localhost` name (the app's schemes, `tauri.localhost`, the dev server's
-/// name), and none of the ports the app's node listens on (`node_ports`, [`super::node_ports`]) at any address that is
-/// this computer's own ([`own_computer`]). The web's own schemes pass; `file:`, `chrome:` and the like do not. A DNS
-/// name is not looked up here: Chromium asks before a page of the web reaches a name at a local address, which a tab
-/// refuses ([`super::site::decide`]).
+/// a subresource, a fetch). The address is checked as it is written. The rule is the same for a WebSocket's (`ws:`,
+/// `wss:`); whether Chromium asks for one here is not known, so the node's own sign-in is what stands before its
+/// sockets. The app's own origins are out of reach: no `*.localhost` name (the app's schemes, `tauri.localhost`, the dev
+/// server's name), and none of the ports the app's node listens on (`node_ports`, [`super::node_ports`]) at any address
+/// that is this computer's own ([`own_computer`]). The web's own schemes pass; `file:`, `chrome:` and the like do not.
+/// A DNS name is not looked up here: Chromium asks before a page of the web reaches a name at a local address, which a
+/// tab refuses ([`super::site::decide`]).
 pub(crate) fn request_allowed(url: &Url, node_ports: &[u16]) -> bool {
     match url.scheme() {
         "http" | "https" | "ws" | "wss" => {}
