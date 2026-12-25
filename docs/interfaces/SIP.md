@@ -614,7 +614,8 @@ REGISTER is refused (403) without a challenge, so a phone pointed here is not bl
 **Phones and their credentials.** A user adds a phone in Comms, Settings, Desk and soft phones
 (`SipDeviceServices.create#SipDevice`). Its credentials are generated: a ten-digit username and a 22-character random
 password. They show once, with the domain, the port and the transport, each with a copy button; the password is never
-stored. What is kept (`SipDeviceVerifier`, encrypted) is a digest verifier per algorithm for `sip-server@domain`: HA1 =
+stored. Adding a phone, and a new password for one, ask a sign-in in the last five minutes
+([Recent-Auth](../security/Recent-Auth.md)). What is kept (`SipDeviceVerifier`, encrypted) is a digest verifier per algorithm for `sip-server@domain`: HA1 =
 H(username:realm:password), as RFC 7616 and RFC 8760 define it.
 
 - **Profiles.** A standard phone has a SHA-256 verifier only. The registrar challenges with SHA-256 first and MD5 second

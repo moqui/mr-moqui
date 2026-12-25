@@ -455,6 +455,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .parameters({mergeRequestId})
                 const approvals = (mr.hiddenDate ? approvalQuery.disableAuthz() : approvalQuery).call() || {}
                 const counted = Array.from(approvals.approverUserIdList || []).map(String)
+                const pushers = Array.from(approvals.pusherUserIdList || []).map(String)
                 approvalCount = counted.length
                 reviewerList = []
                 for (const reviewer of Array.from(ec.entity.find('moqui.resource.GitMergeRequestReviewer').condition('mergeRequestId', mergeRequestId)
@@ -462,7 +463,8 @@ along with this software (see the LICENSE.md file). If not, see
                     const current = reviewer.reviewedCommitId != null && reviewer.reviewedCommitId === head
                     reviewerList.push({userId: reviewer.userId, name: nameOf(reviewer.userId), statusId: reviewer.statusId,
                         requestedDate: reviewer.requestedDate, reviewedDate: reviewer.reviewedDate, reviewedCommitId: reviewer.reviewedCommitId,
-                        reviewNote: reviewer.reviewNote, ofCurrentHead: current, approvalCounts: counted.includes(String(reviewer.userId))})
+                        reviewNote: reviewer.reviewNote, ofCurrentHead: current, approvalCounts: counted.includes(String(reviewer.userId)),
+                        pushedUncovered: pushers.includes(String(reviewer.userId))})
                 }
                 // a hidden head's checks are read as the merge request is: by the application
                 let statuses = ec.service.sync().name('org.moqui.git.GitServices.get#GitCommitStatuses')
@@ -480,6 +482,8 @@ along with this software (see the LICENSE.md file). If not, see
                 if (mr.mergeableEnumId === 'GmaUnchecked') missingList.push('The target moved; checking')
                 const required = Number(rules.requiredApprovals || 0)
                 if (approvalCount < required) missingList.push(approvalCount + ' of ' + required + ' approvals')
+                if (approvalCount < required && approvals.pusherUserIdList?.length) missingList.push(ec.l10n.localize(
+                    'An approval of who pushed commits counts once another person approves these commits'))
                 const passed = checkList.filter((check) => check.state === 'success').map((check) => check.context)
                 const failing = Array.from(rules.requiredStatusContexts || []).filter((context) => !passed.includes(context))
                 if (failing.length) missingList.push('Checks not passed: ' + failing.join(', '))
@@ -754,11 +758,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="MergeRequestApprovals" type="rust" location="moqui_git::service::hosting::get_merge_request_approvals">
         <description>For a viewer of the repository, the approvals of a merge request that count toward the target's
             branch rules: approved (of the current head when the rules dismiss stale approvals) by a user who may push
-            to the repository now, decided as that user. merge#MergeRequest counts the same way.</description>
+            to the repository now, decided as that user. Where the rules say so (excludePusherApprovals) the approval of
+            who pushed commits the merge would bring counts only once another's approval covers these commits.
+            merge#MergeRequest counts the same way.</description>
         <in-parameters><parameter name="mergeRequestId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="approvalCount" type="Integer"/>
             <parameter name="approverUserIdList" type="List"/>
+            <parameter name="pusherUserIdList" type="List"><description>Who approved and is not counted, for the commits
+                they pushed</description></parameter>
         </out-parameters>
     </service>
 

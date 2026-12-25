@@ -275,6 +275,8 @@ function registerDevice(p) {
     const lifetimeDays = bounded(p.lifetimeDays, summary.defaultLifetimeDays, 1, 730, "The registration's days")
     const codeMinutes = bounded(p.codeMinutes, 15, 5, 60, "The code's minutes")
     const reason = plain(p.reason, "The reason")
+    // a device is signed in for up to two years: who may register it confirms who they are (docs/security/Recent-Auth.md)
+    UserSecurityChecks.assertRecentAuth()
     const now = nowMs()
     // issueCode false: the code is made when it is shown (issue#DeviceCode), so a screen carries none from its write to its render
     const withCode = !(p.issueCode === false || p.issueCode === "false")
@@ -336,6 +338,7 @@ function issueDeviceCode(p) {
     if (now - (ms(device.registeredDate) ?? 0) > ISSUE_MINUTES * MINUTE)
         return refused("CODE_UNAVAILABLE", "The registration was not finished in time; revoke the device and register it again")
     const codeMinutes = bounded(p.codeMinutes, 15, 5, 60, "The code's minutes")
+    UserSecurityChecks.assertRecentAuth()
     const made = UserSecurityChecks.newDeviceCode()
     device.setFields({registrationCodeHash: made.codeHash, codeExpireDate: iso(now + codeMinutes * MINUTE)}, true, null, null)
     device.update()

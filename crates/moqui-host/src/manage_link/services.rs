@@ -438,7 +438,14 @@ pub(in crate::manage_link) mod manager {
 
     pub(super) fn approve_instance_unseal(params: &Params, facade: &EntityFacade) -> Out {
         let action_id = required(params, "instanceActionId")?;
-        let instance_id = moqui_instance::transit::approve(facade, &action_id)?;
+        let shown = |name: &str| {
+            params
+                .get(name)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default()
+        };
+        let instance_id =
+            moqui_instance::transit::approve(facade, &action_id, &shown("linkGeneration"), &shown("remoteAddress"))?;
         Ok(out([("appInstanceId", Value::string(instance_id))]))
     }
 

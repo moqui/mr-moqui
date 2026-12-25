@@ -1729,18 +1729,20 @@ pub(crate) fn ends_by_update(entity_name: &str) -> bool {
 }
 
 /// Whether an update that makes `changes` only ends or revokes an invitation, a link, a share or a grant: its end is set
-/// or comes sooner, or it is marked as revoked. One that changes anything else, an end put later or taken off among it, is
+/// or comes sooner, it is marked as revoked, or it goes to the trash with its file (`ResourceShare.trashId`) or comes back
+/// from there. One that changes anything else, an end put later or taken off among it, is
 /// refused as any other write of the entity ([`guarded_write`]).
 pub(crate) fn only_ends(entity_name: &str, changes: &[moqui_entity::hooks::FieldChange<'_>]) -> bool {
     let millis = crate::user::value_millis;
     ends_by_update(entity_name)
         && changes
             .iter()
-            .any(|(field, ..)| matches!(*field, "thruDate" | "expireDate" | "revokedDate"))
+            .any(|(field, ..)| matches!(*field, "thruDate" | "expireDate" | "revokedDate" | "trashId"))
         && changes.iter().all(|(field, old, new)| match *field {
             "thruDate" | "expireDate" => millis(new).is_some_and(|end| old.is_null() || millis(old) > Some(end)),
             "revokedDate" => old.is_null() && !new.is_null(),
             "revokedByUserId" => old.is_null(),
+            "trashId" => old.is_null() != new.is_null(),
             "statusId" => to_plain_string(new).ends_with("Revoked"),
             _ => false,
         })
@@ -1760,7 +1762,7 @@ pub(crate) fn only_ends(entity_name: &str, changes: &[moqui_entity::hooks::Field
 /// - who is let in: chat invite and call links, the applications' invitations of staff and of outside contacts and the
 ///   contacts' grants, a terminal session's, a calendar's and a contact book's shares, an edge node's and a managed
 ///   instance's pairing, and the leave for an outside pipeline run. An update that only ends an invitation, a link, a
-///   share or a grant goes ([`only_ends`]);
+///   share or a grant goes, and one that moves a share to the trash or back with its file ([`only_ends`]);
 /// - the keyring and sealed values, and a vault's members, machine access and keys;
 /// - work that runs later as its user: service jobs, their parameters and users, the tx rules' outbox, a scheduled chat
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
@@ -1768,7 +1770,7 @@ pub(crate) fn only_ends(entity_name: &str, changes: &[moqui_entity::hooks::Field
 /// - what holds code or scripts: a wiki space (`allowScriptPages`), the database resources (files written only through
 ///   the resource facade, which checks their names), instance preferences (Agent Code's policies among them), git
 ///   branch rules, pipeline schedules and webhooks, report definition versions, email rules and system message hooks;
-/// - the nontransactional entities that grant access or run later: drives, their members and shares, wiki space users,
+/// - the nontransactional entities that grant access or run later: drives, their members, shares and declined shares, wiki space users,
 ///   git repositories and their mirrors and leases, CI environments, runner pools, runners and secrets, deployments,
 ///   external data sources (credentials), a managed instance's actions and its recovery and sealed shares, and a
 ///   deployed component's attestation and history.
@@ -1842,6 +1844,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ResourceDrive",
     "ResourceDriveMember",
     "ResourceShare",
+    "ResourceShareDecline",
     "WikiSpaceUser",
     "GitRepository",
     // its state (D4), guarded with it: what pushes, fetches and collections leave

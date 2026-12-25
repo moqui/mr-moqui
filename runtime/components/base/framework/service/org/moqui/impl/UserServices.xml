@@ -160,6 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <exclude field-name="currentPassword"/><exclude field-name="resetPassword"/><exclude field-name="passwordSalt"/>
                 <exclude field-name="passwordHashType"/><exclude field-name="passwordBase64"/><exclude field-name="passwordSetDate"/>
                 <exclude field-name="hasLoggedOut"/><exclude field-name="accessEndedDate"/><exclude field-name="disabledDateTime"/><exclude field-name="successiveFailedLogins"/></auto-parameters>
+            <parameter name="changeReason"><description>Why, for the audit log of each field changed</description></parameter>
         </in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount"/>
@@ -205,11 +206,16 @@ along with this software (see the LICENSE.md file). If not, see
                     <econdition field-name="emailAddress" ignore-case="true"/></entity-find>
                 <if condition="existingUaList.length"><return error="true" message="Email ${emailAddress} is already in use. Login with username ${existingUaList[0].username}"/></if>
             </if>
+            <if condition="changeReason">
+                <script>changedFields.forEach(name =&gt; ec.context.put(name + '_changeReason', String(changeReason).slice(0, 255)))</script></if>
             <!-- the allowed addresses hold for open sessions too (OWASP ASVS v5.0.0-8.2.4): patterns a sign-in reads, the
                 caller's own address among their own, and an administrator left who can sign in (Identity.js) -->
             <if condition="context.containsKey('ipAllowed') &amp;&amp; String(ipAllowed ?? '') !== String(userAccount.get('ipAllowed') ?? '')">
                 <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(userId, ipAllowed)"/>
                 <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
+                <!-- a member of ADMIN who widens their own is marked in the audit log -->
+                <set field="ipAllowed_changeReason" from="ec.resource.script('component://framework/service/org/moqui/admin/Access.js')
+                        .lib.ownAddressReason(userId, ipAllowed, context.get('ipAllowed_changeReason'))"/>
             </if>
 
             <service-call name="update#moqui.security.UserAccount" in-map="context"/>
@@ -836,6 +842,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="ExternalUserAuthcFactorInfo" authenticate="anonymous-view">
+        <description>What the sign-in or the password change whose password this session proved takes as its second factor,
+            or what a signed-in user's own forms take. Before the sign-in an address in factorOption is masked
+            (a•••@example.com, •••23): enough for its owner to know it by, and two that read the same are told apart. A code is sent by its factorId.</description>
         <out-parameters>
             <parameter name="secondFactorRequired" type="Boolean"/>
             <parameter name="factorTypeEnumIds" type="Set"/>
@@ -855,6 +864,15 @@ along with this software (see the LICENSE.md file). If not, see
 
             <service-call name="org.moqui.impl.UserServices.get#UserAuthcFactorInfo" out-map="context">
                 <field-map field-name="userId" from="userAccount.get('userId')"/></service-call>
+            <script><![CDATA[
+                if (ec.user.userId !== userAccount.userId) {
+                    const factors = Array.from(sendableFactors || [])
+                    const masked = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+                        .maskedAddresses(factors.map(factor => factor.factorOption))
+                    sendableFactors = factors.map((factor, index) => ({factorId: factor.factorId,
+                        factorTypeEnumId: factor.factorTypeEnumId, factorOption: masked[index]}))
+                }
+            ]]></script>
         </actions>
     </service>
     <service verb="get" noun="UserAuthcFactorInfo">
@@ -1184,10 +1202,16 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="userAuthcFactor.get('userId') != userAccount.get('userId')">
                 <return error="true" message="Authentication Factor ${factorId} is not valid for ${userAccount.get('username')}"/></if>
 
+            <!-- the address as get#ExternalUserAuthcFactorInfo showed it among the others -->
+            <script>
+                const sendable = Array.from(factorInfo?.sendableFactors || [])
+                shownAddress = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+                    .maskedAddresses(sendable.map(factor =&gt; factor.factorOption))[sendable.findIndex(factor =&gt; factor.factorId === factorId)] ?? null
+            </script>
             <if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafEmail'"><then>
-                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId: factorId}" out-map="context"/>
+                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeEmail" in-map="{factorId: factorId, shownAddress: shownAddress}" out-map="context"/>
             </then><else-if condition="userAuthcFactor.get('factorTypeEnumId') == 'UafSms'">
-                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeSms" in-map="{factorId: factorId}" out-map="context"/>
+                <service-call name="org.moqui.impl.UserServices.send#AuthcCodeSms" in-map="{factorId: factorId, shownAddress: shownAddress}" out-map="context"/>
             </else-if><else>
                 <return error="true" message="Send code not supported for authc factor type ${userAuthcFactor.get('factorTypeEnumId')}"/>
             </else></if>
@@ -1199,7 +1223,9 @@ along with this software (see the LICENSE.md file). If not, see
                 including verifying factor is owned by authc username in session.
             Service to send an email with a single use code in it for verifying an email.
         </description>
-        <in-parameters><parameter name="factorId" required="true"/></in-parameters>
+        <in-parameters><parameter name="factorId" required="true"/>
+            <parameter name="shownAddress"><description>The address as the choice of a sign-in not finished showed it, for
+                the message; empty masks it.</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <parameter name="code"/>
@@ -1231,7 +1257,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="bodyParameters" from="{code: createSuFactorOut.code,
                         thruDateString: ec.l10n.format(createSuFactorOut.thruDate, null)}"/>
             </service-call>
-            <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
+            <set field="authCodeSentTo" from="ec.user.userId === userId ? emailAddress
+                    : shownAddress || ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(emailAddress)"/>
+            <message>Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- if the email just sent to is not the main email address for the user send the main email address a notification email that an email with a code was sent;
                 the first code to one just added needs none where that it was added is told by mail (AccountNotice.js) -->
@@ -1278,7 +1306,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="bodyParameters" from="{code: createSuFactorOut.code,
                         thruDateString: ec.l10n.format(createSuFactorOut.thruDate, null)}"/>
             </service-call>
-            <set field="authCodeSentTo" from="emailAddress"/><message>Authentication code sent to ${authCodeSentTo}</message>
+            <set field="authCodeSentTo" from="ec.user.userId === userId ? emailAddress
+                    : ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(emailAddress)"/>
+            <message>Authentication code sent to ${authCodeSentTo}</message>
         </actions>
     </service>
     <service verb="send" noun="AuthcCodeSms">
@@ -1287,7 +1317,9 @@ along with this software (see the LICENSE.md file). If not, see
             including verifying factor is owned by authc username in session.
             Service to send a SMS message with a single use code in it.
         </description>
-        <in-parameters><parameter name="factorId" required="true"/></in-parameters>
+        <in-parameters><parameter name="factorId" required="true"/>
+            <parameter name="shownAddress"><description>The address as the choice of a sign-in not finished showed it, for
+                the message; empty masks it.</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="singleUseFactorId"/>
             <parameter name="code"/>
@@ -1314,7 +1346,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- NOTE: uses LocalizedMessage with original=UserAuthcOtpMessage, defined in CommonL10nData.xml -->
                 <field-map field-name="message" from="ec.resource.expand('UserAuthcOtpMessage', null, {code: createSuFactorOut.code})"/>
             </service-call>
-            <set field="authCodeSentTo" from="contactNumber"/><message public="true" type="success">Authentication code sent to ${authCodeSentTo}</message>
+            <set field="authCodeSentTo" from="ec.user.userId === userId ? contactNumber
+                    : shownAddress || ec.resource.script('component://framework/service/org/moqui/ScriptLib.js').maskedAddress(contactNumber)"/>
+            <message public="true" type="success">Authentication code sent to ${authCodeSentTo}</message>
 
             <!-- TODO consider always sending email to account address to let them know a code was sent, need variation in email text for SMS
             <entity-find-one entity-name="moqui.security.UserAccount" value-field="userAccount">

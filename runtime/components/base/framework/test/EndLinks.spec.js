@@ -168,6 +168,45 @@ feature("The operator's run counts each kind and writes nothing, then ends them 
     }
 })
 
+// No transaction of the spec's is in place, so each group of rows ends in its own. SPEC_ENL_2's new value has
+// a character the database keeps in no text, and the last set names no entity.
+feature("A row that cannot be written stays alone: the other rows of its group and of the other sets end", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        const upload = "moqui.xmpp.XmppUpload"
+        const ids = [1, 2, 3].map(number => "SPEC_ENL_" + number)
+        for (const id of ids)
+            make(upload, {xmppUploadId: id, tokenHash: id, userId: USER, fileName: "spec-group.txt", createdDate: ec.user.nowTimestamp})
+        const {endGiven} = ec.resource.script("component://framework/service/org/moqui/admin/GivenLinks.js")
+        const mine = {entity: upload, fields: "xmppUploadId,tokenHash", conditions: {fileName: "spec-group.txt"}}
+        const written = endGiven([
+            Object.assign({set: row => ({tokenHash: row.xmppUploadId === ids[1] ? String.fromCharCode(0) : "ended " + row.xmppUploadId})}, mine),
+            {entity: "moqui.spec.NoSuchEntity", fields: "id"}
+        ], false)
+        const hashes = ids.map(id => one(upload, {xmppUploadId: id}).tokenHash)
+        const deleted = endGiven([mine], false)
+        return {written, hashes, deleted, left: ec.entity.find(upload).condition({fileName: "spec-group.txt"}).disableAuthz().count()}
+    },
+    then({written, hashes, deleted, left}) {
+        written.endedCount == 2 && written.failedCount == 2
+        hashes.join() == "ended SPEC_ENL_1,SPEC_ENL_2,ended SPEC_ENL_3"
+        deleted.endedCount == 3 && deleted.failedCount == 0 && left == 0
+    }
+})
+
+// a reason with a character the database keeps in no text
+feature("The operator's run answers its counts, and names the audit row, when that row cannot be written", {
+    when() {
+        ec.user.logoutUser()
+        ec.artifactExecution.disableAuthz()
+        return rolledBack(() => byOperator({kindList: ["mcpTokens"], reason: "Spec" + String.fromCharCode(0) + "restore"}))
+    },
+    then(answer) {
+        answer.failedKinds.join() == "auditRow" && answer.revokedCounts.mcpTokens >= 2
+    }
+})
+
 feature("The operator's run needs a reason and known kinds, and is not for a signed-in user", {
     when() {
         ec.user.logoutUser()

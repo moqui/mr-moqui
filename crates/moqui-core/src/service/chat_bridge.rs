@@ -2459,7 +2459,21 @@ fn sent_or_external_id(
         .and_then(|row| text_of(row, "externalEventId")))
 }
 
-/// The name of an event's sender: the local user's, or the external actor's.
+/// The name of an event's sender for a text to a user of the room: that of a contact of a conversation with another XMPP
+/// server as this user, whom the text goes to, named them, else [`sender_name`].
+pub(super) fn sender_name_for_user(facade: &EntityFacade, event: &EntityValue) -> Result<Option<String>, LibError> {
+    if text_of(event, "senderUserId").is_none() {
+        if let Some((room, actor)) = text_of(event, "chatRoomId").zip(text_of(event, "senderActorId")) {
+            if let Some(name) = super::chat::contact_name(facade, &room, &actor) {
+                return Ok(Some(name));
+            }
+        }
+    }
+    sender_name(facade, event)
+}
+
+/// The name of an event's sender, as a delivery to another network says it: the local user's, or the external actor's.
+/// Never the name a user gave a contact, which is that user's own.
 pub(super) fn sender_name(facade: &EntityFacade, event: &EntityValue) -> Result<Option<String>, LibError> {
     if let Some(user) = text_of(event, "senderUserId") {
         let account = facade

@@ -158,6 +158,26 @@
         <item quantity="one">%d hour</item>
         <item quantity="other">%d hours</item>
     </plurals>
+    <!-- the files a page downloads (Downloads.kt) -->
+    <string name="channel_downloads">Downloads</string>
+    <string name="download_under_way">Downloading</string>
+    <string name="download_saved">%1$s is saved in Downloads</string>
+    <string name="download_saved_app">%1$s is saved in the app\'s own folder: open or share it from its notification</string>
+    <string name="download_share">Share</string>
+    <string name="download_no_space">%1$s was not saved: the phone has no space left</string>
+    <string name="download_cut">%1$s was not saved: the connection was lost. Try again.</string>
+    <string name="download_refused">%1$s was not saved: the server refused it (%2$d)</string>
+    <string name="download_many">%1$s was not saved: too many downloads at once. Try again when they are done.</string>
+    <string name="download_account">%1$s was not saved: its account was removed</string>
+    <string name="download_ask_title">Save a file?</string>
+    <string name="download_ask_text">A page of %1$s wants to save this file on the phone. The app cannot tell that you asked for it.\n\n%2$s</string>
+    <string name="download_ask_save">Save</string>
+    <string name="download_ask_no">Don\'t save</string>
+    <string name="download_failed">%1$s was not saved on this phone</string>
+    <!-- a call over before its Answer was allowed the camera or the microphone (IncomingCallActivity.kt) -->
+    <string name="call_over">The call ended before it was answered.</string>
+    <string name="call_over_answered">The call was answered on another device.</string>
+    <string name="call_over_declined">The call was declined on another device.</string>
     <!-- the account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10) -->
     <string name="ask_bluetooth_title">Your mesh radio</string>
     <string name="ask_bluetooth_reason">Allow nearby devices so the app can find your mesh radio over Bluetooth and connect to it. The app looks only for mesh radios, never for where you are. When the radio asks to pair, type the PIN it shows, or its default 123456.</string>

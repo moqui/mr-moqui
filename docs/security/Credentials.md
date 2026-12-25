@@ -240,6 +240,10 @@ Who runs each, and what to do besides:
 - **`revoke#AccountAccess`** is on Admin's page of a user, for a holder of `ADMIN_IDENTITY_MANAGE`; an account with
   access the administrator lacks is refused. `kindList` narrows it, and one credential can be named alone. It does not
   close the account. Decide on what its answer names as left.
+- For one account (`revoke#OwnAccess`, `revoke#AccountAccess`) the rows of a family end in one transaction, so one that
+  the database cannot write leaves the others of its family too; the answer names the family in `failedKinds`, and the other
+  families end. Run it again once what the server log names is put right. (`revoke#AllAccess` ends rows in groups, and one
+  by one where a group fails.)
 - **`revoke#AllAccess`** is for an incident, a restore or a copy. It is run as a service, with `ADMIN_IDENTITY_MANAGE`
   and `ADMIN_IDENTITY_GLOBAL`, and names the jobs it paused. With `countOnly` it answers how many of each kind it would
   end and writes nothing. After it, follow [Incident response](Incident-Response.md):
@@ -259,6 +263,9 @@ Who runs each, and what to do besides:
   bridges (GroupMe, iMessage, a JMP account elsewhere) are held, not ended: they are signed out within about a minute,
   with what they sign in with kept, and go on by themselves when the account is opened again.
 - **A password changed** ends the reset passwords too. SSH keys and phones stay, and so does the device key the change was made with.
+- **A second factor recovered** ([Factor-Recovery](Factor-Recovery.md)) ends the account's sessions, login keys, app
+  passwords, linked radios and PASS sign-ins, and the open SSH connections that were signed in by its password. SSH keys
+  and phones stay.
 - **A device removed** from the device list ends its key and what was made with it. For a shared device it is
   `revoke#Device`, in Admin.
 - **Employment ended** in People ends the person's relationships to the employer, and, when they work for no other
@@ -266,7 +273,9 @@ Who runs each, and what to do besides:
   waits. Where the account is not closed with it, its keys stay: close the account in Admin as well.
 
 All three services ask for a recent sign-in, end each kind by itself, and name a kind that failed in `failedKinds`: run
-them again for it.
+them again for it. `revoke#AllAccess` and the command end the rows of a kind in groups, each in a transaction of its own,
+and a group that fails row by row: only a row that cannot be written stays, and the log names what was wrong with it. When
+the audit row cannot be written, `failedKinds` names it too, as `auditRow`, and the counts are in the answer and the log.
 
 The run of the last two is on the audit log with its counts and reason, and on the security event log with its counts,
 with no link or code in either.

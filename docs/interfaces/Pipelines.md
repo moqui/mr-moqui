@@ -547,8 +547,9 @@ the engine starts it, it:
 2. checks the commit out with the system `git` (`git init`, a shallow `fetch` of the commit with the token as a
    bearer header given in git's environment, `checkout --detach`), into `src` in the working directory;
 3. restores each cache whose key is stored;
-4. runs each step with `sh -c` in the checkout, with the job's variables and secrets, in a process group of its own,
-   until it ends or its time limit; a step past its time is killed with what it started;
+4. runs each step with `sh -c` in the checkout, with the job's variables and secrets, in a process group of its own
+   (on Windows a job object, which also holds what leaves the group), until it ends or its time limit; what it left
+   running ends with it, and a step past its time is killed with what it started;
 5. sends the log lines as they are written, in batches, at least once a second;
 6. uploads the reports and the artifacts, also of a failed job, and for a trusted job that succeeded the caches that
    were not there;
@@ -802,7 +803,9 @@ deploy step left waiting), `expire#RunData`.
   job's pool name that takes the run's trust, the owner's before a shared one), checks the image against
   `allowedImages`, makes the job token and calls the host type's start service. A job with no pool, an image that is
   not allowed, a runner URL that would be plain HTTP ([set it up](#set-it-up)), or a host that does not start it is
-  an `error`.
+  an `error`. Of runs without an owner a pool runs at most `max-unowned-jobs-per-pool` jobs at once:
+  by default half of `maxConcurrent` and one at least, so in a pool with `maxConcurrent` 1 such a run still holds the one
+  place while it runs. Give a pool that owners share two places or more.
 - **Claims are atomic across cluster members.** A job moves from one state to the next by one conditional `UPDATE`
   (`... WHERE jobRunId = ? AND statusId = ?`) whose row count says whether it applied, so of two members (or two
   threads) that start, claim, end or skip the same job only one does; the `statusId` audit log is written as an
@@ -877,6 +880,7 @@ the client's address arrives).
 | `lost-seconds`, `queue-timeout-minutes` | 180, 1440 | |
 | `runner-max-requests-per-minute`, `runner-command`, `start-inline` | 1200, `moqui ci-run`, true | |
 | `runner-max-registrations-per-minute`, `max-runners-per-pool` | 10, 50 | Registrations of one pool in a minute (429 past it); active runners a pool holds (a registration past it is 409 until one is revoked), so a leaked pool token mints only so many runner tokens. The minute count is each cluster member's own (n members allow n times it); the runner cap is counted under the pool's lease across the cluster, 0 no cap |
+| `max-unowned-jobs-per-pool` | | The most jobs of runs without an owner that a pool runs at once; the others stay queued. Empty: half the pool's `maxConcurrent`, one at least, with a `run-check-service` (it names the owners), and no limit without one; 0: no limit |
 | `container-user`, `container-read-only-root`, `container-workdir`, `container-tmp-mb`, `container-workspace-mb` | 1000:1000, true, `/workspace`, 1024, 4096 | A job's container and its services |
 | `deploy-timeout-seconds`, `deploy-private-network` | 600, false | How long a deployment's target is given; whether a target may be at a loopback or private address |
 

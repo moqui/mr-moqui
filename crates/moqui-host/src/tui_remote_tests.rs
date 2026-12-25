@@ -27,7 +27,11 @@ fn plain_http_is_for_this_machine_only() {
         base_url("https://erp.example.com/moqui/").unwrap(),
         "https://erp.example.com/moqui"
     );
-    assert!(base_url("http://127.0.0.1:8080").is_ok());
+    for local in ["http://127.0.0.1:8080", "http://127.0.0.2:8080", "http://[::1]:8080"] {
+        assert!(base_url(local).is_ok(), "{local}");
+    }
+    // a name that only starts as an address of this machine is not one
+    assert!(base_url("http://127.example.net/x").is_err());
     assert!(base_url("http://erp.example.com").is_err());
     assert!(base_url("ftp://localhost").is_err());
 }

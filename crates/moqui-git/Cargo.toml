@@ -43,6 +43,15 @@ zip = { workspace = true }
 # moqui-core with the same feature.
 rustix = { workspace = true, features = ["fs", "process"] }
 
+[target.'cfg(windows)'.dependencies]
+# The job object that holds a CI step's processes (ci/runner/job_object.rs): the windows-sys the tree already has.
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # The fake container engine (src/ci/driver/docker_tests.rs).
 moqui-lib = { workspace = true, features = ["docker", "docker-fake"] }

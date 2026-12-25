@@ -442,7 +442,7 @@ pub(crate) fn written_since(key: &str, state_vector: &[u8]) -> Option<Vec<u8>> {
 
 /// An update from a member; refused when the user did not join, their answer is stale, or it would take the document
 /// past its bounds.
-pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
+pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal> {
     let room = room_of(key).ok_or_else(|| Refusal::new(409, format!("{key} is not open here: join it first")))?;
     let mut room = lock(&room);
     let checked = lock(&room.present).grants.get(user_id).map(|grant| grant.checked);
@@ -483,12 +483,17 @@ pub(crate) fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refus
     let mut nesting = crate::nesting::Nesting::default();
     let refused = |(status, why)| Refusal::new(status, why);
     let checked = nesting.check(&room.doc, shape, update).map_err(refused)?;
-    let (applied, _) = super::apply_and_tell(key, &room.doc, || nesting.apply(&room.doc, checked));
+    let mut taken = Vec::new();
+    let applied = nesting.apply_taken(&room.doc, checked, &mut taken);
     // counted also when yrs stopped part way: what it took before that is in the document
     let size = update.len();
     room.state_bytes = room.state_bytes.saturating_add(size);
     TOTAL_BYTES.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
-    applied.map_err(refused)
+    if let Err(why) = applied {
+        super::tell_part(key, taken);
+        return Err(refused(why));
+    }
+    Ok(taken)
 }
 
 /// An update another server applied: into this server's room, when it has the file open.

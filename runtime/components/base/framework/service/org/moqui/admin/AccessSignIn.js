@@ -25,6 +25,7 @@ function previewGroupSignInRules(p) {
             changed: false,
             revision
         }
+    const own = access.ownRulesRefusal(group, {requireAuthcFactor: factorAfter ? "Y" : "N", ipAllowed: ipAfter || null})
     const memberIds = Array.from(
         new Set(
             rows("moqui.security.UserGroupMember", {userGroupId: group.userGroupId})
@@ -59,10 +60,11 @@ function previewGroupSignInRules(p) {
     else if (factorAfter) notes.push(ec.l10n.localize("Every member has a confirmed factor"))
     if (ipAfter) notes.push(callerAdmitted ? "Members sign in only from " + ipAfter : "Your own address is not among " + ipAfter)
     if (!factorAfter && !ipAfter) notes.push(ec.l10n.localize("Members sign in with no factor or address requirement of this group"))
+    const refused = path.allowed ? own : path
     return {
-        allowed: path.allowed,
-        reasonCode: path.reasonCode,
-        reason: path.reason,
+        allowed: !refused,
+        reasonCode: refused?.reasonCode ?? null,
+        reason: refused?.reason ?? null,
         changed: factorAfter !== factorNow || ipAfter !== ipNow,
         memberCount: memberIds.length,
         membersWithoutFactor: factorAfter ? membersWithoutFactor : 0,

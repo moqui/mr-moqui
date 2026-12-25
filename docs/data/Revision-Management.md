@@ -134,7 +134,7 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
 | `branch` | The branch read and written; `main` when empty |
 | `localPath` | The bare repository of a `local` or `remote` kind: a name under `runtime/git`, or an absolute path under a root `git-server@repository-roots` lists; `runtime/git/<repositoryId>` when empty. Set by a holder of `GIT_REPOSITORY_ADMIN` |
 | `remoteUrl` | Fetched from by `remote`; the default source of `import#GitRepository` |
-| `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty |
+| `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty. A fetch from another server, or as another user, needs the token given again: the stored one is cleared (a repository renamed or moved on its server keeps it) |
 | `fetchIntervalMinutes` | For `remote`: how often the fetch job fetches it; never when empty |
 | `lastFetchDate`, `lastFetchError`, `headCommitId` | Written by fetches and commits, on the repository's state (`GitRepositoryState`, with `lastUpdateDate`, `objectCount`, `storedBytes`, `lastGcDate`, `lastGcResult`), not its row; `GitRepositoryAndState` reads both |
 
@@ -275,7 +275,17 @@ root location with an owner, members and a quota:
 **Access.** These are `moqui.*` entities, which entity filters never apply to, so the services check every call: a user
 reaches a drive they own or are a current `ResourceDriveMember` of (a user or a user group) with `RdpView`, `RdpEdit` or
 `RdpManage`; a `ResourceShare` to the user, one of their groups or their party grants its permission on its path and
-below (`RspView`, `RspEdit`, or `RspUpload`: files may only be added). A mirror and an archived drive are read only. What
+below (`RspView`, `RspEdit`, or `RspUpload`: files may only be added). A share gives this while the one who made it still
+has the edit right on its path themselves, as a member or by a share that works, and a share an application made with no
+maker always does; nobody shares with themselves. A share with a group or a party is accepted or declined by each member
+for themselves (`ResourceShareDecline`), and the others have it as before. `get#Shares` tells a share's maker and the drive's
+managers the `state` of each share and link: it works, its item is in the trash, or its maker may no longer edit the item (of a
+link: no longer manages the drive), so a manager shares again or ends it. The shares and links of an item in the trash give
+nothing, also when something new is at its path: a restore brings them back, and a delete for good ends them
+(`resource/Shares.js`). A write over a file keeps them: an upload is a new version of it, and a WebDAV move or copy over it,
+as a program that saves by a temporary file makes, leaves them with the path (`keep#ReplacedShares`). A file removed under the
+drive's services, by a git push to the drive's repository or in the file manager on storage other than the database, does not go
+to the trash: its shares stay and give nothing until a file is at the path again, so end those meant for that file alone. A mirror and an archived drive are read only. What
 the user cannot reach is "not found". `get#DriveAccess` answers the level, and every service asks it, so a records drive's
 rule (below) holds for every caller.
 
@@ -357,7 +367,11 @@ value no record folder is reached (logged once), only the map. A path outside th
 "not found"; so is a record the user may not see, through a share too, for reads and writes alike. A hook that answers
 `fileRule` for a record keeps some of its files from some who see the record: it is asked again with `recordFile`, the
 file or folder in the record's own folder that the path goes through, and one it does not answer visible is not found
-either. Managers (the owner,
+either. A change is asked about each path it reaches, not only the one it names: an upload's file names with folders in
+them, a new folder, the place an item is moved, renamed or copied to, and what is in a folder that is renamed, moved,
+trashed, restored or deleted for good. Below the manage level a file of an upload that would land elsewhere fails by itself,
+and a folder of the map, or one with something in it that the user may not see, stays as it is ("Only a manager of the
+drive changes this folder"; `changeReach` in `resource/DrivePaths.js`). Managers (the owner,
 `RdpManage`) and internal work reach every path. `get#DriveAccess` and `get#ResourceInfo` give `recordList`, the records
 of the path, innermost first.
 

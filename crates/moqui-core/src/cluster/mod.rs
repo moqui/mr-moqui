@@ -507,6 +507,9 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
     if let Err(err) = write_summary(&facade, &instance_id, None) {
         warn_summary_once(&ClusterState::of(factory), &instance_id, &err);
     }
+    if let Some(ring) = crate::seal::keyring::ring() {
+        crate::seal::keyring::member_started(&ring.keeper, &facade, &instance_id);
+    }
     let state = ClusterState::of(factory);
     *lock(&state.member) = Some(member);
     *lock(&state.factory) = Arc::downgrade(factory);

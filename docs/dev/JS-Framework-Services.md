@@ -174,8 +174,9 @@ Accounts, passwords, second factors and the current user's keys.
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
 | `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference |
-| `end#UserVisit` | `visitId*` → `sessionCount`: end another session of the current user |
+| `end#UserVisit` | `visitId*` (or a session's key, `ec.user.sessionKey`) → `sessionCount`: end another session of the current user |
 | `get#UserAuthcFactorInfo` | `userId*` → `secondFactorRequired`, `factorTypeEnumIds`, `userAuthcFactorList`, `sendableFactors` |
+| `get#ExternalUserAuthcFactorInfo` | The factors the sign-in or password change waiting in this session takes, `sendableFactors` with a masked `factorOption` before the sign-in; send a code by `factorId` |
 | `create#UserAuthcFactorEmail`, `create#UserAuthcFactorSms` | `userId*`, `factorOption*` (the address or number) → `factorId` |
 | `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR code's text `qrUri` |
 | `validate#UserAuthcFactorCode` | `userId*`, `code*` → `verified`, `factorId` |
@@ -240,7 +241,7 @@ Data documents and feeds, entity snapshots, and sync between servers.
 | `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded`, `failures` (`{location, reason, records}`, each an error too), `skipped` (`{entityName, records, reason}`, left out by rule) |
 | `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/archive/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
 | `get#EncryptedFieldStatus` | → `oldFormatTotal`, `entityList` (`entityName`, `oldFormatCount`, `v2Only`): the values still in a format of Moqui Java, by entity |
-| `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull |
+| `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull. The values of custom fields go with their records, their definitions by [a data file on the partner](../data/Custom-Fields.md#who-sees-a-field) |
 
 The top-level `org.moqui.EntityServices` has the interfaces a feed or a document names: `receive#DataFeed` (`documentList*`, `dataFeedId`, `feedStamp`), `receive#DataFeedDelete`, `add#ManualDocumentData` (its `deleted` out-parameter true when the document's source is gone, as a file deleted before it was indexed: the document is left out and a feed takes it out of the index), `transform#DocumentMapping`; and `process#DataFeedPending`, the job that delivers pending feed rows.
 
@@ -739,6 +740,7 @@ Each `run#` task also takes `async` (answers `taskId`), `webhookUrl` and `allowI
 |---|---|
 | `EdgeServices.get#LinkStatus` | → `nodeRole`, `state`, `url`, `rttMs`, `lastError`, `compatible` |
 | `EdgeServices.create#PairingCode`, `pair#EdgeNode` | `validMinutes` → `code`; `url*`, `code*`, `expectFingerprint` |
+| `EdgeServices.get#PairingCodes`, `cancel#PairingCode` | → `codeList` (the unused codes); `pairingCodeId*` → `cancelled` |
 | `EdgeServices.enqueue#Item` | `kind*`, `conversationKey*`, `idempotencyKey`, `payload`, `contentLocation` → `queueItemId`, `created`: an item for the other end, delivered in order once the link is up |
 | `EdgeServices.get#QueueStatus` | `pairedNodeId` → `kindList`, `paused` |
 | `ClientSyncServices.call#ClientRequest` | `serviceName*`, `clientRef`, `parameters` → `result`, `duplicate`: the call runs once per `clientRef` of the user |

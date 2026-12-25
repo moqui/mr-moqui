@@ -34,6 +34,9 @@
 const ADMIN_GROUP = "ADMIN"
 const MEMBER = "moqui.security.UserGroupMember"
 const {find, one, rows, map, text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {onItsOwn, endOnItsOwn, endInGroups, endOwn: endGivenOwn} = ec.resource.script(
+    "component://framework/service/org/moqui/admin/GivenLinks.js"
+)
 const ms = value =>
     value == null || value === ""
         ? null
@@ -165,7 +168,8 @@ function validIpAllowed(value) {
 }
 // Why an account's allowed addresses may not become ipAllowed, or null when they may: a pattern no sign-in reads; on the
 // caller's own account, lists (its own and its groups', one that matches is enough) that leave out the address they work
-// from, which would end this very session (ASVS 8.2.4); or no administrator left who can sign in from here. Asked by every
+// from, which would end this very session (ASVS 8.2.4), or that admit an address not admitted now (another account
+// administrator widens them, or a member of ADMIN); or no administrator left who can sign in from here. Asked by every
 // service that sets the field (update#UserAccount, Mantle's store#Account). An account not made yet has no userId.
 function ipAllowedRefusal(userId, ipAllowed) {
     const list = text(ipAllowed)
@@ -184,6 +188,12 @@ function ipAllowedRefusal(userId, ipAllowed) {
                 reason: ec.l10n.localize("Your own address is not among the allowed IPs, so you would be signed out here: add it") + " (" + clientIp + ")"
             }
     }
+    const access = ec.resource.script("component://framework/service/org/moqui/admin/Access.js").lib
+    if (!access.adminMember() && access.ownAddressesLoosened(userId, list))
+        return {
+            reasonCode: "OWN_ACCOUNT",
+            reason: ec.l10n.localize("Another account administrator, or a member of ADMIN, lets your own account sign in from more addresses")
+        }
     const path = administrationPath({accounts: {[userId]: {ipAllowed: list || null}}})
     return path.allowed ? null : {reasonCode: path.reasonCode, reason: path.reason}
 }
@@ -259,6 +269,9 @@ const SIP_DEVICE = "moqui.call.SipDevice"
 const FACTOR = "moqui.security.UserAuthcFactor"
 const WEB_PUSH = "moqui.security.user.WebPushSubscription"
 const ACCOUNT = "moqui.security.UserAccount"
+// what a session has for its visitId where the server keeps no visits (server-stats@visit-enabled; user/session.rs): a key
+// of its own, with nothing of the client
+const SESSION_KEY = "session:"
 const DAY = 86400000
 const MESH_ADDRESS = "moqui.chat.ChatAddress"
 // What revoke#AccountAccess ends of one account.
@@ -354,10 +367,29 @@ function accountsLike(term) {
         row => row.userId
     )
 }
+// When a web session's user signed in (user/session.rs SIGNED_IN); nothing else of the session is read.
+function signedInAt(session) {
+    try {
+        return ms(JSON.parse(session.attributes || "{}").moquiSignedInAt)
+    } catch (error) {
+        return null
+    }
+}
+// Whose the named sessions are: {sessionKey, userId} for each visit, or session with a key in a visit's place, there is.
+function sessionOwners(keys) {
+    const visitIds = keys.filter(key => !key.startsWith(SESSION_KEY))
+    const own = keys.filter(key => key.startsWith(SESSION_KEY))
+    const found = visitIds.length ? Array.from(find(VISIT).condition("visitId", "in", visitIds).list()) : []
+    const sessions = own.length ? Array.from(find(SESSION).condition("visitId", "in", own).list()) : []
+    // two rows of one session, when a re-authentication just gave it a new id, are one key
+    const owners = new Map([...found, ...sessions].map(row => [row.visitId, row.userId]))
+    return Array.from(owners, ([sessionKey, userId]) => ({sessionKey, userId}))
+}
 // find#Sessions: the sessions of an account (its visits, the live ones those with a web session), newest first; for the
 // caller's own account any signed-in user, for another or all accounts ADMIN_IDENTITY_VIEW (all accounts narrowed by text to
 // those whose username or name holds it). A session is named by its visit (sessionKey), never by its cookie or token, and its
-// client by a summary and address.
+// client by a summary and address. Where the server keeps no visits a live session has a key of its own and says that its
+// client is not recorded; one that ended is in no list.
 function findSessions(p) {
     const me = signedInUser()
     const listed = Array.from(p.userIdList || [])
@@ -374,25 +406,29 @@ function findSessions(p) {
     const days = Math.max(1, Math.min(365, Number(p.sinceDays || 30)))
     const limit = Math.max(1, Math.min(500, Number(p.limit || 100)))
     const now = nowMs()
-    const current = String(ec.user.visitId || "")
+    const current = String(ec.user.sessionKey || "")
     // the live web sessions, by visit: the last time each was written stands for when it was last seen
     let sessions = find(SESSION).condition("visitId", "is-not-null", null)
     if (userIds) sessions = sessions.condition("userId", "in", userIds.length ? userIds : ["_NA_"])
     else sessions = sessions.condition("userId", "is-not-null", null)
     const live = new Map()
+    const keyed = new Map()
     for (const row of Array.from(sessions.list())) {
         const seen = ms(row.lastUpdatedStamp) ?? 0
+        if (row.visitId.startsWith(SESSION_KEY)) keyed.set(row.visitId, {userId: row.userId, signedIn: signedInAt(row)})
         if (!live.has(row.visitId) || live.get(row.visitId) < seen) live.set(row.visitId, seen)
     }
     // the caller's own session is live whatever its row says: web sessions are written in the background, so one just
     // signed in has no row yet (its own account page did not list it)
     if (current && !live.has(current)) live.set(current, now)
+    if (current.startsWith(SESSION_KEY) && !keyed.has(current) && (!userIds || userIds.includes(me)))
+        keyed.set(current, {userId: me, signedIn: now})
     let visits = find(VISIT)
     if (userIds) visits = visits.condition("userId", "in", userIds.length ? userIds : ["_NA_"])
     else visits = visits.condition("userId", "is-not-null", null)
     if (activeOnly) visits = visits.condition("visitId", "in", live.size ? Array.from(live.keys()) : ["_NA_"])
     else visits = visits.condition("fromDate", ">=", new Date(now - days * DAY).toISOString())
-    const rowsFound = Array.from(visits.orderBy("-fromDate").limit(limit).list()).map(visit => {
+    const visitRows = Array.from(visits.orderBy("-fromDate").limit(limit).list()).map(visit => {
         const active = live.has(visit.visitId) && !visit.thruDate
         const names = userName(visit.userId)
         return {
@@ -411,6 +447,24 @@ function findSessions(p) {
             current: !!current && visit.visitId === current && visit.userId === me
         }
     })
+    const keyedRows = Array.from(keyed, ([sessionKey, {userId, signedIn}]) => ({
+        sessionKey,
+        userId,
+        username: userName(userId).username,
+        userFullName: userName(userId).userFullName,
+        startedDate: signedIn,
+        lastSeenDate: live.get(sessionKey) ?? null,
+        endedDate: null,
+        clientSummary: ec.l10n.localize("Device not recorded"),
+        clientAddress: "",
+        clientPlace: "",
+        state: "active",
+        active: true,
+        current: sessionKey === current && userId === me
+    }))
+    const rowsFound = keyedRows.length
+        ? [...visitRows, ...keyedRows].sort((a, b) => (b.startedDate ?? 0) - (a.startedDate ?? 0)).slice(0, limit)
+        : visitRows
     return {sessionList: rowsFound, activeCount: rowsFound.filter(row => row.active).length}
 }
 
@@ -434,8 +488,7 @@ function revokeSessions(p) {
         // a visit of another account than the one named, or another user's without the permission or of an account holding
         // access the caller lacks, is refused
         const held = new Map()
-        for (const visit of Array.from(find(VISIT).condition("visitId", "in", keys).list())) {
-            const owner = visit.userId
+        for (const {sessionKey, userId: owner} of sessionOwners(keys)) {
             if (
                 !owner ||
                 (owner !== me && !ec.user.hasPermission(IDENTITY_MANAGE)) ||
@@ -447,7 +500,7 @@ function revokeSessions(p) {
                 if (held.get(owner)) continue
             }
             if (!byUser.has(owner)) byUser.set(owner, [])
-            byUser.get(owner).push(visit.visitId)
+            byUser.get(owner).push(sessionKey)
         }
         refusedCount = keys.length - Array.from(byUser.values()).reduce((sum, list) => sum + list.length, 0)
     }
@@ -625,19 +678,15 @@ const liveMcpGrants = conditions =>
 // makes meanwhile is among them or is refused by its revoked grant. The grants ended; with onError one that cannot be written
 // is given to it and the rest go on.
 function endMcpGrants(conditions, isMeant = () => true, onError = null) {
-    const ended = []
-    for (const grant of liveMcpGrants(conditions).filter(isMeant)) {
-        try {
-            grant.set("revokedDate", ec.user.nowTimestamp)
-            grant.set("refreshHash", null)
-            grant.update()
-            ended.push(grant)
-        } catch (error) {
-            if (!onError) throw error
-            onError(grant, error)
-        }
+    const end = grant => {
+        grant.set("revokedDate", ec.user.nowTimestamp)
+        grant.set("refreshHash", null)
+        grant.update()
     }
-    return ended
+    const grants = liveMcpGrants(conditions).filter(isMeant)
+    if (onError) return endInGroups(grants, end, onError)
+    grants.forEach(end)
+    return grants
 }
 
 // The number of login key credentials ended: the keys, and the grants none of those keys was the access token of.
@@ -754,28 +803,26 @@ function endHeldRows(kind, userId, onError, countOnly = false) {
     return ended
 }
 
-// Each row of entity under conditions that live() holds current gets the fields of set; one that cannot be written is given
-// to onError and the rest go on, or with none thrown. The number ended; with countOnly nothing is written. fields are the ones
+// Each row of entity under conditions that live() holds current gets the fields of set; one that cannot be written, or an entity
+// that cannot be read, is given to onError and the rest go on (endInGroups), or with none thrown. The number ended; with countOnly nothing is written. fields are the ones
 // read, the key among them, or null for the whole row.
 function endRows(entity, conditions, live, set, onError, countOnly = false, fields = null) {
-    let ended = 0
-    const read = fields ? Array.from(find(entity, conditions).selectFields(fields).list()) : rows(entity, conditions)
-    for (const row of read) {
-        if (!live(row)) continue
-        if (countOnly) {
-            ended++
-            continue
-        }
-        try {
-            for (const [field, value] of Object.entries(set)) row.set(field, value)
-            row.update()
-            ended++
-        } catch (error) {
-            if (!onError) throw error
-            onError(entity, error)
-        }
+    const end = row => {
+        for (const [field, value] of Object.entries(set)) row.set(field, value)
+        row.update()
     }
-    return ended
+    try {
+        const read = fields ? Array.from(find(entity, conditions).selectFields(fields).list()) : rows(entity, conditions)
+        const current = read.filter(live)
+        if (countOnly) return current.length
+        if (onError) return endInGroups(current, end, (row, error) => onError(entity, error)).length
+        current.forEach(end)
+        return current.length
+    } catch (error) {
+        if (!onError) throw error
+        onError(entity, error)
+        return 0
+    }
 }
 
 // What the account set that goes on without it and that others may use, so revoke#AccountAccess ends none of it and names it
@@ -950,27 +997,6 @@ function revokeAccountAccess(p) {
     return {revokedCounts: counts, failedKinds: failed, leftList}
 }
 
-// body in a transaction of its own when none is in place (the revoke services begin none), so a failed write rolls back
-// that body alone and throws; inside a caller's transaction it runs in that one, and the caller owns the outcome.
-const onItsOwn = (message, body, seconds = null) =>
-    ec.transaction.transactionInPlace ? body() : ec.transaction.runUseOrBegin(seconds, message, body)
-
-// One kind of access ended by body, on its own (onItsOwn), with the messages held before set aside: an error that a called
-// service leaves fails this kind, and neither the kinds after it nor the audit row.
-function endKind(message, body, seconds = null) {
-    ec.message.pushErrors()
-    try {
-        return onItsOwn(message, () => {
-            const ended = body()
-            if (ec.message.hasError()) throw new Error(ec.message.errorsString)
-            return ended
-        }, seconds)
-    } finally {
-        ec.message.clearErrors()
-        ec.message.popErrors()
-    }
-}
-
 // What was ended, for the audit row: the kinds with how many of each, and those that failed.
 const accessSummary = (counts, failed) =>
     (
@@ -997,7 +1023,7 @@ function endClosedAccess(userId, reason, kindList) {
     return {revokedCounts: counts, failedKinds: failed}
 }
 
-// Each kind of an account's access ended on its own (endKind): for a caller with no transaction in place each in one of its
+// Each kind of an account's access ended on its own (endOnItsOwn): for a caller with no transaction in place each in one of its
 // own, so what was ended stays ended and counts holds what was committed; one that fails, or a row of it, is logged and the
 // kind named in failed:
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
@@ -1028,7 +1054,7 @@ function endAccess(userId, kinds, credentialId, markLoggedOut) {
             return endCredential(userId, kind, credentialId, rowFailed)
         }
         try {
-            counts[kind] = endKind("Access of " + userId + ": " + kind + " not revoked", end)
+            counts[kind] = endOnItsOwn("Access of " + userId + ": " + kind + " not revoked", end)
         } catch (error) {
             ec.logger.error("Access of " + userId + ": " + kind + " not revoked: " + error.message)
             if (!failed.includes(kind)) failed.push(kind)
@@ -1116,52 +1142,56 @@ const allAccessKinds = [
     "agents",
     "jobs"
 ]
-// The seconds one kind may take: a large database has many rows of one.
-const ALL_ACCESS_SECONDS = 1800
-
 // Every browser's push subscription but the asking session's, also of an account no session row names. A native app's
 // registration ends with its device key.
 function endBrowserPushes(me, notEnded) {
     const devices = find(WEB_PUSH, {}).selectFields("webPushSubscriptionId,userId,visitId,pushProviderEnumId").list()
-    for (const row of Array.from(devices)) {
-        if ((row.pushProviderEnumId || "PushWeb") !== "PushWeb") continue
-        if (me && row.userId === me && row.visitId && row.visitId === ec.user.visitId) continue
-        try {
-            row.delete()
-        } catch (error) {
-            notEnded("a browser's pushes to " + row.userId + " were not ended", error)
-        }
-    }
+    const browsers = Array.from(devices).filter(
+        row => (row.pushProviderEnumId || "PushWeb") === "PushWeb" &&
+            !(me && row.userId === me && row.visitId && row.visitId === ec.user.sessionKey)
+    )
+    endInGroups(browsers, row => row.delete(), (row, error) =>
+        notEnded("a browser's pushes to " + row.userId + " were not ended", error)
+    )
 }
 
 // One kind for every account but the session that asks (me, null for the operator's command, which has none): the number
 // ended, or with countOnly how many it would end, writing nothing. What could not be ended is given to notEnded(what, error)
-// and the rest go on.
+// and the rest go on: rows are ended in groups (endInGroups), and what one account has of a kind that a script ends (its
+// sessions, phones and radios) in a transaction of its own.
 function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
     const now = ec.user.nowTimestamp
     const logged = (entity, error) => notEnded("a row of " + entity + " was not ended", error)
     const endAll = (entity, live, set) => endRows(entity, {}, live, set, logged, countOnly)
+    const endOf = (what, body) => {
+        try {
+            return Number(endOnItsOwn(what, body)) || 0
+        } catch (error) {
+            notEnded(what, error)
+            return 0
+        }
+    }
     if (Object.hasOwn(heldRows, kind)) return endHeldRows(kind, null, logged, countOnly)
     if (kind === "sessions") {
         if (countOnly)
             return Array.from(find(SESSION, {}).selectFields("sessionId,userId,visitId").list())
-                .filter(row => row.userId && !(me && row.userId === me && row.visitId === ec.user.visitId)).length
+                .filter(row => row.userId && !(me && row.userId === me && row.visitId === ec.user.sessionKey)).length
         let ended = 0
         const users = new Set(rows(SESSION, {}).map(row => row.userId).filter(Boolean))
         for (const userId of users) {
             if (userId === me) continue
-            try {
-                ended += Number(UserSecurityChecks.endUserSessions(userId, null))
-            } catch (error) {
-                notEnded("the sessions of " + userId + " were not ended", error)
-            }
+            ended += endOf("the sessions of " + userId + " were not ended", () => UserSecurityChecks.endUserSessions(userId, null))
         }
         // the caller's own other visits; the one asking is kept
         const others = me ? rows(VISIT, {userId: me}).filter(row => !row.thruDate && row.visitId !== ec.user.visitId) : []
-        if (others.length) ended += Number(UserSecurityChecks.endUserSessions(me, others.map(row => row.visitId)))
+        const keyed = me ? rows(SESSION, {userId: me}).filter(row => row.visitId?.startsWith(SESSION_KEY) && row.visitId !== ec.user.sessionKey) : []
+        const otherKeys = Array.from(new Set([...others, ...keyed].map(row => row.visitId)))
+        if (otherKeys.length)
+            ended += endOf("the caller's other sessions were not ended", () => UserSecurityChecks.endUserSessions(me, otherKeys))
         // the caller too is signed out of an SSH connection by password, as one by key is (sshKeys)
         endAll(ACCOUNT, row => row.userId !== me, {hasLoggedOut: "Y", accessEndedDate: now})
-        if (me) find(ACCOUNT, {userId: me}).updateAll({accessEndedDate: now})
+        if (me)
+            endOf("the caller's SSH connections were not ended", () => find(ACCOUNT, {userId: me}).updateAll({accessEndedDate: now}))
         endBrowserPushes(me, notEnded)
         return ended
     }
@@ -1179,18 +1209,16 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
             rows(LOGIN_KEY, {})
                 .filter(row => before("thruDate")(row) && !tried.has(row.loginKey))
                 .sort((a, b) => devices(a) - devices(b) || (ms(a.fromDate) ?? 0) - (ms(b.fromDate) ?? 0))
-        for (let keys = left(); keys.length; keys = left())
-            for (const row of keys) {
-                tried.add(row.loginKey)
-                try {
-                    row.set("thruDate", now)
-                    row.update()
-                    endKeyUses(row.loginKey, row.userId)
-                    ended.push(row.loginKey)
-                } catch (error) {
-                    notEnded("a login key of " + row.userId + " was not ended", error)
-                }
-            }
+        const end = row => {
+            row.set("thruDate", now)
+            row.update()
+            endKeyUses(row.loginKey, row.userId)
+        }
+        for (let keys = left(); keys.length; keys = left()) {
+            for (const row of keys) tried.add(row.loginKey)
+            const done = endInGroups(keys, end, (row, error) => notEnded("a login key of " + row.userId + " was not ended", error))
+            ended.push(...done.map(row => row.loginKey))
+        }
         return endedKeyCount(ended, grants)
     }
     if (kind === "appPasswords") return endAll(APP_PASSWORD, unset("revokedDate"), {revokedDate: now})
@@ -1200,16 +1228,11 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         const phones = rows(SIP_DEVICE, {}).filter(unset("revokedDate"))
         if (countOnly) return phones.length
         const users = new Set(phones.map(row => row.userId).filter(Boolean))
-        for (const userId of users) {
-            try {
-                const out = ec.resource
-                    .script("component://framework/service/org/moqui/call/SipDevices.js")
-                    .execute("revokeUserDevices", {userId, sipDeviceId: null})
-                ended += Number(out.revokedCount || 0)
-            } catch (error) {
-                notEnded("the phones of " + userId + " were not revoked", error)
-            }
-        }
+        const devices = ec.resource.script("component://framework/service/org/moqui/call/SipDevices.js")
+        for (const userId of users)
+            ended += endOf("the phones of " + userId + " were not revoked", () =>
+                devices.execute("revokeUserDevices", {userId, sipDeviceId: null}).revokedCount
+            )
         return ended
     }
     if (kind === "meshRadios") {
@@ -1224,13 +1247,10 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
                 .map(row => row.userId)
                 .filter(Boolean)
         )
-        for (const userId of users) {
-            try {
-                ended += Number(mesh.execute("revokeUserAddresses", {userId}).revokedCount || 0)
-            } catch (error) {
-                notEnded("the mesh radios of " + userId + " were not unlinked", error)
-            }
-        }
+        for (const userId of users)
+            ended += endOf("the mesh radios of " + userId + " were not unlinked", () =>
+                mesh.execute("revokeUserAddresses", {userId}).revokedCount
+            )
         return ended
     }
     if (kind === "ciTokens")
@@ -1270,27 +1290,23 @@ function endEverywhere(kind, me, pausedJobNames, notEnded, countOnly) {
         return ended
     }
     if (kind === "jobs") {
-        let ended = 0
-        for (const job of rows("moqui.service.job.ServiceJob", {}).filter(row => row.paused !== "Y")) {
-            if (countOnly) {
-                ended++
-                continue
-            }
-            try {
+        const jobs = rows("moqui.service.job.ServiceJob", {}).filter(row => row.paused !== "Y")
+        if (countOnly) return jobs.length
+        const paused = endInGroups(
+            jobs,
+            job => {
                 job.set("paused", "Y")
                 job.update()
-                pausedJobNames.push(job.jobName)
-                ended++
-            } catch (error) {
-                notEnded("job " + job.jobName + " was not paused", error)
-            }
-        }
-        return ended
+            },
+            (job, error) => notEnded("job " + job.jobName + " was not paused", error)
+        )
+        pausedJobNames.push(...paused.map(job => job.jobName))
+        return paused.length
     }
     throw new Error("Unknown access kind " + kind)
 }
 
-// What the components gave out of a kind, by their rules on end#ComponentLinks, on its own as a kind is.
+// What the components gave out of a kind, by their rules on end#ComponentLinks, which begins no transaction (endInGroups does).
 function endOfComponents(kind, notEnded, countOnly) {
     const out = ec.service.sync().name("org.moqui.admin.IdentityServices.end#ComponentLinks").parameters({kind, countOnly})
         .disableAuthz().call() || {}
@@ -1298,39 +1314,39 @@ function endOfComponents(kind, notEnded, countOnly) {
     return Number(out.endedCount || 0)
 }
 
-// Each of the kinds for every account, on its own and in a transaction of its own, so the counts are what committed: one that
-// fails, or a part of it, is logged and named in failed, and the others still end. With countOnly nothing is written, the
-// audit row neither. by says who asked, for the log; accountId is the account of the audit row.
+// Each of the kinds for every account, on its own and in transactions of its own (endEverywhere), so the counts are what
+// committed: a part that fails is logged and its kind named in failed, and the rest and the others still end. With countOnly
+// nothing is written, the audit row neither. by says who asked, for the log; accountId is the account of the audit row,
+// which is named in failed too, as auditRow, when it cannot be written.
 function endAllAccess({me, kinds, countOnly, reason, by, accountId}) {
     const counts = {}
     const failed = []
     const pausedJobNames = []
-    const given = ec.resource.script("component://framework/service/org/moqui/admin/GivenLinks.js")
     for (const kind of kinds) {
         const notEnded = (what, error) => {
             ec.logger.error("revoke#AllAccess: " + what + " (" + kind + "): " + error.message)
             if (!failed.includes(kind)) failed.push(kind)
         }
         const end = body => {
+            ec.message.pushErrors()
             try {
-                counts[kind] = (counts[kind] || 0) + endKind("revoke#AllAccess: " + kind + " not revoked", body, ALL_ACCESS_SECONDS)
-                return true
+                counts[kind] = (counts[kind] || 0) + body()
+                if (ec.message.hasError()) throw new Error(ec.message.errorsString)
             } catch (error) {
-                notEnded("not revoked", error)
-                return false
+                notEnded("not all revoked", error)
+            } finally {
+                ec.message.clearErrors()
+                ec.message.popErrors()
             }
         }
         if (givenKinds.includes(kind)) {
             end(() => {
-                const own = given.endOwn(kind, countOnly)
+                const own = endGivenOwn(kind, countOnly)
                 if (own.failedCount) notEnded(own.failedCount + " rows were not ended", new Error("see the log"))
                 return own.endedCount
             })
             end(() => endOfComponents(kind, notEnded, countOnly))
-        } else {
-            const paused = []
-            if (end(() => endEverywhere(kind, me, paused, notEnded, countOnly))) pausedJobNames.push(...paused)
-        }
+        } else end(() => endEverywhere(kind, me, pausedJobNames, notEnded, countOnly))
     }
     const summary = accessSummary(counts, failed)
     if (countOnly) {
@@ -1339,7 +1355,12 @@ function endAllAccess({me, kinds, countOnly, reason, by, accountId}) {
     }
     UserSecurityChecks.noteSecurityEvent("revoke_all_access", summary)
     ec.logger.warn("revoke#AllAccess by " + by + ": " + summary)
-    onItsOwn("revoke#AllAccess: the audit row was not written", () => accessEvidence(accountId, "allAccess", summary, reason))
+    try {
+        endOnItsOwn("revoke#AllAccess: the audit row was not written", () => accessEvidence(accountId, "allAccess", summary, reason))
+    } catch (error) {
+        ec.logger.error("revoke#AllAccess: the audit row was not written: " + error.message)
+        failed.push("auditRow")
+    }
     return {revokedCounts: counts, failedKinds: failed, pausedJobNames}
 }
 
@@ -1417,6 +1438,7 @@ const operations = {
     grantWindow,
     heldBeyond,
     clientSummary,
+    sessionOwners,
     endKeysOnPasswordChange,
     endClosedAccess,
     execute: (op, parameters) => {

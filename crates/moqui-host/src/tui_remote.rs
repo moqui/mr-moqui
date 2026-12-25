@@ -124,13 +124,33 @@ impl Http {
     }
 }
 
-/// `https://host:port` from what the user typed, refusing plain http to anything but loopback.
-fn base_url(server: &str) -> Result<String, Error> {
+/// Whether a url's `host` is this machine: `localhost`, or a loopback address.
+fn is_loopback(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// What a client that sends a login key says of an answer that goes elsewhere: it follows none, since the key would go
+/// along.
+pub(crate) fn moved(status: reqwest::StatusCode, headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let location = headers.get(reqwest::header::LOCATION)?.to_str().ok()?;
+    status
+        .is_redirection()
+        .then(|| format!("it answers from {location}: name that server's address"))
+}
+
+/// `https://host:port` from what the user typed, refusing plain http to anything but loopback: what every command that
+/// sends a login key connects to.
+pub(crate) fn base_url(server: &str) -> Result<String, Error> {
     let url = reqwest::Url::parse(server.trim()).map_err(|err| Error::new(format!("--server {server}: {err}")))?;
     let host = url.host_str().unwrap_or("");
     match url.scheme() {
         "https" => {}
-        "http" if matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") => {}
+        "http" if is_loopback(host) => {}
         "http" => {
             return Err(Error::new(format!(
                 "--server {server}: plain http sends the login over the network; use https, or http to localhost"

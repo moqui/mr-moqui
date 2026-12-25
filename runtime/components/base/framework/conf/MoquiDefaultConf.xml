@@ -713,6 +713,12 @@
             memory-available-warning="10" memory-available-critical="5" cpu-load-warning="80" cpu-load-critical="100"
             open-files-warning="80" open-files-critical="95" swap-warning="50" swap-critical=""
             certificate-days-warning="30" certificate-days-critical="7"/>
+    <!-- What the server keeps of who uses it. visit-enabled: a moqui.server.Visit for each session, with its client's
+        browser and address; false keeps none, so the lists of sessions name no device or address and there is no notice of a
+        sign-in from a new one (docs/security/Attack-Surface-Admin.md); a session is still listed while it lives, and ended.
+        visitor-enabled: a Visitor for each browser, known again by its moqui.visitor cookie for a year; false makes neither.
+        visit-ip-info-on-login: a sign-in asks org.moqui.impl.ServerServices.get#VisitClientIpData where the visit's
+        address is; the framework's own service asks nobody, a component's of that name may. -->
     <server-stats visit-enabled="true" visit-ip-info-on-login="true" visitor-enabled="true"/>
 
     <webapp-list>
@@ -1867,7 +1873,9 @@
         run-url-service, else the run-url template, gives the target of the commit statuses; a server whose accounts
         sign themselves up sets run-check-service, so the application decides whether a public account's own
         repository runs without approval. A job never runs on this server: the limits here are what a ci.xml may ask
-        for and what a runner may send. runner-enabled false answers the runner REST at /ci/runner/ as a path the server
+        for and what a runner may send. max-unowned-jobs-per-pool is the most jobs of runs without an owner that a pool
+        runs at once: empty is half the pool's maxConcurrent (one at least) with a run-check-service, which names the
+        owners, and no limit without one; 0 is no limit. runner-enabled false answers the runner REST at /ci/runner/ as a path the server
         does not know, so no runner (a container job's or a registered one's) claims, logs or ends a job over it while
         the engine still queues runs; read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md
         3.8, System's Services and ports).
@@ -1885,7 +1893,7 @@
             container-user="1000:1000" container-read-only-root="true" container-workdir="/workspace"
             container-tmp-mb="1024" container-workspace-mb="4096" max-services="4" schedule-min-minutes="15"
             pool-token-days="7" runner-token-days="90" max-repository-upload-bytes="10737418240" max-owner-upload-bytes="0"
-            max-untrusted-run-upload-bytes="1073741824"
+            max-untrusted-run-upload-bytes="1073741824" max-unowned-jobs-per-pool=""
             deploy-timeout-seconds="600" deploy-private-network="false"/>
 
     <!--
@@ -2120,8 +2128,8 @@
         before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
         logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
         address, route; no query and no headers), for tracing a client's failing calls. client-address: false writes
-        "hidden" for each IP address in a line but loopback's, for a server whose log is to have none of its clients'
-        (a public demo); an operator needs them to see who was refused. -->
+        "hidden" for each IP address in a line but loopback's, and in a stored request trace, for a server that is to
+        keep none of its clients' there (a public demo); an operator needs them to see who was refused. -->
     <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"
             client-address="true"/>
 

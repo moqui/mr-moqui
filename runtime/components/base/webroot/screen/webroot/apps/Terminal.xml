@@ -63,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <transition name="revoke" method="post" begin-transaction="false" authz-action="view">
-        <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('web', {verb: 'revoke#TerminalSessionShare', names: ['sessionId', 'username']})</script></actions>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/terminal/TerminalWeb.js').execute('web', {verb: 'revoke#TerminalSessionShare', names: ['sessionId', 'userId']})</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="close" method="post" begin-transaction="false" authz-action="view">

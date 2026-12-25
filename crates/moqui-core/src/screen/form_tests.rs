@@ -379,6 +379,53 @@ fn a_data_document_name_gives_the_auto_fields_of_its_view() {
     assert!(shape.fields.iter().any(|(name, _, _)| name == "enumTypeId"));
 }
 
+/// The auto fields of a view leave out an alias that reads a password field, whatever the alias is named.
+#[test]
+fn the_auto_fields_of_a_view_leave_out_a_renamed_password_field() {
+    use moqui_lib::object::Value;
+    let facade = crate::testing::open();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let create = |entity: &str, pairs: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in pairs {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    create(
+        "moqui.entity.view.DbViewEntity",
+        &[("dbViewEntityName", "AccountView"), ("packageName", "moqui.test")],
+    );
+    create(
+        "moqui.entity.view.DbViewEntityMember",
+        &[
+            ("dbViewEntityName", "AccountView"),
+            ("entityAlias", "UA"),
+            ("entityName", "moqui.security.UserAccount"),
+        ],
+    );
+    for (alias, field) in [("userId", "userId"), ("login", "username"), ("note", "currentPassword")] {
+        create(
+            "moqui.entity.view.DbViewEntityAlias",
+            &[
+                ("dbViewEntityName", "AccountView"),
+                ("fieldAlias", alias),
+                ("entityAlias", "UA"),
+                ("fieldName", field),
+            ],
+        );
+    }
+    let shape = super::entity_shape("moqui.test.AccountView").unwrap();
+    assert_eq!(shape.hidden, ["note"]);
+    let form = parse(r#"<form-list name="L"/>"#);
+    let mut shown = add_entity_fields(&shape, "all", "display", &[], &form, "L");
+    shown.sort();
+    assert_eq!(shown, ["login", "userId"]);
+}
+
 /// A `display-entity` of a status or an enumeration shows its `description`: the first non-key field ending in
 /// `Name` would come first (StatusItem once gained a `colorName`, and every status in a form showed empty).
 #[test]

@@ -519,8 +519,11 @@ feature("a package holds the owner's places and the overlays they read now, neve
             ["MAPS_PKG_SHARE_OVERLAY", "shared.geojson"],
             ["MAPS_PKG_SHARE_PLACES", "Maps/places.geojson"]
         ])
-            make("moqui.resource.ResourceShare", {resourceShareId: shareId, driveId: "MAPS_PKG_OTHER_DRIVE", path, userId: OWNER,
-                permissionEnumId: "RspView", createdByUserId: OTHER, createdDate: ec.user.nowTimestamp})
+            as(OTHER, () => {
+                ec.artifactExecution.disableAuthz()
+                make("moqui.resource.ResourceShare", {resourceShareId: shareId, driveId: "MAPS_PKG_OTHER_DRIVE", path, userId: OWNER,
+                    permissionEnumId: "RspView"})
+            })
         const members = (packageId, revision) => {
             const deadline = Date.now() + 10000
             while (Date.now() < deadline && String(packageRow(packageId)?.revision) !== String(revision)) sleep(50)

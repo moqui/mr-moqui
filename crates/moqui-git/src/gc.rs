@@ -18,7 +18,8 @@
 //!
 //! 1. Scan every row without its data.
 //! 2. Mark what is reachable from the refs (a missing object there stops the run: a damaged repository is never
-//!    swept), then from what may still be needed: the tips of a change whose events have not run, the old and new ids
+//!    swept), then from what may still be needed: the tips of a change whose events have not run, or whose pushers are
+//!    read from them (`GitUpdate.pushersLeftOut`), the old and new ids
 //!    of the changes of the last `git-server` `gc-reflog-days` (a force push can be undone), and every row stamped in the last
 //!    `git-server` `gc-prune-days` (a push or write in progress, whose refs have not moved yet). The bases of every kept delta
 //!    are kept.
@@ -458,6 +459,7 @@ impl GitProvider {
                         .collect(),
                 ),
                 Condition::greater_equal("updateDate", since),
+                events::pushers_not_noted(),
             ]))
             .list()?;
         let mut update_ids = Vec::new();

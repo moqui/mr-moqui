@@ -1122,8 +1122,9 @@ fn editor_name(editor: &str) -> String {
     }
 }
 
-/// An update from an editor of the document; refused when the user did not join it or may not change it.
-pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
+/// An update from an editor of the document; refused when the user did not join it or may not change it. Answers the
+/// update as the room encodes what it took, for the other editors: empty when it held all of it.
+pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<Vec<u8>, Refusal> {
     check_live(key)?;
     if text::is_key(key) {
         return text::apply(key, user_id, update);
@@ -1155,12 +1156,15 @@ pub fn apply(key: &str, user_id: &str, update: &[u8]) -> Result<(), Refusal> {
 }
 
 /// Apply `update` to the room once it is checked: within the size limits, of the document's own roots, kinds and depth,
-/// and of what a board may hold. A refusal by these checks changes nothing; one of yrs after them may have taken a part,
-/// which the second of the error says.
-fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(), (Refusal, bool)> {
+/// and of what a board may hold. Answers what the document took of it ([`nesting::Nesting::apply_taken`]). A refusal by
+/// these checks changes nothing; one of yrs after them may have taken a part, which the second of the error says and the
+/// document's editors are told.
+fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<Vec<u8>, (Refusal, bool)> {
     let checked = check_change(room, update).map_err(|refusal| (refusal, false))?;
     let Room { doc, nesting, .. } = &mut *room;
-    let (applied, went_in) = apply_and_tell(key, doc, || nesting.apply(doc, checked));
+    let mut taken = Vec::new();
+    let applied = nesting.apply_taken(doc, checked, &mut taken);
+    let went_in = !taken.is_empty();
     // counted also when nothing shows of it yet: yrs keeps what waits for an update it did not get, in memory and in the
     // state as it is written
     if applied.is_ok() || went_in {
@@ -1168,7 +1172,13 @@ fn change(key: &str, room: &mut Room, update: &[u8]) -> Result<(), (Refusal, boo
         room.dirty = true;
         room.changed_at = Instant::now();
     }
-    applied.map_err(|(status, why)| (Refusal::new(status, why), went_in))
+    match applied {
+        Ok(()) => Ok(taken),
+        Err((status, why)) => {
+            tell_part(key, taken);
+            Err((Refusal::new(status, why), went_in))
+        }
+    }
 }
 
 /// `update` checked for [`change`].
@@ -1203,27 +1213,15 @@ fn check_change<'a>(room: &mut Room, update: &'a [u8]) -> Result<nesting::Checke
     Ok(checked)
 }
 
-/// Runs `apply`, an update's into `doc`, and answers with it whether anything went in. When it fails after a part (yrs may
-/// stop there), the document's clients are told that part, its deletions too, so they go on showing what the server holds.
-fn apply_and_tell<E>(key: &str, doc: &Doc, apply: impl FnOnce() -> Result<(), E>) -> (Result<(), E>, bool) {
-    const WATCH: &str = "moqui-went-in";
-    let taken: Arc<Mutex<Vec<u8>>> = Arc::default();
-    let watch = Arc::clone(&taken);
-    let watched = doc.observe_update_v1(WATCH, move |_, event| lock(&watch).clone_from(&event.update));
-    let applied = apply();
-    if let Err(err) = watched.and_then(|()| doc.unobserve_update_v1(WATCH)) {
-        tracing::error!("co-edited {key}: what an update changes was not watched: {err}");
-        return (applied, true);
-    }
-    let update = std::mem::take(&mut *lock(&taken));
-    let went_in = !update.is_empty();
-    if applied.is_err() && went_in {
+/// The document of `key` stopped part way into an update: what it `taken` before that is in it, so every editor is told
+/// that, its deletions too, and goes on showing what the server holds.
+fn tell_part(key: &str, taken: Vec<u8>) {
+    if !taken.is_empty() {
         lock(events()).push(Event::Update {
             document_key: key.to_string(),
-            update,
+            update: taken,
         });
     }
-    (applied, went_in)
 }
 
 /// Append `markdown` to the page of `key` (`WikiPage:<id>`) while it is open on this server, as `user_id`, who may
@@ -1292,11 +1290,14 @@ fn max_state_bytes() -> usize {
 }
 
 /// An update another server applied: into this server's room, when it has the document open. That server writes it.
-pub fn apply_remote(key: &str, update: &[u8]) {
+/// Answers what the room took of it, for this server's editors: one it refuses comes with the row, at a later tick.
+pub fn apply_remote(key: &str, update: &[u8]) -> Vec<u8> {
+    let mut taken = Vec::new();
     if text::is_key(key) {
-        return text::apply_remote(key, update);
+        text::apply_remote(key, update);
+        return taken;
     }
-    let Some(room) = room_of(key) else { return };
+    let Some(room) = room_of(key) else { return taken };
     let mut room = lock(&room);
     room.board_candidate = None;
     // held to the same roots, kinds and depth as an editor's update, so a cluster member does not get past them
@@ -1305,10 +1306,11 @@ pub fn apply_remote(key: &str, update: &[u8]) {
     let Room { doc, nesting, .. } = &mut *room;
     let applied = nesting
         .check_server(doc, shape, update)
-        .and_then(|checked| nesting.apply(doc, checked));
+        .and_then(|checked| nesting.apply_taken(doc, checked, &mut taken));
     if let Err((_, why)) = applied {
         tracing::error!("co-edited {key}: an update from another server is refused: {why}");
     }
+    taken
 }
 
 /// One more client of the document, or one fewer, only follows what the others write: it keeps nothing from being saved

@@ -155,6 +155,7 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
         val again = now - lastRendererGone < 60_000
         lastRendererGone = now
         Logger.error("The WebView's renderer is gone (crashed: ${detail.didCrash()}): " + if (again) "the activity ends" else "the activity is made again")
+        (activity as? WryActivity)?.onRendererGone()
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         view.destroy()
         if (again) activity.finish() else activity.recreate()

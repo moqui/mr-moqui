@@ -53,6 +53,8 @@ pub const FACTOR_RECOVERY: &str = "factor_recovery";
 pub const SEAL: &str = "seal";
 /// The server was unsealed.
 pub const UNSEAL: &str = "unseal";
+/// A start found a `seal.json` that was replaced before and put back (`crate::seal`).
+pub const EARLIER_SEAL: &str = "earlier_seal";
 /// A key of the keyring was rotated (`moqui operator rotate`).
 pub const ROTATION: &str = "key_rotation";
 /// An operator accepted a reset of the keyring (`moqui operator keyring-reset --accept`).

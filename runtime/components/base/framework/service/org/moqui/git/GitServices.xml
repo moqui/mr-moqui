@@ -532,9 +532,10 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <!-- The push log and the git:// writes a gitECA rule listens to. recording, pending, running and failed stay. -->
+    <!-- The push log and the git:// writes a gitECA rule listens to. recording, pending, running and failed stay, and one with
+        pushersLeftOut. -->
     <service verb="clean" noun="GitUpdates" authenticate="false" transaction-timeout="600">
-        <description>Delete GitUpdate rows in ecaStatus done or none whose updateDate is older than daysToKeep
+        <description>Delete GitUpdate rows in ecaStatus done or none, but those with pushersLeftOut, whose updateDate is older than daysToKeep
             (for the clean_GitUpdates_daily ServiceJob, with authorization disabled only). A row's GitUpdateRef rows
             go first. A row that cannot be removed is logged and the others still go.</description>
         <in-parameters><parameter name="daysToKeep" type="Integer" default="90"/></in-parameters>
@@ -550,7 +551,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .disableAuthz().iterator()
                 try {
                     for (const update of updates) {
-                        if (update.ecaStatus !== "done" && update.ecaStatus !== "none") continue
+                        if ((update.ecaStatus !== "done" && update.ecaStatus !== "none") || update.pushersLeftOut === "Y") continue
                         try {
                             ec.entity.find("moqui.resource.GitUpdateRef").condition("updateId", update.updateId).disableAuthz().deleteAll()
                             ec.entity.find("moqui.resource.GitUpdate").condition("updateId", update.updateId).disableAuthz().deleteAll()
@@ -1100,6 +1101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requireMergeRequest" type="Boolean"/>
             <parameter name="requiredApprovals" type="Integer"/>
             <parameter name="dismissStaleApprovals" type="Boolean"/>
+            <parameter name="excludePusherApprovals" type="Boolean"/>
             <parameter name="requiredStatusContexts" type="List"/>
             <parameter name="allowedMergeMethods" type="List"><description>Empty: any</description></parameter>
             <parameter name="mayPushDirectly" type="Boolean"/>
@@ -1119,6 +1121,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requireMergeRequest" default-value="N"/>
             <parameter name="requiredApprovals" type="Integer" default="0"/>
             <parameter name="dismissStaleApprovals" default-value="N"/>
+            <parameter name="excludePusherApprovals"><description>Y: the approval of who pushed commits the merge would bring
+                counts only once another's approval covers these commits. N for a new rule without it; a rule that is there
+                keeps what it has</description></parameter>
             <parameter name="requiredStatusContexts"/>
             <parameter name="allowedMergeMethods"/>
             <parameter name="pushUserGroupId"/>
@@ -1138,6 +1143,7 @@ along with this software (see the LICENSE.md file). If not, see
                     requiredApprovals: Math.max(0, requiredApprovals || 0), dismissStaleApprovals: yn(dismissStaleApprovals),
                     requiredStatusContexts: requiredStatusContexts || null, allowedMergeMethods: methods.join(',') || null,
                     pushUserGroupId: pushUserGroupId || null}
+                if (excludePusherApprovals != null) fields.excludePusherApprovals = yn(excludePusherApprovals)
                 let rule = branchRuleId ? ec.entity.find('moqui.resource.GitBranchRule').condition('branchRuleId', branchRuleId).disableAuthz().one() : null
                 if (rule && rule.repositoryId !== repositoryId) { ec.message.addError('Branch rule ' + branchRuleId + ' is not of repository ' + repositoryId); return }
                 if (rule) {

@@ -248,6 +248,11 @@ fn the_purge_deletes_rows_past_the_retention() {
     assert_eq!(rows(&facade, "decrypt").len(), 1);
     assert_eq!(purge(&facade, now_millis()).unwrap(), 0, "a row of today is kept");
     let later = now_millis() + i64::try_from(retention_days() + 1).unwrap() * 86_400_000;
+    {
+        let _failing = crate::testing::FailTable::new("secret_access_log");
+        assert!(purge(&facade, later).is_err(), "a purge that could not delete says so");
+    }
+    assert_eq!(rows(&facade, "decrypt").len(), 1);
     assert_eq!(purge(&facade, later).unwrap(), 1);
     assert!(rows(&facade, "decrypt").is_empty());
 }

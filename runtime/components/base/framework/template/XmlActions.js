@@ -220,6 +220,9 @@
             defs = `{${parts.join(", ")}}`;
         }
         const paginate = has(node, "paginate") ? attr(node, "paginate") : "true";
+        // The two with ${} are expanded when the find runs, as an entity-name is: what a list skips may go by who reads it.
+        const skipFields = literalOrExpand(attr(node, "skip-fields"));
+        const orderBy = literalOrExpand(attr(node, "default-order-by"));
         // A find method gives the next find, so the variable takes it.
         const requireLine = has(node, "require-parameters")
             ? `${listName}_xafind = ${listName}_xafind.requireSearchFormParameters(${expandExpr(attr(node, "require-parameters"))} === "true");`
@@ -227,7 +230,7 @@
         return js`
             if (true) {
                 ${requireLine}
-                ${listName}_xafind = ${listName}_xafind.searchFormMap(${input}, ${defs}, ${jsString(attr(node, "skip-fields"))}, ${jsString(attr(node, "default-order-by"))}, ${paginate}, ${generic});
+                ${listName}_xafind = ${listName}_xafind.searchFormMap(${input}, ${defs}, ${skipFields}, ${orderBy}, ${paginate}, ${generic});
             }
         `;
     };

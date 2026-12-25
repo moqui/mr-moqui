@@ -21,7 +21,7 @@ use crate::term::session::Notice;
 fn notice(why: Why, took: Option<u64>, notify: &str) -> Notice {
     Notice {
         id: "s1".to_string(),
-        username: "dev".to_string(),
+        user_id: "dev".to_string(),
         title: "claude".to_string(),
         cwd: "/home/dev/mr-mantle".to_string(),
         notify: notify.to_string(),

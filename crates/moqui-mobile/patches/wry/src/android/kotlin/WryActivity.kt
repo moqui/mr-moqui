@@ -47,7 +47,8 @@ abstract class WryActivity : AppCompatActivity() {
     // so `canGoBack()` may have changed.
     open fun onWebViewHistoryChanged(webView: WebView) { }
 
-    fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
+    // MR Moqui patch: open, so the app knows of a page's question while it is open (a call answered waits for it)
+    open fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
         permissionListener = listener
         permissionLauncher.launch(permissions)
     }
@@ -153,6 +154,10 @@ abstract class WryActivity : AppCompatActivity() {
     // MR Moqui patch (crates/moqui-mobile/patches/README.md): an app whose page plays media in the background keeps the
     // webview running as the activity pauses; the app's MainActivity says when
     open fun keepWebViewRunning(): Boolean = false
+
+    // MR Moqui patch: the page went with its renderer (RustWebViewClient.onRenderProcessGone), before the activity is
+    // made again or ends; the app does what the page no longer can
+    open fun onRendererGone() { }
 
     override fun onPause() {
         super.onPause()

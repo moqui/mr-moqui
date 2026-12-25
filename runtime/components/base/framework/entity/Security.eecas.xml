@@ -544,8 +544,9 @@ along with this software (see the LICENSE.md file). If not, see
         is sent to, on every write path (plans/archive/Security-Review-Low.md SEC-TLS-116; admin/EndpointSecrets.js moved): a change
         of an address field clears the stored secrets unless new ones are written with it, and says so; a model endpoint's
         and an entity sync's is a member of ADMIN's only. Only a seed or install load answers for itself. An AgentMcpServer's
-        or AgentRemoteA2a's URL counts by its origin, as their store services decide; an EmailServer pointed at the edge
-        node, or back from it, keeps its secrets (edge/setup.rs). -->
+        or AgentRemoteA2a's URL counts by its origin, as their store services decide, and so does a GitRepository's: one
+        renamed or moved on its server keeps its token; an EmailServer pointed at the edge node, or back from it, keeps its
+        secrets (edge/setup.rs). -->
     <eeca id="LlmEndpointSecretMoves" entity="moqui.llm.LlmEndpoint" on-update="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['baseUrl', 'path', 'authHeader', 'authScheme', 'headersJson'], secrets: ['apiKey'], admin: true})</script></actions>
@@ -556,7 +557,7 @@ along with this software (see the LICENSE.md file). If not, see
     </eeca>
     <eeca id="SystemMessageRemoteSecretMoves" entity="moqui.service.message.SystemMessageRemote" on-update="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
-            .moved(entityValue, originalValue, {endpoints: ['sendUrl', 'username', 'sendAuthEnumId', 'authHeaderName'],
+            .moved(entityValue, originalValue, {endpoints: ['sendUrl', 'receiveUrl', 'username', 'sendAuthEnumId', 'authHeaderName'],
                 secrets: ['password', 'sharedSecret', 'sendSharedSecret', 'privateKey']})</script></actions>
     </eeca>
     <eeca id="ScrapeTargetSecretMoves" entity="moqui.monitor.ScrapeTarget" on-update="true" run-before="true" get-original-value="true">
@@ -575,6 +576,18 @@ along with this software (see the LICENSE.md file). If not, see
     <eeca id="AgentRemoteA2aSecretMoves" entity="moqui.agent.AgentRemoteA2a" on-update="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['cardUrl'], secrets: ['authJson'], origin: true})</script></actions>
+    </eeca>
+    <eeca id="AgentRemoteEndpointSecretMoves" entity="moqui.agent.AgentRemoteEndpoint" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
+            .moved(entityValue, originalValue, {endpoints: ['url'], secrets: ['token']})</script></actions>
+    </eeca>
+    <eeca id="MapProviderSecretMoves" entity="moqui.maps.MapProvider" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
+            .moved(entityValue, originalValue, {endpoints: ['endpointUrl', 'providerKindEnumId'], secrets: ['apiKey']})</script></actions>
+    </eeca>
+    <eeca id="GitRepositorySecretMoves" entity="moqui.resource.GitRepository" on-update="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
+            .moved(entityValue, originalValue, {endpoints: ['remoteUrl', 'username'], secrets: ['accessToken'], origin: true})</script></actions>
     </eeca>
     <!-- What an account's owner is told of its sign-ins (docs/security/Account-Notices.md; mr-boss plan/impl-admin.md P10,
         design-admin §4 Sessions): the history row of an attempt is written by a worker after the attempt was answered
@@ -599,7 +612,7 @@ along with this software (see the LICENSE.md file). If not, see
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
             }
             const noted = ask('Sign-in notice', 'org.moqui.impl.AccountNoticeServices.note#SignIn',
-                {userId: userId, visitId: visitId, successfulLogin: successfulLogin, resultEnumId: resultEnumId, failedBefore: failedBefore,
+                {userId: userId, visitId: visitId, sessionKey: sessionKey, successfulLogin: successfulLogin, resultEnumId: resultEnumId, failedBefore: failedBefore,
                     signedInSession: signedInSession, clientIpAddress: clientIpAddress, clientUserAgent: clientUserAgent}).noted
             if (!noted && successfulLogin == 'Y' && visitId)
                 ask('New-device notice', 'org.moqui.admin.IdentityServices.notify#NewDeviceSignIn', {userId: userId, visitId: visitId, fromDate: fromDate})

@@ -727,6 +727,57 @@ fn a_generic_finds_search_form_takes_no_condition_on_an_encrypted_field() -> Res
     Ok(())
 }
 
+/// `skip-fields` and `default-order-by` with an expression go by what it gives when the find runs: a field skipped takes
+/// no condition, in any form of one, and no order.
+#[test]
+fn a_searchs_skipped_fields_and_default_order_may_be_expressions() -> Result<(), Error> {
+    clear_context_stack();
+    let facade = open_facade();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _guard = ctx.enter();
+    for (id, medium) in [("S1", "b"), ("S2", "a"), ("S3", "c")] {
+        let mut row = facade.make_value("moqui.test.TestEntity").expect("make row");
+        row.set("testId", Value::string(id));
+        row.set("testMedium", Value::string(medium));
+        row.create(&facade).expect("create row");
+    }
+    let actions = r#"<actions><entity-find entity-name="moqui.test.TestEntity" list="found">
+            <search-form-inputs default-order-by="${newestFirst ? '-testId' : 'testId'}"
+                skip-fields="testDate${shown ? '' : ',testMedium'}"/></entity-find></actions>"#;
+    let ids = "found.map(row => row.testId).join(',')";
+    let gives = |expected: &str| -> Result<(), Error> {
+        run_actions(actions)?;
+        assert!(eval_condition(&format!("{ids} === '{expected}'"))?, "{expected}");
+        Ok(())
+    };
+    set_context_name("newestFirst", Value::Bool(true))?;
+    set_context_name("shown", Value::Bool(false))?;
+    gives("S3,S2,S1")?;
+    for (name, value) in [
+        ("testMedium", "a"),
+        ("testMedium_op", "empty"),
+        ("testMedium_not", "Y"),
+        ("testMedium_ic", "Y"),
+        ("testMedium_from", "b"),
+        ("testMedium_thru", "b"),
+    ] {
+        set_context_name(name, Value::string(value))?;
+        gives("S3,S2,S1")?;
+        set_context_name(name, Value::Null)?;
+    }
+    set_context_name("orderByField", Value::string("-testMedium"))?;
+    gives("S3,S2,S1")?;
+    // for who is shown the field, both are taken
+    set_context_name("shown", Value::Bool(true))?;
+    set_context_name("orderByField", Value::string("-testMedium"))?;
+    gives("S3,S1,S2")?;
+    set_context_name("testMedium", Value::string("a"))?;
+    gives("S2")?;
+    clear_context_stack();
+    Ok(())
+}
+
 fn macro_names() -> Result<Vec<String>, Error> {
     let (support, actions) = super::macro_modules()?;
     crate::script::oxide::walker::action_macro_names(support, actions)

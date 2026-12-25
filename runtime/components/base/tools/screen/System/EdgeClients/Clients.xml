@@ -29,7 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
     time, after a standby was restored from a backup. Ping sends a Ping down a node's down connection and shows the
     round trip; Revoke ends its key and closes its link. Make a pairing code (create#PairingCode, for one named local node when
     given, which a node revoked or unpaired, or paired before with another key, needs: SEC-CLU-82) shows the code once,
-    after the redirect, as the Chat apps screen shows a new app password; only its hash is kept. Near the top is this
+    after the redirect, as the Chat apps screen shows a new app password; only its hash is kept. The codes not used yet are
+    listed (get#PairingCodes), each with Cancel (cancel#PairingCode). Near the top is this
     node's link key fingerprint (get#LinkStatus, read by the parent screen), for the operator to compare with what a
     local node's Connect step shows. Below, each pairing's replicated sets as this node has applied them. The parent
     screen shows this only on a node that takes links. Pairing codes, Revoke, Ping and Drain go through the link, so
@@ -43,6 +44,15 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><!-- shown once, after the redirect -->
             <script>if (!ec.message.hasError()) { ec.web.sessionAttributes.newEdgePairingCode = codeOut.code ?? ''; ec.web.sessionAttributes.newEdgePairingExpire = codeOut.expireDate ? ec.l10n.format(codeOut.expireDate, '') : '' }</script></actions>
         <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="cancelPairingCode" method="post">
+        <service-call name="org.moqui.edge.EdgeServices.cancel#PairingCode" in-map="{pairingCodeId:pairingCodeId}" out-map="cancelOut"/>
+        <actions><if condition="!ec.message.hasError()"><then>
+            <if condition="cancelOut?.cancelled"><then><message type="success">The code is cancelled: it pairs nothing</message></then>
+                <else><message type="warning">The code was used, cancelled or expired already</message></else></if>
+        </then></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
     </transition>
     <transition name="revokeClient" method="post">
         <service-call name="org.moqui.edge.EdgeServices.revoke#EdgeClient" in-map="{pairedNodeId:pairedNodeId}" out-map="revokeOut"/>
@@ -136,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
         nodeOptions = []
         memberList = []
         takeoverList = []
+        codeList = []
         clientsError = ''
         memoryError = ''
         if (!isEdge) return
@@ -167,7 +178,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.popErrors()
             }
         }
-        membersOut = probe('get#EdgeMembers')
+        codeList = Array.from(probe('get#PairingCodes').codeList || [])
+        if (!memoryError) membersOut = probe('get#EdgeMembers')
         if (!memoryError) balancingOut = probe('get#EdgeBalancing')
         // each node's queue: the items waiting for it (all kinds) and the failed ones, and the oldest waiting
         const queues = {}
@@ -328,6 +340,22 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="Enter it on the local node now, with this node's address. It pairs one node, once, until ${newCodeExpire}. It is shown only this once; make another if you lose it."/>
                 <section name="NewCodeShown" ai-opt-out="true"><widgets><label type="pre" text="${newCode}" style="text-h6"/></widgets></section>
             </box-body></container-box>
+        </widgets></section>
+
+        <section name="PairingCodes" condition="codeList.length"><widgets>
+            <container-box><box-header title="Pairing codes not used yet"/><box-body-nopad>
+                <!-- hemp: tools:outline/EdgeClients#e4nlp -->
+                <form-list name="PairingCodeList" list="codeList" skip-form="true" paginate="false">
+                    <field name="createdDate"><default-field title="Made"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                    <field name="createdByUserId"><default-field title="By">
+                        <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
+                    <field name="pairedNodeId"><default-field title="For local node"><display/></default-field></field>
+                    <field name="expireDate"><default-field title="Good until"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                    <field name="cancel" align="right"><default-field title="">
+                        <link url="cancelPairingCode" link-type="hidden-form-link" icon="sym_o_block" text="Cancel" style="m-btn-flat" btn-type="danger"
+                                parameter-map="{pairingCodeId:pairingCodeId}"/></default-field></field>
+                </form-list>
+            </box-body-nopad></container-box>
         </widgets></section>
 
         <container-box><box-body-nopad>

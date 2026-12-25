@@ -40,10 +40,10 @@ Contents: [the boundary](#the-boundary) · [framing](#framing) · [versions](#ve
   with its `moqui_conf__` settings). It cannot connect or bind TCP, reach an abstract Unix socket or signal a process
   outside itself (Landlock's scopes), and a seccomp filter refuses every new socket (`socket` and `io_uring_setup`), so
   it cannot reach a pathname Unix socket (a local Postgres's) or send UDP; on a kernel with Landlock's ABI 9 Landlock
-  refuses a pathname Unix socket too. It writes no core file; a program the system hands crashes to decides what it
-  keeps ([Media-Helper](Media-Helper.md)). What stays in its reach: the system's libraries and the
-  device and system tables above, which every local user can read; what its configure names; and the GPU drivers'
-  state and sockets it opened at its hello, before it was held. The directories are its configure's and Landlock cannot
+  refuses a pathname Unix socket too. It writes no core file, and on Linux it is not dumpable: a program the system
+  hands crashes to gets none, and no other process of its user reads its memory. What stays in its reach: the system's
+  libraries and the device and system tables above, which every local user can read; what its configure names; and the
+  GPU drivers' state and sockets it opened at its hello, before it was held. The directories are its configure's and Landlock cannot
   be widened, so a change of the files locations stops the running helper, and the next is configured with them
   ([Built-In-Models, Where a model's files are](../ai/Built-In-Models.md#where-a-models-files-are)). On a kernel
   without Landlock or seccomp, or on macOS, it reads what its user may: each limit not there is said in its log. A

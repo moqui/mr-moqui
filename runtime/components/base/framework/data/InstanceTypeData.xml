@@ -52,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="IatUnseal" enumTypeId="InstanceActionType" enumCode="unseal" description="Unseal" sequenceNum="10"/>
     <moqui.basic.Enumeration enumId="IatRollback" enumTypeId="InstanceActionType" enumCode="rollback" description="Rollback" sequenceNum="11"/>
     <moqui.basic.Enumeration enumId="IatBackup" enumTypeId="InstanceActionType" enumCode="backup" description="Backup" sequenceNum="12"/>
+    <moqui.basic.Enumeration enumId="IatLockDatabase" enumTypeId="InstanceActionType" enumCode="lock-database" description="Lock database user" sequenceNum="14"/>
 
     <moqui.basic.StatusType statusTypeId="InstanceActionStatus" description="Managed instance action status"/>
     <moqui.basic.StatusItem statusId="IasWaiting" statusTypeId="InstanceActionStatus" statusCode="waiting" sequenceNum="1" description="Waiting for its lease"/>
@@ -153,7 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
         <hostConfigs hostConfigName="Cmd" hostConfigValue="postgres -c ssl=on -c ssl_cert_file=/run/secrets/tls.crt -c ssl_key_file=/run/secrets/tls.key"/>
         <secrets secretName="tls" vaultItemTypeId="tls-key-pair" bindingPattern="AppInstance:{id}:tls" fieldName="privateKey"
                 fileName="tls.key" generated="Y" description="The server's TLS key; its certificate is on the instance's row"
-                rotateByHand="Remove the instance's tlsCertificate and this item, provision the instance's TLS again (a new key and certificate), then deploy each instance that uses it as its database so its new container trusts the new certificate"/>
+                rotateByHand="A provision makes this key and its certificate once, and nothing changes them in place. Make a new database instance and provision it: it has a new key and certificate. Make and provision a new instance on it for each one that uses this database, move the data over with the database's own tools (a dump and a restore), then remove the old instances"/>
     </moqui.server.instance.InstanceKind>
     <moqui.server.instance.InstanceKind instanceKindId="mysql" description="MySQL" confName="mysql" containerPort="3306"
             runAsUser="999:999" createDatabaseService="org.moqui.dev.InstanceServices.create#DatabaseMySQL"
@@ -173,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         <hostConfigs hostConfigName="Cmd" hostConfigValue="mysqld --ssl-cert=/run/secrets/tls.crt --ssl-key=/run/secrets/tls.key"/>
         <secrets secretName="tls" vaultItemTypeId="tls-key-pair" bindingPattern="AppInstance:{id}:tls" fieldName="privateKey"
                 fileName="tls.key" generated="Y" description="The server's TLS key; its certificate is on the instance's row"
-                rotateByHand="Remove the instance's tlsCertificate and this item, provision the instance's TLS again (a new key and certificate), then deploy each instance that uses it as its database so its new container trusts the new certificate"/>
+                rotateByHand="A provision makes this key and its certificate once, and nothing changes them in place. Make a new database instance and provision it: it has a new key and certificate. Make and provision a new instance on it for each one that uses this database, move the data over with the database's own tools (a dump and a restore), then remove the old instances"/>
     </moqui.server.instance.InstanceKind>
     <!-- OpenSearch reads no *_FILE setting: its entrypoint is wrapped to read the admin password from its file into the
         setting its demo security configuration takes (crates/moqui-instance/src/kinds.rs), so it is in no container's

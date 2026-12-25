@@ -1559,6 +1559,8 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
             (helper.0, &helper.1),
         ],
     );
+    moqui_host::set_recheck_for_tests(std::time::Duration::from_millis(500));
+    let grants = gate.server.factory().clone();
     // a shell opened in the browser, with something on its screen
     let page = crate::termws::Page::signed_in(gate.server.address(), "john.doe");
     let opened = page.call(
@@ -1605,6 +1607,17 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
         // the editor redraws the prompt as it echoes: wait for the listing's own words
         read_until(&mut channel, &mut listed, "running", true).await.unwrap();
         let listed = String::from_utf8_lossy(&listed).to_string();
+
+        // attached again, the window is asked for the permission of a shell while it is open: taken away, it is let go
+        let mut again = Vec::new();
+        send(&channel, format!("attach {prefix}\r").as_bytes()).await;
+        read_until(&mut channel, &mut again, "y-9", true).await.unwrap();
+        tokio::task::spawn_blocking(move || crate::common::end_grants(&grants, "TERMINAL_HOST"))
+            .await
+            .unwrap();
+        read_until(&mut channel, &mut again, "not available here", true)
+            .await
+            .unwrap();
 
         // another user's id is one that does not exist
         let handle = connect(address, "shell.only", "moqui")

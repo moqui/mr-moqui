@@ -237,6 +237,7 @@ pub fn visitor_cookie_name(https: bool) -> &'static str {
 const HTTP_SESSION: &str = "moqui.server.HttpSession";
 const VISITOR: &str = "moqui.server.Visitor";
 pub(super) const VISIT: &str = "moqui.server.Visit";
+const DELEGATED_SESSION: &str = "moqui.security.public.DelegatedSession";
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const SAVED: &str = "moqui.saved.parameters";
 const ERROR_PARAMETERS: &str = "moqui.error.parameters";
@@ -886,8 +887,12 @@ impl SessionCookies {
         format_session_cookie(&self.session_id(), self.https)
     }
 
+    /// The visitor's cookie; none where the server keeps no visitors, though the session may have one from before.
     pub fn visitor_cookie_header(&self) -> Option<String> {
-        self.visitor_id()
+        bound_factory()
+            .is_none_or(|factory| stats_enabled(&factory, "visitor-enabled"))
+            .then(|| self.visitor_id())
+            .flatten()
             .map(|visitor_id| format_visitor_cookie(&visitor_id, self.https))
     }
 }
@@ -1094,7 +1099,8 @@ pub fn live_session_user_id(factory: &ExecutionContextFactory, session_id: &str)
 }
 
 /// Guarantee mode flushes the bound session. Eventual mode returns without writing, except a session whose row is not
-/// written yet (new in this request, or a new id after sign-in) on a member of a pool behind an edge node ([`pooled`]).
+/// written yet (new in this request, or a new id after sign-in) on a member of a pool behind an edge node ([`pooled`]),
+/// or that of a sign-in where no visits are kept ([`flush_bound`]).
 pub fn end_request() -> Result<(), Error> {
     flush_bound_if_guarantee()
 }
@@ -1693,7 +1699,7 @@ fn end_user_visit_using(
     if visit_id.is_empty() {
         return Err(Error::new("No session (visit) to end"));
     }
-    if visit_id_now().as_deref() == Some(visit_id) {
+    if session_key().as_deref() == Some(visit_id) {
         return Err(Error::new("This is the current session: sign out to end it"));
     }
     let factory = bound_factory()
@@ -1701,13 +1707,18 @@ fn end_user_visit_using(
         .ok_or_else(|| Error::new("no execution context"))?;
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let _authz = without_authz();
-    let visit = facade
-        .find(VISIT)
-        .map_err(Error::from)?
-        .eq("visitId", Value::string(visit_id))
-        .one()
-        .map_err(Error::from)?;
-    if !visit.is_some_and(|row| row.get("userId").and_then(Value::as_str) == Some(user_id.as_str())) {
+    let own = if is_session_key(visit_id) {
+        !keys_of_user(&factory, &facade, &user_id, [visit_id])?.is_empty()
+    } else {
+        facade
+            .find(VISIT)
+            .map_err(Error::from)?
+            .eq("visitId", Value::string(visit_id))
+            .one()
+            .map_err(Error::from)?
+            .is_some_and(|row| row.get("userId").and_then(Value::as_str) == Some(user_id.as_str()))
+    };
+    if !own {
         return Err(Error::new(format!("Session {visit_id} is not one of yours")));
     }
     end_sessions_using(&factory, &facade, &user_id, Some(&[visit_id.to_string()]), delete)
@@ -1924,6 +1935,81 @@ fn end_every_password_standing(facade: &EntityFacade, not_ended: &mut BTreeSet<S
     Ok(())
 }
 
+/// Those of `keys` that a session of `user_id` has in a visit's place ([`SESSION_KEY`]): one live here, or a row.
+fn keys_of_user<'a>(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    user_id: &str,
+    keys: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeSet<String>, Error> {
+    let asked: BTreeSet<&str> = keys
+        .into_iter()
+        .map(str::trim)
+        .filter(|key| is_session_key(key))
+        .collect();
+    if asked.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut own: BTreeSet<String> = lock_sessions(factory)
+        .sessions
+        .values()
+        .filter(|live| !live.retired && live.columns.user_id.as_deref() == Some(user_id))
+        .filter_map(|live| live.columns.visit_id.clone())
+        .filter(|key| asked.contains(key.as_str()))
+        .collect();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("userId", Value::string(user_id))
+        .condition(moqui_db::sql::Condition::is_in(
+            "visitId",
+            asked.iter().copied().map(Value::string).collect(),
+        ))
+        .list()
+        .map_err(Error::from)?;
+    own.extend(
+        rows.iter()
+            .filter_map(|row| row.get("visitId").and_then(Value::as_str).map(str::to_string)),
+    );
+    Ok(own)
+}
+
+/// Revoke what a PASS frontend holds of the sessions of `user_id` that end, where they have a key in a visit's place: a
+/// delegation issued in a visit is refused once the visit has its `thruDate` (`org/moqui/public/Account.js`), and here
+/// there is none. Those issued in `ended`, or with none every one but the `kept` session's. A failure is logged.
+fn end_delegations(facade: &EntityFacade, user_id: &str, ended: Option<&BTreeSet<String>>, kept: Option<&str>) {
+    use moqui_db::sql::Condition;
+    let keys: Option<Vec<Value>> = ended.map(|ended| {
+        ended
+            .iter()
+            .filter(|key| is_session_key(key))
+            .map(Value::string)
+            .collect()
+    });
+    if keys.as_ref().is_some_and(Vec::is_empty) || !crate::entity::info::is_entity_defined(facade, DELEGATED_SESSION) {
+        return;
+    }
+    let revoked = facade.find(DELEGATED_SESSION).and_then(|find| {
+        let find = find
+            .eq("userId", Value::string(user_id))
+            .condition(Condition::is_null("revokedDate"));
+        let find = match (keys, kept) {
+            (Some(keys), _) => find.condition(Condition::is_in("visitId", keys)),
+            (None, kept) => {
+                let find = find.condition(Condition::like("visitId", Value::string(format!("{SESSION_KEY}%"))));
+                match kept {
+                    Some(kept) => find.condition(Condition::not_equals("visitId", Value::string(kept))),
+                    None => find,
+                }
+            }
+        };
+        find.update_all([("revokedDate".to_string(), super::login::now_value())])
+    });
+    if let Err(err) = revoked {
+        tracing::error!(user_id, error = %err, "the delegations of ended sessions were not revoked");
+    }
+}
+
 fn end_sessions_using(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
@@ -1931,7 +2017,7 @@ fn end_sessions_using(
     visit_ids: Option<&[String]>,
     delete: impl Fn(&EntityFacade, &str) -> Result<(), Error>,
 ) -> Result<usize, Error> {
-    let current_visit = visit_id_now();
+    let current_visit = session_key();
     // the visits to end: the named ones of this user, or every open visit of the user
     let mut visits = facade
         .find(VISIT)
@@ -1970,7 +2056,18 @@ fn end_sessions_using(
         }
         visit_set.insert(id);
     }
+    if let Some(ids) = visit_ids {
+        let mut keys = keys_of_user(factory, facade, user_id, ids.iter().map(String::as_str))?;
+        keys.retain(|key| current_visit.as_deref() != Some(key.as_str()));
+        visit_set.append(&mut keys);
+    }
     let every = visit_ids.is_none();
+    end_delegations(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
     // their browsers get no more pushes; a session that only timed out does not come here, and its browser keeps them
     crate::service::web_push::forget_sessions(
         facade,
@@ -2269,11 +2366,6 @@ pub(crate) fn retire_gone(factory: &ExecutionContextFactory) -> Result<usize, Er
 
 /// Session ids [`retire_gone`] reads in one query.
 const RETIRE_CHUNK: usize = 1000;
-
-/// The visit of this session, if it has one.
-fn visit_id_now() -> Option<String> {
-    with_session(|session| session.visit_id.clone())
-}
 
 pub(crate) fn flush_after_logout() -> Result<(), Error> {
     flush_bound_if_guarantee()
@@ -2620,8 +2712,30 @@ pub fn csrf_token() -> Result<String, Error> {
     Ok(with_session(|session| session.csrf_token.clone().unwrap_or(token)))
 }
 
+/// The `moqui.server.Visit` of this session; `None` too where the server keeps none ([`session_key`]).
 pub fn visit_id() -> Result<Option<String>, Error> {
-    Ok(with_session(|session| session.visit_id.clone()))
+    Ok(session_key().filter(|key| !is_session_key(key)))
+}
+
+/// What names this session where sessions are listed and ended, and in what is kept for it alone (a push subscription, a
+/// delegation): its visit's id, or a key of its own ([`SESSION_KEY`]) where the server keeps no visits. `None` before a
+/// session that goes on has either.
+pub fn session_key() -> Option<String> {
+    with_session(|session| session.visit_id.clone())
+}
+
+/// With this a session's `visitId` is a key made for the session alone, not a [`VISIT`]: with
+/// `server-stats@visit-enabled` false no Visit is stored, and a session must still be told from another, listed and ended.
+/// It says nothing of the client, and goes with the session.
+pub(crate) const SESSION_KEY: &str = "session:";
+
+pub(super) fn is_session_key(key: &str) -> bool {
+    key.starts_with(SESSION_KEY)
+}
+
+fn new_session_key() -> Result<String, Error> {
+    let id = crate::entity::uuid_v4()?;
+    Ok(format!("{SESSION_KEY}{}", id.replace('-', "")))
 }
 
 pub fn visitor_id() -> Result<Option<String>, Error> {
@@ -3093,10 +3207,12 @@ pub(crate) fn set_anonymous(anonymous: bool) {
     with_session(|session| session.anonymous = anonymous);
 }
 
-pub(crate) fn set_visit(visit_id: &str, visitor_id: &str) {
+/// The session's visit, or its key where none is kept ([`session_key`]), and its visitor.
+pub(crate) fn set_visit<'a>(visit_id: &str, visitor_id: impl Into<Option<&'a str>>) {
+    let visitor_id = visitor_id.into();
     with_session(|session| {
         session.visit_id = Some(visit_id.to_string());
-        session.visitor_id = Some(visitor_id.to_string());
+        session.visitor_id = visitor_id.map(str::to_string);
         mark_column(session, Column::VisitId);
         mark_column(session, Column::VisitorId);
     });
@@ -3720,7 +3836,7 @@ fn end_oldest_over(
     });
     let mut others: BTreeMap<String, i64> = BTreeMap::new();
     let mut visits: BTreeMap<String, String> = BTreeMap::new();
-    let current_visit = visit_id_now();
+    let current_visit = session_key();
     for row in facade
         .find(HTTP_SESSION)
         .map_err(Error::from)?
@@ -4156,20 +4272,47 @@ pub(super) fn request_client() -> [(&'static str, String); 2] {
     ]
 }
 
+/// Whether the server stores what `server-stats@visit-enabled` or `@visitor-enabled` (`name`) turns off, as Java's
+/// `UserFacadeImpl.initFromHttpRequest` reads them.
+fn stats_enabled(factory: &ExecutionContextFactory, name: &str) -> bool {
+    factory.conf_setting("server-stats", name) != "false"
+}
+
+/// Give the session its visitor and its visit, each unless the conf keeps none; with no visit it has a key of its own
+/// ([`SESSION_KEY`]).
 fn ensure_visit(factory: &ExecutionContextFactory, visitor_cookie: Option<&str>) -> Result<(), Error> {
     if NO_VISIT.with(std::cell::Cell::get) || visit_id()?.is_some() {
+        return Ok(());
+    }
+    let visits = stats_enabled(factory, "visit-enabled");
+    let visitors = stats_enabled(factory, "visitor-enabled");
+    let key = session_key();
+    if !visits && (!visitors || visitor_id()?.is_some()) {
+        if key.is_none() {
+            set_visit(&new_session_key()?, visitor_id()?.as_deref());
+        }
         return Ok(());
     }
     let _authz = without_authz();
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let (visitor_id, visit_id) = in_cache_frame(&facade, VISIT, || {
-        let visitor_id = resolve_visitor(&facade, visitor_cookie)?;
-        let visit_id = create_visit(&facade, &visitor_id)?;
+        let visitor_id = visitors.then(|| resolve_visitor(&facade, visitor_cookie)).transpose()?;
+        let visit_id = visits
+            .then(|| create_visit(&facade, visitor_id.as_deref()))
+            .transpose()?;
         Ok((visitor_id, visit_id))
     })?;
-    set_visit(&visit_id, &visitor_id);
-    let new_visitor = (visitor_cookie.map(str::trim) != Some(visitor_id.as_str())).then(|| visitor_id.clone());
-    note_started_visit(&visit_id, new_visitor);
+    let named = match visit_id.clone().or(key) {
+        Some(named) => named,
+        None => new_session_key()?,
+    };
+    set_visit(&named, visitor_id.as_deref());
+    let new_visitor = visitor_id.filter(|id| visitor_cookie.map(str::trim) != Some(id.as_str()));
+    let started = visit_id.is_some();
+    note_started_visit(visit_id, new_visitor);
+    if !started {
+        return Ok(());
+    }
     // Java defines first-hit-in-visit and never runs it; here it runs when a request starts a visit (Parity-Diffs P9-02)
     factory
         .webapp_scripts()
@@ -4266,7 +4409,8 @@ struct RequestSession {
 
 /// A `moqui.server.Visit` this request created, with the `moqui.server.Visitor` it created for it, if any.
 struct StartedVisit {
-    visit_id: String,
+    /// `None` where the server keeps no visits.
+    visit_id: Option<String>,
     new_visitor: Option<String>,
 }
 
@@ -4341,13 +4485,10 @@ pub fn session_made_for_request() -> bool {
     REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.made))
 }
 
-fn note_started_visit(visit_id: &str, new_visitor: Option<String>) {
+fn note_started_visit(visit_id: Option<String>, new_visitor: Option<String>) {
     REQUEST_SESSION.with(|slot| {
         if let Some(request) = slot.borrow_mut().as_mut() {
-            request.started = Some(StartedVisit {
-                visit_id: visit_id.to_string(),
-                new_visitor,
-            });
+            request.started = Some(StartedVisit { visit_id, new_visitor });
         }
     });
 }
@@ -4365,7 +4506,7 @@ pub fn take_back_request_visit() {
         return;
     }
     with_session(|session| {
-        if session.visit_id.as_deref() == Some(started.visit_id.as_str()) {
+        if started.visit_id.is_none() || session.visit_id == started.visit_id {
             session.visit_id = None;
             session.visitor_id = None;
             mark_column(session, Column::VisitId);
@@ -4378,7 +4519,7 @@ pub fn take_back_request_visit() {
     let _authz = without_authz();
     // the Visit first, as it refers to its Visitor
     let rows = [
-        (VISIT, "visitId", Some(started.visit_id)),
+        (VISIT, "visitId", started.visit_id),
         (VISITOR, "visitorId", started.new_visitor),
     ];
     for (entity, field, id) in rows {
@@ -4468,13 +4609,15 @@ fn without_secret_parameters(url: &str) -> String {
     out
 }
 
-/// A new `moqui.server.Visit` for `visitor_id`, with the current user when one is logged in, the session, and, in a web
+/// A new `moqui.server.Visit`, for `visitor_id` where visitors are kept, with the current user when one is logged in, the session, and, in a web
 /// request, what Java's visit records of it (`initialRequest`, `initialReferrer`, `initialUserAgent`, `initialLocale`,
 /// `webappName`, the client and server addresses). The two URLs keep their query parameters but credentials and other
 /// secrets ([`without_secret_parameters`]). Returns its id.
-pub(crate) fn create_visit(facade: &EntityFacade, visitor_id: &str) -> Result<String, Error> {
+pub(crate) fn create_visit(facade: &EntityFacade, visitor_id: Option<&str>) -> Result<String, Error> {
     let mut visit = facade.make_value(VISIT).map_err(Error::from)?;
-    visit.set("visitorId", Value::string(visitor_id));
+    if let Some(visitor_id) = visitor_id {
+        visit.set("visitorId", Value::string(visitor_id));
+    }
     visit.set("fromDate", super::login::now_value());
     if let Some(user_id) = current_user_id()? {
         visit.set("userId", Value::string(user_id));
@@ -4614,27 +4757,37 @@ fn flush_bound_if_guarantee() -> Result<(), Error> {
     flush_bound(pooled)
 }
 
-/// Flush the bound session in guarantee mode, or in eventual mode when its row is not written yet and `new_first`
-/// says so for this node. A failure of the second is logged and not the request's: the session stays dirty, and the
-/// scheduled flush tries again.
+/// Flush the bound session in guarantee mode, or in eventual mode when its row is not written yet and `new_first` says
+/// so for this node, or when its row does not name its user and it has a key in a visit's place ([`SESSION_KEY`]): with
+/// no visit the row alone lists it and says whose it is where it is ended. A failure in eventual mode is logged and not
+/// the request's: the session stays dirty, and the scheduled flush tries again.
 fn flush_bound(new_first: impl FnOnce(&ExecutionContextFactory) -> bool) -> Result<(), Error> {
-    let (factory, id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
+    let (factory, id, user_id, key) = with_session(|session| {
+        (
+            session.factory.clone(),
+            session.bound_id.clone(),
+            session.user_id.clone().filter(|_| !session.anonymous),
+            session.visit_id.clone().filter(|key| is_session_key(key)),
+        )
+    });
     let (Some(factory), Some(id)) = (factory, id) else {
         return Ok(());
     };
-    let (guarantee, unwritten) = {
+    let (guarantee, unwritten, unlisted) = {
         let table = lock_sessions(&factory);
-        let unwritten = table
-            .sessions
-            .get(&id)
-            .is_none_or(|live| live.snapshot.is_none() && !live.retired);
-        (table.mode == FlushMode::Guarantee, unwritten)
+        let live = table.sessions.get(&id);
+        let unwritten = live.is_none_or(|live| live.snapshot.is_none() && !live.retired);
+        let names_both = |row: &Snapshot| row.columns.user_id == user_id && row.columns.visit_id == key;
+        let unlisted = user_id.is_some()
+            && key.is_some()
+            && live.is_none_or(|live| !live.retired && !live.snapshot.as_ref().is_some_and(names_both));
+        (table.mode == FlushMode::Guarantee, unwritten, unlisted)
     };
     if guarantee {
         sync_bound(&factory);
         return flush_id(&factory, &id);
     }
-    if !(unwritten && new_first(&factory)) {
+    if !unlisted && !(unwritten && new_first(&factory)) {
         return Ok(());
     }
     sync_bound(&factory);
@@ -4672,7 +4825,7 @@ fn flush_id(factory: &ExecutionContextFactory, id: &str) -> Result<(), Error> {
             continue;
         }
         store_success(&mut lock_sessions(factory), id, &merged, plan.revision);
-        cache::on_write(&facade, HTTP_SESSION, "update", &session_key(id)).map_err(Error::from)?;
+        cache::on_write(&facade, HTTP_SESSION, "update", &session_pk(id)).map_err(Error::from)?;
         return Ok(());
     }
     Err(Error::new(format!("HttpSession sessionRevision conflict for {id}")))
@@ -4892,10 +5045,10 @@ fn delete_session_row(facade: &EntityFacade, id: &str) -> Result<(), Error> {
         conn.execute(&sql, &[Value::string(id)])?;
         Ok(())
     })?;
-    cache::on_write(facade, HTTP_SESSION, "delete", &session_key(id)).map_err(Error::from)
+    cache::on_write(facade, HTTP_SESSION, "delete", &session_pk(id)).map_err(Error::from)
 }
 
-fn session_key(id: &str) -> crate::entity::FieldMap {
+fn session_pk(id: &str) -> crate::entity::FieldMap {
     let mut keys = crate::entity::FieldMap::new();
     keys.insert(std::sync::Arc::from("sessionId"), Value::string(id));
     keys

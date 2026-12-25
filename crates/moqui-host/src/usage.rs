@@ -1007,7 +1007,7 @@ moqui operator <command> [--socket PATH | --files]
     runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
     the socket's group run the rest. With no server answering there, the command works on the files of the
     runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root,
-    export-seal, secret accept and end-links; the others say they need the running server. --files asks for the files, and is refused
+    export-seal, secret accept, keyring-reset and end-links; the others say they need the running server. --files asks for the files, and is refused
     while a server answers. A write there is refused to a user other than the owner of runtime/db.
     Passphrases and shares are read with echo off, or a line each from standard input when it is not a
     terminal.
@@ -1071,14 +1071,16 @@ moqui operator <command> [--socket PATH | --files]
                              Roll the SSH host key: next makes the coming key and shows its fingerprint for the
                              clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
                              status shows both
-    keyring-reset PURPOSE --accept
+    keyring-reset PURPOSE|all --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
                              the lost keys stay unreadable. Restore the SecretKeyring rows from a backup, or the
                              seal the rows are of from its recovery bundle, instead where there is one. It is the
                              way for a database copied from another server, to be used under this one's seal. No
-                             row that does not open is replaced. Refused where the rows are under a newer root key than this seal's:
-                             restore the seal from its recovery bundle
+                             row that does not open is replaced. all: each purpose whose keys the database holds and
+                             none opens. With the server stopped it works on the database itself, as end-links does:
+                             the way on where the server does not start under this seal. Refused where the rows are
+                             under a newer root key than this seal's: restore the seal from its recovery bundle
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
@@ -1509,7 +1511,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M [--recovery] | recovery-shares | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | secret accept NAME|all [--yes] | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | secret accept NAME|all [--yes] | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE|all --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
              [--socket PATH | --files]"

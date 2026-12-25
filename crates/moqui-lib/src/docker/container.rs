@@ -487,6 +487,25 @@ impl DockerHost {
         Ok(())
     }
 
+    /// The labels of the network `name`; `None` when the host has no such network.
+    ///
+    /// # Errors
+    ///
+    /// When the host refuses it, or its answer is not JSON.
+    pub fn network_labels(&self, name: &str) -> Result<Option<BTreeMap<String, String>>, Error> {
+        let name = checked("network", name)?;
+        let response = self.send(Method::Get, &format!("/networks/{name}"), None, CALL_TIMEOUT)?;
+        if response.status() == 404 {
+            return Ok(None);
+        }
+        if response.status() >= 300 {
+            return Err(Self::problem(&format!("inspecting network {name}"), &response));
+        }
+        let body: serde_json::Value = serde_json::from_str(response.body())
+            .map_err(|err| Error::new(format!("inspecting network {name}: the answer is not JSON: {err}")))?;
+        Ok(Some(string_map(&body["Labels"])))
+    }
+
     /// Remove the network `name`; one that is not there is removed.
     ///
     /// # Errors

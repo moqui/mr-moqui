@@ -27,8 +27,8 @@ use moqui_lib::object::{to_plain_string, Value};
 
 use super::access::{COMMAND_PERMISSION, HOST_PERMISSION};
 use super::registry::Registry;
-use super::services::{answer, factory, refuse, text, user_id_of, username, Out};
-use super::session::{Kind, Session};
+use super::services::{account, answer, factory, refuse, text, user_id_of, Out};
+use super::session::{Account, Kind, Session};
 
 const ENTITY: &str = "moqui.terminal.TerminalSessionShare";
 
@@ -56,11 +56,11 @@ fn close_rows(facade: &EntityFacade, id: &str, user_id: Option<&str>) -> Result<
 }
 
 /// The owner's own command line or shell `sessionId`, or the refusal.
-fn owned(parameters: &BTreeMap<String, Value>) -> Result<(std::sync::Arc<Session>, String), Out> {
-    let owner = username()?;
+fn owned(parameters: &BTreeMap<String, Value>) -> Result<(std::sync::Arc<Session>, Account), Out> {
+    let owner = account()?;
     let factory = factory().map_err(Err)?;
     super::services::adopt_held(&factory);
-    match Registry::of(&factory).find(&text(parameters, "sessionId"), &owner) {
+    match Registry::of(&factory).find(&text(parameters, "sessionId"), &owner.id) {
         Some(session) if session.kind != Kind::Apps => Ok((session, owner)),
         Some(_) => Err(refuse("notAvailable", "An apps session cannot be shared")),
         None => Err(refuse("notFound", "No such terminal session")),
@@ -75,12 +75,15 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
         Err(refused) => return refused,
     };
     let with = text(parameters, "username");
-    if with.is_empty() || with == owner {
+    if with.is_empty() {
         return refuse("badUser", "Share a session with another user");
     }
     let Some(user_id) = user_id_of(facade, &with) else {
         return refuse("badUser", "No such user");
     };
+    if user_id == owner.id {
+        return refuse("badUser", "Share a session with another user");
+    }
     let write = matches!(text(parameters, "write").as_str(), "Y" | "true");
     if write {
         let permission = if session.kind == Kind::Host {
@@ -139,29 +142,44 @@ pub fn share_terminal_session(parameters: &BTreeMap<String, Value>, facade: &Ent
     if let Err(err) = written {
         return Err(err.into());
     }
-    session.share(&with, write);
+    session.share(
+        &Account {
+            id: user_id,
+            name: with.clone(),
+        },
+        write,
+    );
     tracing::info!(
-        "terminal session {} of {owner} shared with {with}{}",
+        "terminal session {} of {} shared with {with}{}",
         session.id,
+        owner.name,
         if write { ", who may type" } else { " to watch" }
     );
     answer("session", &session.to_json())
 }
 
-/// `revoke#TerminalSessionShare`: take `username`'s share back; their windows on the session are let go.
+/// `revoke#TerminalSessionShare`: take the share of the account `userId` back, one of those the session lists; its windows
+/// on the session are let go. By the id alone: the username it was shared by may be another account's now.
 pub fn revoke_terminal_session_share(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let (session, owner) = match owned(parameters) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
-    let with = text(parameters, "username");
+    let user_id = text(parameters, "userId");
+    let shares = session.shares();
+    let Some((with, _)) = shares.iter().find(|(with, _)| with.id == user_id) else {
+        return refuse("noShare", "The session is not shared with that user");
+    };
     let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
-    if let Some(user_id) = user_id_of(facade, &with) {
-        close_rows(facade, &session.id, Some(&user_id))?;
-    }
-    if session.unshare(&with) {
-        tracing::info!("terminal session {} of {owner}: {with}'s share revoked", session.id);
-    }
+    close_rows(facade, &session.id, Some(&with.id))?;
+    session.unshare(&with.id);
+    tracing::info!(
+        "terminal session {} of {}: the share of {} ({}) revoked",
+        session.id,
+        owner.name,
+        with.name,
+        with.id
+    );
     answer("session", &session.to_json())
 }
 
@@ -197,7 +215,7 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: std::sync:
                 .eq("thruDate", Value::Null)
                 .disable_authz()
                 .list()?;
-            // the running session holds its shares by username: each row's account's username now
+            // each row's account, with its username now to show
             let rows: Vec<(String, bool)> = rows
                 .values()
                 .iter()
@@ -212,13 +230,16 @@ pub(crate) fn reload(factory: Weak<ExecutionContextFactory>, session: std::sync:
             let names = super::services::usernames_of(&facade, &ids);
             Ok(rows
                 .into_iter()
-                .map(|(id, write)| (names.get(&id).cloned().unwrap_or_default(), write))
+                .map(|(id, write)| {
+                    let name = names.get(&id).cloned().unwrap_or_default();
+                    (Account { id, name }, write)
+                })
                 .collect::<Vec<_>>())
         })
         .await;
         match read {
             Ok(shares) => {
-                for (with, write) in shares.into_iter().filter(|(with, _)| !with.is_empty()) {
+                for (with, write) in shares.into_iter().filter(|(with, _)| !with.name.is_empty()) {
                     session.share(&with, write);
                 }
             }

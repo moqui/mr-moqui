@@ -17,7 +17,7 @@
 //! password the server made, deposited and never read back is the one Postgres took); a second instance's database
 //! and user (a SCRAM verifier) made on it by the one-shot client on their network; then a rotation (M5) of the user's
 //! password and of the admin's, each set at the source by a one-shot and signed in with before its new revision is
-//! deposited; both removed with their volumes.
+//! deposited; both removed with their volumes, and the user locked on the server before that goes.
 //! Run by name, with the socket named:
 //!
 //! `MOQUI_CI_DOCKER_SOCKET=$HOME/.docker/run/docker.sock cargo test -p moqui-instance docker_real -- --ignored`
@@ -208,15 +208,54 @@ fn a_postgres_instance_on_a_real_engine_takes_its_password_from_a_file() {
         }
         Ok(())
     });
+    if rotated.is_ok() {
+        // the admin login the rotation deposited, which the lock of the removed instance's user opens
+        super::rotate::take_in(&mut vault, &facade, &format!("AppInstance:{pg}:admin"));
+        login(&vault.maker.user);
+    }
     // removed whatever the check found, with their volumes and network
     let removed_user = sys(|| crate::lifecycle::act(&facade, &registry, &user, "remove", None, true));
+    // its database user is locked at the source by a one-shot, once the lease the removal asked for is open
+    let locked = lock_of(&facade, &user).map(|(action, lease_id)| {
+        vault.approve(&lease_id);
+        login(&vault.maker.user);
+        let until = Instant::now() + Duration::from_secs(120);
+        loop {
+            let status = field_of(&facade, crate::common::ACTION, "instanceActionId", &action, "statusId");
+            if (status != crate::actions::WAITING && status != crate::actions::RUNNING) || Instant::now() > until {
+                break (
+                    status,
+                    field_of(&facade, crate::common::ACTION, "instanceActionId", &action, "report"),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
     let removed = sys(|| crate::lifecycle::act(&facade, &registry, &pg, "remove", None, true));
-    removed_user.unwrap();
+    let removed_user = removed_user.unwrap().report;
     if let Err(err) = host.delete_network(&format!("moqui-{environment}")) {
         eprintln!("the network was not removed: {err}");
     }
     checked.unwrap();
     rotated.unwrap();
     removed.unwrap();
+    let (status, report) = locked.unwrap_or_else(|| panic!("no lock was asked for: {removed_user:?}"));
+    assert_eq!(status, crate::actions::DONE, "{report}");
     assert!(host.inspect(&container).unwrap().is_none());
+}
+
+/// The action and lease of the lock a removal asked for.
+fn lock_of(facade: &moqui_core::entity::EntityFacade, instance_id: &str) -> Option<(String, String)> {
+    sys(|| {
+        crate::common::rows(facade, crate::common::ACTION, "appInstanceId", instance_id)
+            .unwrap()
+            .iter()
+            .find(|row| crate::common::field(row, "actionEnumId") == "IatLockDatabase")
+            .map(|row| {
+                (
+                    crate::common::field(row, "instanceActionId"),
+                    crate::common::field(row, "leaseId"),
+                )
+            })
+    })
 }

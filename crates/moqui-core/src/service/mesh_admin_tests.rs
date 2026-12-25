@@ -505,6 +505,49 @@ fn a_command_over_a_mesh_ends_what_lets_someone_in_and_opens_nothing() {
 }
 
 #[test]
+fn a_share_goes_to_the_trash_and_back_with_its_file_over_a_mesh() {
+    const SHARE: &str = "moqui.resource.ResourceShare";
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    crate::service::load_definitions().unwrap();
+    let _authz = ctx.disable_authz();
+    let share = [
+        ("resourceShareId", Value::string("S1")),
+        ("path", Value::string("notes.md")),
+    ];
+    made(&facade, SHARE, &share).unwrap();
+    ctx.set_mesh_origin("S1");
+    let set = |fields: &[(&str, Value)]| -> Result<(), LibError> {
+        let mut row = facade
+            .find(SHARE)?
+            .eq("resourceShareId", Value::string("S1"))
+            .one()?
+            .unwrap();
+        for (field, value) in fields {
+            row.set(*field, value.clone());
+        }
+        row.update(&facade)
+    };
+    let trashed = ("trashId", Value::string("T1"));
+    assert!(
+        set(&[trashed.clone(), ("path", Value::string("other.md"))]).is_err(),
+        "with another path"
+    );
+    set(&[trashed]).expect("to the trash");
+    assert!(
+        set(&[("trashId", Value::string("T2"))]).is_err(),
+        "of another file in the trash"
+    );
+    set(&[("trashId", Value::Null)]).expect("back");
+}
+
+#[test]
 fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
     let ctx = ExecutionContextFactory::test_context_in(
         "",
@@ -737,6 +780,7 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.resource.ResourceDrive",
         "moqui.resource.ResourceDriveMember",
         "moqui.resource.ResourceShare",
+        "moqui.resource.ResourceShareDecline",
         "moqui.resource.wiki.WikiSpaceUser",
         "moqui.resource.GitCiEnvironment",
         "moqui.resource.GitRunnerPool",

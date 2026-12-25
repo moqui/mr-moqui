@@ -32,7 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
             username and a strong password, which comes back here once and is never stored (only its digest verifiers,
             encrypted: SHA-256, and MD5 too when deviceProfile is legacy, for a phone without SHA-256). With them the domain,
             the SIP and TLS ports and the transport to choose, and registrarEnabled (false: phones cannot register yet).
-            Refusals carry reasonCode: notSignedIn, notAllowed, notFound, tooManyDevices (10 at once), failed.</description>
+            Asks a sign-in in the last five minutes (org.moqui.sso.RecentAuthServices.require#RecentAuth). Refusals carry
+            reasonCode: notSignedIn, notAllowed, notFound, tooManyDevices (10 at once), reauthRequired, failed.</description>
         <in-parameters>
             <parameter name="name"/>
             <parameter name="deviceProfile" default-value="standard"><description>standard or legacy</description></parameter>
@@ -55,8 +56,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="rotate" noun="SipDeviceCredential">
         <description>New credentials for a phone of the current user (or any, for a voice admin): the same username and a
             new password, shown once. The credential revision goes up, the old verifiers are deleted, and the phone's
-            registrations end on every SIP engine, so it must register again with the new password. reasonCode notFound (not
-            theirs), revoked, failed.</description>
+            registrations end on every SIP engine, so it must register again with the new password. Asks a sign-in in the last
+            five minutes, as create#SipDevice does. reasonCode notFound (not theirs), revoked, reauthRequired,
+            failed.</description>
         <in-parameters>
             <parameter name="sipDeviceId" required="true"/>
         </in-parameters>

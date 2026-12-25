@@ -35,10 +35,12 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- add, newPassword and remove answer with the credentials once (add and newPassword) and never keep them -->
+    <!-- add, newPassword and remove answer with the credentials once (add and newPassword) and never keep them; those two ask a
+        sign-in in the last five minutes, here as the calls have authorization disabled -->
     <transition name="add" method="post">
         <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.create#SipDevice').parameters({name: name || null,
+            const asked = ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').requireNewTransaction(true).call() || {}
+            const out = !asked.recent ? asked : ec.service.sync().name('org.moqui.call.SipDeviceServices.create#SipDevice').parameters({name: name || null,
                 deviceProfile: deviceProfile === 'legacy' ? 'legacy' : 'standard'}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
@@ -49,7 +51,8 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="newPassword" method="post">
         <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.rotate#SipDeviceCredential').parameter('sipDeviceId', sipDeviceId || '')
+            const asked = ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').requireNewTransaction(true).call() || {}
+            const out = !asked.recent ? asked : ec.service.sync().name('org.moqui.call.SipDeviceServices.rotate#SipDeviceCredential').parameter('sipDeviceId', sipDeviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()

@@ -52,7 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
             started and was last seen, a client summary (browser and system, never the user agent), the address and place, its
             state (active, ended, expired) and whether it is the caller's current one. The caller's own (no userId), or with
             ADMIN_IDENTITY_VIEW another user's (userId), the users of userIdList, or every user's (allUsers), narrowed by
-            text to the accounts whose username or name holds it, ignoring case.</description>
+            text to the accounts whose username or name holds it, ignoring case. With server-stats@visit-enabled false the
+            server keeps no visits: a live session has a sessionKey of its own, "Device not recorded" for its client and no
+            address, and one that ended is not listed.</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="userIdList" type="List"/>
@@ -70,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- hemp: framework:process/RevokeAccess -->
     <service verb="revoke" noun="Sessions" allow-remote="false">
-        <description>Ends sessions at once on every server (impl-admin F4): those named by sessionKey (a visit), or with allOthers
+        <description>Ends sessions at once on every server (impl-admin F4): those named by sessionKey (of find#Sessions), or with allOthers
             every other session of the account (userId, else the caller's). The caller's own sessions but the current one, or
             with ADMIN_IDENTITY_MANAGE another user's; a session of another account than userId, or another user's without the
             permission, or of an account in a privileged group the caller is not in or holding a sealed permission the caller
@@ -190,11 +192,12 @@ along with this software (see the LICENSE.md file). If not, see
             factorRecoveries (open recoveries of a lost second factor cancelled), agents (every
             trigger paused, open runs asked to cancel) and jobs (every service job paused, named in pausedJobNames to
             resume after). Of issuedAccess to mcpTokens the components end their own by a rule on end#ComponentLinks. With countOnly
-            nothing is written or paused: revokedCounts is what a run would end. Each kind on its own: called alone, each kind runs in a transaction of its own, so one that
-            fails (named in failedKinds) is rolled back alone and the counts are what was committed; called inside a
-            caller's transaction, every kind runs in it and the caller owns the outcome. A row that cannot be written is
-            logged and its kind named in failedKinds, and the rest go on. One audit row with the counts, never a credential, and a security event
-            for the alert outside the server. Needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the
+            nothing is written or paused: revokedCounts is what a run would end. Each kind on its own: called alone, the rows
+            of a kind end in groups, each in a transaction of its own and a group that fails row by row, so only a row that
+            cannot be written stays, and the counts are what was committed; called inside a caller's transaction, every
+            kind runs in it and the caller owns the outcome. A row that cannot be written is logged and its kind named in
+            failedKinds, and the rest go on. One audit row with the counts, never a credential (named as auditRow in
+            failedKinds when it cannot be written), and a security event for the alert outside the server. Needs ADMIN_IDENTITY_MANAGE and the sealed ADMIN_IDENTITY_GLOBAL, and the
             caller's sign-in in the last five minutes (require#RecentAuth: reasonCode reauthRequired). The account
             passwords and second factors stay, and so do unsubscribe links and ticket codes: rotate the keys and the external
             credentials after it (the runbook). On the server `moqui operator end-links` does the same.</description>
@@ -211,9 +214,10 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').execute('revokeAllAccess', context))</script></actions>
     </service>
-    <service verb="end" noun="ComponentLinks" allow-remote="false">
+    <service verb="end" noun="ComponentLinks" allow-remote="false" transaction="ignore">
         <description>Internal, called by revoke#AllAccess and `moqui operator end-links` for each of the kinds issuedAccess,
-            portalLinks, otherLinks and mcpTokens, in a transaction of its own: what the components gave out of that kind. It
+            portalLinks, otherLinks and mcpTokens: what the components gave out of that kind. It begins no transaction, as
+            endGiven ends the rows in groups, each in one of its own. It
             ends nothing itself; a component that gives links or codes adds a post-service rule (SECA) that ends its own of the kind and
             adds to results.endedCount, and to results.failedCount for each it could not end (which it logs), with
             org/moqui/admin/GivenLinks.js endGiven. With countOnly the rule counts what it would end and writes nothing.

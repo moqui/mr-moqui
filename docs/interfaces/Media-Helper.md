@@ -32,8 +32,8 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
   helper's jobs or any other directory of the server. It has no database access, no credentials and no network: on
   64-bit Linux a seccomp filter refuses it any new socket, and Landlock holds it from TCP and, on a kernel that has the
   rules, from Unix sockets and from signalling other processes. On any Unix it writes no core file, which would hold a
-  user's file; where the system hands a crash to a program instead (Linux's `core_pattern` with a `|`), that program
-  decides what it keeps. What the system does not have is a warning in its log, and it goes on with the rest, unless
+  user's file, and on Linux it is not dumpable, so the system hands no core to a crash program either (`core_pattern`
+  with a `|`) and no other process of its user reads its memory. What the system does not have is a warning in its log, and it goes on with the rest, unless
   the conf's `media@require-sandbox` is on (`--require-sandbox`, off by default): then a helper that Landlock or the
   seccomp filter does not hold answers its hello with `refused` and the reason and ends (exit status 4), and media
   processing is unavailable there, as it always is on macOS and Windows with the setting on. A kernel that has a part of

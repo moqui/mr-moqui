@@ -203,6 +203,17 @@ function view(device, now) {
 const md5Refusal = (profile) => profile === 'legacy' && property('sip-server@md5-digest') === 'false' ?
   refuse('md5Off', 'Phones that know only MD5 are turned off on this server: use one that knows SHA-256') : null
 
+/**
+ * Null when the caller signed in, or confirmed who they are, in the last five minutes, as a phone's password calls as its user
+ * until it is replaced (docs/security/Recent-Auth.md), else the refusal, with the error and header that a page answers by
+ * asking. A caller with authorization disabled answers for itself: the pages ask before they call so.
+ */
+function unconfirmed() {
+  if (ec.artifactExecution.authzDisabled()) return null
+  const recent = ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent
+  return recent ? null : { reasonCode: 'reauthRequired' }
+}
+
 // ---------- the user's phones ----------
 
 function create(p) {
@@ -216,7 +227,7 @@ function create(p) {
     return refuse('tooManyDevices', 'Remove a phone before adding another')
   }
   const profile = p.deviceProfile === 'legacy' ? 'legacy' : 'standard'
-  const refusal = md5Refusal(profile)
+  const refusal = md5Refusal(profile) || unconfirmed()
   if (refusal) return refusal
   const realm = domain()
   let credential = null
@@ -239,7 +250,7 @@ function rotate(p) {
   if (found.refusal) return found.refusal
   const device = found.device
   if (device.statusId !== 'SdsActive') return refuse('revoked', 'This phone was removed')
-  const refusal = md5Refusal(device.deviceProfile)
+  const refusal = md5Refusal(device.deviceProfile) || unconfirmed()
   if (refusal) return refusal
   const revision = Number(device.credentialRevision || 1) + 1
   const realm = domain()

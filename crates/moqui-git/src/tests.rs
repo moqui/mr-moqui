@@ -940,6 +940,63 @@ fn protected_version_survives_removal_of_an_unreachable_git_object() {
     );
 }
 
+/// What a change brought is kept while who pushed it is read from its refs, however old it is.
+#[test]
+fn gc_keeps_the_tips_of_a_change_whose_pushers_are_not_all_noted() {
+    let fixture = fixture("gc-pushers");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "pushers", "db", None, None);
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let resources = fixture.context.factory().resource();
+    resources.write_bytes("git://pushers/a.txt", b"a").unwrap();
+    let store = super::db::DbStore::new(fixture.entity.clone(), "pushers", super::db::object_cache());
+    let s = Value::string;
+    let mut brought = Vec::new();
+    for (id, status, left_out) in [
+        ("capped", "done", s("Y")),
+        ("early", "failed", Value::Null),
+        ("noted", "failed", s("N")),
+        ("done", "done", Value::Null),
+    ] {
+        let tip = store.write(Kind::Blob, id.as_bytes()).unwrap().to_string();
+        let mut update = fixture.entity.make_value("moqui.resource.GitUpdate").unwrap();
+        for (name, value) in [
+            ("updateId", s(id)),
+            ("repositoryId", s("pushers")),
+            ("userId", s("someone")),
+            ("ecaStatus", s(status)),
+            ("pushersLeftOut", left_out),
+            ("updateDate", Value::I64(1_000_000_000_000)),
+        ] {
+            update.set(name, value);
+        }
+        update.create(&fixture.entity).unwrap();
+        let mut reference = fixture.entity.make_value("moqui.resource.GitUpdateRef").unwrap();
+        for (name, value) in [
+            ("updateId", id),
+            ("refName", "refs/heads/gone"),
+            ("newObjectId", &tip),
+            ("result", "ok"),
+        ] {
+            reference.set(name, Value::string(value));
+        }
+        reference.create(&fixture.entity).unwrap();
+        brought.push((id, tip));
+    }
+    store.stamp_all(jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000);
+    provider.gc(Some("pushers"), &gc_options(false)).unwrap()[0]
+        .1
+        .as_ref()
+        .unwrap();
+    let rows = rows_of(&fixture.entity, "pushers");
+    let kept: Vec<&str> = brought
+        .iter()
+        .filter(|(_, tip)| rows.contains_key(tip))
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(kept, ["capped", "early"]);
+}
+
 #[test]
 fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
     let fixture = fixture("gc");

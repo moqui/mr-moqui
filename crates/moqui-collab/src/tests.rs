@@ -607,6 +607,7 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
     past.extend_from_slice(&plain[at + marker.len()..]);
     // a quarter of a release worker's stack: yrs, built optimized and not incremental as a dependency from git, takes
     // about 2 KiB a level to read its 128 levels, so 256 KiB is not enough; 100,000 levels would need far more
+    let sent = plain.clone();
     let applied = {
         let key = key.clone();
         std::thread::Builder::new()
@@ -622,7 +623,8 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
             .join()
             .expect("no stack overflow")
     };
-    assert_eq!(applied, (Err(400), Err(400), Ok(())));
+    assert_eq!((applied.0, applied.1), (Err(400), Err(400)));
+    assert_eq!(applied.2.as_deref(), Ok(&sent[..]), "all of it was new");
     // the room is written and closed, as each test leaves the shared rooms
     super::leave(&key);
     super::tick();
@@ -1205,7 +1207,7 @@ fn board_updates_that_wait_for_another_count_against_the_documents_limit() {
     let setting = moqui_core::context::conf_env::env_name_of("board@max-document-bytes");
     moqui_lib::env::set_property(&setting, "8192");
     let codes: Vec<u16> = drawn
-        .map(|update| super::apply(&key, "waiter", &update).map_or_else(|refusal| refusal.code, |()| 200))
+        .map(|update| super::apply(&key, "waiter", &update).map_or_else(|refusal| refusal.code, |_| 200))
         .collect();
     moqui_lib::env::clear_property(&setting);
     assert_eq!((codes[0], codes[codes.len() - 1]), (200, 413), "{codes:?}");

@@ -588,7 +588,7 @@ node, or the first merge request hidden there, counts at once.
   repository, for the commits the caller reads by id: `pusherList`, each `commitId`, `userId`, `username`,
   `updateId` and `pushDate`, from `moqui.resource.GitCommitPush` by its key. A row is the user of the first push or
   write (a `GitUpdate` with a user) whose refs reached the commit, written with the change's events, for at most
-  `eca-max-commits` commits a change. A commit that came by a mirror fetch or an import, or before this was kept,
+  `eca-max-commits` commits a change (a `GitUpdate` that brought more has `pushersLeftOut`). A commit that came by a mirror fetch or an import, or before this was kept,
   has none.
 
 ### Refs, compare and merge
@@ -753,7 +753,11 @@ error (`fs::fetch_error_kind`).
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full
 ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
-to requested), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
+to requested), `excludePusherApprovals` (off by default: the approval of a user who pushed commits the merge would bring
+counts only once another reviewer whose approval counts has approved a head that holds these commits; use it with
+`dismissStaleApprovals`, without which an approval of an earlier head still counts for commits pushed after it; who pushed
+a commit is `GitCommitPush`'s user, or read from the change itself where that note is not whole; nobody pushed one of a
+mirror or an import), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
 and only they merge a merge request while no rule of the ref asks for an approval; with `requiredApprovals` 1 or more
 anyone with the update right merges one that has its approvals).
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
@@ -1371,9 +1375,9 @@ are kept for all repositories. `import#GitRepository` and `export#GitRepository`
 `gc#GitRepositories` (the `gc_GitRepositories_daily` job, 03:30) collects each `db` repository, holding its lease
 (`gcLeaseOwner`) so only one run rewrites its rows:
 
-1. It marks what the refs reach, and what may still be needed: the tips of a change whose gitECA events have not run,
-   the old and new ids of the changes of the last `git-server` `gc-reflog-days` (30) days (a force push can be undone), and every
-   row written or referenced again in the last `git-server` `gc-prune-days` (14) days. A ref that reaches a missing object stops
+1. It marks what the refs reach, and what may still be needed: the tips of a change whose gitECA events have not run
+   or whose pushers are read from them (`pushersLeftOut`), the old and new ids of the changes of the last `git-server` `gc-reflog-days`
+   (30) days (a force push can be undone), and every row written or referenced again in the last `git-server` `gc-prune-days` (14) days. A ref that reaches a missing object stops
    the run: a damaged repository is never swept (`fsck#GitRepository` names what is wrong).
 2. It deletes the other rows, deepest delta first, each only while it is still that old: a push that reuses an old
    object while the run goes refreshes its stamp, and keeps it.

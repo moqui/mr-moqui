@@ -719,7 +719,7 @@ impl Content {
             })
             .collect();
         let sender_name = cut_chars(
-            &super::chat_bridge::sender_name(facade, event)?.unwrap_or_default(),
+            &super::chat_bridge::sender_name_for_user(facade, event)?.unwrap_or_default(),
             MAX_NAME,
         );
         // who sent it, for the app's avatar: only with the sender's name (a push that names no sender shows no face)

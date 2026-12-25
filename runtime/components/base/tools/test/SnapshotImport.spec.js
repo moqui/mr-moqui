@@ -26,7 +26,8 @@ const removeRows = () => sys(() => {
     find(ITEM, { statusId: "SPEC_SNI_ITEM" }).deleteAll()
     for (const statusTypeId of typeIds) find(TYPE, { statusTypeId }).deleteAll()
     for (const authzHistoryId of ["SPEC_SNI_1", "SPEC_SNI_2", "SPEC_SNI_3"]) find(HISTORY, { authzHistoryId }).deleteAll()
-    find(ACCESS, { secretAccessLogId: "SPEC_SNI" }).deleteAll()
+    // the decrypt log is create-only: its row, of 1970, goes with the log's own purge
+    ec.service.sync().name("org.moqui.admin.AuditServices.purge#SecretAccessLog").call()
     find(SIGN_IN, { userLoginHistoryId: "SPEC_SNI" }).deleteAll()
     find(TERMINAL, { terminalSessionId: "SPEC_SNI" }).deleteAll()
     for (const testId of customIds) find(CUSTOM, { testId }).deleteAll()
@@ -104,7 +105,7 @@ feature("a snapshot written by hand calls no service, lowers no sequence and rep
             make(SEQUENCE, { seqName: "spec.sni.Low", seqNum: 100000 })
             make(HISTORY, { authzHistoryId: "SPEC_SNI_1", entityName: "E", pkText: "own", changeKind: "create" })
             make(HISTORY, { authzHistoryId: "SPEC_SNI_2", entityName: "E", pkText: "own", changeKind: "create" })
-            make(ACCESS, { secretAccessLogId: "SPEC_SNI", accessKind: "own" })
+            make(ACCESS, { secretAccessLogId: "SPEC_SNI", accessKind: "own", accessDate: HOUR })
             make(SIGN_IN, { userLoginHistoryId: "SPEC_SNI", userId: "SPEC_SNI", fromDate: HOUR, successfulLogin: "N" })
             make(TERMINAL, { terminalSessionId: "SPEC_SNI", username: "own", commandLine: "own", clientIp: "192.0.2.1" })
         })

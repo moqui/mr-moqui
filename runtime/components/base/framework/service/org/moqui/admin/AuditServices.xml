@@ -162,7 +162,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="purge" noun="EntityAuditLog" type="rust" location="moqui_core::service::secret_access::purge_entity_audit_log"
             authenticate="false" allow-remote="false" transaction="ignore">
         <description>Delete the audit log rows (moqui.entity.EntityAuditLog) of the entities in entityNames that are more than
-            daysToKeep days old, a chunk at a time, each committed on its own; no chunk begins after maxSeconds. With no
+            daysToKeep days old, a chunk at a time, each committed on its own; no chunk begins after maxSeconds. One that
+            fails is left for the next run, the others go on, and the call is an error. With no
             entityNames or daysToKeep 0, the defaults, every row is kept: applications read the audit log as data (a
             document's status history, who submitted it, the stock at a date), so name only entities whose history nothing
             needs. The job purge_EntityAuditLog_daily runs it; a signed-in caller needs ADMIN_OPERATION_MANAGE.</description>
@@ -220,9 +221,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="purge" noun="SecretAccessLog" type="rust" location="moqui_core::service::secret_access::purge_secret_access_log"
             authenticate="false" allow-remote="false" transaction="ignore" transaction-timeout="600">
         <description>Delete the rows of the decrypt log and the use log of secrets (moqui.security.SecretAccessLog) older
-            than seal@secret-access-retention-days (365 by default; 0 keeps them), a page at a time in transactions of
-            their own: a page that fails is logged and left for the next run. The job purge_SecretAccessLog_daily runs
-            it.</description>
+            than seal@secret-access-retention-days (365 by default; 0 keeps them), each chunk in a transaction of its
+            own: one that fails is logged and left for the next run, and
+            the call is an error. The log is create-only, so nothing else deletes from
+            it. The job purge_SecretAccessLog_daily runs it.</description>
         <out-parameters><parameter name="purgedCount" type="Long"/></out-parameters>
     </service>
 </services>

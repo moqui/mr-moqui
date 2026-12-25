@@ -34,7 +34,8 @@ code is in `crates/moqui-core/src/user/device.rs` (the credential and the route 
 `register#Device` (`ADMIN_ACCESS_MANAGE`) checks the route group, the display account (above) and that every group the
 display account is in is one the registrar could assign by `AccessServices`' delegation rules (a registered bundle or a
 custom group, its delegable permission, a privileged group only by a member, no sealed grant), so registering a device
-gives nothing the registrar could not give a person. The framework knows no organization: a caller that scopes
+gives nothing the registrar could not give a person. It asks the registrar's sign-in in the last five minutes
+([Recent-Auth](Recent-Auth.md)), and so does showing the code; a retry of a registration does not. The framework knows no organization: a caller that scopes
 identities checks the display account first (Mantle's `register#SharedDevice`).
 
 The registration code is 20 letters and digits (about 99 bits) made by the framework, returned once and kept only as its

@@ -188,26 +188,23 @@ pub fn act(
             call(service, &parameters)?;
             report.push(format!("{service} ran"));
         }
-        Ok(())
+        if verb == "remove" {
+            return crate::link::close_removed(facade, instance_id);
+        }
+        let desired = if verb == "stop" { "IdsStopped" } else { "IdsRunning" };
+        let mut row = crate::plan::own(facade, instance_id)?;
+        row.set("desiredStateEnumId", Value::string(desired));
+        row.update(facade)
     };
     let ran = match &opened.lease_id {
         Some(lease_id) => moqui_vault_server::lease::run_under(lease_id, || body(&mut report)),
         None => body(&mut report),
     };
     actions::end_lease(facade, registry, &opened);
-    if ran.is_ok() {
-        let desired = match verb {
-            "stop" => "IdsStopped",
-            "remove" => "IdsRemoved",
-            _ => "IdsRunning",
-        };
-        let mut row = crate::plan::own(facade, instance_id)?;
-        row.set("desiredStateEnumId", Value::string(desired));
-        row.update(facade)?;
-        if verb == "remove" {
-            // Monitor's registration goes with it: its ingest key revoked, its scrape target removed (§4.8)
-            report.extend(crate::monitor::unregister(facade, instance_id));
-        }
+    if ran.is_ok() && verb == "remove" {
+        report.extend(crate::removal::lock_after(facade, instance_id));
+        // Monitor's registration goes with it: its ingest key revoked, its scrape target removed (§4.8)
+        report.extend(crate::monitor::unregister(facade, instance_id));
     }
     crate::provision::finish(facade, &action_id, &opened, ran, report)
 }
@@ -300,11 +297,18 @@ pub fn stop_container(facade: &EntityFacade, instance_id: &str) -> Result<Option
 }
 
 /// The `docker` host type's remove: the container (on Podman with its secrets), and its volumes, which hold its data,
-/// only when asked. The instance's row stays, with no container.
+/// only when asked. The instance's row stays, with no container. One whose container is gone already goes on, so a
+/// removal that failed after that is finished by asking for it again.
 pub fn remove_container(facade: &EntityFacade, instance_id: &str, remove_volumes: bool) -> Result<(), LibError> {
-    let (row, container) = container_of(facade, instance_id)?;
+    let row = instance(facade, instance_id)?;
+    let container = field(&row, "instanceUuid");
+    if container.is_empty() && !remove_volumes {
+        return Ok(());
+    }
     let host = connect_host(&host_of(facade, &row)?)?;
-    host.remove_container(&container, false)?;
+    if !container.is_empty() {
+        host.remove_container(&container, false)?;
+    }
     if remove_volumes {
         for volume in rows(facade, INSTANCE_VOLUME, "appInstanceId", instance_id)? {
             let name = field(&volume, "volumeName");

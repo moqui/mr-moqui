@@ -18,7 +18,7 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
 ## What is recorded
 
 - **Request spans.** Every HTTP request gets a SERVER root span, whatever the sampling: route, status, user, visitor,
-  visit, client address, redacted query, sizes and time to first byte (for a screen sent as it renders, the moment its head went: [Screen output](../ui/Screen-Output.md)). The Visit screens and the Monitor Traces screen
+  visit, client address (`hidden` with `logging@client-address` `false`), redacted query, sizes and time to first byte (for a screen sent as it renders, the moment its head went: [Screen output](../ui/Screen-Output.md)). The Visit screens and the Monitor Traces screen
   read these. Each request is its own trace; a qvt page sends its own trace id as `X-Moqui-Page-Trace` and the root
   records it as `moqui.page.trace_id`.
 - **Artifact spans.** A span per screen, transition, service, REST path, LLM call and (off by default) entity frame,
@@ -302,7 +302,8 @@ alert state changes and notes.
 - CI posts JSON to `POST /v1/annotations` with an ingest key: `time` (default now), optional `timeEnd`, `source`
   (`deploy`, `config`, `release` or `user`), `text`, `tags`, and optionally `serviceName`, `instanceId`, `version`,
   `revision`, `dashboardId` and `panelId`. A `release` of this server's own service is refused: the server records its
-  own releases at start. Received telemetry that names this server's own `service.name` is stored as
+  own releases at start. An `instanceId` that is an instance this server manages is taken only with that instance's own
+  key, as its telemetry is. Received telemetry that names this server's own `service.name` is stored as
   `<name> (received)`, another service, so a sender cannot move the local service's regressions or releases.
 - A signed-in user or a script with a login key can post the same to `/rest/s1/moqui/monitor/annotations`.
 - Dashboards › Annotations lists them and adds notes by hand.

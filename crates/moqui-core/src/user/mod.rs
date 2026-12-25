@@ -77,7 +77,8 @@ pub use login::stamp_value;
 pub use login::LAST_AUTH;
 pub use login::RENEWED_MARK;
 pub use login::{
-    account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed, username_account_closed,
+    account_may_sign_in, account_open, closed_accounts, session_user_stands, user_account_closed,
+    username_account_closed,
 };
 pub use login::{app_password_key, credential_user, APP_PASSWORD_SCOPES};
 pub use login::{
@@ -115,7 +116,7 @@ pub use session::{
     bind, csrf_token, current_user_id, current_username, end_marked_sessions, end_request, end_user_sessions,
     end_user_visit, error_parameters, flash_messages, format_session_cookie, format_visitor_cookie, http_log_identity,
     invalidate, is_anonymous, live_session_user_id, locale, mark_only_reads, picture_mark, presenter_mark_of,
-    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name,
+    saved_parameters, screen_history, session_attribute_values, session_attributes, session_cookie_name, session_key,
     set_current_log_actor, set_session_attribute, set_session_attribute_json, time_zone, try_current_log_actor,
     verify_session_cookie, visit_id, visitor_cookie_name, visitor_id, with_session_in_use, HttpLogIdentity,
     SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, VISITOR_COOKIE_NAME,

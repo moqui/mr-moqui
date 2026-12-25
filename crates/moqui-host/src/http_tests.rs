@@ -92,6 +92,7 @@ async fn a_screen_request_has_a_root_span_with_identity_and_health_is_independen
                 telemetry: Arc::clone(&telemetry),
                 token_routes: Arc::new(Arc::default),
                 all_query_values: Arc::new(|| false),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -151,6 +152,75 @@ async fn a_screen_request_has_a_root_span_with_identity_and_health_is_independen
     telemetry.shutdown();
 }
 
+/// With `logging@client-address` false the root span of a request has no address of its client, in the attribute or in the
+/// message of a refusal that names it.
+#[cfg(feature = "telemetry")]
+#[tokio::test]
+async fn a_request_root_keeps_no_client_address_where_none_is_kept() {
+    use moqui_core::{
+        entity::document::Document,
+        telemetry::{Exporter, Resource, Telemetry},
+    };
+    use moqui_lib::{error::Error, object::Value};
+    use tower::ServiceExt as _;
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<Document>>);
+    impl Exporter for Capture {
+        fn export(&self, index: &str, documents: Vec<Document>) -> Result<usize, Error> {
+            let count = documents.len();
+            if index == "otel_spans" {
+                self.0.lock().unwrap().extend(documents);
+            }
+            Ok(count)
+        }
+    }
+    let span_of = |hide_addresses: fn() -> bool| async move {
+        let exporter = Arc::new(Capture::default());
+        let telemetry = Arc::new(Telemetry::from_conf(
+            "<moqui-conf><telemetry sample-ratio=\"1\" root-sample-ratio=\"1\" export-interval=\"10\"/></moqui-conf>",
+            Resource::default(),
+        ));
+        telemetry.set_exporter(exporter.clone());
+        let refused = || async {
+            let mut identity = super::LoggedIdentity::default();
+            let message = "ada may not sign in from 203.0.113.77";
+            identity
+                .attributes
+                .insert("exception.message".into(), Value::string(message));
+            let mut response = axum::response::Response::new(axum::body::Body::from("no"));
+            response.extensions_mut().insert(identity);
+            response
+        };
+        let state = super::RequestTelemetry {
+            telemetry: Arc::clone(&telemetry),
+            token_routes: Arc::new(Arc::default),
+            all_query_values: Arc::new(|| false),
+            hide_addresses,
+        };
+        let app = Router::new()
+            .route("/screen", get(refused))
+            .layer(axum::middleware::from_fn_with_state(state, super::log_http));
+        let peer: std::net::IpAddr = "203.0.113.77".parse().unwrap();
+        let request = Request::builder()
+            .uri("/screen")
+            .extension(super::ClientAddr(peer))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        app.oneshot(request).await.unwrap();
+        telemetry.flush();
+        let span = exporter.0.lock().unwrap().first().cloned().expect("root span");
+        telemetry.shutdown();
+        span
+    };
+    let kept = span_of(|| false).await;
+    assert_eq!(kept["client.address"].as_str(), Some("203.0.113.77"));
+    let hidden = span_of(|| true).await;
+    assert_eq!(hidden["client.address"].as_str(), Some("hidden"));
+    let text = format!("{hidden:?}");
+    assert!(text.contains("ada may not sign in from hidden"), "{text}");
+    assert!(!text.contains("203.0.113.77"), "{text}");
+}
+
 /// A token route's token is its credential: the request root records `/i/:token/...` for its path, and for a Referer
 /// and a sign-in step's `returnTo` that hold one; a path under no route is kept.
 #[cfg(feature = "telemetry")]
@@ -203,6 +273,7 @@ async fn a_token_routes_token_stays_out_of_the_request_root() {
                 token_routes: Arc::new(move || Arc::clone(&redaction)),
                 // every query value kept, so a token in one is seen taken out (the default keeps none of these)
                 all_query_values: Arc::new(|| true),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -342,6 +413,7 @@ async fn request_roots_keep_real_errors_and_name_the_page_without_joining_its_tr
                 telemetry: Arc::clone(&telemetry),
                 token_routes: Arc::new(Arc::default),
                 all_query_values: Arc::new(|| false),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -465,6 +537,7 @@ async fn streamed_request_roots_finish_on_consumption_failure_or_cancellation() 
                 telemetry: telemetry.clone(),
                 token_routes: Arc::new(Arc::default),
                 all_query_values: Arc::new(|| false),
+                hide_addresses: || false,
             },
             super::log_http,
         ));

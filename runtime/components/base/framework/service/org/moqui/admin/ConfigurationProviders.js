@@ -269,9 +269,10 @@ function groupOptions() {
         .sort((a, b) => a.label.localeCompare(b.label))
 }
 // The accounts the provider signs in (an external identity it is named on, UserAccount.externalAuthFlowId, or one that
-// names no provider yet, which the first provider to sign in with its id takes) that hold access beyond the actor's: in a
-// privileged group the actor is not in, or in a group granting a sealed permission the actor lacks. Whoever enables a
-// provider decides who signs in as them. An account another provider is named on is not this provider's: the sign-in
+// names no provider yet, which the first provider to sign in with its id takes) that hold access beyond the actor's, by the
+// one rule for acting as another account (ec.user.heldBeyond: a privileged group the actor is not in, protected organization
+// access, a group only others assign, a sealed permission the actor lacks). Whoever enables a provider decides who signs in as
+// them. An account another provider is named on is not this provider's: the sign-in
 // never finds it (crates/moqui-core/src/service/sso.rs).
 function linkedBeyond(authFlowId) {
     const linked = new Set(
@@ -284,21 +285,28 @@ function linkedBeyond(authFlowId) {
             .filter(row => !!text(row.externalUserId) && (!text(row.externalAuthFlowId) || row.externalAuthFlowId === authFlowId))
             .map(row => row.userId)
     )
-    if (!linked.size) return 0
-    const groupIds = new Set(Array.from(access.privilegedIds()).filter(groupId => !ec.user.isInGroup(groupId)))
-    const lacking = Array.from(access.sealedIds()).filter(permission => !has(permission))
-    if (lacking.length)
-        for (const grant of Array.from(
-            find("moqui.security.UserGroupPermission").condition("userPermissionId", "in", lacking).list()
+    const userIds = Array.from(linked)
+    const groupsOf = new Map()
+    for (let from = 0; from < userIds.length; from += 1000)
+        for (const member of Array.from(
+            find("moqui.security.UserGroupMember")
+                .condition("userId", "in", userIds.slice(from, from + 1000))
+                .selectField("userId,userGroupId,fromDate,thruDate")
+                .list()
         ))
-            if (access.current(grant)) groupIds.add(grant.userGroupId)
-    if (!groupIds.size) return 0
-    const beyond = new Set()
-    for (const member of Array.from(
-        find("moqui.security.UserGroupMember").condition("userGroupId", "in", Array.from(groupIds)).list()
-    ))
-        if (access.open(member) && linked.has(member.userId)) beyond.add(member.userId)
-    return beyond.size
+            if (access.open(member)) {
+                if (!groupsOf.has(member.userId)) groupsOf.set(member.userId, new Set())
+                groupsOf.get(member.userId).add(member.userGroupId)
+            }
+    // the answer goes by the account's groups alone: asked once for the accounts in the same ones
+    const answers = new Map()
+    let beyond = 0
+    for (const [userId, groupIds] of groupsOf) {
+        const key = Array.from(groupIds).sort().join(" ")
+        if (!answers.has(key)) answers.set(key, !!ec.user.heldBeyond(userId))
+        if (answers.get(key)) beyond++
+    }
+    return beyond
 }
 
 // ===== find#IdentityProviders =====
@@ -648,7 +656,7 @@ function storeIdentityProvider(p) {
                 "HELD_BEYOND",
                 beyond +
                     (beyond === 1 ? " account that signs" : " accounts that sign") +
-                    " in through this provider hold access you do not (a privileged group you are not in, or a sealed permission): an instance administrator enables this provider",
+                    " in through this provider hold access you could not give (a privileged group you are not in, protected access, a group only others assign, or a sealed permission): an instance administrator enables this provider",
                 {authFlowId, revision}
             )
         enabledAfter = true
