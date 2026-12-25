@@ -220,7 +220,11 @@ class AutofillActivity : Activity() {
         if (answer.has("error")) { note.text = answer.optString("error"); return }
         if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
         val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
-        note.text = getString(R.string.autofill_save) + (site?.let { " for $it" } ?: "")
+        note.text = getString(R.string.autofill_save) + (site?.let { " for $it" } ?: "") + when (answer.optString("connection")) {
+            "http" -> "\n" + getString(R.string.autofill_connection_http)
+            "unknown" -> "\n" + getString(R.string.autofill_save_unknown)
+            else -> ""
+        }
         nameField?.takeIf { it.text.isNullOrBlank() }?.setText(defaultName(site))
         val typed = saving?.username ?: ""
         val items = answer.optJSONArray("items")

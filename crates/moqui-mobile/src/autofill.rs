@@ -404,8 +404,9 @@ impl Save {
     }
 }
 
-/// The website or app a sign-in saved from a request is for: a known browser's site as `https://<site>` (`http` when
-/// the browser said so), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. A known browser that names
+/// The website or app a sign-in saved from a request is for: a known browser's site as `https://<site>` or
+/// `http://<site>`, as the browser said; empty when it did not say which (the save screen tells the person, who adds the
+/// address to the item once they checked it), or the app itself as `androidapp://<package>#sha256=<fingerprint>`. A known browser that names
 /// no site, or a site that is not a host name, is refused: the sign-in would be saved for the browser.
 pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
     if let Some(site) = request.site() {
@@ -416,11 +417,10 @@ pub(crate) fn save_uri(request: &Request) -> Result<String, String> {
         if !host_name {
             return Err("The browser named a site that is not a host name".to_string());
         }
-        let scheme = match request.web_scheme.as_deref() {
-            Some("http") => "http",
-            _ => "https",
-        };
-        return Ok(format!("{scheme}://{site}"));
+        return Ok(match request.web_scheme.as_deref() {
+            Some(scheme) => format!("{scheme}://{site}"),
+            None => String::new(),
+        });
     }
     // a known browser by its signature, naming no site: never the browser's own sign-in
     if moqui_vault::fill::app::trusted_web_domain(&request.package, &request.certificates, Some("site")).is_some() {

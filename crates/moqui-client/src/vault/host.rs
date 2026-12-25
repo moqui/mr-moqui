@@ -328,6 +328,7 @@ pub struct NewLogin {
     pub name: String,
     pub username: String,
     pub password: Zeroizing<String>,
+    /// The site it is for; empty for none, which the user adds to the item themselves.
     pub origin: String,
 }
 
@@ -1099,7 +1100,7 @@ impl Vaults {
         let item_id = format!("i-{}", moqui_vault::text::hex(&bytes));
         let mut value = json!({ "v": 1, "type": "login", "name": sign_in.name, "fields": {
                                     "username": sign_in.username, "password": sign_in.password.as_str() },
-                                "uris": [site_entry(&sign_in.origin)] });
+                                "uris": if sign_in.origin.is_empty() { json!([]) } else { json!([site_entry(&sign_in.origin)]) } });
         let body = Zeroizing::new(moqui_vault::ops::shapes::to_text(&value));
         // the body's value cleared once it is text, as the text is when it goes
         moqui_vault::ops::shapes::scrub(&mut value);

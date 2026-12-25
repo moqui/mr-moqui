@@ -118,6 +118,11 @@ fn a_saved_sign_in_is_for_a_known_browsers_site_or_the_app_itself() {
         .as_deref(),
         Ok("http://intranet.example")
     );
+    // a browser that does not say the scheme: the site is not taken for an https one
+    assert_eq!(
+        save_uri(&request("com.android.chrome", CHROME, Some("bank.example"), None)).as_deref(),
+        Ok("")
+    );
     // a browser that names no site, or a site that is not a host name: never saved for the browser
     assert!(save_uri(&request("com.android.chrome", CHROME, None, None)).is_err());
     assert!(save_uri(&request(
