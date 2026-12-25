@@ -235,12 +235,19 @@ fn replace_open(
         .and_then(|members| members.iter().find(|m| text(m, "user_id").starts_with("recovery:")))
         .map(|m| text(m, "user_id"))
         .ok_or_else(|| Error::new("This vault has no recovery key to replace: moqui vault recovery on"))?;
+    // who left the vault goes with this rotation too
+    let gone = |user: &str| {
+        user == old
+            || vault["leftUserIds"]
+                .as_array()
+                .is_some_and(|left| left.iter().any(|id| id.as_str() == Some(user)))
+    };
     let mut members: Vec<Value> = latest["members"]
         .as_array()
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|m| text(m, "user_id") != old)
+        .filter(|m| !gone(&text(m, "user_id")))
         .collect();
     members.push(member);
     let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;

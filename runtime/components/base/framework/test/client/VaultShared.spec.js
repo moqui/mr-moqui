@@ -213,3 +213,18 @@ feature("a removed member gets no wrap, a write at the old key version is refuse
         events.includes("VeItemUpdated")
     }
 })
+
+feature("a member who leaves is given nothing of the vault any more, and the others see that they left", {
+    when() {
+        const { a, c } = users
+        const left = api(c, "POST", `/vaults/${vaultId}/leave`, {})
+        return { left, after: api(c, "GET", `/vaults/${vaultId}`), kept: api(a, "GET", `/vaults/${vaultId}`), userId: c.userId }
+    },
+    then({ left, after, kept, userId }) {
+        left.vaultId == vaultId
+        refused(after, "No vault")
+        kept.leftUserIds.length == 1
+        kept.leftUserIds[0] == userId
+        !kept.memberList.some(m => m.userId == userId)
+    }
+})

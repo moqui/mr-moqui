@@ -69,6 +69,7 @@ Usage: moqui vault --server URL --user USERNAME <command>
                             As a manager: list a new recovery key in place of a used one (rotates the vault key)
   export-open FILE [--item ID]
                             Open an encrypted export file (Commons › Vault) here, with its password: no server
+  leave <vaultId>           Give up your access to a shared vault: its managers are told to remove you
   forget-seen <vaultId>     After the server was restored from a backup: forget what this client has seen of a vault
   leases [--vault ID]       Leases waiting for your approval and those you asked for, or one vault's leases
   approve <leaseId>         Show what a lease names and approve it here, with your personal key
@@ -146,6 +147,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
         ["open", vault_id] => open(&mut remote, &mut client, vault_id, &item),
         ["codes", vault_id] => codes(&mut remote, &mut client, vault_id, watch),
         ["recovery", rest @ ..] => recovery::dispatch(&mut remote, &mut client, &user, rest),
+        ["leave", vault_id] => leave(&mut remote, vault_id),
         ["leases"] => leases(&mut remote, &vault),
         ["approve", lease_id] => approve(&mut remote, &mut client, lease_id),
         ["shares"] => managed::shares(&mut remote, &mut client, &vault),
@@ -431,6 +433,23 @@ fn open_item(
         state.raise_item(server, &vault_id, &item_id, revision);
     }
     Ok(opened)
+}
+
+/// `leave <vaultId>`: on the person's yes, their access to a shared vault given up, and what this client remembers of it.
+fn leave(remote: &mut Remote, vault_id: &str) -> Result<(), Error> {
+    println!("You can no longer open {} after this, on any device.", shown(vault_id));
+    let yes = ask("Leave this vault? [y/N]", false)?;
+    if !matches!(yes.trim(), "y" | "Y" | "yes") {
+        return Err(Error::new("You did not leave it"));
+    }
+    remote.post(&format!("/vaults/{}/leave", segment(vault_id)), &json!({}))?;
+    let path = state::state_file()?;
+    let mut state = state::State::read(&path);
+    if state.forget(remote.base(), vault_id) {
+        state.write(&path)?;
+    }
+    println!("You left it. Its managers were told to remove you from its members and to change what you knew.");
+    Ok(())
 }
 
 /// `forget-seen <vaultId>`: on the person's yes, what this client remembers of the vault goes, so the older copy a

@@ -220,6 +220,9 @@ fn start_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     let Some(listed) = people(&latest).find(|m| m.user_id == *subject) else {
         return Err(fail(format!("{subject} is not a member of this vault")));
     };
+    if crate::members::left_people(facade, &vault, &latest)?.contains(subject) {
+        return Err(fail(format!("{subject} left this vault: its manager adds them again")));
+    }
     let active = active_key(facade, subject)?
         .filter(|row| field(row, "personalKeyId") == session.subject_key_id)
         .ok_or_else(|| fail(format!("The key named for {subject} is not their active personal key")))?;
@@ -277,6 +280,7 @@ fn start_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         },
     )?;
     notify_members(
+        facade,
         &latest,
         &session.vault_id,
         subject,
@@ -537,6 +541,9 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
             "The session's new key is no longer {subject}'s active key"
         )));
     }
+    if crate::members::left_people(facade, &vault, &latest)?.contains(subject) {
+        return Err(fail(format!("{subject} left this vault: its manager adds them again")));
+    }
     // each person once, on both sides, so the member's old key is gone (the chain checks it too)
     let people: BTreeSet<&str> = entry.members.iter().map(|m| m.user_id.as_str()).collect();
     let before: BTreeSet<&str> = latest.members.iter().map(|m| m.user_id.as_str()).collect();
@@ -649,6 +656,7 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
         },
     )?;
     notify_members(
+        facade,
         &entry,
         &vault_id,
         subject,

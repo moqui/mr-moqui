@@ -357,8 +357,8 @@ fn list_vaults(_params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("vaultList", Value::List(listed))]))
 }
 
-/// `get#Vault`: to a member (or a single-secret vault's owner): the vault, its member-list chain and current members,
-/// and the caller's own wraps of every key version they hold; a single-secret vault's wrapped key to its owner.
+/// `get#Vault`: to a member (or a single-secret vault's owner): the vault, its member-list chain and current members, who
+/// left it and is still in the member list (`leftUserIds`), and the caller's own wraps of every key version they hold; a single-secret vault's wrapped key to its owner.
 fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -390,15 +390,21 @@ fn get_vault(params: &Params, facade: &EntityFacade) -> Out {
             Value::Map(map)
         })
         .collect();
-    let entries: Vec<Json> = chain_entries(facade, &vault_id)?
-        .iter()
-        .map(moqui_vault::ops::shapes::key_version_json)
-        .collect();
+    let chain = chain_entries(facade, &vault_id)?;
+    let left = match chain.last() {
+        Some(latest) => crate::members::left_people(facade, &vault, latest)?,
+        None => BTreeSet::new(),
+    };
+    let entries: Vec<Json> = chain.iter().map(moqui_vault::ops::shapes::key_version_json).collect();
     let secret_wrap: Json = serde_json::from_str(&field(&vault, "secretWrap")).unwrap_or(Json::Null);
     Ok(out([
         ("vault", vault_json(&vault, &role, item_count(facade, &vault_id)?)),
         ("entries", value(&Json::Array(entries))),
         ("memberList", Value::List(member_list)),
+        (
+            "leftUserIds",
+            Value::List(left.into_iter().map(Value::string).collect()),
+        ),
         ("wraps", my_wraps(facade, &vault_id, &me)?),
         ("secretWrap", value(&secret_wrap)),
         // an operational vault's deposit key: its client checks the signature on each open (§3.2)

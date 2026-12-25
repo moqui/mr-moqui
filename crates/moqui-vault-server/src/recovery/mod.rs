@@ -63,6 +63,9 @@ const VAULT_RECOVERY: &str = "VAULT_RECOVERY";
 /// The notification topic of a recovery's start and end, to every member of the vault.
 const TOPIC: &str = "VaultRecovery";
 
+/// The notification topic of a member who left a vault, to its managers.
+const MEMBER_TOPIC: &str = "VaultMember";
+
 /// Refuses a caller without `VAULT_RECOVERY`, or whose sign-in is not recent (`require#RecentAuth`'s rule): what every
 /// holder's step of a recovery needs.
 pub(crate) fn require_holder_rights() -> Result<(), LibError> {
@@ -282,15 +285,42 @@ pub(crate) fn forget_vault(facade: &EntityFacade, vault_id: &str) -> Result<(), 
     Ok(())
 }
 
-/// Tells every person of a vault's member list about a recovery: a notification persisted in the transaction of the
+/// Tells `managers` of a vault about a member of it: a notification persisted in the transaction of the change, as
+/// [`notify_members`].
+pub(crate) fn tell_managers(
+    managers: std::collections::BTreeSet<String>,
+    vault_id: &str,
+    subject_user_id: &str,
+    title: &str,
+) -> Result<(), LibError> {
+    let mut message = moqui_lib::object::ValueMap::default();
+    message.insert("vaultId".to_string(), Value::string(vault_id));
+    message.insert("subjectUserId".to_string(), Value::string(subject_user_id));
+    moqui_core::notify::NotificationMessage::new()
+        .topic(MEMBER_TOPIC)
+        .user_ids(managers)
+        .title(title)
+        .message_map(message)
+        .persist(true)
+        .send()
+        .map_err(|err| fail(format!("The notice to the vault's managers: {}", err.message())))
+}
+
+/// Tells every person of a vault's member list, but who left it, about a recovery: a notification persisted in the transaction of the
 /// change, so a recovery whose notice cannot be written does not happen, and sent to them only once it commits.
 pub(crate) fn notify_members(
+    facade: &EntityFacade,
     entry: &KeyVersion,
     vault_id: &str,
     subject_user_id: &str,
     title: &str,
 ) -> Result<(), LibError> {
-    let users: Vec<String> = people(entry).map(|m| m.user_id.clone()).collect();
+    let vault = crate::common::vault_row(facade, vault_id, false)?;
+    let left = crate::members::left_people(facade, &vault, entry)?;
+    let users: Vec<String> = people(entry)
+        .map(|m| m.user_id.clone())
+        .filter(|user_id| !left.contains(user_id))
+        .collect();
     let mut message = moqui_lib::object::ValueMap::default();
     message.insert("vaultId".to_string(), Value::string(vault_id));
     message.insert("subjectUserId".to_string(), Value::string(subject_user_id));

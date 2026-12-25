@@ -547,3 +547,76 @@ fn a_demoted_owners_vault_goes_to_the_manager_who_demoted_them() {
     let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
     assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
 }
+
+/// The vault notices of `user`, by their titles.
+fn notices(facade: &EntityFacade, user: &str) -> Vec<String> {
+    sys(|| {
+        let find = |entity: &str| facade.find(&format!("moqui.security.user.{entity}")).unwrap();
+        find("NotificationMessageUser")
+            .eq("userId", Value::string(user))
+            .list()
+            .unwrap()
+            .iter()
+            .filter_map(|row| {
+                find("NotificationMessage")
+                    .eq(
+                        "notificationMessageId",
+                        row.get("notificationMessageId").cloned().unwrap_or(Value::Null),
+                    )
+                    .eq("topic", Value::string("VaultMember"))
+                    .one()
+                    .unwrap()
+            })
+            .map(|row| super::super::common::field(&row, "titleText"))
+            .collect()
+    })
+}
+
+/// A member who leaves has nothing of the vault at once and its managers are told; the owner and the last manager
+/// cannot. The next removal takes them out of the signed list, and no other change is made before it.
+#[test]
+fn a_member_leaves_and_a_managers_removal_follows() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let mut carol = Client::new(&facade, "carol");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "write"), (&mut carol, "read")]);
+    let body = json!({ "v": 1, "type": "note", "name": "one", "fields": {} });
+    add_item(&mut alice, &vault_id, 1, &body);
+    let leave = |user: &str| {
+        strong_login(user, 0);
+        call("leave#Vault", json!({ "vaultId": vault_id }))
+    };
+    let owner = leave("alice").unwrap_err();
+    assert!(owner.contains("You own this vault"), "{owner}");
+
+    leave("bob").unwrap();
+    assert!(bob
+        .call("get#Vault", json!({ "vaultId": vault_id }))
+        .unwrap_err()
+        .contains("No vault"));
+    assert_eq!(bob.call("list#Vaults", json!({})).unwrap()["vaultList"], json!([]));
+    assert!(leave("bob").unwrap_err().contains("No vault"));
+    let told = notices(&facade, "alice");
+    assert!(told.len() == 1 && told[0].contains("bob Example left"), "{told:?}");
+    assert!(notices(&facade, "carol").is_empty());
+    let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["leftUserIds"], json!(["bob"]));
+
+    // a new key whose list still names bob is refused; the removal of another member takes him out too
+    let mut kept = rotation(&mut alice, &vault_id, "carol");
+    assert!(alice
+        .call("remove#VaultMember", kept.clone())
+        .unwrap_err()
+        .contains("bob left this vault"));
+    kept["userId"] = json!("bob");
+    reopen(&mut alice);
+    open_vault(&mut alice, &vault_id).unwrap();
+    let removal = rotation(&mut alice, &vault_id, "bob");
+    alice.call("remove#VaultMember", removal).unwrap();
+    let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["leftUserIds"], json!([]));
+    open_vault(&mut carol, &vault_id).unwrap();
+    assert!(event_kinds(&alice, &vault_id).contains(&"VeMemberLeft".to_string()));
+}

@@ -40,6 +40,12 @@ desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these serv
   until they open the new version. Your client accepts a key version only through the chain of member lists, each
   signed by a manager of the one before, back to a signer whose key you checked, and `moqui vault` remembers the
   highest version and member list it accepted, so a server that hands back an older one is refused.
+- **Leaving.** A member may leave a shared vault themselves (`leave#Vault`, *Leave the vault* on its page,
+  `moqui vault leave`): their wraps are deleted at once, so no device of theirs is given anything of it again, and the
+  apps forget its key at their next look. Only a manager signs a member list and makes a new key, so the managers are
+  told to remove them there, which rotates the key as any removal does, and to change what they knew at its source. Until
+  then the page shows them as having left. The owner of a personal vault and the last manager cannot leave: they delete
+  the vault or make another person its manager first.
 - **Deliveries.** A value sealed to one person's key and signed by its sender. Only the recipient lists and files it,
   and their client checks the signature against a key they checked first. Filing takes it off the list and deletes a
   user's sealed value, which is in the vault then; the record of who sent it stays, and so does an instance's share.

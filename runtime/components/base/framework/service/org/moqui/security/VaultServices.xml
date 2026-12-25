@@ -173,7 +173,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Vault" type="rust" location="moqui_vault_server::vaults::get_vault">
         <description>To a member (or a single-secret vault's owner): the vault, its member-list chain (entries, oldest
-            first, in the vault crate's shape), its current members and roles, the caller's own wraps of every key version
+            first, in the vault crate's shape), its current members and roles, who left and is still in the member list
+            until a removal (leftUserIds), the caller's own wraps of every key version
             they hold (wraps), a single-secret vault's wrapped key (secretWrap), and an operational vault's deposit key
             (deposit, the vault crate's shape, whose signature the client checks on each open, and its private half
             wrapped by the vault key, depositWrappedPrivate). Anyone else is told there is no such vault.</description>
@@ -182,6 +183,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="vault" type="Map"/>
             <parameter name="entries" type="List"/>
             <parameter name="memberList" type="List"/>
+            <parameter name="leftUserIds" type="List"/>
             <parameter name="wraps" type="List"/>
             <parameter name="secretWrap" type="Map"/>
             <parameter name="deposit" type="Map"/>
@@ -361,13 +363,24 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="revision" type="Long"/></out-parameters>
     </service>
+    <service verb="leave" noun="Vault" type="rust" location="moqui_vault_server::members::leave_vault">
+        <description>The caller gives up their access to a shared vault: their wraps of its key are deleted, so nothing of it
+            is given to them from then on, on any device. The signed member list names them until a manager removes them
+            (remove#VaultMember), which gives the vault a new key; the managers are told to, and to change what the person
+            knew at its source, and get#Vault names who left (leftUserIds). Refused for a single-secret vault, a personal
+            vault's owner, the last manager, and an operational vault it would leave with neither recovery nor two members.
+            Needs a recent sign-in. An event.</description>
+        <in-parameters><parameter name="vaultId" required="true"/></in-parameters>
+        <out-parameters><parameter name="vaultId"/></out-parameters>
+    </service>
     <service verb="remove" noun="VaultMember" type="rust" location="moqui_vault_server::members::remove_vault_member">
         <description>A manager removes another member (userId) and rotates the vault key, all in one transaction that names
             the vault revision it was made from (expectedRevision): revision 1 of the next key version without the member
             (entry), every item key rewrapped under it (itemKeys: item_id, wrapped_item_key), every remaining member's wrap
             remade (memberWraps). The removed member's wraps are deleted, and a write at the old version is refused from
             then on; the others' earlier wraps stay until they open the new version (ack#VaultKeyVersion). Removing the
-            recovery key's member turns recovery off; listing a new recovery key in the same rotation replaces it (after
+            recovery key's member turns recovery off; who left the vault (leave#Vault) goes with any removal, and is not
+            in the new list; listing a new recovery key in the same rotation replaces it (after
             a recovery used it). A vault keeps a manager, and an operational vault recovery on or two
             members. An operational vault takes the new version's
             deposit key the rotation made (deposit, depositWrappedPrivate, signed by the caller), else its deposit key is
