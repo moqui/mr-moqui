@@ -1289,7 +1289,8 @@ along with this software (see the LICENSE.md file). If not, see
             an item that is not a file or a stream fails. conflictPolicy for a name already there: replace (the storage
             keeps the replaced version), keepBoth (the new file gets "name (2).ext"), or skip. Refused whole when the drive
             would pass its quota. uploadedList has each file's name, path and outcome (created, replaced, renamed,
-            skipped, failed with error). With media@variants-at-upload, the video and audio files written are probed and
+            skipped, failed with error); on a records drive, below the manage level, a file whose path is not in the folder map or
+            is in a record the user may not see fails. With media@variants-at-upload, the video and audio files written are probed and
             given their web variant on a service worker once it commits (make#DriveMediaVariant, one call a file), never
             waited for. Edit
             permission, or an upload-only share (then names never replace).</description>
@@ -1334,6 +1335,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!access.canWrite) conflictPolicy = 'keepBoth'
             const drive = access.drive
             const root = drive.rootLocation.replace(/\/+$/, '')
+            const reach = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(driveId, access)
             const known = {}
             const entriesOf = (folder) => {
                 if (!known[folder]) {
@@ -1375,6 +1377,10 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 let full = path ? `${path}/${relative}` : relative
+                if (!reach.mayWrite(full)) {
+                    uploadedList.push({name: given ?? null, path: null, outcome: 'failed', error: 'not permitted'})
+                    return
+                }
                 const slash = full.lastIndexOf('/')
                 const folder = slash > 0 ? full.slice(0, slash) : ''
                 let name = full.slice(slash + 1)
@@ -1708,6 +1714,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this folder')); return }
             const root = access.drive.rootLocation.replace(/\/+$/, '')
             const target = path ? `${path}/${folderName}` : folderName
+            if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(driveId, access).mayWrite(target)) {
+                ec.message.addError(ec.l10n.localize('You may not change this folder')); return
+            }
             if (ec.resource.getLastChange(`${root}/${target}`) != null) { ec.message.addError(ec.l10n.localize('Something by that name is already there')); return }
             const result = ec.resource.makeChangeSet(root).mkdir(target).commit(`Create folder ${target}`)
             if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
@@ -1798,7 +1807,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="rename" noun="Resource">
-        <description>Rename a file or folder in place; its shares, favorites and tags follow it. Edit permission.</description>
+        <description>Rename a file or folder in place; its shares, favorites and tags follow it. Edit permission. On a records
+            drive a folder of the folder map, and one that has a file or record in it that the user may not see, is a
+            manager's to rename, move, trash, restore or delete for good; so is a change to a path in such a record.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -1820,6 +1831,10 @@ along with this software (see the LICENSE.md file). If not, see
             const slash = path.lastIndexOf('/')
             const target = slash > 0 ? `${path.slice(0, slash)}/${name}` : name
             if (target === path) { newPath = path; return }
+            const reach = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(driveId, access)
+            const isFile = ec.resource.getLastChange(`${root}/${path}`)?.isFile === true
+            if (!reach.mayTake(path, isFile, `${root}/${path}`)) { ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return }
+            if (!reach.mayPut(target, isFile, `${root}/${path}`)) { ec.message.addError(ec.l10n.localize('You may not change this file')); return }
             const result = ec.resource.makeChangeSet(root).move(path, target).commit(`Rename ${path} to ${name}`)
             if (result.failures.length) { ec.message.addError(result.failures[0].error); return }
             newPath = target
@@ -1852,14 +1867,29 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('File not found')); return
             }
             toPath = clean(toPath)
+            const {changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const mapped = 'Only a manager of the drive changes this folder'
             if (toDriveId && toDriveId !== driveId) {
+                // what may not leave the source is not copied: the copy leaves out what the user may not see, the trash takes all
+                const kept = []
+                const leaving = items.filter((raw) => {
+                    const item = clean(raw)
+                    const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
+                    if (!access.drive || access.level < 1) return true
+                    const location = `${access.drive.rootLocation.replace(/\/+$/, '')}/${item}`
+                    const change = ec.resource.getLastChange(location)
+                    if (change == null || changeReach(driveId, access).mayTake(item, change.isFile, location)) return true
+                    kept.push({path: item, outcome: 'failed', error: mapped})
+                    return false
+                })
+                if (!leaving.length) { movedList = kept; return }
                 const copied = ec.service.sync().name('org.moqui.resource.FileServices.copy#Resource').parameters({driveId: driveId,
-                    pathList: items, toDriveId: toDriveId, toPath: toPath, conflictPolicy: conflictPolicy === 'keepBoth' ? 'keepBoth' : 'refuse'}).call()
+                    pathList: leaving, toDriveId: toDriveId, toPath: toPath, conflictPolicy: conflictPolicy === 'keepBoth' ? 'keepBoth' : 'refuse'}).call()
                 if (ec.message.hasError()) return
                 const done = copied.copiedList.filter((row) => row.outcome === 'copied')
                 if (done.length) ec.service.sync().name('org.moqui.resource.FileServices.trash#Resource').parameters({driveId: driveId,
                     pathList: done.map((row) => row.path)}).call()
-                movedList = copied.copiedList.map((row) => Object.assign({}, row, {outcome: row.outcome === 'copied' ? 'moved' : row.outcome}))
+                movedList = copied.copiedList.map((row) => Object.assign({}, row, {outcome: row.outcome === 'copied' ? 'moved' : row.outcome})).concat(kept)
                 return
             }
             const sourceAccess = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: ''}).call()
@@ -1873,11 +1903,14 @@ along with this software (see the LICENSE.md file). If not, see
                 const item = clean(raw)
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
                 const name = item.slice(item.lastIndexOf('/') + 1)
-                if (access.level < 1 || ec.resource.getLastChange(`${root}/${item}`) == null) { movedList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
+                const change = access.level < 1 ? null : ec.resource.getLastChange(`${root}/${item}`)
+                if (change == null) { movedList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
                 if (!access.canWrite || !targetAccess.canWrite) { movedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 let target = toPath ? `${toPath}/${name}` : name
                 if (target === item) { movedList.push({path: item, newPath: item, outcome: 'unchanged'}); continue }
                 if (toPath === item || toPath.startsWith(item + '/')) { movedList.push({path: item, outcome: 'failed', error: 'cannot move a folder into itself'}); continue }
+                if (!changeReach(driveId, access).mayTake(item, change.isFile, `${root}/${item}`)) { movedList.push({path: item, outcome: 'failed', error: mapped}); continue }
+                if (!changeReach(driveId, targetAccess).mayPut(target, change.isFile, `${root}/${item}`)) { movedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 if (taken.has(target) || ec.resource.getLastChange(`${root}/${target}`) != null) {
                     if (conflictPolicy !== 'keepBoth') { movedList.push({path: item, outcome: 'failed', error: 'already exists'}); continue }
                     const dot = name.lastIndexOf('.')
@@ -1922,7 +1955,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="copiedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const {clean, reachable} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const {clean, reachable, changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             copiedList = []
             const items = (pathList ? Array.from(pathList) : (path ? [path] : [])).map((item) => String(item))
             if (!items.length) { ec.message.addError(ec.l10n.localize('Nothing to copy')); return }
@@ -1935,6 +1968,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!targetAccess.drive || targetAccess.level < 1) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             if (!targetAccess.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this folder')); return }
             const targetRoot = targetAccess.drive.rootLocation.replace(/\/+$/, '')
+            const targetReach = changeReach(toDriveId, targetAccess)
             const changeSet = ec.resource.makeChangeSet(targetRoot)
             const taken = new Set()
             // the change set holds what it copies, so the limits are asked before each file is read, not once it is whole:
@@ -1959,6 +1993,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (driveId === toDriveId && (toPath === item || toPath.startsWith(item + '/'))) {
                     copiedList.push({path: item, outcome: 'failed', error: 'cannot copy a folder into itself'}); continue
                 }
+                if (!targetReach.mayPut(target, top.isFile, `${sourceRoot}/${item}`)) { copiedList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 if (taken.has(target) || ec.resource.getLastChange(`${targetRoot}/${target}`) != null) {
                     if (conflictPolicy !== 'keepBoth') { copiedList.push({path: item, outcome: 'failed', error: 'already exists'}); continue }
                     const dot = top.isFile ? name.lastIndexOf('.') : -1
@@ -2034,6 +2069,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="trashList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
+            const {changeReach} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             trashList = []
             const items = (pathList ? Array.from(pathList) : (path ? [path] : [])).map((item) => String(item))
             if (!items.length) { ec.message.addError(ec.l10n.localize('Nothing to trash')); return }
@@ -2051,6 +2087,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const change = access.level >= 1 ? ec.resource.getLastChange(`${root}/${item}`) : null
                 if (change == null) { trashList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
                 if (!access.canWrite) { trashList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
+                if (!changeReach(driveId, access).mayTake(item, change.isFile, `${root}/${item}`)) {
+                    trashList.push({path: item, outcome: 'failed', error: 'Only a manager of the drive changes this folder'}); continue
+                }
                 const trash = ec.entity.makeValue('moqui.resource.ResourceTrash')
                 trash.setSequencedIdPrimary()
                 const name = item.slice(item.lastIndexOf('/') + 1)
@@ -2134,6 +2173,10 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(trash.driveId, access)
+                    .mayTake(trash.path, trash.isDirectory !== 'Y', trash.trashLocation || null)) {
+                ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
+            }
             const restored = ec.service.sync().name('org.moqui.resource.TrashServices.restore#DriveItem').parameter('trashId', trashId)
                     .disableAuthz().call()
             if (!ec.message.hasError()) { driveId = restored?.driveId ?? null; path = restored?.path ?? null }
@@ -2150,6 +2193,10 @@ along with this software (see the LICENSE.md file). If not, see
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: trash.driveId, path: trash.path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
             if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(trash.driveId, access)
+                    .mayTake(trash.path, trash.isDirectory !== 'Y', trash.trashLocation || null)) {
+                ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
+            }
             const root = access.drive.rootLocation.replace(/\/+$/, '')
             if (!root.startsWith('git:') && trash.trashLocation && String(trash.trashLocation).startsWith(root + '/')) {
                 const from = String(trash.trashLocation).slice(root.length + 1)

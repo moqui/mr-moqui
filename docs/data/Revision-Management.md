@@ -357,7 +357,11 @@ value no record folder is reached (logged once), only the map. A path outside th
 "not found"; so is a record the user may not see, through a share too, for reads and writes alike. A hook that answers
 `fileRule` for a record keeps some of its files from some who see the record: it is asked again with `recordFile`, the
 file or folder in the record's own folder that the path goes through, and one it does not answer visible is not found
-either. Managers (the owner,
+either. A change is asked about each path it reaches, not only the one it names: an upload's file names with folders in
+them, a new folder, the place an item is moved, renamed or copied to, and what is in a folder that is renamed, moved,
+trashed, restored or deleted for good. Below the manage level a file of an upload that would land elsewhere fails by itself,
+and a folder of the map, or one with something in it that the user may not see, stays as it is ("Only a manager of the
+drive changes this folder"; `changeReach` in `resource/DrivePaths.js`). Managers (the owner,
 `RdpManage`) and internal work reach every path. `get#DriveAccess` and `get#ResourceInfo` give `recordList`, the records
 of the path, innermost first.
 
