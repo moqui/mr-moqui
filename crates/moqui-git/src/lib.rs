@@ -64,6 +64,7 @@ pub(crate) mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+pub(crate) mod watched;
 
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {

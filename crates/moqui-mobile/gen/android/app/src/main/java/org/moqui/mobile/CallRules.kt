@@ -13,6 +13,10 @@ object CallRules {
      *  this account's...), so the phone is not left "in a call". */
     const val JOIN_WATCHDOG_MS = 30_000L
 
+    /** The same while the page's question for the camera or the microphone is open (Android asks for the unlock first
+     *  on a locked phone): the person has this long to answer it. */
+    const val ASK_WATCHDOG_MS = 120_000L
+
     /** How long a call's end is remembered, for a `ringEnded` that comes before its ring. */
     const val ENDED_MEMORY_MS = 120_000L
 
@@ -38,9 +42,54 @@ object CallRules {
         else -> reason != "answered"
     }
 
-    /** Whether an answered call the page has not joined is given up at [now]. */
-    fun watchdogEnds(answered: Boolean, joined: Boolean, answeredAt: Long, now: Long): Boolean =
-        answered && !joined && now - answeredAt >= JOIN_WATCHDOG_MS
+    /** How long an answered call may wait for its page to join, by whether a question to the person is open. */
+    fun joinWait(asking: Boolean): Long = if (asking) ASK_WATCHDOG_MS else JOIN_WATCHDOG_MS
+
+    /** Whether an answered call the page has not joined is given up at [now] ([asking]: [joinWait]). */
+    fun watchdogEnds(answered: Boolean, joined: Boolean, answeredAt: Long, now: Long, asking: Boolean = false): Boolean =
+        answered && !joined && now - answeredAt >= joinWait(asking)
+
+    /** What an Answer does once Android's question for the camera or the microphone is answered ([afterAsked]). */
+    enum class Asked { ANSWER, ANSWER_SOUND, OVER, RING }
+
+    /**
+     * After the question an Answer asked: the call it was pressed for is answered by itself while it [rings] (with
+     * sound alone when a [video] call's camera was refused), the person is told when the call was over by then, and a
+     * question Android took back ([cancelled]: nobody answered it) leaves the ring as it was.
+     */
+    fun afterAsked(rings: Boolean, cancelled: Boolean, video: Boolean, cameraAllowed: Boolean): Asked = when {
+        !rings -> Asked.OVER
+        cancelled -> Asked.RING
+        video && !cameraAllowed -> Asked.ANSWER_SOUND
+        else -> Asked.ANSWER
+    }
+
+    /**
+     * The call the ring screen shows: [shown] while it is one of those that ring ([ringing], the oldest first), else the
+     * first that does. Null: none rings.
+     */
+    fun ringShown(shown: String?, ringing: List<String>): String? = shown?.takeIf { it in ringing } ?: ringing.firstOrNull()
+
+    /** How long the ring screen's buttons take no press once it shows another call. */
+    const val RING_CHANGED_MS = 1_000L
+
+    /**
+     * Until when the ring screen's Answer and Decline take no press, as it draws the call [shown] at [now] where it drew
+     * [drawn] (null: nothing): a press meant for the call before must not be the next one's. [until] is the time as it was,
+     * which a redraw of the same call keeps.
+     */
+    fun ringPressFrom(drawn: String?, shown: String, now: Long, until: Long): Long = when (drawn) {
+        null -> 0L
+        shown -> until
+        else -> now + RING_CHANGED_MS
+    }
+
+    /**
+     * Whether the page's own question for [wanted] is answered No without asking again: a permission the person has just
+     * refused at this call's Answer ([refused]), until the page has joined the call.
+     */
+    fun refusedAtAnswer(refused: Collection<String>, joined: Boolean, wanted: Collection<String>): Boolean =
+        !joined && wanted.any { it in refused }
 
     /** Whether a link with [linkId] and [linkNonce] is the one made for the call [callId] answered here ([callNonce]). */
     fun ownsLink(linkId: String?, linkNonce: String?, callId: String, callNonce: String?, answered: Boolean): Boolean =

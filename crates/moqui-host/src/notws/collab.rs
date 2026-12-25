@@ -583,17 +583,18 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
         return refuse_rate(factory, slot, doc, client);
     }
     let encoded = message.get("update").and_then(Json::as_str).unwrap_or_default();
-    let frame = json!({"topic": topic(doc), "type": "update", "client": client, "update": encoded});
-    let remote = match remote_message(json!({"doc": doc, "frame": frame})) {
-        Ok(message) => message,
-        Err(err) => return error(slot, doc, client, 413, err.message()),
-    };
+    let frame_of = |update: &str| json!({"topic": topic(doc), "type": "update", "client": client, "update": update});
+    // one that is too large to go to the other servers is refused before any of it is applied
+    if let Err(err) = remote_message(json!({"doc": doc, "frame": frame_of(encoded)})) {
+        return error(slot, doc, client, 413, err.message());
+    }
     let Ok(update) = b64().decode(encoded) else {
         return error(slot, doc, client, 400, "update is not base64");
     };
-    if let Err(refusal) = moqui_collab::apply(doc, &member.actor_key(), &update) {
-        return error(slot, doc, client, refusal.code, &refusal.message);
-    }
+    let taken = match moqui_collab::apply(doc, &member.actor_key(), &update) {
+        Ok(taken) => taken,
+        Err(refusal) => return error(slot, doc, client, refusal.code, &refusal.message),
+    };
     if let Some(facade) = factory.entity() {
         moqui_core::watch::document_changed(&facade, doc, &member.actor_key());
     }
@@ -604,8 +605,12 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
             &json!({"topic": topic(doc), "type": "ack", "client": client, "id": id}),
         );
     }
-    broadcast(doc, Some(client), &frame);
-    publish_message(factory, &remote);
+    // the update as the room took it, not the sender's bytes: every page then holds what the server's document does
+    if !taken.is_empty() {
+        let frame = frame_of(&b64().encode(&taken));
+        broadcast(doc, Some(client), &frame);
+        publish_remote(factory, json!({"doc": doc, "frame": frame}));
+    }
     if member.follows {
         moqui_collab::follows(doc, false);
         change(factory, slot.id, doc, client, |member| member.follows = false);
@@ -730,7 +735,15 @@ fn deliver_remote(message: &TopicMessage) {
         .and_then(Json::as_str)
         .and_then(|text| b64().decode(text).ok())
     {
-        moqui_collab::apply_remote(doc, &update);
+        // to this server's editors as its room took it; they wait for one it refuses as the room does, which has it from
+        // the stored row at a later tick
+        let taken = moqui_collab::apply_remote(doc, &update);
+        if !taken.is_empty() {
+            let mut frame = message.body["frame"].clone();
+            frame["update"] = json!(b64().encode(&taken));
+            broadcast(doc, None, &frame);
+        }
+        return;
     }
     if let Some(frame) = message.body.get("frame") {
         if frame["type"] == "peer" && frame["joined"] == false {

@@ -195,7 +195,7 @@ fn get_status(
             .one()?;
         // one its browser stored in an earlier session is not this session's: the browser stores it again, so it ends with
         // the session the browser has now
-        let visit_id = crate::user::visit_id().ok().flatten().unwrap_or_default();
+        let visit_id = crate::user::session_key().unwrap_or_default();
         let subscribed = found.is_some_and(|row| field(&row, "visitId") == visit_id);
         out.insert("subscribed".to_string(), Value::Bool(subscribed));
     }
@@ -235,7 +235,7 @@ fn store_subscription(
         .chars()
         .take(250)
         .collect();
-    let visit_id = crate::user::visit_id().ok().flatten().unwrap_or_default();
+    let visit_id = crate::user::session_key().unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let existing = facade
         .find(SUBSCRIPTION)?

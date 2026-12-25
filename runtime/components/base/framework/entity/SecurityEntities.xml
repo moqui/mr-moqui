@@ -837,6 +837,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
         <field name="visitId" type="id"/>
+        <field name="sessionKey" type="id"><description>Where the server keeps no visits (server-stats@visit-enabled), the key the
+            session has in a visit's place (ec.user.sessionKey): it tells the attempts of one session and nothing of the
+            client</description></field>
         <!-- passwordUsed removed: storing the password a login tried is a bad idea, too much security risk (a wrong
             password is often a typo of the right one, or the user's password for another system).
         <field name="passwordUsed" type="text-medium" encrypt="true"/> -->
@@ -894,6 +897,8 @@ along with this software (see the LICENSE.md file). If not, see
             it is told in the application meanwhile</description></field>
         <field name="visitId" type="id"><description>From where: the visit of the attempt, or of who made the
             change</description></field>
+        <field name="sessionKey" type="id"><description>The session of the attempt where the server keeps no visits
+            (UserLoginHistory.sessionKey)</description></field>
         <field name="clientIpAddress" type="text-medium"><description>From where, with clientUserAgent, when the visit has no
             row</description></field>
         <field name="clientUserAgent" type="text-medium"/>
@@ -1294,7 +1299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="p256dhKey" type="text-medium"><description>The browser's P-256 public key (base64url)</description></field>
         <field name="authSecret" type="text-medium" encrypt="true" audit="count"><description>The browser's 16-byte auth secret (base64url)</description></field>
         <field name="userAgent" type="text-medium"/>
-        <field name="visitId" type="id"><description>The visit that stored it, whose end deletes a browser's</description></field>
+        <field name="visitId" type="id"><description>The visit that stored it (or its session's key, HttpSession.visitId), whose end deletes a browser's</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastSuccessDate" type="date-time"/>
         <field name="lastFailureDate" type="date-time"/>
@@ -1609,7 +1614,11 @@ along with this software (see the LICENSE.md file). If not, see
             root. or moved. and a root key's id is a member's mark that it holds that root key's keys, or writes the
             rows under them: after rotate-root the rows move to the new keys once every live member has marked it. The one
             of rows. and a root key's id, with instanceId "database", names the root key whose keys the rows are under
-            since: a server whose seal does not have it makes no key and writes no stored secret here.
+            since: a server whose seal does not have it makes no key and writes no stored secret here. Until a new root key
+            is made the one of made. names it, from the first key or stored secret on; either says nothing in a database that holds no key and
+            no stored secret. One of seal. and a hash is a
+            member's wrap of the root key (the method and recovery shares of its seal.json), the newest its own: one that
+            is not and is there again is told as an earlier file put back.
             Written and read only by the server's own code (moqui_core::seal::keyring); it holds no key.</description>
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="instanceId" type="id" is-pk="true"/>

@@ -23,7 +23,8 @@
 //! own edge node's passthrough host name when it is behind a firewall (docs/Run-Deploy.md "Managed instances").
 //!
 //! A link's calls: Pair on a pairing connection alone, a few times an hour from one address; on a link connection the
-//! instance's key must be pinned on a row, Hello comes first, and while its last Hello or Status said sealed only Hello,
+//! instance's key must be pinned on a row, Hello comes first, the instance's connections and calls from one address are at
+//! most [`AcceptConfig::link_calls`] a minute, and while its last Hello or Status said sealed only Hello,
 //! Status, Bootstrap, Unseal and SealedShares are answered.
 //!
 //! **A key no longer pinned ends its link** on whichever cluster member holds it: a revoke and a pairing tell every
@@ -84,6 +85,13 @@ const CERT_NAME: &str = "moqui-manager";
 /// What a link whose key is not pinned is told.
 const NOT_PAIRED: &str = "this instance's link key is not pinned on the manager, or was revoked: pair again";
 
+/// The most streams an instance has open at once on its link: its Serve, and a call of each kind beside it.
+const LINK_STREAMS: u32 = 16;
+
+/// The most of each text of an instance's status that is kept, and of its cluster's members.
+const MAX_STATUS_TEXT: usize = 128;
+const MAX_MEMBERS: usize = 256;
+
 /// The most of an event's message that is logged.
 const MAX_EVENT_TEXT: usize = 200;
 
@@ -102,6 +110,9 @@ pub struct AcceptConfig {
     /// The up connections of a key not pinned one address may make in `pair_window` before the next is refused with no
     /// look-up.
     pub up_refusals: u32,
+    /// The link connections and calls of one instance from one address in [`CALLS_WINDOW`], over them all: past it each is
+    /// refused until the window ends. An instance sends its status four times a minute.
+    pub link_calls: u32,
     /// How long after an instance's link went down a link from another address is refused unless confirmed
     /// (`manage@address-change-wait-seconds`).
     pub address_wait: Duration,
@@ -116,9 +127,54 @@ impl Default for AcceptConfig {
             pair_attempts: 10,
             pair_window: Duration::from_secs(600),
             up_refusals: 30,
+            link_calls: 600,
             address_wait: Duration::from_secs(300),
         }
     }
+}
+
+/// The time [`AcceptConfig::link_calls`] counts in.
+const CALLS_WINDOW: Duration = Duration::from_secs(60);
+
+/// What an instance over [`AcceptConfig::link_calls`] is told.
+const TOO_MANY_CALLS: &str = "this instance calls its manager too often: it waits a minute";
+
+/// The link connections and calls of each instance, by source: a holder of its key elsewhere spends its own.
+#[derive(Default)]
+struct LinkCalls(Mutex<HashMap<String, SourceAttempts>>);
+
+impl LinkCalls {
+    /// Count a link connection or a call of `instance` from `ip`; false when it is over `limit` in [`CALLS_WINDOW`].
+    fn allowed(&self, instance: &str, ip: IpAddr, limit: u32) -> bool {
+        lock(&self.0)
+            .entry(instance.to_string())
+            .or_default()
+            .allowed(ip, Instant::now(), CALLS_WINDOW, limit)
+    }
+}
+
+/// `status` as this manager keeps it: each text cut to [`MAX_STATUS_TEXT`] characters, but a schema hash, of which a part
+/// is none, left out when it is longer.
+fn kept(mut status: InstanceStatus) -> InstanceStatus {
+    let cut = |text: &mut String| {
+        if let Some((end, _)) = text.char_indices().nth(MAX_STATUS_TEXT) {
+            text.truncate(end);
+        }
+    };
+    if status.schema_hash.len() > MAX_STATUS_TEXT {
+        status.schema_hash.clear();
+    }
+    status.cluster_members.truncate(MAX_MEMBERS);
+    status.cluster_members.iter_mut().for_each(cut);
+    for text in [
+        &mut status.binary_version,
+        &mut status.seal_state,
+        &mut status.health,
+        &mut status.seal_method,
+    ] {
+        cut(text);
+    }
+    status
 }
 
 /// A command waiting for its answer.
@@ -165,6 +221,7 @@ pub struct ManagerServer {
     pair_calls: Mutex<SourceAttempts>,
     /// Up connections refused (a key not pinned) by source, and the pinned keys.
     refused_up: UpRefusals,
+    link_calls: LinkCalls,
     /// When each instance's refused move was last told to the administrators.
     alerted: Mutex<HashMap<String, Instant>>,
     shutdown: watch::Receiver<bool>,
@@ -352,6 +409,7 @@ pub(crate) fn acceptor(
         command_ids: AtomicU64::new(0),
         pair_calls: Mutex::new(SourceAttempts::default()),
         refused_up: UpRefusals::default(),
+        link_calls: LinkCalls::default(),
         alerted: Mutex::new(HashMap::new()),
         shutdown,
     });
@@ -544,6 +602,10 @@ impl ManagerServer {
         lock(&self.pair_calls).allowed(ip, Instant::now(), self.config.pair_window, self.config.pair_attempts)
     }
 
+    fn call_allowed(&self, instance: &str, ip: IpAddr) -> bool {
+        self.link_calls.allowed(instance, ip, self.config.link_calls)
+    }
+
     async fn serve<S: ManageStream>(
         self: Arc<Self>,
         mut stream: TlsStream<S>,
@@ -642,6 +704,14 @@ impl ManagerServer {
                 return;
             }
         };
+        if !self.call_allowed(&linked.app_instance_id, remote.ip()) {
+            tracing::debug!(
+                "Manager link of AppInstance {} from {remote}: {TOO_MANY_CALLS}",
+                linked.app_instance_id
+            );
+            let _ = write_answer(&mut stream, Answer::Failed, TOO_MANY_CALLS).await;
+            return;
+        }
         if write_answer(&mut stream, Answer::Ok, "").await.is_err() {
             return;
         }
@@ -726,9 +796,7 @@ impl ManagerServer {
             .timer(hyper_util::rt::TokioTimer::new())
             .keep_alive_interval(self.config.keepalive)
             .keep_alive_timeout(self.config.keepalive);
-        if lifetime.is_some() {
-            builder.max_concurrent_streams(2);
-        }
+        builder.max_concurrent_streams(if lifetime.is_some() { 2 } else { LINK_STREAMS });
         let connection = builder.serve_connection(
             hyper_util::rt::TokioIo::new(stream),
             hyper_util::service::TowerToHyperService::new(service),
@@ -834,16 +902,18 @@ impl ManagerServer {
         .await
     }
 
-    /// Tell the administrators that a link of `instance` from `remote` was refused, at most once an hour each; a
+    /// Log, and tell the administrators, that a link of `instance` from `remote` was refused, at most once an hour each; a
     /// failure is logged.
     async fn tell_move(&self, instance: &str, remote: SocketAddr, why: &str) {
         {
             let mut alerted = lock(&self.alerted);
             if alerted.get(instance).is_some_and(|at| at.elapsed() < ALERT_EVERY) {
+                tracing::debug!("Manager link of AppInstance {instance} from {remote} refused: {why}");
                 return;
             }
             alerted.insert(instance.to_string(), Instant::now());
         }
+        tracing::error!("Manager link of AppInstance {instance} from {remote} refused: {why}");
         let (instance, remote, why) = (instance.to_string(), remote.ip().to_string(), why.to_string());
         let told = self
             .on_pool(move |_| {
@@ -1097,6 +1167,16 @@ impl ManagerServer {
 type CommandStream = BoxPin<Box<dyn Stream<Item = Result<Command, Status>> + Send>>;
 
 impl Service {
+    /// A call's start: refused out of its turn ([`refuse`]), or when its instance calls too often.
+    fn begin(&self, call: Call) -> Result<(), Status> {
+        refuse(call, &self.conn)?;
+        // a pairing connection is no instance's yet: its calls are counted by source (`pair_allowed`)
+        if self.conn.pairing_key.is_some() || self.server.call_allowed(&self.conn.instance, self.conn.remote.ip()) {
+            return Ok(());
+        }
+        Err(Status::resource_exhausted(TOO_MANY_CALLS))
+    }
+
     /// Write the instance's seal state for Monitor when it changed: a claim of unsealed the manager does not take is
     /// `unverified` (sealed there); once taken, `unsealed`, and the relay of its unseal by shares goes (M6).
     async fn note_seal(&self, claimed: &str) -> Result<(), Status> {
@@ -1177,7 +1257,7 @@ impl Service {
 #[tonic::async_trait]
 impl Manager for Service {
     async fn pair(&self, request: Request<PairRequest>) -> Result<Response<PairReply>, Status> {
-        refuse(Call::Pair, &self.conn)?;
+        self.begin(Call::Pair)?;
         let request = request.into_inner();
         check_versions(LINK_VERSION, request.link_version, "instance").map_err(Status::failed_precondition)?;
         if !self.server.pair_allowed(self.conn.remote.ip()) {
@@ -1204,17 +1284,12 @@ impl Manager for Service {
     }
 
     async fn hello(&self, request: Request<HelloRequest>) -> Result<Response<HelloReply>, Status> {
-        refuse(Call::Hello, &self.conn)?;
-        let status = request.into_inner().status.unwrap_or_default();
+        self.begin(Call::Hello)?;
+        let status = kept(request.into_inner().status.unwrap_or_default());
         check_versions(LINK_VERSION, status.link_version, "instance").map_err(Status::failed_precondition)?;
         // the key again: a revoke or a pairing again between this connection's start and its Hello holds
         self.require_pinned().await?;
         if let Err(why) = self.server.admit(&self.conn.instance, self.conn.remote).await? {
-            tracing::error!(
-                "Manager link of AppInstance {} from {} refused: {why}",
-                self.conn.instance,
-                self.conn.remote
-            );
             self.server.tell_move(&self.conn.instance, self.conn.remote, &why).await;
             return Err(Status::permission_denied(why));
         }
@@ -1280,7 +1355,7 @@ impl Manager for Service {
     }
 
     async fn status(&self, request: Request<InstanceStatus>) -> Result<Response<StatusReply>, Status> {
-        refuse(Call::Status, &self.conn)?;
+        self.begin(Call::Status)?;
         // the key again at each heartbeat; when the row does not read the link goes on, and the next one asks again
         match self.is_pinned().await {
             Ok(true) => {}
@@ -1291,7 +1366,7 @@ impl Manager for Service {
                 err.message()
             ),
         }
-        let status = request.into_inner();
+        let status = kept(request.into_inner());
         let sealed = status.seal_state != "unsealed";
         self.conn.sealed.store(sealed, Ordering::Release);
         // "unsealed" as the manager takes it (M6): a transit unseal on this link stands until a sealed status; else the
@@ -1373,7 +1448,7 @@ impl Manager for Service {
     }
 
     async fn bootstrap(&self, request: Request<BootstrapRequest>) -> Result<Response<BootstrapReply>, Status> {
-        refuse(Call::Bootstrap, &self.conn)?;
+        self.begin(Call::Bootstrap)?;
         self.require_pinned().await?;
         let _ = request;
         let Some(values) = moqui_instance::link::take_bundle(&self.conn.instance) else {
@@ -1393,7 +1468,7 @@ impl Manager for Service {
     }
 
     async fn unseal(&self, request: Request<UnsealRequest>) -> Result<Response<UnsealReply>, Status> {
-        refuse(Call::Unseal, &self.conn)?;
+        self.begin(Call::Unseal)?;
         let request = request.into_inner();
         let (instance, fingerprint, remote, generation) = (
             self.conn.instance.clone(),
@@ -1449,7 +1524,7 @@ impl Manager for Service {
         &self,
         request: Request<SealedSharesRequest>,
     ) -> Result<Response<SealedSharesReply>, Status> {
-        refuse(Call::SealedShares, &self.conn)?;
+        self.begin(Call::SealedShares)?;
         let request = request.into_inner();
         let instance = self.conn.instance.clone();
         let shares = self
@@ -1478,7 +1553,7 @@ impl Manager for Service {
     }
 
     async fn holders(&self, request: Request<HoldersRequest>) -> Result<Response<HoldersReply>, Status> {
-        refuse(Call::Holders, &self.conn)?;
+        self.begin(Call::Holders)?;
         self.require_verified(Call::Holders)?;
         self.require_pinned().await?;
         let _ = request;
@@ -1515,7 +1590,7 @@ impl Manager for Service {
     }
 
     async fn shares(&self, request: Request<SharesRequest>) -> Result<Response<SharesReply>, Status> {
-        refuse(Call::Shares, &self.conn)?;
+        self.begin(Call::Shares)?;
         self.require_verified(Call::Shares)?;
         self.require_pinned().await?;
         let request = request.into_inner();
@@ -1538,19 +1613,24 @@ impl Manager for Service {
             })
             .collect();
         let (set_id, threshold, link_public) = (request.set_id, request.threshold, request.link_public);
-        self.server
+        let recorded = self
+            .server
             .on_pool(move |facade| {
                 moqui_instance::shares::record_shares(facade, &instance, &link_public, &set_id, threshold, &sent)
             })
             .await?;
-        Ok(Response::new(SharesReply {}))
+        match recorded {
+            moqui_instance::shares::Recorded::Kept => Ok(Response::new(SharesReply {})),
+            // not a refusal of the set: the instance keeps it and sends it again
+            moqui_instance::shares::Recorded::Later(why) => Err(Status::resource_exhausted(why)),
+        }
     }
 
     async fn rotate_proof(
         &self,
         request: Request<super::proto::RotateProofRequest>,
     ) -> Result<Response<super::proto::RotateProofReply>, Status> {
-        refuse(Call::RotateProof, &self.conn)?;
+        self.begin(Call::RotateProof)?;
         let request = request.into_inner();
         let (instance, fingerprint) = (self.conn.instance.clone(), self.conn.fingerprint.clone());
         self.server
@@ -1572,7 +1652,7 @@ impl Manager for Service {
         &self,
         request: Request<ShareConfirmationsRequest>,
     ) -> Result<Response<ShareConfirmationsReply>, Status> {
-        refuse(Call::ShareConfirmations, &self.conn)?;
+        self.begin(Call::ShareConfirmations)?;
         self.require_verified(Call::ShareConfirmations)?;
         self.require_pinned().await?;
         let set_id = request.into_inner().set_id;
@@ -1594,7 +1674,7 @@ impl Manager for Service {
     }
 
     async fn event(&self, request: Request<EventRequest>) -> Result<Response<EventReply>, Status> {
-        refuse(Call::Event, &self.conn)?;
+        self.begin(Call::Event)?;
         self.require_pinned().await?;
         let event = request.into_inner();
         if !matches!(event.kind.as_str(), "started" | "sealed" | "unsealed" | "failed") {
@@ -1620,7 +1700,7 @@ impl Manager for Service {
     type ServeStream = CommandStream;
 
     async fn serve(&self, request: Request<Streaming<CommandReply>>) -> Result<Response<Self::ServeStream>, Status> {
-        refuse(Call::Serve, &self.conn)?;
+        self.begin(Call::Serve)?;
         self.require_pinned().await?;
         let mut replies = request.into_inner();
         let (sender, commands) = tokio::sync::mpsc::unbounded_channel::<Command>();
@@ -1639,7 +1719,8 @@ impl Manager for Service {
             self.conn.generation,
         );
         tokio::spawn(async move {
-            while let Ok(Some(reply)) = replies.message().await {
+            while let Ok(Some(mut reply)) = replies.message().await {
+                reply.status = reply.status.map(kept);
                 let sealed = reply
                     .status
                     .as_ref()

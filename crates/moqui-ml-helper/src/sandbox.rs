@@ -16,7 +16,9 @@
 //! docs/interfaces/Ml-Helper.md, The boundary), each through a safe API and each logged, never fatal, when the system
 //! does not have it (as moqui-gpl-helper's media helper does).
 //!
-//! - **No core dump** ([`no_core_dumps`], every Unix): a crash does not write the weights or a caller's text to disk.
+//! - **No core dump** ([`no_core_dumps`]): a crash does not write the weights or a caller's text to disk (every Unix), and
+//!   on Linux the process is not dumpable, so no core goes to a program the system names (`core_pattern` with a `|`)
+//!   either and no other process of the user reads its memory.
 //! - **Landlock** ([`confine`], Linux): once, after the configure and before the first session, the process is held to
 //!   what [`reach`] lists: every thread of it on a kernel with Landlock's ABI 8, and on one before it the thread that
 //!   confines and those it starts from then on, not the threads a GPU driver started at the hello (said in the log and
@@ -100,7 +102,7 @@ pub struct Reach {
     pub devices: Vec<PathBuf>,
 }
 
-/// No core dump, its hard limit kept. Whether it was set, for the log.
+/// No core dump, its hard limit kept, and on Linux not dumpable, as the server. Whether it was set, for the log.
 pub fn no_core_dumps() -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -113,9 +115,13 @@ pub fn no_core_dumps() -> Result<(), String> {
                 maximum: held.maximum,
             },
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| format!("RLIMIT_CORE=0: {error}"))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{set_dumpable_behavior, DumpableBehavior};
+        set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|error| format!("PR_SET_DUMPABLE=0: {error}"))?;
+    }
     Ok(())
 }
 

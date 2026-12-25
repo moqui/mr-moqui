@@ -71,6 +71,7 @@ fn a_one_shot_holds_its_logins_in_files_only() {
         conf_name: "postgres",
         host: "pg-main",
         port: "5432",
+        certificate: "a certificate",
     };
     let shot = database::one_shot_make(server, &admin("the-admin:pass"), "app", "app", "TheUserPassword123").unwrap();
     let words = format!("{:?} {:?}", shot.entrypoint, shot.cmd);
@@ -91,15 +92,31 @@ fn a_one_shot_holds_its_logins_in_files_only() {
     let script = file("database.sh");
     assert!(!script.contains("the-admin") && !script.contains("TheUserPassword123"));
     assert!(script.contains("e=3") && script.contains("exit $e"), "{script}");
+    // another certificate than the row's ends it at once, and says so: the wait before it is not held to it
+    assert!(script.contains("until PGSSLMODE=prefer pg_isready "), "{script}");
+    assert!(
+        script.contains("certificate of the database server does not match"),
+        "{script}"
+    );
+    // it signs in only to the server that shows this certificate, by its name
+    assert!(
+        script.starts_with("set -u\nexport PGSSLMODE=verify-full PGSSLROOTCERT=/run/secrets/db-ca.crt\n"),
+        "{script}"
+    );
+    assert_eq!(file("db-ca.crt"), "a certificate");
     // MySQL: an option file, and a password with a quote refused (SEC-TLS-10)
     let mysql = Server {
         conf_name: "mysql",
         host: "my-main",
         port: "3306",
+        certificate: "a certificate",
     };
     let shot = database::one_shot_make(mysql, &admin("root\"pass"), "app", "app", "Plain123").unwrap();
     let cnf = String::from_utf8(shot.files[0].1.to_vec()).unwrap();
-    assert_eq!(cnf, "[client]\nuser=\"postgres\"\npassword=\"root\\\"pass\"\n");
+    assert_eq!(
+        cnf,
+        "[client]\nuser=\"postgres\"\npassword=\"root\\\"pass\"\nssl-mode=VERIFY_IDENTITY\nssl-ca=/run/secrets/db-ca.crt\n"
+    );
     let refused = database::one_shot_make(mysql, &admin("x"), "app", "app", "a'b").unwrap_err();
     assert!(refused.message().contains("quote or a backslash"), "{refused}");
     let refused = database::one_shot_make(server, &admin("x"), "x; DROP TABLE y", "u", "p").unwrap_err();
@@ -116,6 +133,21 @@ fn a_one_shot_holds_its_logins_in_files_only() {
     )
     .unwrap_err();
     assert!(refused.message().contains("not a plain name"), "{refused}");
+    // a server with no certificate is given no login, by any of them
+    let bare = Server {
+        certificate: "",
+        ..server
+    };
+    for refused in [
+        database::one_shot_make(bare, &admin("x"), "app", "app", "p"),
+        database::one_shot_check(bare, &admin("x"), "app", "app"),
+        database::one_shot_login(bare, &admin("x"), None),
+        database::one_shot_set_password(bare, &admin("x"), "app", "p", database::Whose::User),
+        database::one_shot_lock(bare, &admin("x"), "app"),
+    ] {
+        let refused = refused.unwrap_err();
+        assert!(refused.message().contains("noCertificate"), "{refused}");
+    }
 }
 
 /// A database host is reached with TLS that checks its certificate and name; a user or database there already is

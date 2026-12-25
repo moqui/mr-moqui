@@ -62,6 +62,8 @@ pub struct Network {
     /// Its container's name on the network.
     pub server: String,
     pub port: String,
+    /// Its certificate, which a database client trusts alone; empty for OpenSearch.
+    pub certificate: String,
     /// Its kind's database name (postgres, mysql); empty for OpenSearch.
     pub conf_name: String,
     /// The instance the one-shot is for (its name's prefix).
@@ -118,6 +120,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                     image,
                     server,
                     port,
+                    certificate,
                 } => shot(
                     &Network {
                         host: host.as_ref().clone(),
@@ -125,6 +128,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                         image: image.clone(),
                         server: server.clone(),
                         port: port.clone(),
+                        certificate: certificate.clone(),
                         conf_name: database.conf_name.clone(),
                         instance_id: server.clone(),
                     },
@@ -133,6 +137,7 @@ pub fn set(source: &Source, user: &str, from: &str, to: &str) -> Result<Vec<Stri
                             conf_name: &database.conf_name,
                             host: server,
                             port,
+                            certificate,
                         },
                         &admin,
                         &database.user,
@@ -183,6 +188,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                 image,
                 server,
                 port,
+                certificate,
             } => shot(
                 &Network {
                     host: host.as_ref().clone(),
@@ -190,6 +196,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                     image: image.clone(),
                     server: server.clone(),
                     port: port.clone(),
+                    certificate: certificate.clone(),
                     conf_name: database.conf_name.clone(),
                     instance_id: server.clone(),
                 },
@@ -198,6 +205,7 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
                         conf_name: &database.conf_name,
                         host: server,
                         port,
+                        certificate,
                     },
                     &login(&database.user, value),
                     Some(&database.database),
@@ -225,7 +233,8 @@ pub fn check(source: &Source, user: &str, value: &str) -> Result<Vec<String>, Li
 }
 
 /// Whether the old value can go back where the new one goes, checked before anything changes: a MySQL password with
-/// a quote or a backslash, or an OpenSearch one a netrc file cannot hold, would not go back (and is changed by hand).
+/// a quote or a backslash, or an OpenSearch one a netrc file cannot hold, would not go back (and is changed by hand);
+/// and a database server on the network with no certificate on its instance's row is given no login at all.
 pub fn check_put_back(source: &Source, user: &str, old: &str) -> Result<(), LibError> {
     let refused = |err: LibError| {
         fail(format!(
@@ -236,9 +245,16 @@ pub fn check_put_back(source: &Source, user: &str, old: &str) -> Result<(), LibE
     };
     match source {
         Source::DatabaseUser { database, .. } => {
+            if let Reach::Network {
+                server, certificate, ..
+            } = &database.reach
+            {
+                database::check_certificate(server, certificate)?;
+            }
             database::password_statements(&database.conf_name, &database.user, old, Whose::User).map_err(refused)?;
         }
         Source::DatabaseAdmin(network) => {
+            database::check_certificate(&network.server, &network.certificate)?;
             database::password_statements(&network.conf_name, user, old, Whose::Admin).map_err(refused)?;
         }
         Source::SearchAdmin(_) => {
@@ -259,6 +275,7 @@ fn server_of(network: &Network) -> Server<'_> {
         conf_name: &network.conf_name,
         host: &network.server,
         port: &network.port,
+        certificate: &network.certificate,
     }
 }
 

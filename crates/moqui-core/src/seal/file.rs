@@ -169,13 +169,14 @@ pub struct SealedValue {
 }
 
 impl SealFile {
-    /// The root keys whose keys this seal has, by their ids: its own, then the ones before while rows may be under
-    /// their keys ([`SealFile::previous`]).
-    pub(super) fn root_ids(&self) -> Vec<String> {
-        std::iter::once(&self.root_id)
-            .chain(self.previous.iter().map(|before| &before.root_id))
-            .cloned()
-            .collect()
+    /// The root key whose keys the rows are written under: its own, or, while a live member may not hold those, the one
+    /// before ([`PreviousKeys::switched`]).
+    pub(super) fn written_root(&self) -> &str {
+        self.previous
+            .iter()
+            .take_while(|before| before.switched.is_none())
+            .last()
+            .map_or(&self.root_id, |before| &before.root_id)
     }
 
     /// The MAC of this file as `root` writes it: HMAC-SHA256, under HKDF(root, "file-mac/1"), of the file's text with no

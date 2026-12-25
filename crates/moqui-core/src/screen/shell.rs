@@ -1373,7 +1373,7 @@ pub fn shell_providers(state: &RenderState, kind: Option<&str>) -> Result<Value,
     let theme = sri::user_theme_id(Some(&user_id), QUASAR_THEME_TYPE, DEFAULT_QUASAR_THEME);
     let key = format!(
         "{}{user_id}\u{1}{}\u{1}{theme}",
-        shell_providers_prefix(user::session::visit_id()?.as_deref()),
+        shell_providers_prefix(user::session::session_key().as_deref()),
         l10n::locale()
     );
     // a narrowed session (an agent's, Assist settings) sees fewer apps than the user's own: it neither reads nor keeps

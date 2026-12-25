@@ -174,7 +174,7 @@ Accounts, passwords, second factors and the current user's keys.
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
 | `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference |
-| `end#UserVisit` | `visitId*` → `sessionCount`: end another session of the current user |
+| `end#UserVisit` | `visitId*` (or a session's key, `ec.user.sessionKey`) → `sessionCount`: end another session of the current user |
 | `get#UserAuthcFactorInfo` | `userId*` → `secondFactorRequired`, `factorTypeEnumIds`, `userAuthcFactorList`, `sendableFactors` |
 | `get#ExternalUserAuthcFactorInfo` | The factors the sign-in or password change waiting in this session takes, `sendableFactors` with a masked `factorOption` before the sign-in; send a code by `factorId` |
 | `create#UserAuthcFactorEmail`, `create#UserAuthcFactorSms` | `userId*`, `factorOption*` (the address or number) → `factorId` |
@@ -740,6 +740,7 @@ Each `run#` task also takes `async` (answers `taskId`), `webhookUrl` and `allowI
 |---|---|
 | `EdgeServices.get#LinkStatus` | → `nodeRole`, `state`, `url`, `rttMs`, `lastError`, `compatible` |
 | `EdgeServices.create#PairingCode`, `pair#EdgeNode` | `validMinutes` → `code`; `url*`, `code*`, `expectFingerprint` |
+| `EdgeServices.get#PairingCodes`, `cancel#PairingCode` | → `codeList` (the unused codes); `pairingCodeId*` → `cancelled` |
 | `EdgeServices.enqueue#Item` | `kind*`, `conversationKey*`, `idempotencyKey`, `payload`, `contentLocation` → `queueItemId`, `created`: an item for the other end, delivered in order once the link is up |
 | `EdgeServices.get#QueueStatus` | `pairedNodeId` → `kindList`, `paused` |
 | `ClientSyncServices.call#ClientRequest` | `serviceName*`, `clientRef`, `parameters` → `result`, `duplicate`: the call runs once per `clientRef` of the user |

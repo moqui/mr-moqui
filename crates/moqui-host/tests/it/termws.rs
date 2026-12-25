@@ -579,6 +579,36 @@ fn the_command_line_opens_on_a_dev_instance_for_a_user_with_ssh_shell() {
         read_messages_until(&mut other, "never").unwrap_err(),
         "no such terminal session"
     );
+
+    // the username another account's now: `apps` at the prompt is not that account's, its first call as every line
+    rename(&gate, "EX_JOHN_DOE", "john.was");
+    rename(&gate, "PLAIN_USER", "john.doe");
+    back.send(Message::Binary(b"\x15status\r".to_vec().into())).unwrap();
+    read_messages_until(&mut back, "another username now").unwrap();
+    back.send(Message::Binary(b"apps\r".to_vec().into())).unwrap();
+    let (_, drawn) = read_messages_until(&mut back, "another username").unwrap();
+    assert!(
+        !String::from_utf8_lossy(&drawn).contains("Plain User"),
+        "{}",
+        String::from_utf8_lossy(&drawn)
+    );
+}
+
+/// Give the account `user_id` another username.
+fn rename(gate: &crate::common::Gate, user_id: &str, username: &str) {
+    let context = gate.server.factory().new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = gate.server.factory().entity().unwrap();
+    let mut account = facade
+        .find("moqui.security.UserAccount")
+        .unwrap()
+        .eq("userId", moqui_lib::object::Value::string(user_id))
+        .one()
+        .unwrap()
+        .unwrap_or_else(|| panic!("no account {user_id}"));
+    account.set("username", moqui_lib::object::Value::string(username));
+    account.update(&facade).unwrap();
 }
 
 /// The browser terminal's helpers, for the host sessions of these tests: the server runs this test binary with this
@@ -888,6 +918,26 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
     );
     let (_, _, text) = rest("not-the-token");
     assert!(!text.contains("drive-9"), "a wrong token reads nothing: {text}");
+    // the token is its user's: good while their account is open
+    let disabled = |flag: &str| {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", moqui_lib::object::Value::string("EX_JOHN_DOE"));
+        row.set("disabled", moqui_lib::object::Value::string(flag));
+        row.update(&facade).unwrap();
+    };
+    disabled("Y");
+    let (_, _, text) = rest(&token);
+    assert!(
+        !text.contains("drive-9"),
+        "a closed account's token reads nothing: {text}"
+    );
+    disabled("N");
+    assert!(rest(&token).2.contains("drive-9"));
     page.call(
         "send",
         Some(serde_json::json!({"sessionId": id, "text": "exit", "keys": "Enter"})),
@@ -981,11 +1031,20 @@ fn a_shared_shell_is_watched_beside_its_writer_and_its_share_revoked() {
     assert!(texts[0].contains(r#""viewer":true"#), "{texts:?}");
     drop(own_view);
 
-    // revoked: the user's window is let go, and the session is theirs no more
-    page.call(
+    // a share is one of the session's, by the account's id: another id takes nothing back
+    let refused = page.call(
         "revoke",
-        Some(serde_json::json!({"sessionId": id, "username": "plain.user"})),
+        Some(serde_json::json!({"sessionId": id, "userId": "plain.user"})),
     );
+    assert_eq!(refused["reasonCode"], "noShare", "{refused}");
+    // revoked, whatever username the account has now: the user's window is let go, and the session is theirs no more
+    assert_eq!(shared["session"]["shares"][0]["userId"], "PLAIN_USER", "{shared}");
+    rename(&gate, "PLAIN_USER", "plain.renamed");
+    let revoked = page.call(
+        "revoke",
+        Some(serde_json::json!({"sessionId": id, "userId": "PLAIN_USER"})),
+    );
+    assert_eq!(revoked["session"]["shares"], serde_json::json!([]), "{revoked}");
     assert_eq!(
         read_messages_until(&mut watcher, "never").unwrap_err(),
         "the share was revoked"

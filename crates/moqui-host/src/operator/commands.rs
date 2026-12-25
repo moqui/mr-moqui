@@ -231,7 +231,7 @@ impl Acted {
         let name = request.name.as_deref().unwrap_or_default().trim();
         let taken = match request.command.as_str() {
             "rotate" => name == "all" || purpose(name).is_ok(),
-            "keyring-reset" => purpose(name).is_ok(),
+            "keyring-reset" => name == "all" || purpose(name).is_ok(),
             "retire" => name
                 .rsplit_once('.')
                 .is_some_and(|(of, generation)| purpose(of).is_ok() && generation.parse::<u64>().is_ok()),
@@ -693,17 +693,36 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .filter(|purpose| !purpose.trim().is_empty())
                 .ok_or_else(|| Error::new("name the purpose: keyring-reset <purpose> --accept"))?;
             if !request.force {
-                return Err(Error::new(
-                    "a keyring reset leaves every value written under the lost keys unreadable: add --accept",
-                ));
+                return Err(Error::new(RESET_UNACCEPTED));
             }
             let facade = database(keeper).ok_or_else(|| Error::new("this server does not serve yet"))?;
-            let key_id = moqui_core::seal::keyring::accept_reset(keeper, &facade, purpose.trim())?;
-            tracing::warn!("Operator: the keyring's {purpose} key was reset to {key_id}");
-            Ok(json!({"ok": true, "keyId": key_id}))
+            reset(keeper, &facade, purpose.trim())
         }
         other => Err(Error::new(format!("unknown operator command {other:?}"))),
     }
+}
+
+/// The answer to a `keyring-reset` without `--accept`.
+pub(super) const RESET_UNACCEPTED: &str =
+    "a keyring reset leaves every value written under the lost keys unreadable: add --accept";
+
+/// `keyring-reset`, accepted: of one purpose, or with `all` of each whose keys the database holds and none opens
+/// (`moqui_core::seal::keyring::accept_reset_all`).
+pub(super) fn reset(keeper: &Keeper, facade: &moqui_core::entity::EntityFacade, purpose: &str) -> Result<Value, Error> {
+    let (key_ids, unopened) = if purpose == "all" {
+        moqui_core::seal::keyring::accept_reset_all(keeper, facade)?
+    } else {
+        let key_id = moqui_core::seal::keyring::accept_reset(keeper, facade, purpose)?;
+        (
+            vec![key_id],
+            moqui_core::seal::keyring::unopened_secrets(keeper, facade)?,
+        )
+    };
+    tracing::warn!(
+        "Operator: the keyring's keys were reset ({purpose}): {}",
+        key_ids.join(", ")
+    );
+    Ok(json!({"ok": true, "keyId": key_ids.join(", "), "unopened": unopened}))
 }
 
 /// A service of the recovery of a lost second factor, run for this command (docs/security/Factor-Recovery.md); its refusal,
@@ -1037,6 +1056,36 @@ pub(super) fn accept_stopped(
     };
     acted.record(facade.as_ref(), uid, &acted.outcome(&answer));
     answer
+}
+
+/// `keyring-reset` of `purpose` or `all`, accepted, on the database `facade` of a server that is stopped, recorded for the
+/// user `uid` as [`run`] does.
+pub(super) fn reset_stopped(
+    keeper: &Keeper,
+    facade: Option<EntityFacade>,
+    purpose: &str,
+    uid: u32,
+) -> Result<Value, Error> {
+    let answer = open_database(facade.clone()).and_then(|facade| reset(keeper, &facade, purpose));
+    let acted = reset_acted(purpose);
+    acted.record(facade.as_ref(), uid, &acted.outcome(&answer));
+    answer
+}
+
+/// Record that the `keyring-reset` of `purpose` by the user `uid` ended before the stopped server's database was open.
+pub(super) fn reset_not_opened(purpose: &str, uid: u32) {
+    reset_acted(purpose).log(uid, "failed, the runtime's database was not opened");
+}
+
+fn reset_acted(purpose: &str) -> Acted {
+    let taken = purpose == "all" || moqui_core::seal::keyring::purpose(purpose).is_ok();
+    let name = if taken { purpose } else { REFUSED_NAME };
+    Acted {
+        what: format!("keyring-reset {name}"),
+        entity: moqui_core::seal::keyring::ENTITY,
+        subject: name.to_string(),
+        own_rows: false,
+    }
 }
 
 /// Record that the `secret accept` of `name` by the user `uid` ended before the stopped server's database was open.

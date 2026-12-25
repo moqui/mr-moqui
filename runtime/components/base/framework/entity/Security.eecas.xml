@@ -612,7 +612,7 @@ along with this software (see the LICENSE.md file). If not, see
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
             }
             const noted = ask('Sign-in notice', 'org.moqui.impl.AccountNoticeServices.note#SignIn',
-                {userId: userId, visitId: visitId, successfulLogin: successfulLogin, resultEnumId: resultEnumId, failedBefore: failedBefore,
+                {userId: userId, visitId: visitId, sessionKey: sessionKey, successfulLogin: successfulLogin, resultEnumId: resultEnumId, failedBefore: failedBefore,
                     signedInSession: signedInSession, clientIpAddress: clientIpAddress, clientUserAgent: clientUserAgent}).noted
             if (!noted && successfulLogin == 'Y' && visitId)
                 ask('New-device notice', 'org.moqui.admin.IdentityServices.notify#NewDeviceSignIn', {userId: userId, visitId: visitId, fromDate: fromDate})

@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The environments (plans/archive/Vault-Instances.md §4.1): production, staging, demo; each with its operational vault, approvers,
     required pipeline, machine access, unseal policy, transport and lease limit (store#InstanceEnvironment). Machine access
     here lets the environment's operations use the items the vault gave it (System › Vaults) with no approver: those
-    items are then as strong as this server's own keys. Deploy (§4.6, M3) posts request#InstanceDeploy for the
+    items are then as strong as this server's own keys. A change that lets more happen with fewer people waits, in a list
+    under the environments, for another member of the approver group (approve#, cancel#InstanceEnvironmentChange). Deploy (§4.6, M3) posts request#InstanceDeploy for the
     environment, or one cluster of it: a new image to its instances of that kind, or a component's commit to its mr-moqui
     instances, one at a time (a cluster member drained over its link); refused without a passed run of the required
     pipeline for the commit; it runs now or goes to the lease dialog. -->
@@ -25,6 +26,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="storeEnvironment" method="post"><service-call name="org.moqui.dev.InstanceServices.store#InstanceEnvironment"/>
         <default-response url="."/></transition>
+    <transition name="approveEnvironmentChange" method="post">
+        <service-call name="org.moqui.dev.InstanceServices.approve#InstanceEnvironmentChange" in-map="{environmentChangeId:environmentChangeId}"/>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="cancelEnvironmentChange" method="post">
+        <service-call name="org.moqui.dev.InstanceServices.cancel#InstanceEnvironmentChange" in-map="{environmentChangeId:environmentChangeId}"/>
+        <default-response url="."/><error-response url="."/></transition>
     <transition name="requestDeploy" method="post"><service-call name="org.moqui.dev.InstanceServices.request#InstanceDeploy"/>
         <conditional-response url="../../Vaults/Lease"><condition><expression>leaseId</expression></condition>
             <parameter name="leaseId"/></conditional-response>
@@ -33,6 +40,9 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <entity-find entity-name="moqui.server.instance.InstanceEnvironment" list="environmentList">
             <order-by field-name="environmentId"/></entity-find>
+        <entity-find entity-name="moqui.server.instance.InstanceEnvironmentChange" list="changeList">
+            <econdition field-name="statusId" value="IasWaiting"/>
+            <order-by field-name="requestedDate"/></entity-find>
     </actions>
     <widgets>
         <container-dialog id="StoreEnvironmentDialog" button-text="New environment">
@@ -50,7 +60,14 @@ along with this software (see the LICENSE.md file). If not, see
                         <entity-find entity-name="moqui.security.vault.Vault"><econdition field-name="vaultKindEnumId" value="VkOperational"/>
                             <order-by field-name="vaultName"/></entity-find></entity-options></drop-down>
                 </default-field></field>
-                <field name="approverUserGroupId"><default-field title="Approver group"><text-line size="30"/></default-field></field>
+                <field name="approverUserGroupId"><default-field title="Approver group" tooltip="Its members act in the environment and approve for it: at least one has an open account and the INSTANCE_ADMIN permission">
+                    <drop-down allow-empty="true"><entity-options key="${userGroupId}" text="${description || userGroupId}">
+                        <entity-find entity-name="moqui.security.UserGroup"><order-by field-name="description"/></entity-find></entity-options></drop-down>
+                </default-field></field>
+                <field name="recoveryUserGroupId"><default-field title="Recovery group" tooltip="Its members hold the recovery shares of the environment's instances, one each">
+                    <drop-down allow-empty="true"><entity-options key="${userGroupId}" text="${description || userGroupId}">
+                        <entity-find entity-name="moqui.security.UserGroup"><order-by field-name="description"/></entity-find></entity-options></drop-down>
+                </default-field></field>
                 <field name="requiredPipeline"><default-field title="Required pipeline"><text-line size="30"/></default-field></field>
                 <field name="machineAccess"><default-field title="Machine access" tooltip="Its operations use the items the vault gave it, with no approver">
                     <drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
@@ -83,6 +100,20 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="environmentTypeEnumId"><default-field title="Type">
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
             <field name="vaultId"><default-field title="Vault"><display/></default-field></field>
+            <field name="approverUserGroupId"><default-field title="Approver group">
+                <container-dialog id="Approvers_${environmentId}" button-text="${approverUserGroupId || 'None'}">
+                    <label type="p" text="A change by a member of the group waits for another member. When nobody in the group could act any more, a member of ADMIN names another group here."/>
+                    <!-- hemp: tools:outline/InstanceSetup#e3p88 -->
+                    <form-single name="StoreApprovers" transition="storeEnvironment">
+                        <field name="environmentId"><default-field><hidden/></default-field></field>
+                        <field name="approverUserGroupId"><default-field title="Approver group" tooltip="Its members act in the environment and approve for it: at least one has an open account and the INSTANCE_ADMIN permission">
+                            <drop-down allow-empty="true"><entity-options key="${userGroupId}" text="${description || userGroupId}">
+                                <entity-find entity-name="moqui.security.UserGroup"><order-by field-name="description"/></entity-find></entity-options></drop-down>
+                        </default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
             <field name="machineAccess"><default-field title="Machine access"><display/></default-field></field>
             <field name="requiredPipeline"><default-field title="Pipeline"><display/></default-field></field>
             <field name="leaseLimitMinutes"><default-field title="Lease limit"><display/></default-field></field>
@@ -110,5 +141,24 @@ along with this software (see the LICENSE.md file). If not, see
                 </container-dialog>
             </default-field></field>
         </form-list>
+
+        <container-box condition="changeList.length"><box-header title="Changes waiting for approval"/><box-body>
+            <label type="p" text="Each lets more happen in its environment with fewer people: another member of its approver group than who asked for it approves it."/>
+            <!-- hemp: tools:outline/InstanceSetup#e3p88 -->
+            <form-list name="EnvironmentChangeList" list="changeList" skip-form="true">
+                <row-actions><set field="changes" from="Object.entries(JSON.parse(changeText || '{}'))
+                        .map(([name, change]) =&gt; name + ': ' + (change.from || '-') + ' → ' + (change.to || '-')).join('; ')"/></row-actions>
+                <field name="environmentId"><default-field title="Environment"><display/></default-field></field>
+                <field name="changes"><default-field title="Change"><display/></default-field></field>
+                <field name="requestedByUserId"><default-field title="Asked by">
+                    <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${userFullName || username}"/></default-field></field>
+                <field name="requestedDate"><default-field title="Asked"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
+                <field name="approve"><default-field title="">
+                    <link url="approveEnvironmentChange" text="Approve" link-type="hidden-form" parameter-map="{environmentChangeId:environmentChangeId}"
+                            confirmation="Make this change of environment ${environmentId}?" condition="requestedByUserId != ec.user.userId"/></default-field></field>
+                <field name="cancel"><default-field title="">
+                    <link url="cancelEnvironmentChange" text="Cancel" link-type="hidden-form" parameter-map="{environmentChangeId:environmentChangeId}"/></default-field></field>
+            </form-list>
+        </box-body></container-box>
     </widgets>
 </screen>

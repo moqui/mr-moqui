@@ -302,7 +302,7 @@ struct Slot {
     dialog_done: AtomicBool,
     /// The user logged in, by key or password or in the dialog, and what they logged in with, which the connection is
     /// rechecked by.
-    signed_in: std::sync::Mutex<Option<(String, Credential)>>,
+    signed_in: std::sync::Mutex<Option<SignedIn>>,
 }
 
 impl Slot {
@@ -398,12 +398,12 @@ impl Slot {
     }
 
     /// Who logged in and with what; none before, and for the cluster's connection.
-    fn signed_in(&self) -> Option<(String, Credential)> {
+    fn signed_in(&self) -> Option<SignedIn> {
         moqui_lib::sync::lock(&self.signed_in).clone()
     }
 
-    fn note_sign_in(&self, username: &str, credential: Credential) {
-        *moqui_lib::sync::lock(&self.signed_in) = Some((username.to_string(), credential));
+    fn note_sign_in(&self, signed_in: SignedIn) {
+        *moqui_lib::sync::lock(&self.signed_in) = Some(signed_in);
     }
 
     /// Let in with no user and its dialog not logged in yet: at the sign-in dialog.
@@ -447,9 +447,13 @@ impl crate::term::DialogLogin for SlotLogin {
         }
     }
 
-    fn done(&self, username: &str, standing: moqui_core::user::PasswordStanding) {
+    fn done(&self, account: &crate::term::session::Account, standing: moqui_core::user::PasswordStanding) {
         if let Some(slot) = self.slot.upgrade() {
-            slot.note_sign_in(username, Credential::Password(standing));
+            slot.note_sign_in(SignedIn {
+                username: account.name.clone(),
+                user_id: account.id.clone(),
+                credential: Credential::Password(standing),
+            });
             slot.dialog_logged_in();
         }
     }
@@ -554,11 +558,11 @@ async fn dialog_closed(slot: &Slot, mut dialog_off: watch::Receiver<bool>) {
 async fn credential_ended(slot: &Slot, factory: &std::sync::Weak<ExecutionContextFactory>) {
     loop {
         tokio::time::sleep(CREDENTIAL_CHECK).await;
-        let Some((username, credential)) = slot.signed_in() else {
+        let Some(signed_in) = slot.signed_in() else {
             continue;
         };
         let live = on_pool(factory, move |factory| {
-            Ok(moqui_core::user::account_open(&username)? && credential_live(factory, &username, &credential)?)
+            Ok(moqui_core::user::account_open(&signed_in.username)? && credential_live(factory, &signed_in)?)
         })
         .await;
         if matches!(live, Ok(false)) {
@@ -612,6 +616,7 @@ pub(super) fn serve_connection<S>(
         peer,
         via_edge,
         username: None,
+        user_id: String::new(),
         logged_in_at: None,
         login_name: None,
         dialog_used: false,
@@ -705,6 +710,9 @@ struct Connection {
     via_edge: bool,
     /// The user logged in by key or password; `None` before, and for a connection let in for the login dialog.
     username: Option<String>,
+    /// The id of the account [`Self::username`] was as it logged in, whose connection this stays; empty with no user and
+    /// for the cluster's.
+    user_id: String,
     /// When [`Self::username`] logged in: the sign-in `sh` and `attach` hold to `terminal` `remote-reauth-minutes`
     /// (SEC-FIL-97).
     #[cfg_attr(not(all(feature = "devtools", feature = "tui", unix)), allow(dead_code))]
@@ -776,17 +784,39 @@ enum Credential {
     AppPassword(String),
 }
 
-/// Whether `credential` still logs `username` in: the key is an active one of the account, the app password is not
+/// Who a connection logged in as, and with what.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SignedIn {
+    username: String,
+    /// The account's id: the username may be another account's while the connection is open, which then ends.
+    user_id: String,
+    credential: Credential,
+}
+
+/// The id of the account `username` names now, by its canonical form as every sign-in (plans/archive/Sealed-Secrets.md
+/// §3.6).
+fn user_id_now(factory: &ExecutionContextFactory, username: &str) -> Result<Option<String>, CoreError> {
+    let _authz =
+        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
+    let facade = factory
+        .entity()
+        .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
+    let account = moqui_core::user::canonical::find_account(&facade, username, false)?;
+    Ok(account
+        .and_then(|account| account.get("userId").map(moqui_lib::object::to_plain_string))
+        .filter(|user_id| !user_id.is_empty()))
+}
+
+/// Whether what a connection `signed_in` with still logs its account in: the username is that account's, the key is an active one of the account, the app password is not
 /// revoked and the device key it was made for, if any, has not ended, the account password was not changed nor the
 /// account signed out everywhere since ([`moqui_core::user::PasswordStanding::holds`]).
-fn credential_live(
-    factory: &ExecutionContextFactory,
-    username: &str,
-    credential: &Credential,
-) -> Result<bool, CoreError> {
-    let hash = match credential {
-        Credential::Password(standing) => return standing.holds(username),
-        Credential::Key(fingerprint) => return key_belongs_to(factory, fingerprint, username),
+fn credential_live(factory: &ExecutionContextFactory, signed_in: &SignedIn) -> Result<bool, CoreError> {
+    if user_id_now(factory, &signed_in.username)?.as_deref() != Some(signed_in.user_id.as_str()) {
+        return Ok(false);
+    }
+    let hash = match &signed_in.credential {
+        Credential::Password(standing) => return standing.holds(&signed_in.username),
+        Credential::Key(fingerprint) => return key_belongs_to(factory, fingerprint, &signed_in.username),
         Credential::AppPassword(hash) => hash,
     };
     let _authz =
@@ -820,7 +850,7 @@ const DRIVES_ONLY: &str = "an app password opens the drives over SFTP only; log 
 /// Log `username` in with `secret` from `client_ip`, on a request worker: an app password, the device password SFTP to
 /// the drives takes, before the account password; refused for an account that needs a second factor, which SSH does
 /// not take.
-fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Permissions, Credential), CoreError> {
+fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Permissions, SignedIn), CoreError> {
     let by_app_password = moqui_core::user::looks_like_app_password(secret)
         && moqui_core::user::with_client_ip(client_ip, || {
             moqui_core::user::login_app_password(username, secret, "ssh")
@@ -851,7 +881,19 @@ fn password_login(username: &str, secret: &str, client_ip: &str) -> Result<(Perm
     } else {
         Credential::Password(standing.ok_or_else(|| CoreError::new("the account has no password"))?)
     };
-    Ok((ssh_permissions()?, credential))
+    Ok((ssh_permissions()?, signed_in_here(username, credential)?))
+}
+
+/// The sign-in of `username` with `credential` just made on this request worker, with the account it was.
+fn signed_in_here(username: &str, credential: Credential) -> Result<SignedIn, CoreError> {
+    let user_id = moqui_core::user::current_user_id()?
+        .filter(|user_id| !user_id.is_empty())
+        .ok_or_else(|| CoreError::new("nobody is signed in"))?;
+    Ok(SignedIn {
+        username: username.to_string(),
+        user_id,
+        credential,
+    })
 }
 
 fn ssh_permissions() -> Result<Permissions, CoreError> {
@@ -862,33 +904,17 @@ fn ssh_permissions() -> Result<Permissions, CoreError> {
     })
 }
 
-/// The SSH permissions of `username` now, read again at each channel request (SEC-FIL-11), so a permission taken away
-/// refuses what an open connection asks for next; `None` for an account that is gone or may no longer sign in
-/// (disabled, locked, terminated, a display account, a password change due: [`moqui_core::user::account_may_sign_in`],
-/// which changes nothing), and when `credential`, what the connection logged in with, has ended.
-fn permissions_of(
-    factory: &ExecutionContextFactory,
-    username: &str,
-    credential: &Credential,
-) -> Result<Option<Permissions>, CoreError> {
+/// The SSH permissions of the account `signed_in` now, read again at each channel request (SEC-FIL-11), so a permission
+/// taken away refuses what an open connection asks for next; `None` for an account that is gone, has another username or
+/// may no longer sign in (disabled, locked, terminated, a display account, a password change due:
+/// [`moqui_core::user::account_may_sign_in`], which changes nothing), and when what the connection logged in with has
+/// ended.
+fn permissions_of(factory: &ExecutionContextFactory, signed_in: &SignedIn) -> Result<Option<Permissions>, CoreError> {
     // read only: an internal login would reset the account's failed-login count at every request (SEC-FIL-11)
-    if !moqui_core::user::account_may_sign_in(username)? || !credential_live(factory, username, credential)? {
+    if !moqui_core::user::account_may_sign_in(&signed_in.username)? || !credential_live(factory, signed_in)? {
         return Ok(None);
     }
-    let _authz =
-        moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-    let facade = factory
-        .entity()
-        .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    // by the username's canonical form, as every sign-in (plans/archive/Sealed-Secrets.md §3.6)
-    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
-        return Ok(None);
-    };
-    let user_id = account
-        .get("userId")
-        .map(moqui_lib::object::to_plain_string)
-        .unwrap_or_default();
-    let has = |permission: &str| moqui_core::user::user_has_permission(&user_id, permission);
+    let has = |permission: &str| moqui_core::user::user_has_permission(&signed_in.user_id, permission);
     Ok(Some(Permissions {
         sftp: has("SSH_SFTP")?,
         shell: has("SSH_SHELL")?,
@@ -994,13 +1020,10 @@ impl Connection {
     /// connection has `apps` only, keeps no permission either way. A connection with no user, or the cluster's, has none
     /// to read.
     async fn refresh_permissions(&mut self) -> bool {
-        let Some((username, credential)) = self.slot.signed_in() else {
+        let Some(signed_in) = self.slot.signed_in() else {
             return true;
         };
-        let read = on_pool(&self.shared.factory, move |factory| {
-            permissions_of(factory, &username, &credential)
-        })
-        .await;
+        let read = on_pool(&self.shared.factory, move |factory| permissions_of(factory, &signed_in)).await;
         let read = read.unwrap_or_else(|err| {
             tracing::warn!(
                 "SSH permissions of a connection from {} not read: {}",
@@ -1033,8 +1056,9 @@ impl Connection {
 
     /// Let the user in, with what the permissions allow; every user gets `apps`, but for a login by app password, which
     /// gets the drives over SFTP only.
-    fn accept(&mut self, username: &str, permissions: Permissions, credential: Credential) -> Auth {
-        let by_app_password = matches!(credential, Credential::AppPassword(_));
+    fn accept(&mut self, permissions: Permissions, signed_in: SignedIn) -> Auth {
+        let username = signed_in.username.as_str();
+        let by_app_password = matches!(signed_in.credential, Credential::AppPassword(_));
         let Permissions { sftp, shell, git } = if by_app_password {
             Permissions {
                 sftp: false,
@@ -1054,9 +1078,10 @@ impl Connection {
         }
         tracing::info!("SSH login of {username} from {}", self.peer);
         self.username = Some(username.to_string());
+        self.user_id.clone_from(&signed_in.user_id);
         self.logged_in_at = Some(std::time::Instant::now());
-        self.by_password = !matches!(credential, Credential::Key(_));
-        self.slot.note_sign_in(username, credential);
+        self.by_password = !matches!(signed_in.credential, Credential::Key(_));
+        self.slot.note_sign_in(signed_in);
         self.by_app_password = by_app_password;
         self.can_sftp = sftp;
         self.can_shell = shell;
@@ -1067,6 +1092,15 @@ impl Connection {
     /// Whether a channel may be opened: a user logged in, or a connection let in for the login dialog.
     fn let_in(&self) -> bool {
         self.username.is_some() || self.login_name.is_some()
+    }
+
+    /// The account logged in.
+    #[cfg(feature = "tui")]
+    fn account(&self) -> crate::term::session::Account {
+        crate::term::session::Account {
+            id: self.user_id.clone(),
+            name: self.username.clone().unwrap_or_default(),
+        }
     }
 
     /// `agent-apps` for this connection: a user logged in by key or password, and a build with the client. No pty is
@@ -1087,7 +1121,7 @@ impl Connection {
                 factory: std::sync::Weak::clone(&self.shared.factory),
                 sessions: Arc::clone(&self.shared.apps),
                 agents: Arc::clone(&self.shared.agents),
-                username: self.username.clone().unwrap_or_default(),
+                user: self.account(),
             })
         }
         #[cfg(not(feature = "tui"))]
@@ -1099,11 +1133,11 @@ impl Connection {
     /// `sh` on `channel` (plans/archive/Terminal-Fancy.md §6): a pty, and a build with host sessions; who may and from
     /// where is asked when it is typed, by the peer's address.
     #[cfg(all(feature = "devtools", feature = "tui", unix))]
-    fn host_access(&self, channel: ChannelId, username: &str) -> crate::command::HostCommand {
+    fn host_access(&self, channel: ChannelId, user: &crate::command::PromptUser) -> crate::command::HostCommand {
         let pty = self.ptys.get(&channel)?;
         Some(crate::command::host::HostAccess {
             factory: std::sync::Weak::clone(&self.shared.factory),
-            username: username.to_string(),
+            user: user.clone(),
             size: pty.size.subscribe(),
             facts: crate::term::access::Facts::over_ssh(self.peer.ip(), self.via_edge),
             session_id: format!("ssh-{}", self.peer),
@@ -1112,7 +1146,7 @@ impl Connection {
     }
 
     #[cfg(not(all(feature = "devtools", feature = "tui", unix)))]
-    fn host_access(&self, _channel: ChannelId, _username: &str) -> crate::command::HostCommand {
+    fn host_access(&self, _channel: ChannelId, _user: &crate::command::PromptUser) -> crate::command::HostCommand {
         crate::command::HostCommand
     }
 
@@ -1131,7 +1165,7 @@ impl Connection {
         #[cfg(feature = "tui")]
         {
             let who = match (&self.username, &self.login_name) {
-                (Some(username), _) => crate::term::Who::User(username.clone()),
+                (Some(_), _) => crate::term::Who::User(self.account()),
                 (None, Some(_)) if self.dialog_used => return Err("one login screen per connection"),
                 (None, Some(name)) => crate::term::Who::Login {
                     name: Some(name.clone()).filter(|name| !name.is_empty()),
@@ -1276,7 +1310,7 @@ impl russh::server::Handler for Connection {
                 );
                 Ok(Auth::reject())
             }
-            Ok((permissions, credential)) => Ok(self.accept(user, permissions, credential)),
+            Ok((permissions, signed_in)) => Ok(self.accept(permissions, signed_in)),
             Err(err) => {
                 tracing::warn!(
                     "SSH password login of {} from {} failed: {}",
@@ -1336,7 +1370,6 @@ impl russh::server::Handler for Connection {
         let fingerprint = public_key.fingerprint(HashAlg::Sha256).to_string();
         let username = user.to_string();
         let client_ip = self.peer.ip().to_string();
-        let credential = Credential::Key(fingerprint.clone());
         let checked = on_pool(&self.shared.factory, move |factory| {
             if !key_belongs_to(factory, &fingerprint, &username)? {
                 return Err(CoreError::new(format!(
@@ -1346,11 +1379,14 @@ impl russh::server::Handler for Connection {
             // a person's sign-in, as a password's: it clears a sign-out elsewhere (hasLoggedOut), checks ipAllowed
             // against the peer and is recorded in the login history
             moqui_core::user::login_ssh_key_user(&username, &client_ip)?;
-            ssh_permissions()
+            Ok((
+                ssh_permissions()?,
+                signed_in_here(&username, Credential::Key(fingerprint))?,
+            ))
         })
         .await;
         match checked {
-            Ok(permissions) => Ok(self.accept(user, permissions, credential)),
+            Ok((permissions, signed_in)) => Ok(self.accept(permissions, signed_in)),
             Err(err) => {
                 tracing::warn!(
                     "SSH key login of {} from {} failed: {}",
@@ -1500,7 +1536,10 @@ impl russh::server::Handler for Connection {
         let backend = if self.can_sftp {
             Backend::Root(self.shared.root.clone())
         } else if live.sftp_drives {
-            Backend::Drives { username }
+            Backend::Drives {
+                username,
+                user_id: self.user_id.clone(),
+            }
         } else {
             return session.channel_failure(channel);
         };
@@ -1662,9 +1701,10 @@ impl russh::server::Handler for Connection {
         let handle = session.handle();
         let newline = if self.ptys.contains_key(&channel) { "\r\n" } else { "\n" };
         let from = self.peer.ip().to_canonical().to_string();
+        let user = crate::command::PromptUser::signed_in(&username, &self.user_id);
         tokio::spawn(async move {
             let mut stream = open.into_stream();
-            let outcome = shell::run(&factory, &username, &from, &line).await;
+            let outcome = shell::run(&factory, &user, &from, &line).await;
             let text = with_newlines(&outcome.text, newline);
             if !text.is_empty() {
                 let _ = stream.write_all(text.as_bytes()).await;
@@ -1745,10 +1785,11 @@ impl russh::server::Handler for Connection {
             });
             return Ok(());
         }
-        let host = self.host_access(channel, &username);
+        let user = crate::command::PromptUser::signed_in(&username, &self.user_id);
+        let host = self.host_access(channel, &user);
         let from = self.peer.ip().to_canonical().to_string();
         tokio::spawn(async move {
-            let status = interactive(open.into_stream(), &factory, &username, &from, pty, access, host).await;
+            let status = interactive(open.into_stream(), &factory, &user, &from, pty, access, host).await;
             let _ = handle.exit_status_request(channel, status).await;
             let _ = handle.eof(channel).await;
             let _ = handle.close(channel).await;
@@ -1802,19 +1843,14 @@ fn web_auth_failure(factory: &std::sync::Weak<ExecutionContextFactory>, client: 
 
 /// Whether an active `UserSshKey` with this fingerprint belongs to the account named `username`.
 fn key_belongs_to(factory: &ExecutionContextFactory, fingerprint: &str, username: &str) -> Result<bool, CoreError> {
+    let Some(user_id) = user_id_now(factory, username)? else {
+        return Ok(false);
+    };
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
     let facade = factory
         .entity()
         .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    // by the username's canonical form, as every sign-in (plans/archive/Sealed-Secrets.md §3.6)
-    let Some(account) = moqui_core::user::canonical::find_account(&facade, username, false)? else {
-        return Ok(false);
-    };
-    let user_id = account
-        .get("userId")
-        .map(moqui_lib::object::to_plain_string)
-        .unwrap_or_default();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()

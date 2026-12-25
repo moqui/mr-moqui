@@ -112,8 +112,13 @@ pub(crate) fn starts_block(line: &str) -> bool {
     line.trim() == "js"
 }
 
-/// Run one command line as `username`, who is at `from` (the client's address, for the audit).
-pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str, from: &str, line: &str) -> Outcome {
+/// Run one command line as `user`, who is at `from` (the client's address, for the audit).
+pub(crate) async fn run(
+    factory: &Weak<ExecutionContextFactory>,
+    user: &super::PromptUser,
+    from: &str,
+    line: &str,
+) -> Outcome {
     let (command, rest) = split(line);
     let rest = rest.to_string();
     match command {
@@ -126,11 +131,11 @@ pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str,
         },
         "status" | "service" | "entity" | "cache" | "js" | "leases" | "lease" => {
             let command = command.to_string();
-            let username = username.to_string();
+            let user = user.clone();
             let from = from.to_string();
             let ran = on_pool(factory, move |factory| {
                 // asked for each command, so a permission taken away ends what an open prompt may do (ASVS 8.3.2)
-                moqui_core::user::internal_login_user(&username)?;
+                user.log_in()?;
                 if !moqui_core::user::has_permission(COMMAND_PERMISSION)? {
                     return Ok(Outcome::failed("the command line is not available to you any more"));
                 }
@@ -140,7 +145,7 @@ pub(crate) async fn run(factory: &Weak<ExecutionContextFactory>, username: &str,
                     label: None,
                     remote: false,
                 };
-                run_here(factory, &username, &command, &rest, &audit)
+                run_here(factory, &user.username, &command, &rest, &audit)
             })
             .await;
             match ran {

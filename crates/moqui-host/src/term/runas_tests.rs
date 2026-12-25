@@ -124,7 +124,7 @@ fn the_spec_rides_in_a_file_of_its_own_and_the_environment_is_the_accounts() {
     );
     let setup = setup_text("moqui", "/usr/local/bin/moqui", None);
     assert!(
-        setup.contains("moqui ALL=(root) NOPASSWD: /usr/local/bin/moqui term-exec *"),
+        setup.contains("moqui ALL=(root) NOPASSWD: /usr/local/bin/moqui term-exec --run-as *"),
         "{setup}"
     );
     assert!(
@@ -140,7 +140,7 @@ fn the_spec_rides_in_a_file_of_its_own_and_the_environment_is_the_accounts() {
     assert!(
         setup.contains(&format!("install -o root -g root -m 0755 /opt/moqui/moqui {SAFE_EXEC}"))
             && setup.contains(&format!("run-as-exec=\"{SAFE_EXEC}\""))
-            && setup.contains(&format!("moqui ALL=(root) NOPASSWD: {SAFE_EXEC} term-exec *"))
+            && setup.contains(&format!("moqui ALL=(root) NOPASSWD: {SAFE_EXEC} term-exec --run-as *"))
             && !setup.contains("NOPASSWD: /opt/moqui/moqui"),
         "{setup}"
     );

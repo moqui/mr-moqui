@@ -541,6 +541,7 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
     past.extend_from_slice(&plain[at + marker.len()..]);
     // a quarter of a release worker's stack: yrs, built optimized and not incremental as a dependency from git, takes
     // about 2 KiB a level to read its 128 levels, so 256 KiB is not enough; 100,000 levels would need far more
+    let sent = plain.clone();
     let applied = {
         let key = key.clone();
         std::thread::Builder::new()
@@ -556,7 +557,8 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
             .join()
             .expect("no stack overflow")
     };
-    assert_eq!(applied, (Err(400), Err(400), Ok(())));
+    assert_eq!((applied.0, applied.1), (Err(400), Err(400)));
+    assert_eq!(applied.2.as_deref(), Ok(&sent[..]), "all of it was new");
     // the room is written and closed, as each test leaves the shared rooms
     super::leave(&key);
     super::tick();

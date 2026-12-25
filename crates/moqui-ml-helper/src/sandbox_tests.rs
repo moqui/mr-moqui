@@ -175,3 +175,30 @@ fn it_says_which_threads_are_held() {
     }
     assert_eq!(how_held(None, false), "not supported by this kernel");
 }
+
+/// Asked of a process of its own, since it is the process that changes.
+#[cfg(unix)]
+#[test]
+fn a_helper_leaves_no_core_and_is_closed_to_others() {
+    const CHILD: &str = "MOQUI_ML_HELPER_TEST_CLOSED";
+    if std::env::var_os(CHILD).is_some() {
+        println!("set {:?}", super::no_core_dumps());
+        let core = rustix::process::getrlimit(rustix::process::Resource::Core);
+        println!("core {:?}", core.current);
+        #[cfg(target_os = "linux")]
+        println!("is {:?}", rustix::process::dumpable_behavior().unwrap());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sandbox::tests::a_helper_leaves_no_core_and_is_closed_to_others",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(said.contains("set Ok(())") && said.contains("core Some(0)"), "{said}");
+    assert!(!cfg!(target_os = "linux") || said.contains("is NotDumpable"), "{said}");
+}

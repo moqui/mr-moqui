@@ -51,7 +51,7 @@ async fn an_overlong_shell_line_or_js_block_is_refused() {
         interactive(
             server,
             &std::sync::Weak::new(),
-            "tester",
+            &super::PromptUser::signed_in("tester", "tester"),
             "127.0.0.1",
             false,
             Err("no apps"),

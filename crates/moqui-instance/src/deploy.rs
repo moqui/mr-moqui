@@ -51,7 +51,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
@@ -197,6 +196,15 @@ impl Request {
             fallback_pipeline: String::new(),
             source: String::new(),
         }
+    }
+
+    /// The `request#InstanceDeploy` parameters of this rollback, kept while it waits for another member's approval.
+    pub(crate) fn stored_rollback(&self) -> String {
+        let action_id = match &self.change {
+            Change::Rollback { action_id } => action_id.as_str(),
+            _ => "",
+        };
+        json!({ "appInstanceId": self.instance_id, "rollbackOfActionId": action_id }).to_string()
     }
 
     fn verb(&self) -> &'static str {
@@ -866,6 +874,44 @@ pub struct Outcome {
     pub report: Vec<String>,
 }
 
+/// What each instance of `plan` becomes, a line each: what another member approves of a deploy that waits for them.
+fn becomes(plan: &DeployPlan) -> String {
+    let line = |target: &Target| {
+        let mut parts = Vec::new();
+        if let Some(image) = &target.image_after {
+            parts.push(format!("image {image}"));
+        }
+        parts.extend(target.component_deploys.iter().map(|component| {
+            format!(
+                "component {} at {} from {}",
+                component.name, component.commit_id, component.repository_url
+            )
+        }));
+        format!("AppInstance {}: {}", target.id(), parts.join(", "))
+    };
+    plan.targets.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// [`run`] of a deploy another member approved, as `approved` said it ([`becomes`]): refused when it would do anything
+/// else now (an image's row, or the environment's instances, were changed since it was asked for).
+pub fn run_approved(
+    facade: &EntityFacade,
+    registry: &LeaseRegistry,
+    link: &dyn Link,
+    request: &Request,
+    approved: &str,
+) -> Result<Outcome, LibError> {
+    let plan = plan(facade, link, request)?;
+    let now = becomes(&plan);
+    if now != approved {
+        return Err(fail(format!(
+            "What this deploy does was changed since it was asked for, and is now {now}: ask for it again (reasonCode \
+             deployChanged)"
+        )));
+    }
+    run_plan(facade, registry, link, request, &plan, None)
+}
+
 /// Runs a deploy (see the module doc), under the lease `lease_id` or the environment's machine access when it opens vault
 /// items. A refusal is an action row on each of its instances, as M1's are.
 pub fn run(
@@ -875,7 +921,17 @@ pub fn run(
     request: &Request,
     lease_id: Option<&str>,
 ) -> Result<Outcome, LibError> {
-    let plan = plan(facade, link, request)?;
+    run_plan(facade, registry, link, request, &plan(facade, link, request)?, lease_id)
+}
+
+fn run_plan(
+    facade: &EntityFacade,
+    registry: &LeaseRegistry,
+    link: &dyn Link,
+    request: &Request,
+    plan: &DeployPlan,
+    lease_id: Option<&str>,
+) -> Result<Outcome, LibError> {
     let environment = one(facade, ENVIRONMENT, "environmentId", &plan.environment_id)?
         .ok_or_else(|| fail(format!("No InstanceEnvironment {}", plan.environment_id)))?;
     actions::check_caller(&environment)?;
@@ -919,7 +975,7 @@ pub fn run(
         report: plan.notes.clone(),
         ..Outcome::default()
     };
-    let ran = roll(facade, link, &plan, request, &opened, &mut outcome);
+    let ran = roll(facade, link, plan, request, &opened, &mut outcome);
     actions::end_lease(facade, registry, &opened);
     ran.map(|()| outcome)
 }
@@ -1555,9 +1611,19 @@ pub fn request(
             actions::WAITING,
             None,
             false,
-            &format!("waiting for another member of group {group} to approve it"),
+            &format!(
+                "waiting for another member of group {group} to approve it:\n{}",
+                becomes(&plan)
+            ),
         )?;
-        set_fields(facade, &action_id, &[("deployRequest", Value::string(stored))])?;
+        set_fields(
+            facade,
+            &action_id,
+            &[
+                ("deployRequest", Value::string(stored)),
+                ("deployPlan", Value::string(becomes(&plan))),
+            ],
+        )?;
         return Ok(Requested {
             action_id,
             status: actions::WAITING.to_string(),
@@ -1594,59 +1660,33 @@ pub fn request(
         &format!("waiting for an approver to open lease {lease_id}"),
     )?;
     let limit = Duration::from_millis(u64::try_from(lease.expires_at - moqui_core::user::now_millis()).unwrap_or(0));
-    let (factory, registry) = (Arc::clone(factory), Arc::clone(registry));
-    let waiting = action_id.clone();
-    let thread_lease = lease_id.clone();
     let user = moqui_core::user::current_user_id().ok().flatten();
-    let name = format!("instance-deploy-{first}");
-    let start = move || -> std::io::Result<()> {
-        std::thread::Builder::new().name(name).spawn(framework_thread(move || {
-            let context = factory.new_context();
-            let _entered = context.enter();
-            let Some(facade) = factory.entity() else {
-                return;
-            };
-            let _authz = crate::common::authz_off();
-            if let Some(user) = &user {
-                actions::sign_in_as(&facade, user, &format!("the waiting deploy {waiting}"));
-            }
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Err(err) = registry.wait_open(&facade, &thread_lease, limit) {
-                    registry.forget(&thread_lease);
-                    return Err(err);
+    actions::wait_then_run(
+        factory,
+        registry,
+        &action_id,
+        &lease_id,
+        limit,
+        &format!("instance-deploy-{first}"),
+        move |facade, registry, lease_id| {
+            // a deploy's lease is approved by another than who asked for it
+            let approver = one(facade, "moqui.security.vault.VaultLease", "leaseId", lease_id)?
+                .map(|row| field(&row, "approvedByUserId"))
+                .unwrap_or_default();
+            if user.as_deref().is_some_and(|user| user == approver) {
+                if let Err(err) = registry.end(facade, lease_id) {
+                    registry.forget(lease_id);
+                    tracing::error!("Instances: the lease {lease_id} was not marked ended: {err}");
                 }
-                // a deploy's lease is approved by another than who asked for it
-                let approver = one(&facade, "moqui.security.vault.VaultLease", "leaseId", &thread_lease)?
-                    .map(|row| field(&row, "approvedByUserId"))
-                    .unwrap_or_default();
-                if user.as_deref().is_some_and(|user| user == approver) {
-                    if let Err(err) = registry.end(&facade, &thread_lease) {
-                        registry.forget(&thread_lease);
-                        tracing::error!("Instances: the lease {thread_lease} was not marked ended: {err}");
-                    }
-                    return Err(fail(format!(
-                        "the lease {thread_lease} was approved by {approver}, who asked for the deploy: another \
-                         approves it (reasonCode selfApproval)"
-                    )));
-                }
-                run(&facade, &registry, &*link, &request, Some(&thread_lease))
-            }));
-            let (status, report) = match ran {
-                Ok(Ok(outcome)) => (
-                    actions::DONE,
-                    format!("ran as actions {}", outcome.action_ids.join(", ")),
-                ),
-                Ok(Err(err)) => (actions::FAILED, err.message().to_string()),
-                Err(_) => (actions::FAILED, "the deploy failed".to_string()),
-            };
-            if let Err(err) = actions::finish(&facade, &waiting, status, &report) {
-                tracing::error!("Instances: the waiting deploy {waiting} was not updated: {err}");
+                return Err(fail(format!(
+                    "the lease {lease_id} was approved by {approver}, who asked for the deploy: another approves it \
+                     (reasonCode selfApproval)"
+                )));
             }
-        }))?;
-        Ok(())
-    };
-    // it waits on the action and lease rows this request makes: it starts once they are committed
-    actions::start_after_commit(facade, &action_id, start)?;
+            run(facade, registry, &*link, &request, Some(lease_id))
+                .map(|outcome| format!("ran as actions {}", outcome.action_ids.join(", ")))
+        },
+    )?;
     Ok(Requested {
         action_id,
         status: actions::WAITING.to_string(),

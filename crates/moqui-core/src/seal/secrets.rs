@@ -59,7 +59,7 @@ use moqui_vault::rng::OsRng;
 use zeroize::Zeroizing;
 
 use super::settle::RowKeys;
-use super::{decode, encode, keyring, Keeper};
+use super::{decode, encode, origin, Keeper};
 use crate::context::conf_schema;
 use crate::context::{Error, ErrorKind, ExecutionContextFactory};
 use crate::entity::{EntityFacade, EntityList};
@@ -538,8 +538,14 @@ fn note_missing(names: &[String]) {
 ///
 /// When there are rows and none opens, this member's seal is not the cluster's (a member that made a seal of its own
 /// against a shared database): that is refused, with an alert, so it neither makes secrets of its own beside the
-/// cluster's nor writes fields under another crypt pass.
-fn open_rows(key: &RowKeys, recorded: &BTreeMap<String, u64>, rows: &EntityList) -> Result<Loaded, Error> {
+/// cluster's nor writes fields under another crypt pass. Not when an operator gave the database to this seal
+/// ([`origin::take_over`]), as `ours` tells: what is left there of the one before counts as not there.
+fn open_rows(
+    key: &RowKeys,
+    recorded: &BTreeMap<String, u64>,
+    rows: &EntityList,
+    ours: impl FnOnce() -> bool,
+) -> Result<Loaded, Error> {
     let mut out = Loaded::default();
     let mut there = BTreeSet::new();
     for row in rows.iter() {
@@ -560,7 +566,7 @@ fn open_rows(key: &RowKeys, recorded: &BTreeMap<String, u64>, rows: &EntityList)
         }
         out.generations.push((name, generation));
     }
-    if out.generations.is_empty() && !rows.is_empty() {
+    if out.generations.is_empty() && !rows.is_empty() && !ours() {
         let message = format!(
             "none of the {} {ENTITY} rows opens under this server's seal: its seal is not the one this database's \
              secrets were kept under (a cluster member that made a seal of its own). Start it from the first member's \
@@ -576,6 +582,23 @@ fn open_rows(key: &RowKeys, recorded: &BTreeMap<String, u64>, rows: &EntityList)
     }
     note_missing(&out.missing);
     Ok(out)
+}
+
+/// How many rows the store holds, and whether one of them opens under `keys`.
+pub(super) fn opens_any(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize, bool), Error> {
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
+    let any = rows.iter().any(|row| open_row(keys, row).is_ok());
+    Ok((rows.len(), any))
+}
+
+/// The names of the stored secrets that do not open under `keys`.
+pub(super) fn unopened(keys: &RowKeys, facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let rows = unchecked(|| Ok(facade.find(ENTITY)?.use_cache(false).list()?))?;
+    Ok(rows
+        .iter()
+        .filter(|row| open_row(keys, row).is_err())
+        .map(|row| field(row, "secretName"))
+        .collect())
 }
 
 /// The secret `name` from its row in the database now, and the row's generation when it was read apart
@@ -675,10 +698,12 @@ pub(super) fn move_rows(keys: &RowKeys, facade: &EntityFacade) -> Result<(usize,
 }
 
 /// The keys a row is written with now: refused where the rows are under a root key this seal does not have, as no other
-/// server would open the one written here ([`keyring::refuse_another_root`]).
+/// server would open the one written here ([`origin::claim`]).
 fn writing_keys(keeper: &Keeper, facade: &EntityFacade) -> Result<RowKeys, Error> {
-    let seal = keeper.seal_file().ok_or_else(|| no_seal("no secret is kept"))?;
-    keyring::refuse_another_root(&seal.root_ids(), facade)?;
+    if keeper.seal_file().is_none() {
+        return Err(no_seal("no secret is kept"));
+    }
+    origin::claim(keeper, facade)?;
     keeper.secret_value_key()
 }
 
@@ -840,7 +865,7 @@ fn find(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Found, Err
         Ok(rows) => rows,
         Err(err) => return not_read(keeper, facade, name, err),
     };
-    let mut loaded = match open_rows(&key, &recorded, &rows) {
+    let mut loaded = match open_rows(&key, &recorded, &rows, || origin::check(keeper, facade).is_ok()) {
         Ok(loaded) => loaded,
         Err(err) => {
             // the other callers get the same until the rows are read again
@@ -1382,8 +1407,14 @@ fn generate(keeper: &Keeper, facade: &EntityFacade, name: &str, how: Made) -> Re
         }
         Ok::<_, Error>(value)
     };
-    if let Some(found) = read(name)? {
-        return Ok(Some(found));
+    match read(name) {
+        Ok(Some(found)) => return Ok(Some(found)),
+        Ok(None) => {}
+        // the start needs the pair, and no value is under it: one of a seal that was given up is made again
+        Err(err) if how == Made::ClusterPair && remove_given_up_pair(keeper, facade)? => {
+            tracing::warn!("{err}: the pair is of a seal before this one, and is made again");
+        }
+        Err(err) => return Err(err),
     }
     let made = make(name, how)?;
     let created = create_rows(keeper, facade, &made);
@@ -1408,6 +1439,37 @@ fn generate(keeper: &Keeper, facade: &EntityFacade, name: &str, how: Made) -> Re
         Err(err) if kept.len() < made.len() => Err(err),
         _ => Ok(kept.remove(name)),
     }
+}
+
+/// Remove the cluster's pair where neither half opens in a database that is this seal's ([`origin::check`]): whether it
+/// was removed.
+fn remove_given_up_pair(keeper: &Keeper, facade: &EntityFacade) -> Result<bool, Error> {
+    if origin::check(keeper, facade).is_err() {
+        return Ok(false);
+    }
+    let keys = keeper.secret_value_key()?;
+    Ok(facade
+        .transactions_for(ENTITY)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            let _authz = (moqui_entity::hooks::get().disable_authz)();
+            let mut pair = Vec::new();
+            for name in [CLUSTER_CERT, CLUSTER_KEY] {
+                let row = facade
+                    .find(ENTITY)?
+                    .eq("secretName", Value::string(name))
+                    .use_cache(false)
+                    .for_update(true)
+                    .one()?;
+                pair.extend(row);
+            }
+            if pair.iter().any(|row| open_row(&keys, row).is_ok()) {
+                return Ok(false);
+            }
+            for row in pair {
+                row.delete(facade)?;
+            }
+            Ok(true)
+        })?)
 }
 
 /// The values the generated secret `name` is made of, by name: itself, or both halves of the cluster pair.

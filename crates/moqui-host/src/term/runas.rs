@@ -382,10 +382,10 @@ pub(crate) fn setup_text(server_user: &str, exe: &str, unsafe_why: Option<&str>)
     };
     format!(
         "{install}\
-         # /etc/sudoers.d/moqui-term: the server's user may run only term-exec as root, with no password and no pty of\n\
-         # sudo's own between it and the program (install with visudo -f /etc/sudoers.d/moqui-term)\n\
+         # /etc/sudoers.d/moqui-term: the server's user may run only term-exec --run-as as root, with no password and no\n\
+         # pty of sudo's own between it and the program (install with visudo -f /etc/sudoers.d/moqui-term)\n\
          Defaults!{exe} !use_pty\n\
-         {server_user} ALL=(root) NOPASSWD: {exe} term-exec *\n\n\
+         {server_user} ALL=(root) NOPASSWD: {exe} term-exec --run-as *\n\n\
          # {CONF_PATH}: owned by root, mode 0644 or tighter; term-exec refuses it otherwise\n\
          # the members of this group may have their programs started as them\n\
          group = moqui-term\n\

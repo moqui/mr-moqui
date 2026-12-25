@@ -32,6 +32,7 @@ use serde_json::{json, Value as Json};
 mod database;
 mod deploy;
 mod docker_real;
+mod environments;
 mod kinds;
 mod link;
 mod monitor;

@@ -13,12 +13,10 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Every visitor of a demo server is John Doe, who reads every entity and the System screens: no visitor's address is
-    kept for the next one to see. -->
+    kept for the next one to see. No visit is kept at all (MoquiConf.xml, server-stats). -->
 <eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
-    <eeca id="DemoVisitAddress" entity="moqui.server.Visit" on-create="true" on-update="true" run-before="true">
-        <actions><script><![CDATA[
-            for (const field of ["clientIpAddress", "clientHostName"]) if (entityValue.get(field)) entityValue.set(field, "hidden")
-        ]]></script></actions>
+    <eeca id="DemoLoginAddress" entity="moqui.security.UserLoginHistory" on-create="true" on-update="true" run-before="true">
+        <actions><script>if (entityValue.get("clientIpAddress")) entityValue.set("clientIpAddress", "hidden")</script></actions>
     </eeca>
     <eeca id="DemoAuthzFailureAddress" entity="moqui.security.ArtifactAuthzFailure" on-create="true" on-update="true" run-before="true">
         <actions><script>if (entityValue.get("clientIpAddress")) entityValue.set("clientIpAddress", "hidden")</script></actions>

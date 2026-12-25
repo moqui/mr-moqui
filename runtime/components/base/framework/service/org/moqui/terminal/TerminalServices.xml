@@ -352,11 +352,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="revoke" noun="TerminalSessionShare" type="rust" location="moqui_host::term::share::revoke_terminal_session_share"
             allow-remote="false" transaction="ignore">
-        <description>Take username's share of one of the caller's own sessions back: their windows on it are let go
-            ("the share was revoked").</description>
+        <description>Take one of the shares of one of the caller's own sessions back, that of the account userId as the
+            session's shares list it: their windows on it are let go ("the share was revoked"). Refused (noShare) when the
+            session is not shared with that account.</description>
         <in-parameters>
             <parameter name="sessionId" required="true"/>
-            <parameter name="username" required="true"/>
+            <parameter name="userId" required="true"/>
         </in-parameters>
         <out-parameters><parameter name="session" type="Map"/><parameter name="reasonCode"/></out-parameters>
     </service>

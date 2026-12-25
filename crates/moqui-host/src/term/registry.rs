@@ -13,7 +13,7 @@
  */
 
 //! The kept terminal sessions of this process (plans/archive/Terminal-Fancy.md §5.2), by id. A session is found only by
-//! its own user: another user's id answers as one that does not exist. An apps session is kept `terminal`
+//! its own user, by the account's id: another user's id answers as one that does not exist. An apps session is kept `terminal`
 //! `detach-seconds` (120) with no window, a command or host session `host-detach-hours` (72); a logout leaves them
 //! (D2), the closing of their user's account ends them within a minute, and the server's stop ends them all. Sessions
 //! are this process's own: on a cluster an id reaches only the member that holds it.
@@ -27,7 +27,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::sync::lock;
 use tokio::sync::{watch, Notify};
 
-use super::session::{self, Kind, Program, Session, Spec};
+use super::session::{self, Account, Kind, Program, Session, Spec};
 use super::{terminal_number, Admission, Ended, Sessions, Start, Terminal, Who};
 
 const DETACH_SECONDS: usize = 120;
@@ -46,7 +46,7 @@ const TICKET_LIFE: Duration = Duration::from_secs(300);
 
 pub(crate) struct Registry {
     live: Mutex<HashMap<String, Arc<Session>>>,
-    /// The tickets given out, with their user and when they were given.
+    /// The tickets given out, with their user's account id and when they were given.
     tickets: Mutex<HashMap<String, (String, std::time::Instant)>>,
     /// An apps session with no window this long is ended.
     pub detach: Duration,
@@ -110,22 +110,23 @@ impl Registry {
     async fn end_closed(&self, factory: &Weak<ExecutionContextFactory>) {
         let users: BTreeSet<String> = lock(&self.live)
             .values()
-            .map(|session| session.username.clone())
+            .map(|session| session.user_id.clone())
             .collect();
         if users.is_empty() {
             return;
         }
         let closed = crate::worker::on_pool(factory, move |_| {
-            let is_closed = |user: &String| matches!(moqui_core::user::username_account_closed(user), Ok(true));
+            let is_closed = |user: &String| matches!(moqui_core::user::user_account_closed(user), Ok(true));
             Ok(users.into_iter().filter(is_closed).collect::<Vec<_>>())
         })
         .await;
         // a pool that is busy or a read that fails ends no session
-        for username in closed.unwrap_or_default() {
-            for session in self.list(&username) {
+        for user_id in closed.unwrap_or_default() {
+            for session in self.list(&user_id) {
                 tracing::info!(
-                    "terminal session {} of {username} ended: the account is closed",
-                    session.id
+                    "terminal session {} of {} ended: the account is closed",
+                    session.id,
+                    session.username
                 );
                 session.end("the account is closed");
             }
@@ -145,60 +146,60 @@ impl Registry {
         }
     }
 
-    /// A ticket for `username`, who just confirmed who they are: what a request or a socket with no session of its
+    /// A ticket for the account `user_id`, whose user just confirmed who they are: what a request or a socket with no session of its
     /// own to keep a sign-in in (a device key's, in the Desktop and Mobile apps) shows for a recent sign-in.
-    pub fn ticket(&self, username: &str) -> Result<String, String> {
+    pub fn ticket(&self, user_id: &str) -> Result<String, String> {
         let ticket = new_id()?;
         let mut tickets = lock(&self.tickets);
         tickets.retain(|_, (_, given)| given.elapsed() < TICKET_LIFE);
-        tickets.insert(ticket.clone(), (username.to_string(), std::time::Instant::now()));
+        tickets.insert(ticket.clone(), (user_id.to_string(), std::time::Instant::now()));
         Ok(ticket)
     }
 
-    /// Whether `ticket` is `username`'s, given within `millis`.
-    pub fn ticket_holds(&self, ticket: &str, username: &str, millis: i64) -> bool {
+    /// Whether `ticket` is the account `user_id`'s, given within `millis`.
+    pub fn ticket_holds(&self, ticket: &str, user_id: &str, millis: i64) -> bool {
         let life = Duration::from_millis(u64::try_from(millis).unwrap_or(0)).min(TICKET_LIFE);
         !ticket.is_empty()
             && lock(&self.tickets)
                 .get(ticket)
-                .is_some_and(|(owner, given)| owner == username && given.elapsed() < life)
+                .is_some_and(|(owner, given)| owner == user_id && given.elapsed() < life)
     }
 
-    /// The session `id` when it is `username`'s.
-    pub fn find(&self, id: &str, username: &str) -> Option<Arc<Session>> {
+    /// The session `id` when it is the account `user_id`'s.
+    pub fn find(&self, id: &str, user_id: &str) -> Option<Arc<Session>> {
         lock(&self.live)
             .get(id)
-            .filter(|session| session.username == username)
+            .filter(|session| session.is_of(user_id))
             .cloned()
     }
 
-    /// The session `id` when `username` owns it or holds a share of it (plans/archive/Terminal-Fancy2.md §4.4), with whether
+    /// The session `id` when the account `user_id` owns it or holds a share of it (plans/archive/Terminal-Fancy2.md §4.4), with whether
     /// they may type in it: the owner may; a share holder when the share says so.
-    pub fn find_for(&self, id: &str, username: &str) -> Option<(Arc<Session>, bool)> {
+    pub fn find_for(&self, id: &str, user_id: &str) -> Option<(Arc<Session>, bool)> {
         let session = lock(&self.live).get(id).cloned()?;
-        if session.username == username {
+        if session.is_of(user_id) {
             return Some((session, true));
         }
-        let write = session.share_of(username)?;
+        let write = session.share_of(user_id)?;
         Some((session, write))
     }
 
-    /// The sessions others shared with `username`, oldest first.
-    pub fn shared_with(&self, username: &str) -> Vec<Arc<Session>> {
+    /// The sessions others shared with the account `user_id`, oldest first.
+    pub fn shared_with(&self, user_id: &str) -> Vec<Arc<Session>> {
         let mut sessions: Vec<Arc<Session>> = lock(&self.live)
             .values()
-            .filter(|session| session.username != username && session.share_of(username).is_some())
+            .filter(|session| !session.is_of(user_id) && session.share_of(user_id).is_some())
             .cloned()
             .collect();
         sessions.sort_by_key(|session| session.started);
         sessions
     }
 
-    /// The sessions of `username`, oldest first.
-    pub fn list(&self, username: &str) -> Vec<Arc<Session>> {
+    /// The sessions of the account `user_id`, oldest first.
+    pub fn list(&self, user_id: &str) -> Vec<Arc<Session>> {
         let mut sessions: Vec<Arc<Session>> = lock(&self.live)
             .values()
-            .filter(|session| session.username == username)
+            .filter(|session| session.is_of(user_id))
             .cloned()
             .collect();
         sessions.sort_by_key(|session| session.started);
@@ -229,17 +230,18 @@ impl Registry {
         }
     }
 
-    /// Open an apps session of `username` at `cols` by `rows`: its place in the `terminal` limits, then the client
+    /// Open an apps session of `user` at `cols` by `rows`: its place in the `terminal` limits, then the client
     /// running as the user with no window yet. The refusal is the limit's reason.
     pub fn open_apps(
         self: &Arc<Self>,
         factory: &Arc<ExecutionContextFactory>,
-        username: &str,
+        user: &Account,
         title: &str,
         cols: u16,
         rows: u16,
     ) -> Result<Arc<Session>, String> {
         let sessions = Sessions::of(factory);
+        let username = user.name.as_str();
         let slot = sessions.take(username)?;
         let id = new_id()?;
         let (size, size_in) = watch::channel((cols, rows));
@@ -249,7 +251,7 @@ impl Registry {
         let start = Start {
             factory: Arc::downgrade(factory),
             sessions,
-            who: Who::User(username.to_string()),
+            who: Who::User(user.clone()),
             terminal: browser_terminal(),
             size: size_in,
             label: format!("browser terminal {id} of {username}"),
@@ -263,7 +265,7 @@ impl Registry {
         let program = apps_program(start, size, redraw);
         let spec = Spec {
             id,
-            username: username.to_string(),
+            user: user.clone(),
             kind: Kind::Apps,
             profile: String::new(),
             title: if title.is_empty() {
@@ -306,7 +308,7 @@ fn browser_terminal() -> Terminal {
 #[cfg(feature = "devtools")]
 pub(crate) struct CommandSpec {
     pub id: String,
-    pub username: String,
+    pub user: Account,
     pub title: String,
     pub cols: u16,
     pub rows: u16,
@@ -317,7 +319,7 @@ pub(crate) struct CommandSpec {
 
 #[cfg(feature = "devtools")]
 impl Registry {
-    /// Open a `moqui>` command line of `username` (plans/archive/Terminal-Fancy.md §6): its place in the `terminal`
+    /// Open a `moqui>` command line of the spec's user (plans/archive/Terminal-Fancy.md §6): its place in the `terminal`
     /// limits, then the prompt's loop on a pipe. The caller checked who may and from where (`super::access`).
     pub fn open_command(
         self: &Arc<Self>,
@@ -325,7 +327,7 @@ impl Registry {
         spec: CommandSpec,
     ) -> Result<Arc<Session>, String> {
         let sessions = Sessions::of(factory);
-        let slot = sessions.take(&spec.username)?;
+        let slot = sessions.take(&spec.user.name)?;
         let (size, size_in) = watch::channel((spec.cols, spec.rows));
         let redraw = Arc::new(Notify::new());
         // `apps` at this prompt runs in the place the command line holds, and says the listener the page attached to it
@@ -334,20 +336,21 @@ impl Registry {
         let apps = Start {
             factory: Arc::downgrade(factory),
             sessions,
-            who: Who::User(spec.username.clone()),
+            who: Who::User(spec.user.clone()),
             terminal: browser_terminal(),
             size: size_in,
-            label: format!("browser command line {} of {}: apps", spec.id, spec.username),
+            label: format!("browser command line {} of {}: apps", spec.id, spec.user.name),
             client_ip: String::new(),
             via_edge: false,
             admission: Admission::Counted,
             redraw: Some(Arc::clone(&redraw)),
             listener: origin.clone(),
         };
+        let user = crate::command::PromptUser::of(&spec.user);
         #[cfg(unix)]
         let host = Some(crate::command::host::HostAccess {
             factory: Arc::downgrade(factory),
-            username: spec.username.clone(),
+            user: user.clone(),
             size: size.subscribe(),
             facts: spec.facts.clone(),
             session_id: spec.id.clone(),
@@ -358,11 +361,9 @@ impl Registry {
         let (ours, theirs) = tokio::io::duplex(PIPE);
         let (output, input) = tokio::io::split(ours);
         let weak = Arc::downgrade(factory);
-        let username = spec.username.clone();
         let from = spec.facts.client_ip.clone();
-        let running = crate::edge::handle().spawn(async move {
-            crate::command::interactive(theirs, &weak, &username, &from, true, Ok(apps), host).await
-        });
+        let running = crate::edge::handle()
+            .spawn(async move { crate::command::interactive(theirs, &weak, &user, &from, true, Ok(apps), host).await });
         let program = Program {
             output: Box::pin(output),
             input: Box::pin(input),
@@ -382,7 +383,7 @@ impl Registry {
         };
         let spec = Spec {
             id: spec.id,
-            username: spec.username,
+            user: spec.user,
             kind: Kind::Command,
             profile: String::new(),
             title: if spec.title.is_empty() {
@@ -414,7 +415,7 @@ impl Registry {
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) struct HostSpec {
     pub id: String,
-    pub username: String,
+    pub user: Account,
     pub profile: super::host::Profile,
     pub launch: super::host::Launch,
     pub title: String,
@@ -431,14 +432,14 @@ pub(crate) struct HostSpec {
 
 #[cfg(all(feature = "devtools", unix))]
 impl Registry {
-    /// Open a program on the server's operating system for `username` (§7): its place in the host limits, then the
+    /// Open a program on the server's operating system for the spec's user (§7): its place in the host limits, then the
     /// program on a pty. The caller checked who may and from where.
     pub fn open_host(
         self: &Arc<Self>,
         factory: &Arc<ExecutionContextFactory>,
         spec: HostSpec,
     ) -> Result<Arc<Session>, String> {
-        let slot = super::host::HostSessions::of(factory).take(&spec.username)?;
+        let slot = super::host::HostSessions::of(factory).take(&spec.user.name)?;
         // in the holder, so it outlives the server (§7.5); in the server when no holder starts
         let holder = super::held::Holder::of(factory);
         let in_holder = holder.in_use() && {
@@ -462,7 +463,7 @@ impl Registry {
         };
         let program = if in_holder {
             let meta = serde_json::json!({
-                "username": spec.username, "profile": spec.profile.name, "kind": spec.kind.as_str(),
+                "userId": spec.user.id, "username": spec.user.name, "profile": spec.profile.name, "kind": spec.kind.as_str(),
                 "title": if spec.title.is_empty() { spec.profile.title.clone() } else { spec.title.clone() },
                 "cwd": spec.launch.directory.to_string_lossy(), "cols": spec.launch.cols, "rows": spec.launch.rows,
                 "agent": spec.profile.agent, "thread": spec.thread.as_ref().map(super::session::ThreadMeta::to_json),
@@ -482,7 +483,7 @@ impl Registry {
         let (record, thread) = (spec.record, spec.thread);
         let spec = Spec {
             id: spec.id,
-            username: spec.username,
+            user: spec.user,
             kind: spec.kind,
             title: if spec.title.is_empty() {
                 spec.profile.title.clone()
@@ -526,11 +527,11 @@ impl Registry {
     /// List again a host session the holder kept from the server before (§7.5), for its user.
     pub fn adopt_host(self: &Arc<Self>, factory: &Arc<ExecutionContextFactory>, adopted: Adopted) {
         // its place in the limits, when there is one: it is running either way
-        let slot = super::host::HostSessions::of(factory).take(&adopted.username).ok();
+        let slot = super::host::HostSessions::of(factory).take(&adopted.user.name).ok();
         let spec = Spec {
             on_end: Some(super::audit::on_end(Arc::downgrade(factory), adopted.id.clone())),
             id: adopted.id,
-            username: adopted.username,
+            user: adopted.user,
             kind: adopted.kind,
             profile: adopted.profile,
             title: adopted.title,
@@ -573,7 +574,7 @@ fn holder_give_up(factory: &ExecutionContextFactory) {
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) struct Adopted {
     pub id: String,
-    pub username: String,
+    pub user: Account,
     pub profile: String,
     pub title: String,
     pub cwd: String,

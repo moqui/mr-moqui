@@ -87,7 +87,9 @@ along with this software (see the LICENSE.md file). If not, see
             generic-access="none">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
-        <field name="visitId" type="id"/>
+        <field name="visitId" type="id"><description>The session's Visit, or, where the server keeps none
+            (server-stats@visit-enabled false), a key made for this session alone, "session:" and a random id, by which it
+            is listed and ended</description></field>
         <field name="visitorId" type="id"/>
         <field name="locale" type="text-short"/>
         <field name="timeZone" type="text-short"/>
@@ -250,23 +252,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="environmentId" type="id" is-pk="true"/>
         <field name="environmentName" type="text-medium"/>
         <field name="environmentTypeEnumId" type="id"/>
-        <field name="vaultId" type="id"><description>The operational vault that holds its items, where a provision deposits
+        <field name="vaultId" type="id" enable-audit-log="true"><description>The operational vault that holds its items, where a provision deposits
             what it makes</description></field>
-        <field name="approverUserGroupId" type="id"><description>The group whose members approve its leases, beside the
+        <field name="approverUserGroupId" type="id" enable-audit-log="true"><description>The group whose members approve its leases, beside the
             vault's approve role, which the lease checks</description></field>
-        <field name="requiredPipeline" type="text-medium"><description>The pipeline whose passed run gates a deploy
+        <field name="requiredPipeline" type="text-medium" enable-audit-log="true"><description>The pipeline whose passed run gates a deploy
             (M3)</description></field>
-        <field name="machineAccess" type="text-indicator" default="'N'"><description>Y: its operations run under the vault's
+        <field name="machineAccess" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: its operations run under the vault's
             machine access for this environment, with no approver (§3.8); the items must have been given</description></field>
-        <field name="unsealPolicyEnumId" type="id"/>
-        <field name="unsealMethod" type="text-short"><description>transit, tpm, passphrase or shamir (M6)</description></field>
-        <field name="recoveryUserGroupId" type="id"><description>The group whose members hold its instances' recovery shares,
+        <field name="unsealPolicyEnumId" type="id" enable-audit-log="true"/>
+        <field name="unsealMethod" type="text-short" enable-audit-log="true"><description>transit, tpm, passphrase or shamir (M6)</description></field>
+        <field name="recoveryUserGroupId" type="id" enable-audit-log="true"><description>The group whose members hold its instances' recovery shares,
             one each, in their personal vaults; a holder's key is taken only with a key check by an approver the instance
             pinned (M6, plans/archive/Vault-Instances.md §4.5)</description></field>
         <field name="transportEnumId" type="id"/>
         <field name="leaseLimitMinutes" type="number-integer"><description>A lease's time limit for its operations; at most
             vault@lease-max-hours</description></field>
-        <field name="singlePersonDeploy" type="text-indicator" default="'N'"><description>Y: with an approver group, a deploy by
+        <field name="singlePersonDeploy" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: with an approver group, a deploy by
             hand that opens no vault item (or runs under machine access) runs as its requester asks; N (the default):
             another member of the group approves it (approve#InstanceDeploy). A deploy's lease is never approved by its
             requester.</description></field>
@@ -274,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
             pause-rollout, cleared by promote: plans/archive/Vault-Instances.md §4.8); a deploy changes no further member
             meanwhile</description></field>
         <field name="rolloutPausedReason" type="text-medium"/>
-        <field name="automaticRecovery" type="text-indicator" default="'N'"><description>Y: an automatic Monitor recovery
+        <field name="automaticRecovery" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: an automatic Monitor recovery
             policy may act on its instances (restart, isolate, pause-rollout, promote, rollback), with no person
             approving, and only with machineAccess Y as well (plans/archive/Vault-Instances.md §4.8); N: each needs a person's
             approval</description></field>
@@ -289,6 +291,29 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
         <relationship type="one-nofk" title="Recovery" related="moqui.security.UserGroup">
             <key-map field-name="recoveryUserGroupId" related="userGroupId"/></relationship>
+    </entity>
+    <entity entity-name="InstanceEnvironmentChange" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
+        <description>A change of an environment with an approver group that lets more happen with fewer people, asked for by
+            one member: it waits (IasWaiting) until another approves it (IasDone) or a member cancels it, or a newer one
+            takes its place (IasRefused). Also the approver group a member of ADMIN named in place of one with nobody
+            left who could act (IasDone, with reasonText).</description>
+        <field name="environmentChangeId" type="id" is-pk="true"/>
+        <field name="environmentId" type="id"/>
+        <field name="changeText" type="text-long"><description>JSON: each field's name to what it was (from) and becomes
+            (to)</description></field>
+        <field name="reasonText" type="text-long"><description>Why it was made with nobody asked</description></field>
+        <field name="statusId" type="id"/>
+        <field name="requestedByUserId" type="id"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="decidedDate" type="date-time"/>
+        <relationship type="one" related="moqui.server.instance.InstanceEnvironment"/>
+        <relationship type="one" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="requestedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="InstanceCluster" package="moqui.server.instance" use="configuration">
         <description>The instances that are members of one cluster, for rolling deploys (M3).</description>
@@ -453,7 +478,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="vaultId" type="id"/>
         <field name="sourceRepositoryId" type="id"><description>The repository the image was built from, and its revision,
             written by the pipeline that built it: a deploy of the image is gated on a passed run of the environment's
-            required pipeline for that revision (M3), never on a commit a caller names</description></field>
+            required pipeline for that revision (M3), never on a commit a caller names. Both are emptied when
+            store#InstanceImage changes imageName</description></field>
         <field name="sourceRevision" type="text-short"/>
         <relationship type="one" related="moqui.server.instance.InstanceKind" short-alias="kind"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
@@ -767,6 +793,8 @@ along with this software (see the LICENSE.md file). If not, see
             registry login a rollback's pull of the recorded digest takes</description></field>
         <field name="deployRequest" type="text-long"><description>A deploy by hand waiting for another member's approval:
             what was asked (the request#InstanceDeploy parameters; no value), which approve#InstanceDeploy runs</description></field>
+        <field name="deployPlan" type="text-very-long"><description>What each instance becomes by it (its image, its
+            components' commits), as its report shows it: what is approved, and all that runs</description></field>
         <field name="report" type="text-very-long"/>
         <!-- an unseal's (M6): the link generation and address that asked, which an approval is bound to, and until
             when the approval stands -->

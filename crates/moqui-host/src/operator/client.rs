@@ -381,11 +381,29 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 return Err(crate::usage::command_usage("operator"));
             }
             let answer = to.call(json!({"command": "keyring-reset", "name": purpose, "force": accept}))?;
-            println!(
-                "Made the keyring's {purpose} key {}; values written under the lost keys stay unreadable. No key row was \
-                 replaced: the seal they are of, restored from its recovery bundle, still reads them.",
-                answer["keyId"].as_str().unwrap_or_default()
-            );
+            let made = answer["keyId"].as_str().unwrap_or_default();
+            if made.is_empty() {
+                println!("No key of the keyring was lost: the database is this seal's from now on.");
+            } else {
+                println!(
+                    "Made the keyring's key {made}; values written under the lost keys stay unreadable. No key row was \
+                     replaced: the seal they are of, restored from its recovery bundle, still reads them."
+                );
+            }
+            let unopened: Vec<&str> = answer["unopened"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !unopened.is_empty() {
+                println!(
+                    "These stored secrets are the lost seal's too: {}. The cluster's certificate is made again by itself. \
+                     Once the server serves, put each other one again (`moqui operator secret put NAME`), or remove one \
+                     that the server makes itself (`moqui operator secret rm NAME`).",
+                    unopened.join(", ")
+                );
+            }
             Ok(())
         }
         ["factor-recovery"] => {

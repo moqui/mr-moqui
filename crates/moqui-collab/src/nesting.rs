@@ -287,12 +287,29 @@ impl Nesting {
     /// The update was not applied. yrs may have taken its blocks before the one it stopped at: the depths kept are
     /// dropped then, and read from the document again when they are next needed.
     pub(crate) fn apply(&mut self, doc: &Doc, checked: Checked<'_>) -> Result<(), Refused> {
+        self.apply_with(doc, checked, None)
+    }
+
+    /// [`Self::apply`], and in `taken` the update as the document encodes what it took: for a block that overlaps a known
+    /// one, or one that is not applied to its end, this can differ from the bytes given. Empty when it took nothing.
+    pub(crate) fn apply_taken(&mut self, doc: &Doc, checked: Checked<'_>, taken: &mut Vec<u8>) -> Result<(), Refused> {
+        self.apply_with(doc, checked, Some(taken))
+    }
+
+    fn apply_with(&mut self, doc: &Doc, checked: Checked<'_>, taken: Option<&mut Vec<u8>>) -> Result<(), Refused> {
         let update = Update::decode_v1(&checked.update).map_err(|err| (400, format!("not a Yjs update: {err}")))?;
         let mut txn = doc.transact_mut();
         let mut applied = txn.apply_update(update).map_err(|err| err.to_string());
         if applied.is_ok() && checked.whole && txn.store().pending_update().is_some() {
             txn.prune_pending();
             applied = Err("part of it waits for an item this document does not have".into());
+        }
+        if let Some(taken) = taken {
+            txn.commit();
+            *taken = txn.encode_update_v1();
+            if taken[..] == [0, 0] {
+                taken.clear();
+            }
         }
         drop(txn);
         if let Err(err) = applied {

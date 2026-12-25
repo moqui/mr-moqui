@@ -110,8 +110,13 @@ along with this software (see the LICENSE.md file). If not, see
             location="moqui_host::manage_link::services::approve_instance_unseal" allow-remote="false" transaction="ignore">
         <description>A member approves an unseal that waits under its environment's approval policy (an unseal
             InstanceAction in waiting): the instance's next unseal by transit takes it, once. INSTANCE_ADMIN and the
-            environment's approver group.</description>
-        <in-parameters><parameter name="instanceActionId" required="true"/></in-parameters>
+            environment's approver group. The link generation and address are the action's as the member saw them: refused
+            when another ask took its place since.</description>
+        <in-parameters>
+            <parameter name="instanceActionId" required="true"/>
+            <parameter name="linkGeneration" type="Integer" required="true"/>
+            <parameter name="remoteAddress"/>
+        </in-parameters>
         <out-parameters><parameter name="appInstanceId"/></out-parameters>
     </service>
     <!-- hemp: framework:process/SealedStart -->

@@ -27,7 +27,7 @@ not been run as a tabletop exercise yet ([Testing-Needed](../../plans/Testing-Ne
      server's normal, which System › Access › Secret access shows.
 
    The events counted are a membership written in a privileged group, a component deploy or update, a
-   `revoke#AllAccess`, a seal, an unseal, a key rotation, an accepted keyring reset, each step of a lost second
+   `revoke#AllAccess`, a seal, an unseal, an earlier `seal.json` put back, a key rotation, an accepted keyring reset, each step of a lost second
    factor's recovery (`factor_recovery`), failed sign-ins, and reads of encrypted fields. The counters need telemetry on; without it each security event is still a warning on the
    `moqui::security::event` log target, and each read a line of the decrypt log.
 

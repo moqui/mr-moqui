@@ -25,6 +25,35 @@ class CallRulesTest {
         assertFalse(CallRules.watchdogEnds(false, false, 0, CallRules.JOIN_WATCHDOG_MS * 10))
     }
 
+    /** A question to the person (on a locked phone, after its PIN) is not a page that failed to join. */
+    @Test
+    fun anAnsweredCallWaitsWhileThePageAsksForTheCamera() {
+        assertFalse(CallRules.watchdogEnds(true, false, 0, CallRules.JOIN_WATCHDOG_MS, true))
+        assertFalse(CallRules.watchdogEnds(true, false, 0, CallRules.ASK_WATCHDOG_MS - 1, true))
+        assertTrue(CallRules.watchdogEnds(true, false, 0, CallRules.ASK_WATCHDOG_MS, true))
+    }
+
+    /** One press of Answer: after Android's question the call is answered by itself, or the person told. */
+    @Test
+    fun anAnswerGoesOnByItselfAfterTheQuestion() {
+        assertEquals(CallRules.Asked.ANSWER, CallRules.afterAsked(true, false, true, true))
+        assertEquals("no camera: sound alone", CallRules.Asked.ANSWER_SOUND, CallRules.afterAsked(true, false, true, false))
+        assertEquals("a voice call needs none", CallRules.Asked.ANSWER, CallRules.afterAsked(true, false, false, false))
+        assertEquals("it ended meanwhile", CallRules.Asked.OVER, CallRules.afterAsked(false, false, true, true))
+        assertEquals(CallRules.Asked.OVER, CallRules.afterAsked(false, true, true, true))
+        assertEquals("nobody answered the question", CallRules.Asked.RING, CallRules.afterAsked(true, true, true, true))
+    }
+
+    @Test
+    fun aPermissionRefusedAtTheAnswerIsNotAskedAgainToJoin() {
+        val camera = "android.permission.CAMERA"
+        val microphone = "android.permission.RECORD_AUDIO"
+        assertTrue(CallRules.refusedAtAnswer(setOf(microphone), false, listOf(microphone)))
+        assertTrue(CallRules.refusedAtAnswer(setOf(microphone), false, listOf(camera, microphone)))
+        assertFalse("the microphone was allowed", CallRules.refusedAtAnswer(setOf(camera), false, listOf(microphone)))
+        assertFalse("in the call the camera may be asked again", CallRules.refusedAtAnswer(setOf(camera), true, listOf(camera)))
+    }
+
     @Test
     fun aRingsEndEndsWhatThePageDoesNotHold() {
         assertTrue(CallRules.ringEndedEnds(false, false, "answered"))
@@ -184,5 +213,27 @@ class CallRulesTest {
         assertTrue(CallRules.askContacts(granted = false, askedBefore = false))
         assertFalse(CallRules.askContacts(granted = false, askedBefore = true))
         assertFalse(CallRules.askContacts(granted = true, askedBefore = false))
+    }
+
+    /** A call that ends under Android's question leaves the ring screen to the one that rings after it. */
+    @Test
+    fun theRingScreenShowsTheCallThatRings() {
+        assertEquals("a", CallRules.ringShown("a", listOf("a")))
+        assertEquals("b", CallRules.ringShown("a", listOf("b")))
+        assertEquals("b", CallRules.ringShown("b", listOf("a", "b")))
+        assertEquals("a", CallRules.ringShown(null, listOf("a", "b")))
+        assertNull(CallRules.ringShown("a", emptyList()))
+    }
+
+    /** A press meant for a call that has just ended, or a second one on Decline, must not reach the next call. */
+    @Test
+    fun theRingScreensButtonsRestWhenItChangesItsCall() {
+        val first = CallRules.ringPressFrom(null, "a", 5_000, 0)
+        assertTrue("the first call is answered at once", first <= 5_000)
+        val changed = CallRules.ringPressFrom("a", "b", 6_000, first)
+        assertEquals(7_000, changed)
+        assertEquals("a redraw does not end it", 7_000, CallRules.ringPressFrom("b", "b", 6_500, changed))
+        assertEquals("nor begin it again", 7_000, CallRules.ringPressFrom("b", "b", 9_000, changed))
+        assertEquals("another call, another second", 7_600, CallRules.ringPressFrom("b", "c", 6_600, changed))
     }
 }

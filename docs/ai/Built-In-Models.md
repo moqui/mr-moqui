@@ -999,7 +999,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   `db/`), the rest of `/etc`, `/opt` or a home directory, or another process's `/proc`; it makes no TCP connection and
   no new socket (seccomp), so not a local database's either. The whole list is in
   [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
-  the helper goes on. It writes no core file (every Unix). Its standard output is taken aside for the protocol and
+  the helper goes on. It writes no core file (every Unix) and on Linux is not dumpable. Its standard output is taken aside for the protocol and
   pointed at its log, so a library's print cannot break a frame.
 - **Installing and choosing a helper.** The default helper, `moqui-ml-helper`, comes beside `moqui` wherever the
   server has the engine: `./moq build` builds it with the package's profile, with candle's Vulkan where `glslc` is

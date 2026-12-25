@@ -276,6 +276,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="attemptCount" type="number-integer"><description>The runs of its rules, a Run again
             included</description></field>
         <field name="processedDate" type="date-time"/>
+        <field name="pushersLeftOut" type="text-indicator"><description>Y when not every commit it brought has its
+            GitCommitPush: there were more than git-server eca-max-commits, or the note failed. Who pushed those is read
+            from this row and its refs, so clean#GitUpdates keeps it, and gc#GitRepositories what the refs name. N when
+            each has; empty before its events ran, and for a change with no user</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="many" related="moqui.resource.GitUpdateRef" short-alias="refs"><key-map field-name="updateId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
@@ -437,6 +441,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requiredApprovals" type="number-integer"/>
         <field name="dismissStaleApprovals" type="text-indicator"><description>A new head of the source sets its
             approvals back to requested</description></field>
+        <field name="excludePusherApprovals" type="text-indicator"><description>The approval of a user who pushed commits
+            the merge would bring does not count, until another user's approval covers these commits</description></field>
         <field name="requiredStatusContexts" type="text-long"><description>Comma separated commit status contexts that
             must be success on the head before a merge</description></field>
         <field name="allowedMergeMethods" type="text-long"><description>Comma separated GitMergeMethod enumIds; any

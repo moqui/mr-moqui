@@ -36,7 +36,7 @@ fn main() {
     }
     moqui_ml_helper::log::init();
     if let Err(error) = moqui_ml_helper::sandbox::no_core_dumps() {
-        tracing::warn!("core dumps were not turned off (RLIMIT_CORE=0): {error}");
+        tracing::warn!("core dumps were not turned off: {error}");
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some((first, rest)) = args.split_first() {

@@ -1485,7 +1485,7 @@ fn sign_in_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
         _ => ("", None),
     };
     if let Some(session_id) = session_id {
-        let visit = moqui_core::user::visit_id().ok().flatten().unwrap_or_default();
+        let visit = moqui_core::user::session_key().unwrap_or_default();
         if let Some(mut row) = one(facade, SESSION, "presenterSessionId", session_id)? {
             row.set(field, Value::string(visit));
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);

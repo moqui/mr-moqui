@@ -261,6 +261,36 @@ fn a_generated_pair_is_made_in_one_transaction_and_a_lost_race_takes_the_winners
     assert_eq!(ctx.factory().secret(CLUSTER_KEY).unwrap().unwrap(), first[1].1);
 }
 
+/// A database an operator gave to another seal (`keyring-reset`) still holds the pair of the one before, which the start
+/// needs: it is made again. A secret an operator put stays as it is, for the seal it is of. A seal the database was not
+/// given to replaces nothing.
+#[cfg(feature = "cluster-tls")]
+#[test]
+fn the_cluster_pair_of_a_seal_that_was_given_up_is_made_again() {
+    let (first_dir, second_dir) = (Scratch::new(), Scratch::new());
+    let facade = crate::testing::open();
+    let conf = r#"<moqui-conf><cluster-member tls-cert="CHANGEME" tls-key="CHANGEME"/></moqui-conf>"#;
+    let secret = |keeper: &Arc<Keeper>, name: &str| {
+        let ctx = ExecutionContextFactory::test_context_with_conf(conf);
+        ctx.factory().set_entity(facade.clone());
+        ctx.factory().set_seal_keeper(Arc::clone(keeper));
+        ctx.factory().secret(name).ok().flatten()
+    };
+    let first = opened(&first_dir, "dev");
+    let before = secret(&first, CLUSTER_CERT).unwrap();
+    write_to(&first, Some(&facade), "ops-token", "x").unwrap();
+    let sealed = field(&row(&facade, "ops-token").unwrap(), "sealedValue");
+
+    let second = opened(&second_dir, "dev");
+    assert!(secret(&second, CLUSTER_CERT).is_none());
+    assert_eq!(secret(&first, CLUSTER_CERT).unwrap(), before);
+    crate::seal::keyring::accept_reset(&second, &facade, "field").unwrap();
+    let after = secret(&second, CLUSTER_CERT).expect("made again");
+    assert_ne!(after, before);
+    assert!(secret(&second, CLUSTER_KEY).is_some());
+    assert_eq!(field(&row(&facade, "ops-token").unwrap(), "sealedValue"), sealed);
+}
+
 /// `moqui operator secret rm` keeps the passes the fields and the connection depend on, and a new crypt pass needs
 /// `--force` and keeps the old one as `crypt-pass-old`.
 #[test]

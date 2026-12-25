@@ -31,7 +31,7 @@ use crate::term::session::Kind;
 /// What `sh` needs from the prompt's transport.
 pub(crate) struct HostAccess {
     pub factory: Weak<ExecutionContextFactory>,
-    pub username: String,
+    pub user: super::PromptUser,
     /// The window's size, as it changes.
     pub size: watch::Receiver<(u16, u16)>,
     /// Where the prompt was opened from.
@@ -51,11 +51,11 @@ pub(crate) fn signed_in_within(signed_in: Option<std::time::Instant>, millis: i6
 
 /// The profiles this user may run, or why `sh` is not available: run on the pool as the user.
 async fn allowed_profiles(access: &HostAccess) -> Result<Vec<Profile>, String> {
-    let username = access.username.clone();
+    let user = access.user.clone();
     let facts = access.facts.clone();
     let signed_in = access.signed_in;
     let checked = crate::worker::on_pool(&access.factory, move |factory| {
-        moqui_core::user::internal_login_user(&username)?;
+        user.log_in()?;
         let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
         // the prompt's own sign-in or attach was the recent one, an SSH login while it is recent (SEC-FIL-97)
         let recent = |millis: i64| signed_in_within(signed_in, millis);
@@ -75,12 +75,13 @@ async fn allowed_profiles(access: &HostAccess) -> Result<Vec<Profile>, String> {
     }
 }
 
-/// Whether the user may go on with a program `sh` runs ([`access::still_open_to`]), over SSH too, where nothing else asks
-/// while it runs. A busy pool or a failed read changes nothing.
-async fn still_allowed(access: &HostAccess) -> bool {
-    let username = access.username.clone();
+/// Whether the user may go on typing in a session of `kind`, a program `sh` runs or one attached here
+/// ([`access::still_open_to`]), over SSH too, where nothing else asks while it is open. A busy pool or a failed read
+/// changes nothing.
+pub(super) async fn still_allowed(access: &HostAccess, kind: Kind) -> bool {
+    let user_id = access.user.user_id().to_string();
     crate::worker::on_pool(&access.factory, move |factory| {
-        access::still_open_to(factory, Kind::Host, &username)
+        access::still_open_to(factory, kind, &user_id)
     })
     .await
     .unwrap_or(true)
@@ -113,11 +114,11 @@ pub(crate) async fn profile_names(access: &HostAccess) -> Vec<String> {
 }
 
 /// `sessions`: the user's kept terminal sessions.
-pub(crate) fn sessions(factory: &Weak<ExecutionContextFactory>, username: &str) -> String {
+pub(crate) async fn sessions(factory: &Weak<ExecutionContextFactory>, user: &super::PromptUser) -> String {
     let Some(factory) = factory.upgrade() else {
         return String::new();
     };
-    let listed = crate::term::registry::Registry::of(&factory).list(username);
+    let listed = crate::term::registry::Registry::of(&factory).list(user.user_id());
     if listed.is_empty() {
         return "no sessions".to_string();
     }
@@ -168,7 +169,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     let Some(factory) = access.factory.upgrade() else {
         return 1;
     };
-    let slot = match host::HostSessions::of(&factory).take(&access.username) {
+    let slot = match host::HostSessions::of(&factory).take(&access.user.username) {
         Ok(slot) => slot,
         Err(reason) => {
             let _ = stream.write_all(refused(reason).as_bytes()).await;
@@ -176,7 +177,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         }
     };
     // as the user's own OS account, when the conf says so (plans/archive/Terminal-Fancy2.md §4.6)
-    let username = access.username.clone();
+    let username = access.user.username.clone();
     let run_as = crate::worker::on_pool(&access.factory, move |factory| Ok(host::run_as_for(factory, &username))).await;
     let run_as = match run_as {
         Ok(Ok(run_as)) => run_as,
@@ -198,7 +199,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         &factory,
         &profile,
         &access.session_id,
-        &access.username,
+        &access.user.username,
         None,
         false,
         size,
@@ -215,7 +216,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     let audit_id = crate::term::registry::new_id().unwrap_or_default();
     record(
         &access.factory,
-        &access.username,
+        &access.user,
         &audit_id,
         &profile,
         &launch,
@@ -225,7 +226,7 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     tracing::info!(
         "sh {} for {} at the prompt: {}",
         profile.name,
-        access.username,
+        access.user.username,
         launch.command_line()
     );
     let crate::term::session::Program {
@@ -246,8 +247,8 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
     loop {
         tokio::select! {
             _ = check.tick() => {
-                if !still_allowed(access).await {
-                    tracing::info!("sh {} for {}: ended, they may no longer run it", profile.name, access.username);
+                if !still_allowed(access, Kind::Host).await {
+                    tracing::info!("sh {} for {}: ended, they may no longer run it", profile.name, access.user.username);
                     let why = access::Refusal::NotAvailable.message().to_string();
                     let _ = stream.write_all(format!("{newline}{}", refused(why)).as_bytes()).await;
                     break;
@@ -308,14 +309,14 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
 /// The audit row of a run, as the user.
 async fn record(
     factory: &Weak<ExecutionContextFactory>,
-    username: &str,
+    user: &super::PromptUser,
     id: &str,
     profile: &Profile,
     launch: &Launch,
     facts: &Facts,
 ) {
-    let (username, id, profile_name, command_line) = (
-        username.to_string(),
+    let (user, id, profile_name, command_line) = (
+        user.clone(),
         id.to_string(),
         profile.name.clone(),
         launch.command_line(),
@@ -323,10 +324,10 @@ async fn record(
     let directory = launch.directory.to_string_lossy().into_owned();
     let facts = facts.clone();
     let recorded = crate::worker::on_pool(factory, move |_| {
-        moqui_core::user::internal_login_user(&username)?;
+        user.log_in()?;
         crate::term::audit::record_open(&crate::term::audit::Opened {
             id: &id,
-            username: &username,
+            username: &user.username,
             kind: Kind::Host,
             profile: &profile_name,
             command_line: &command_line,

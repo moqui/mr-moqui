@@ -19,7 +19,7 @@
 
 use moqui_lib::object::Value;
 
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 use super::{field, long, opt, status_value, token, word_of, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
@@ -359,10 +359,13 @@ pub fn claim_for(
     // a registered runner keeps its machine from one job to the next, so on a server with tenants (a run check) its
     // pool is one owner's: one stored before that rule, or with its owner taken off, gets no job
     if pool_owner.is_none() && !super::setting("run-check-service").is_empty() {
-        return Err(Error::new(format!(
-            "runner pool {pool_id} has no ownerId: on a server with git-ci run-check-service a pool of registered \
-             runners serves one owner, since a runner is not cleaned between jobs"
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Conflict,
+            format!(
+                "runner pool {pool_id} has no ownerId: on a server with git-ci run-check-service a pool of registered \
+                 runners serves one owner, since a runner is not cleaned between jobs"
+            ),
+        ));
     }
     // a runner runs one job at a time
     let busy = entity
@@ -378,13 +381,7 @@ pub fn claim_for(
         return Ok(None);
     }
     let pool_name = field(&pool, "poolName").unwrap_or_else(|| "default".to_string());
-    let queued = entity
-        .find(JOB_RUN)?
-        .eq("statusId", status_value(JOB_RUN, "queued"))
-        .order_by("queuedDate", false)
-        .order_by("gitJobRunId", false)
-        .limit(200)
-        .list()?;
+    let queued = super::engine::queued_jobs(entity, 200)?;
     // nothing queued: no lease taken (a runner asks every few seconds)
     if queued.is_empty() {
         return Ok(None);
@@ -398,6 +395,9 @@ pub fn claim_for(
     if super::engine::running_in(entity, &pool_id)? >= long(&pool, "maxConcurrent").unwrap_or(1).max(1) {
         return Ok(None);
     }
+    // whether the pool runs its most of runs without an owner: one answer for the poll, which changes only as this claim
+    // takes a job and ends
+    let mut unowned_full = None;
     for job in queued.iter() {
         // the pool the application named, else the pool's name
         let named = match field(job, "runnerPoolId") {
@@ -432,6 +432,15 @@ pub fn claim_for(
                 if field(&chosen, "ownerId").is_some() {
                     continue;
                 }
+            }
+        }
+        if field(&run, "ownerId").is_none() {
+            let full = match unowned_full {
+                Some(full) => full,
+                None => *unowned_full.insert(super::engine::unowned_full(entity, &run, &pool)?),
+            };
+            if full {
+                continue;
             }
         }
         let job_run_id = field(job, "gitJobRunId").unwrap_or_default();

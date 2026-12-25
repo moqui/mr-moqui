@@ -466,7 +466,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<i32, Error> {
                             answer["error"].as_str().unwrap_or("the runner token is not valid")
                         )));
                     }
-                    Ok((status, _)) => eprintln!("moqui ci-run poll: the server answered {status}"),
+                    // such as why its pool gets no job (409)
+                    Ok((status, answer)) => eprintln!(
+                        "moqui ci-run poll: the server answered {status}: {}",
+                        answer["error"].as_str().unwrap_or("no reason given")
+                    ),
                     Err(err) => eprintln!("moqui ci-run poll: {err}"),
                 }
                 if once {

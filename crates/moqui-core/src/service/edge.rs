@@ -27,7 +27,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use crate::edge::{EdgeClientInfo, EdgeHostInfo, EdgeInfo, HOST_PASSTHROUGH, HOST_TERMINATE};
-use crate::entity::EntityFacade;
+use crate::entity::{EntityFacade, EntityValue};
 use crate::user::stamp_value;
 
 pub(in crate::service) fn register(
@@ -38,6 +38,8 @@ pub(in crate::service) fn register(
     rust_service!(map, pair_edge_node)?;
     rust_service!(map, unpair_edge_node)?;
     rust_service!(map, create_pairing_code)?;
+    rust_service!(map, get_pairing_codes)?;
+    rust_service!(map, cancel_pairing_code)?;
     rust_service!(map, get_edge_clients)?;
     rust_service!(map, update_edge_client)?;
     rust_service!(map, get_edge_domains)?;
@@ -401,6 +403,76 @@ fn create_pairing_code(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
         ("code".to_string(), Value::string(&code.code)),
         ("expireDate".to_string(), stamp_value(code.expire_date)),
     ]))
+}
+
+const PAIRING_CODE: &str = "moqui.edge.EdgePairingCode";
+
+/// Whether the code of `row` still pairs a node: not used, and in time.
+fn code_open(row: &EntityValue) -> bool {
+    row.get("usedDate").is_none_or(|used| matches!(used, Value::Null))
+        && row
+            .get("expireDate")
+            .and_then(crate::user::value_millis)
+            .is_some_and(|expire| expire > crate::user::now_millis())
+}
+
+/// `get#PairingCodes`: on a node that takes links, the codes that still pair a node, the newest first; never a code.
+fn get_pairing_codes(_parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    takes_links("pairing codes")?;
+    let codes = facade
+        .find(PAIRING_CODE)?
+        .eq("usedDate", Value::Null)
+        .order_by("createdDate", true)
+        .disable_authz()
+        .list()?
+        .into_values()
+        .iter()
+        .filter(|row| code_open(row))
+        .map(|row| {
+            let mut code = indexmap::IndexMap::default();
+            for (name, field) in [
+                ("pairingCodeId", "edgePairingCodeId"),
+                ("pairedNodeId", "forNodeId"),
+                ("createdDate", "createdDate"),
+                ("createdByUserId", "createdByUserId"),
+                ("expireDate", "expireDate"),
+            ] {
+                code.insert(name.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
+            }
+            Value::Map(code)
+        })
+        .collect();
+    Ok(BTreeMap::from([("codeList".to_string(), Value::List(codes))]))
+}
+
+/// `cancel#PairingCode`: on a node that takes links, a code not used yet pairs nothing from now on; false when it was
+/// used, cancelled or over already.
+fn cancel_pairing_code(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    takes_links("pairing codes")?;
+    let id = required(parameters, "pairingCodeId")?;
+    let cancelled = facade.transactions_for(PAIRING_CODE)?.run(
+        crate::transaction::TransactionAttribute::UseOrBegin,
+        None,
+        || -> Result<bool, LibError> {
+            // under the lock a pairing takes the code with
+            let row = facade
+                .find(PAIRING_CODE)?
+                .eq("edgePairingCodeId", Value::string(&id))
+                .for_update(true)
+                .disable_authz()
+                .one()?;
+            let Some(mut row) = row.filter(code_open) else {
+                return Ok(false);
+            };
+            row.set("expireDate", crate::user::now_value());
+            row.update(facade)?;
+            Ok(true)
+        },
+    )?;
+    if cancelled {
+        tracing::warn!("Edge node: pairing code {id} is cancelled");
+    }
+    Ok(BTreeMap::from([("cancelled".to_string(), Value::Bool(cancelled))]))
 }
 
 fn client_value(client: &EdgeClientInfo) -> Value {
