@@ -783,6 +783,7 @@ fn discard_files(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let root = git_root(&context, parameters)?;
+    crate::worktree::may_discard(root)?;
     let paths = paths(&context, root, parameters)?;
     for path in &paths {
         context.may_write(root, path)?;

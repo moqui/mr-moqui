@@ -170,6 +170,7 @@ fn apply_hunks(ec: &ExecutionContext, parameters: &Parameters, how: HunkWrite) -
     let root = crate::vcs::git_write_root(&context, parameters, "stages and discards")?;
     let path = context.resolve(root, &text(parameters, "path"))?.relative;
     if how == HunkWrite::Discard {
+        crate::worktree::may_discard(root)?;
         context.may_write(root, &path)?;
     }
     // the diff is of the file as it lies there: what its filter takes out of it would be staged with a hunk

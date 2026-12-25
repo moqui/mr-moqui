@@ -390,6 +390,18 @@ fn may_remove(root: &Root) -> bool {
         || moqui_core::user::is_in_group("ADMIN").unwrap_or(false)
 }
 
+/// That the current user may throw away changes in `root`: in a worktree the one who made it, or an administrator, as they
+/// may be in no commit yet.
+pub(crate) fn may_discard(root: &Root) -> Result<(), LibError> {
+    if root.worktree_of.is_none() || may_remove(root) {
+        return Ok(());
+    }
+    Err(LibError::new(format!(
+        "{} is another person's worktree: the changes in it are discarded by who made it or by an administrator",
+        root.label
+    )))
+}
+
 fn root_json(context: &Context, root: &Root) -> serde_json::Value {
     let changes = context
         .git()
