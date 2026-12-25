@@ -159,9 +159,10 @@ mr-mantle asks where the operation is done, so BOSS, Marble, REST and a script a
 | Two parties made one (`merge#Parties`) where either has a bank account, as the bills of both are then paid there | each | a merge with no bank account; a user's own personal contact, unless it has one itself |
 | A payment run, a pay run or a pay adjustment set to approved by a write of its row, as in Tools' Edit (`RecentAuth.eecas.xml`) | each | any other status; hours and salary, which are approved as they are made |
 
-A shopper's cards, subscriptions and payments at a PASS site, and cards everywhere, are not asked. Nor are the approval of
-one payment by itself, a bank file made or sent by itself outside a payment run, and an organization's own accounting
-settings.
+| A shopper's saved cards at a PASS site: one added or ended, and the card that a subscription renews with changed (`ShopCustomer.js`, `ShopSubscriptions.js`) | each | a payment, a new subscription, a renewal cancelled or tried again, and the way back from the provider's page where a card was given |
+
+Cards everywhere else are not asked. Nor are the approval of one payment by itself, a bank file made or sent by itself
+outside a payment run, and an organization's own accounting settings.
 
 **Approvals from the notifications.** `NotificationTopic.approveRecentAuth` says that a topic's approve service asks (a pay
 run, a pay adjustment), so BOSS's and Marble's lists ask before an Approve is sent, and Approve selected asks once, before it
