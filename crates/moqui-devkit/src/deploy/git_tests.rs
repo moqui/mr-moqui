@@ -1324,3 +1324,22 @@ fn a_fetch_ends_when_the_other_side_is_silent() {
         "{ssh:?}"
     );
 }
+
+/// While one deploy of a component runs, a preview, a deploy or a discard of it by hand does not come between: it is
+/// refused once it waited, and what is staged stays.
+#[test]
+fn what_is_staged_of_a_component_is_one_deploys_at_a_time() {
+    let (context, _entity) = target(&gate_conf());
+    let _entered = context.enter();
+    let factory = context.factory();
+    let held = super::lock_component(factory, "site", std::time::Duration::ZERO).unwrap();
+    // the deploy that holds it goes on with its own preview and deploy
+    assert!(super::component_lock(factory, "site").is_ok());
+    let another = {
+        let factory = std::sync::Arc::clone(factory);
+        std::thread::spawn(move || super::lock_component(&factory, "site", std::time::Duration::ZERO).map(|_| ()))
+    };
+    let refused = another.join().unwrap().unwrap_err().to_string();
+    assert!(refused.contains("another deploy of site is under way"), "{refused}");
+    drop(held);
+}

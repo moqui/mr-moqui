@@ -55,6 +55,9 @@ const DEPLOYED: &str = "moqui.server.DeployedComponent";
 const ATTESTATIONS: &str = "moqui.server.DeployedComponentAttestation";
 /// How long an attested deploy waits for another of the same component, on any cluster member, to end.
 const ATTESTED_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// How long a preview, a deploy or a discard by hand waits for another of the component to end.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// What an unauthenticated caller is told of an attestation whose signature this server does not take, whether it has
 /// a secret or not.
 const NOT_ACCEPTED: &str = "the attestation is not accepted";
@@ -302,10 +305,13 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
     };
     let runtime = factory.runtime_dir().to_path_buf();
     let stamp = moqui_core::service::util::now_millis();
+    // held from when the component is known, over what is kept of the fetch, to the end
+    let _lock;
     let (name, commit, files, written) = match request.storage {
         Storage::Database | Storage::Bare => {
             let git = provider(factory)?;
-            let scratch = runtime.join("tmp").join(format!("component-deploy-{stamp}"));
+            let fetched_to = Scratch(runtime.join("tmp").join(format!("component-deploy-{stamp}")));
+            let scratch = &fetched_to.0;
             let credentials = FetchCredentials {
                 username: request.username.clone(),
                 token: request.token.clone(),
@@ -313,10 +319,10 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
             // the fetch connects only to the address checked (SEC-TLS-08)
             let fetched = {
                 let _deny = moqui_core::web::is_production().then(moqui_git::deny_internal);
-                git.fetch_branch(&scratch, &request.url, &branch, &credentials)
+                git.fetch_branch(scratch, &request.url, &branch, &credentials)
             };
             let result = fetched.map_err(caught).and_then(|head| {
-                let manifest = GitProvider::read_head_file(&scratch, &branch, "component.xml")
+                let manifest = GitProvider::read_head_file(scratch, &branch, "component.xml")
                     .map_err(caught)?
                     .ok_or_else(|| {
                         refused(
@@ -328,19 +334,13 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
                 check_name(&name)?;
                 Ok((head, name))
             });
-            let (head, name) = match result {
-                Ok(found) => found,
-                Err(err) => {
-                    let _ = std::fs::remove_dir_all(&scratch);
-                    return Err(err);
-                }
-            };
+            let (head, name) = result?;
+            _lock = component_lock(factory, &name)?;
             refuse_loaded(factory, &name)?;
             let id = repository_id(&name);
             let staged = staging(&runtime.join(DEPLOYED_DIR), &name)?;
-            let kept = keep_repository(factory, &git, &id, request, &branch, &scratch);
-            let _ = std::fs::remove_dir_all(&scratch);
-            kept?;
+            refuse_there(&final_location(&staged.0, &name))?;
+            keep_repository(factory, &git, &id, request, &branch, scratch)?;
             if let Some(parent) = staged.0.parent() {
                 std::fs::create_dir_all(parent).map_err(caught)?;
             }
@@ -350,13 +350,14 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
         Storage::Clone => {
             let directory = clone_directory(&runtime, &request.directory, &component_dirs(factory))?;
             std::fs::create_dir_all(&directory).map_err(caught)?;
-            let scratch = directory.join(format!(".staging-clone-{stamp}"));
+            let fetched_to = Scratch(directory.join(format!(".staging-clone-{stamp}")));
+            let scratch = &fetched_to.0;
             let (source, config) = network_allowed(factory, request, None)?;
             git_command_with(
                 None,
                 &source,
                 &["clone", "--branch", &branch, "--single-branch", "--", source.url.trim()],
-                Some(&scratch),
+                Some(scratch),
                 &config,
             )?;
             let read = std::fs::read(scratch.join("component.xml"))
@@ -367,34 +368,19 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
                     )
                 })
                 .and_then(|manifest| component_name(&manifest));
-            let name = match read.and_then(|name| check_name(&name).map(|()| name)) {
-                Ok(name) => name,
-                Err(err) => {
-                    let _ = std::fs::remove_dir_all(&scratch);
-                    return Err(err);
-                }
-            };
-            if let Err(err) = refuse_loaded(factory, &name) {
-                let _ = std::fs::remove_dir_all(&scratch);
-                return Err(err);
-            }
+            let name = read?;
+            check_name(&name)?;
+            _lock = component_lock(factory, &name)?;
+            refuse_loaded(factory, &name)?;
             let staged = staging(&directory, &name)?;
-            std::fs::rename(&scratch, &staged.0).map_err(caught)?;
+            refuse_there(&final_location(&staged.0, &name))?;
+            std::fs::rename(scratch, &staged.0).map_err(caught)?;
             let commit = git_command(Some(&staged.0), request, &["rev-parse", "HEAD"], None)?;
             (name, commit.trim().to_string(), staged, None)
         }
     };
     let staged = files.0.clone();
     let location = final_location(&staged, &name);
-    if location.exists() {
-        return Err(refused(
-            ErrorKind::Conflict,
-            format!(
-                "{} exists already; remove it, or update the deployed component",
-                location.display()
-            ),
-        ));
-    }
     let component = moqui_core::context::read_component(&staged).map_err(caught)?;
     let mut component = ComponentInfo {
         location: staged.clone(),
@@ -422,6 +408,43 @@ pub fn preview(factory: &Arc<ExecutionContextFactory>, request: &DeployRequest) 
         let _ = std::fs::remove_dir_all(before);
     }
     Ok(preview)
+}
+
+/// Refused when the component's directory is there: it is deployed, or placed by hand.
+fn refuse_there(location: &Path) -> Result<(), Error> {
+    if !location.exists() {
+        return Ok(());
+    }
+    Err(refused(
+        ErrorKind::Conflict,
+        format!(
+            "{} exists already; remove it, or update the deployed component",
+            location.display()
+        ),
+    ))
+}
+
+/// The cluster-wide lock of what is staged and put in place of the component `name`, for a preview, a deploy or a discard.
+/// An attested deploy holds it from its claim to its record, and its own thread takes it again in between.
+fn component_lock(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<moqui_git::NamedLock, Error> {
+    lock_component(factory, name, LOCK_WAIT)
+}
+
+fn lock_component(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+    wait: std::time::Duration,
+) -> Result<moqui_git::NamedLock, Error> {
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    in_context(factory, || {
+        moqui_git::lock_named(&facade, &format!("component-deploy:{name}"), wait)
+    })
+    .map_err(|err| {
+        Error::of_kind(
+            ErrorKind::of(&err),
+            format!("another deploy of {name} is under way: {err}"),
+        )
+    })
 }
 
 /// A directory of its own for the files a fetch of `name` stages in `parent`, not made yet: no other fetch writes there.
@@ -455,6 +478,11 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
     if let Err(err) = gate_component(factory, name).and_then(|()| gate()) {
         return failed(err);
     }
+    // the row, its files and what is in place are one deploy's until it is recorded
+    let _lock = match component_lock(factory, name) {
+        Ok(lock) => lock,
+        Err(err) => return failed(err),
+    };
     let row = match deployed_row(factory, name) {
         Ok(Some(row)) if text(&row, "statusId") == "DcpStaged" => row,
         Ok(_) => {
@@ -521,6 +549,7 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
 /// When the gate refuses or `name` is not staged.
 pub fn discard(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<(), Error> {
     gate()?;
+    let _lock = component_lock(factory, name)?;
     let row = deployed_row(factory, name)?.filter(|row| text(row, "statusId") == "DcpStaged");
     let Some(row) = row else {
         return Err(refused(ErrorKind::NotFound, format!("{name} is not staged")));
@@ -1191,17 +1220,8 @@ fn deploy_checked(
     let managed = taken != Taken::Attested;
     let name = attestation.component.clone();
     check_name(&name)?;
-    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     // one attested deploy of a component at a time across the cluster, from its claim to its record
-    let _lock = in_context(factory, || {
-        moqui_git::lock_named(&facade, &format!("component-deploy:{name}"), ATTESTED_LOCK_WAIT)
-    })
-    .map_err(|err| {
-        Error::of_kind(
-            ErrorKind::of(&err),
-            format!("another deploy of {name} is under way: {err}"),
-        )
-    })?;
+    let _lock = lock_component(factory, &name, ATTESTED_LOCK_WAIT)?;
     claim_attestation(factory, &attestation)?;
     let row = deployed_row(factory, &name)?;
     let data_types = attestation.data_types.clone();

@@ -216,7 +216,9 @@ them.
 
 **Fetch and Preview** fetches the branch and writes its files to a directory of their own beside where they go
 (`.staging-<name>-<random>`, which the component's row names), where discovery does not see them. A deploy puts in place the
-files of the commit it checked, whatever another preview fetches meanwhile. It shows the same preview a load shows. A staged component then has three actions:
+files of the commit it checked. A preview, a deploy and a discard of one component run one at a time across the cluster:
+one that finds another under way waits ten seconds and is then refused. It shows the same preview a load shows. A staged component then has
+three actions:
 
 - **Deploy** moves the files into place and loads the component, as Load does.
 - **At Next Start** moves them into place for the next start.
