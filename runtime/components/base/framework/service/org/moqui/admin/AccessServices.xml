@@ -130,7 +130,8 @@ along with this software (see the LICENSE.md file). If not, see
             group (UNREGISTERED_BUNDLE), a bundle whose delegable permission the actor lacks, a privileged group the actor is not
             in (PRIVILEGED_GROUP, before the EECA would refuse it), the actor's own account in a privileged group, one that
             grants a sealed permission or a bundle with a sensitive capability (OWN_ACCOUNT, SEC-ADM-90: another access
-            administrator gives it), the actor's own ended sooner where end#Membership would refuse it, an overlapping
+            administrator gives it) or in a group whose allowed addresses admit a sign-in from where the actor's own is not
+            allowed (OWN_ACCOUNT), the actor's own ended sooner where end#Membership would refuse it, an overlapping
             membership, a stale revision or a change that would leave no administration path. The dates are audit-logged with
             the reason; ended memberships are kept. Needs ADMIN_ACCESS_MANAGE.</description>
         <in-parameters>
@@ -158,8 +159,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/ChangeGrants -->
     <service verb="end" noun="Membership" allow-remote="false">
         <description>Ends a membership at thruDate (now when empty), keeping the row, in any group: a privileged group's only by a
-            member, and never the last administration path. The actor's own membership of a group that limits them (a deny, a
-            factor asked for or allowed addresses that no other group of theirs has) is ended by another access
+            member, and never the last administration path. The actor's own membership of a group that limits them (a deny of
+            what another group of theirs allows, a factor asked for or allowed addresses that no other group of theirs has) is ended by another access
             administrator (OWN_ACCOUNT); a member of ADMIN is exempt, and the change is marked in the audit log. Needs
             ADMIN_ACCESS_MANAGE and the membership's revision.</description>
         <in-parameters>

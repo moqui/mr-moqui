@@ -245,13 +245,49 @@ function ownRulesRefusal(group, changes) {
     if (adminMember() || !ownRulesLoosened(group, changes)) return null
     return {reasonCode: "OWN_GROUP", reason: ownRulesReason(group.userGroupId)}
 }
+// Whether a deny of the group keeps from its members what the groups kept allow: one of them allows the same artifact group
+// (an ALWAYS passes any deny, so no deny limits it) and none of them denies it as far. A launcher group's deny of a section the
+// others do not open limits nobody who leaves it.
+function denyLimits(groupId, keptIds) {
+    return rows(AUTHZ, {userGroupId: groupId, authzTypeEnumId: "AUTHZT_DENY"}).some(deny => {
+        const kept = rows(AUTHZ, {artifactGroupId: deny.artifactGroupId}).filter(row => keptIds.has(row.userGroupId))
+        const of = type => kept.filter(row => row.authzTypeEnumId === type).map(row => row.authzActionEnumId)
+        const reaches = action => action === "AUTHZA_ALL" || action === deny.authzActionEnumId
+        return of("AUTHZT_ALLOW").some(action => reaches(action) || deny.authzActionEnumId === "AUTHZA_ALL") &&
+            !of("AUTHZT_DENY").some(reaches)
+    })
+}
 // Whether the end of the actor's own membership takes a limit off them: a sign-in rule no other group of theirs has, or a
-// deny the group carries.
+// deny that keeps what another of their groups allows.
 function ownLimitEnds(membership) {
     if (membership.userId !== ec.user.userId) return false
-    if (rows(AUTHZ, {userGroupId: membership.userGroupId, authzTypeEnumId: "AUTHZT_DENY"}).length) return true
-    return loosens(ownSignInRules(ownGroups()), ownSignInRules(ownGroups(membership.userGroupMemberId)))
+    const kept = ownGroups(membership.userGroupMemberId)
+    return denyLimits(membership.userGroupId, new Set(kept.map(group => group.userGroupId))) ||
+        loosens(ownSignInRules(ownGroups()), ownSignInRules(kept))
 }
+// Why the actor may not join the group, or stay in it longer than now (their membership exceptMemberId): what
+// ownPrivilegedRefusal refuses, or allowed addresses that let them sign in from where nothing else of theirs does.
+function ownJoinRefusal(account, groupId, exceptMemberId = null) {
+    const refusal = ownPrivilegedRefusal(account, groupId)
+    if (refusal || account.userId !== ec.user.userId || adminMember()) return refusal
+    const without = ownGroups(exceptMemberId)
+    if (without.some(group => group.userGroupId === groupId)) return null
+    if (!loosens(ownSignInRules(without), ownSignInRules(without.concat([one(GROUP, {userGroupId: groupId})])))) return null
+    return {
+        reasonCode: "OWN_ACCOUNT",
+        reason: groupId + " allows a sign-in from addresses yours is not allowed from: another access administrator gives it to your own account"
+    }
+}
+// Whether ipAllowed as the allowed addresses of the actor's own account admits, with their groups' lists, one not admitted
+// now; and the audit reason of such a change by a member of ADMIN, else the reason as given.
+function ownAddressesLoosened(userId, ipAllowed) {
+    if (!userId || userId !== ec.user.userId) return false
+    const account = one("moqui.security.UserAccount", {userId})
+    const own = ownGroups()
+    return loosens(signInRules(own, account), signInRules(own, {ipAllowed}))
+}
+const ownAddressReason = (userId, ipAllowed, reason) =>
+    adminMember() && ownAddressesLoosened(userId, ipAllowed) ? ownAuditReason(text(reason)) : reason
 const ownLimitReason = groupId => groupId + " limits your own sign-in or access: another access administrator ends your membership"
 // The audit reason of a change an ADMIN member makes to their own access, exempt from the own-access rules: marked so a
 // reviewer finds it.
@@ -753,7 +789,7 @@ function storeMembership(p) {
     const widensOwn =
         account.userId === ec.user.userId && (!existing || (ms(existing.thruDate) ?? Infinity) < (thruDate ?? Infinity))
     if (widensOwn) {
-        const own = ownPrivilegedRefusal(account, group.userGroupId)
+        const own = ownJoinRefusal(account, group.userGroupId, existing?.userGroupMemberId)
         if (own) return refused(own.reasonCode, own.reason)
     }
     // one's own ended sooner is an end (end#Membership)
@@ -1323,9 +1359,9 @@ function applyGrantProposal(p) {
     const bundleList = proposalBundles(p)
     const first = bundleList.find(row => !row.allowed)
     if (first) return refused(first.reasonCode, first.reason, {bundleList})
-    // an access administrator's own account: not a privileged bundle (SEC-ADM-90)
+    // an access administrator's own account: not a privileged bundle (SEC-ADM-90), nor one that loosens their sign-in rules
     for (const row of bundleList) {
-        const own = ownPrivilegedRefusal(account, row.bundleGroupId)
+        const own = ownJoinRefusal(account, row.bundleGroupId)
         if (own) return refused(own.reasonCode, own.reason, {bundleList})
     }
     const now = nowMs()
@@ -1383,6 +1419,8 @@ const lib = {
     sensitiveBundle,
     adminMember,
     ownRulesRefusal,
+    ownAddressesLoosened,
+    ownAddressReason,
     isCustom,
     purposes,
     groupRefusal,

@@ -168,7 +168,8 @@ function validIpAllowed(value) {
 }
 // Why an account's allowed addresses may not become ipAllowed, or null when they may: a pattern no sign-in reads; on the
 // caller's own account, lists (its own and its groups', one that matches is enough) that leave out the address they work
-// from, which would end this very session (ASVS 8.2.4); or no administrator left who can sign in from here. Asked by every
+// from, which would end this very session (ASVS 8.2.4), or that admit an address not admitted now (another account
+// administrator widens them, or a member of ADMIN); or no administrator left who can sign in from here. Asked by every
 // service that sets the field (update#UserAccount, Mantle's store#Account). An account not made yet has no userId.
 function ipAllowedRefusal(userId, ipAllowed) {
     const list = text(ipAllowed)
@@ -187,6 +188,12 @@ function ipAllowedRefusal(userId, ipAllowed) {
                 reason: ec.l10n.localize("Your own address is not among the allowed IPs, so you would be signed out here: add it") + " (" + clientIp + ")"
             }
     }
+    const access = ec.resource.script("component://framework/service/org/moqui/admin/Access.js").lib
+    if (!access.adminMember() && access.ownAddressesLoosened(userId, list))
+        return {
+            reasonCode: "OWN_ACCOUNT",
+            reason: ec.l10n.localize("Another account administrator lets your own account sign in from more addresses")
+        }
     const path = administrationPath({accounts: {[userId]: {ipAllowed: list || null}}})
     return path.allowed ? null : {reasonCode: path.reasonCode, reason: path.reason}
 }

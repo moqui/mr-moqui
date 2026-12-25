@@ -30,6 +30,10 @@ const viewPermission = "SPEC_ACC_VIEW"
 const readBundleId = "SPEC_ACC_READ_BUNDLE"
 const appAllId = "SPEC_ACC_APP_ALL"
 const appViewId = "SPEC_ACC_APP_VIEW"
+// two launcher groups, whose members see only their part: each denies a section, which a group of the application allows
+const sectionId = "SPEC_ACC_SECTION"
+const sectionTeamId = "SPEC_ACC_SECTION_TEAM"
+const launcherIds = ["SPEC_ACC_LAUNCH_1", "SPEC_ACC_LAUNCH_2"]
 
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
@@ -132,10 +136,10 @@ spec({
         ec.message.clearErrors()
         ec.artifactExecution.disableAuthz()
         const groups = [teamId, bundleId, unregisteredId, sealedGroupId, sealedBundleId, "SPEC_ACC_ADMINS", admins2Id, payBundleId, readersId,
-            readBundleId, appAllId, appViewId]
+            readBundleId, appAllId, appViewId, ...launcherIds, sectionTeamId]
         for (const authz of rows("moqui.security.ArtifactAuthz", {artifactGroupId: appGroupId}))
             find("moqui.security.ArtifactAuthzFilter", {artifactAuthzId: authz.artifactAuthzId}).deleteAll()
-        find("moqui.security.ArtifactAuthz", {artifactGroupId: appGroupId}).deleteAll()
+        for (const artifactGroupId of [appGroupId, sectionId]) find("moqui.security.ArtifactAuthz", {artifactGroupId}).deleteAll()
         for (const entityName of [
             "moqui.security.CapabilityBundleArtifact",
             "moqui.security.CapabilityBundlePermission",
@@ -153,7 +157,7 @@ spec({
             ec.entity.find(entityName).condition("userGroupId", "in", groups).deleteAll()
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [adminId, targetId, admin2Id]).deleteAll()
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", groups).deleteAll()
-        find("moqui.security.ArtifactGroup", {artifactGroupId: appGroupId}).deleteAll()
+        for (const artifactGroupId of [appGroupId, sectionId]) find("moqui.security.ArtifactGroup", {artifactGroupId}).deleteAll()
         find("moqui.basic.Enumeration", {enumId: preferenceKey}).deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [adminId, targetId, admin2Id]).deleteAll()
         ec.artifactExecution.enableAuthz()
@@ -459,6 +463,84 @@ feature("an own membership of a group bound past what a plain bundle registers i
     then({all, view, viewEnded}) {
         all.applied == false && all.reasonCode == "OWN_ACCOUNT" && all.reason.includes(appGroupId)
         view.applied == true && viewEnded.applied == true
+    }
+})
+
+feature("one leaves a launcher group whose deny keeps nothing that a group they stay in allows", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        make("moqui.security.ArtifactGroup", {artifactGroupId: sectionId, description: "Spec section"})
+        for (const [userGroupId, authzTypeEnumId] of [...launcherIds.map(id => [id, "AUTHZT_DENY"]), [sectionTeamId, "AUTHZT_ALLOW"]]) {
+            make("moqui.security.UserGroup", {userGroupId, description: "Spec launcher", groupTypeEnumId: "UgtCustomTeam"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: userGroupId, userGroupId, artifactGroupId: sectionId,
+                authzTypeEnumId, authzActionEnumId: "AUTHZA_ALL"})
+        }
+        ec.artifactExecution.enableAuthz()
+        return as(adminUser, () => {
+            const join = userGroupId => invoke(S + "store#Membership", {userGroupId, userId: adminId, reason: "Spec launcher"})
+            const leave = (userGroupId, joined) => invoke(S + "end#Membership", {userGroupId, userId: adminId, fromDate: joined.fromDate,
+                expectedRevision: joined.revision})
+            const [first, second] = launcherIds.map(join)
+            const team = join(sectionTeamId)
+            return {
+                joined: [first, second, team].map(out => out.applied),
+                // the other launcher group denies the section still
+                other: leave(launcherIds[0], first),
+                last: leave(launcherIds[1], second),
+                team: leave(sectionTeamId, team),
+                nothingAllowed: leave(launcherIds[1], second)
+            }
+        })
+    },
+    then({joined, other, last, team, nothingAllowed}) {
+        joined == [true, true, true]
+        other.applied == true
+        last.applied == false && last.reasonCode == "OWN_ACCOUNT"
+        team.applied == true && nothingAllowed.applied == true
+    }
+})
+
+feature("another access administrator adds one to a group that allows a sign-in from where one's own is not allowed", {
+    when() {
+        const groups = {near: "SPEC_ACC_NEAR", far: "SPEC_ACC_FAR"}
+        ec.artifactExecution.disableAuthz()
+        for (const [userGroupId, ipAllowed] of [[groups.near, "10.0.1.*"], [groups.far, "10.0.1.*,10.9.*.*"]])
+            make("moqui.security.UserGroup", {userGroupId, description: "Spec addresses", groupTypeEnumId: "UgtCustomTeam", ipAllowed})
+        const limit = ipAllowed => ec.service.sync().name("update#moqui.security.UserAccount").parameters({userId: adminId, ipAllowed})
+            .disableAuthz().call()
+        limit("10.0.*.*")
+        ec.artifactExecution.enableAuthz()
+        try {
+            // a member of ADMIN widens their own, marked in the audit log
+            const admin = as("john.doe", () => ["10.0.*.*", ""].map(ipAllowed => {
+                ec.service.sync().name("org.moqui.impl.UserServices.update#UserAccount").parameters({userId: "EX_JOHN_DOE", ipAllowed})
+                    .disableAuthz().call()
+                return ec.message.errorsString || ""
+            }))
+            return as(adminUser, () => {
+                const join = (userGroupId, more = {}) => invoke(S + "store#Membership", {userGroupId, userId: adminId, reason: "Spec addresses", ...more})
+                const other = invoke(S + "store#Membership", {userGroupId: groups.far, userId: targetId, reason: "Spec addresses"})
+                return {admin, far: join(groups.far), near: join(groups.near), other,
+                    own: ec.resource.script("component://framework/service/org/moqui/admin/Identity.js").ipAllowedRefusal(adminId, "10.*.*.*"),
+                    narrower: ec.resource.script("component://framework/service/org/moqui/admin/Identity.js").ipAllowedRefusal(adminId, "10.0.7.*")}
+            })
+        } finally {
+            ec.artifactExecution.disableAuthz()
+            limit("")
+            for (const userGroupId of Object.values(groups)) {
+                find("moqui.security.UserGroupMember", {userGroupId}).deleteAll()
+                find("moqui.security.UserGroup", {userGroupId}).deleteAll()
+            }
+            ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({admin, far, near, other, own, narrower}) {
+        admin == ["", ""]
+        audits("moqui.security.UserAccount", "ipAllowed", "EX_JOHN_DOE").map(row => row.changeReason || "").filter(Boolean) == ["[own access, ADMIN member]"]
+        far.applied == false && far.reasonCode == "OWN_ACCOUNT"
+        near.applied == true && other.applied == true
+        own.reasonCode == "OWN_ACCOUNT"
+        narrower == null
     }
 })
 

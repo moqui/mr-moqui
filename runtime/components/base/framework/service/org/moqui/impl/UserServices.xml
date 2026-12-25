@@ -210,6 +210,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="context.containsKey('ipAllowed') &amp;&amp; String(ipAllowed ?? '') !== String(userAccount.get('ipAllowed') ?? '')">
                 <set field="ipRefusal" from="ec.resource.script('component://framework/service/org/moqui/admin/Identity.js').ipAllowedRefusal(userId, ipAllowed)"/>
                 <if condition="ipRefusal"><return error="true" message="${ipRefusal.reason}"/></if>
+                <!-- a member of ADMIN who widens their own is marked in the audit log -->
+                <set field="ipAllowed_changeReason" from="ec.resource.script('component://framework/service/org/moqui/admin/Access.js')
+                        .lib.ownAddressReason(userId, ipAllowed, context.get('ipAllowed_changeReason'))"/>
             </if>
 
             <service-call name="update#moqui.security.UserAccount" in-map="context"/>
