@@ -327,15 +327,20 @@ fn walk(
     let mut name = value_text(node.get("name"));
     let id = node.get("backendDOMNodeId").and_then(Value::as_i64);
     let mut unnamed = false;
+    // a box of the browser's own among its parts, of no element of the page, says nothing itself
+    if page.kept.is_some() && id.is_none() && inside == Some(Inside::Holder) {
+        for child in page.children(node) {
+            walk(child, page, depth, parent_name, inside, out);
+        }
+        return;
+    }
     if let (Some(kept), Some(id)) = (page.kept, id) {
         // a part of the browser's own, which is not marked
         let part = inside.filter(|_| !kept.known.contains(&id));
         match part {
             Some(Inside::Field { told: false }) => return,
             Some(Inside::Holder) => {
-                // one of no element of the page cannot be judged
-                let judged = |child: &&Value| child.get("backendDOMNodeId").is_some();
-                for child in page.children(node).filter(judged) {
+                for child in page.children(node) {
                     walk(child, page, depth, parent_name, inside, out);
                 }
                 return;
