@@ -121,11 +121,7 @@ impl Server {
 fn state(facade: &EntityFacade) -> (i64, i64, Vec<String>) {
     let count = |entity: &str| facade.find(entity).unwrap().use_cache(false).count().unwrap();
     let marks = keyring::database_marks(facade).unwrap();
-    (
-        count(ENTITY).try_into().unwrap(),
-        count("moqui.security.SecretValue").try_into().unwrap(),
-        marks,
-    )
+    (count(ENTITY), count("moqui.security.SecretValue"), marks)
 }
 
 fn mark_of(server: &Server) -> Vec<String> {
