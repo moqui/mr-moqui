@@ -59,10 +59,13 @@ const REASON_CODES: [(&str, &str); 7] = [
 ];
 
 /// The link of a notification that every client may follow, by the browser's rule (MoquiLib.js `followableLink`): a path,
-/// or an http, https, mailto or tel URL, cleaned as a browser reads it; none for another scheme or an empty link.
+/// or an http, https, mailto or tel URL, the spaces around it cut; none for another scheme, an empty link or one with a
+/// control character anywhere, which each reader treats in its own way.
 pub(super) fn followable_link(link: &str) -> Option<String> {
-    let link: String = link.chars().filter(|ch| !matches!(ch, '\t' | '\n' | '\r')).collect();
-    let link = link.trim_start_matches(|ch| ch <= ' ').trim();
+    if link.contains(char::is_control) {
+        return None;
+    }
+    let link = link.trim();
     let scheme = link.split_once(':').map(|(scheme, _)| scheme).filter(|scheme| {
         scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
             && scheme
