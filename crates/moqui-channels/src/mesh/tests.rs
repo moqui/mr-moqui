@@ -27,6 +27,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::service::chat_bridge::{
     register_adapter, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryOutcome, DeliveryRequest, Encryption,
 };
+use moqui_core::service::mesh_admin;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_mesh::fake::{FakeMesh, FakeRadio, FakeRadioConfig};
 use moqui_mesh::link::TcpConnector;
@@ -286,6 +287,21 @@ fn bed_with(conf: &str) -> Bed {
 }
 
 impl Bed {
+    /// Ann's radio, linked to no one, added to the room by alice.
+    fn outside(&self) -> BTreeMap<String, Value> {
+        self.grant("ChatBridgeAdmin");
+        login("alice");
+        ok(
+            &format!("{MESH}.add#ExternalMember"),
+            &[
+                ("chatBridgeId", text(BRIDGE)),
+                ("externalKey", text(&key_of(&self.ann).to_hex())),
+                ("displayName", text("Ann outside")),
+                ("chatRoomId", text(&self.room)),
+            ],
+        )
+    }
+
     /// The radio's session, opened as the coordinator's worker opens it, stepped until it is connected.
     fn open(&self) {
         let _authz = self.ctx.disable_authz();
@@ -325,6 +341,18 @@ impl Bed {
             assert!(Instant::now() < until, "HQ heard {line:?}");
             self.step();
         }
+    }
+
+    /// `line` as HQ hears it from Ann's radio with the time `sent_at` on it, worked; the answers.
+    fn hears_at(&self, sent_at: u32, line: &str) -> Vec<String> {
+        let before = self.directs();
+        self.hq.queue_direct_from(&self.ann.public_key(), sent_at, line);
+        let until = Instant::now() + WAIT;
+        while self.directs() == before {
+            assert!(Instant::now() < until, "HQ heard {line:?}");
+            self.step();
+        }
+        self.heard()
     }
 
     /// What Ann's radio received since last asked, in order.
@@ -775,17 +803,7 @@ fn a_line_that_changes_what_a_radio_follows_is_taken_once_and_in_order() {
     let _entered = bed.ctx.enter();
     bed.link();
     let sent = u32::try_from(now() / 1000).unwrap();
-    // as HQ hears it from Ann's radio, with its time
-    let hears = |sent_at: u32, line: &str| {
-        let before = bed.directs();
-        bed.hq.queue_direct_from(&bed.ann.public_key(), sent_at, line);
-        let until = Instant::now() + WAIT;
-        while bed.directs() == before {
-            assert!(Instant::now() < until, "HQ heard {line:?}");
-            bed.step();
-        }
-        bed.heard()
-    };
+    let hears = |sent_at: u32, line: &str| bed.hears_at(sent_at, line);
     assert_eq!(hears(sent, "follow ops"), vec!["1 Ops"]);
     assert_eq!(hears(sent + 1, "unfollow 1"), vec!["Unfollowed 1 Ops"]);
     let none: Vec<String> = Vec::new();
@@ -797,6 +815,53 @@ fn a_line_that_changes_what_a_radio_follows_is_taken_once_and_in_order() {
         "still not followed"
     );
     assert_eq!(hears(sent + 2, "follow ops"), vec!["1 Ops"]);
+    // a clock far behind is told once a day, one ahead each time, and neither line is taken
+    assert_eq!(hears(sent - 7200, "unfollow 1"), vec![mesh_admin::CLOCK_BEHIND]);
+    assert_eq!(hears(sent - 7190, "unfollow 1"), none, "told already");
+    assert_eq!(hears(sent + 3600, "unfollow 1"), vec![mesh_admin::CLOCK_AHEAD]);
+    assert_eq!(bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]), 1);
+}
+
+/// A timestamp ahead of the server's clock, kept with a line of the address, is no last one for the lines after it; and
+/// the radio of someone with no account, in a room, has the same checks.
+#[test]
+fn the_order_of_a_radio_s_lines_goes_by_times_that_can_be() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.link();
+    let sent = u32::try_from(now() / 1000).unwrap();
+    let address = bed.field(
+        "moqui.chat.ChatAddress",
+        "externalKey",
+        &key_of(&bed.ann).to_hex(),
+        "chatAddressId",
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.MeshAdminLine",
+        &[
+            ("lineHash", text("ahead")),
+            ("chatAddressId", text(&address)),
+            ("senderStamp", Value::I64(i64::from(sent) + 86_400)),
+            ("acceptedDate", Value::I64(now())),
+            ("expireDate", Value::I64(now() + 86_400_000)),
+        ],
+    );
+    assert_eq!(bed.hears_at(sent, "follow ops"), vec!["1 Ops"]);
+}
+
+#[test]
+fn a_radio_linked_to_no_one_changes_what_it_follows_once_and_in_order() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.outside();
+    let sent = u32::try_from(now() / 1000).unwrap();
+    let none: Vec<String> = Vec::new();
+    assert_eq!(bed.hears_at(sent, "quiet 1h"), vec!["Quiet for 1 h"]);
+    assert_eq!(bed.hears_at(sent + 1, "quiet off"), vec!["Quiet off"]);
+    assert_eq!(bed.hears_at(sent, "quiet 1h"), none, "heard again");
+    assert_eq!(bed.hears_at(sent + 3600, "quiet 1h"), vec![mesh_admin::CLOCK_AHEAD]);
+    assert_eq!(bed.hears_at(sent + 2, "quiet 2h"), vec!["Quiet for 2 h"]);
 }
 
 #[test]
@@ -1050,18 +1115,7 @@ fn to_reaches_only_a_person_the_sender_could_find() {
 fn a_radio_linked_to_no_one_in_a_room_has_neither_commands_nor_to() {
     let bed = bed();
     let _entered = bed.ctx.enter();
-    bed.grant("ChatBridgeAdmin");
-    login("alice");
-    let added = ok(
-        &format!("{MESH}.add#ExternalMember"),
-        &[
-            ("chatBridgeId", text(BRIDGE)),
-            ("externalKey", text(&key_of(&bed.ann).to_hex())),
-            ("displayName", text("Ann outside")),
-            ("chatRoomId", text(&bed.room)),
-        ],
-    );
-    assert_eq!(out_text(&added, "tagNum"), "1");
+    assert_eq!(out_text(&bed.outside(), "tagNum"), "1");
     bed.say("rooms");
     assert_eq!(bed.heard(), vec!["1 Ops"]);
     bed.say("!status");

@@ -845,6 +845,9 @@ pub enum Accepted {
     /// The sender's timestamp is past the server's clock by more than [`CLOCK_SKEW_SECONDS`]: refused, never kept as
     /// the last (which would drop the radio's own later lines), and the radio told its clock is ahead.
     ClockAhead,
+    /// A line that changes what the radio follows, dropped as older than its last one, with a timestamp more than
+    /// [`CLOCK_BEHIND_SECONDS`] before the server's clock: the radio told its clock is behind, at most once a day.
+    ClockBehind,
     /// A command whose packet carried neither a time nor an id, from an address with no command key: nothing tells it
     /// from the same one heard again, so it is not taken, and the radio told.
     NoMark,
@@ -863,6 +866,12 @@ pub const CLOCK_SKEW_SECONDS: i64 = 600;
 
 /// What the node answers a radio whose clock is ahead ([`Accepted::ClockAhead`]).
 pub const CLOCK_AHEAD: &str = "Your radio's clock is ahead of the server's: set it, then send again.";
+
+/// How far before the server's clock a sender's timestamp is of a clock set wrong, not of a line late on its way.
+pub const CLOCK_BEHIND_SECONDS: i64 = 3600;
+
+/// What the node answers a radio whose clock is behind ([`Accepted::ClockBehind`]).
+pub const CLOCK_BEHIND: &str = "Your radio's clock is behind the server's: set it, then send again.";
 
 /// How [`accept`] reads a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1014,7 +1023,8 @@ pub fn accept(
 
 /// The replay checks of a line that only changes what a radio follows (`follow`, `unfollow`, `quiet`), from the
 /// registered `address` of `key`, or from a key linked to no one that is in rooms: a line seen before, or older than the
-/// last of its sender, dropped; a clock ahead of the server's told. Nothing a command needs besides: no trusted link, no
+/// last of its sender, dropped, which the log says; a clock ahead of the server's told, and one far behind once a day. A
+/// timestamp ahead of the server's clock is nobody's last. Nothing a command needs besides: no trusted link, no
 /// MAC and no wait after failures. An address's last timestamp, which its commands go by, moves on only by a trusted
 /// link.
 fn accept_follow(
@@ -1036,11 +1046,13 @@ fn accept_follow(
         .eq("chatAddressId", Value::string(&holder))
         .disable_authz()
         .list()?;
+    let latest = now / 1000 + CLOCK_SKEW_SECONDS;
     let last = kept
         .values()
         .iter()
         .filter_map(|row| int_of(row, "senderStamp"))
         .chain(address.and_then(|address| address.last_stamp))
+        .filter(|stamp| *stamp <= latest)
         .max();
     forget_seen(facade, &holder, last, now)?;
     let hash = line_hash(&holder, sent, raw);
@@ -1049,17 +1061,25 @@ fn accept_follow(
         .eq("lineHash", Value::string(&hash))
         .disable_authz()
         .one()?;
+    let drop = |why: &'static str| {
+        tracing::info!("mesh: a line of {holder} that changes what it follows, dropped: {why}");
+        Accepted::Dropped(why)
+    };
     if seen.is_some() {
-        return Ok(Accepted::Dropped("a line seen before"));
+        return Ok(drop("a line seen before"));
     }
-    if sent
-        .stamp()
-        .is_some_and(|stamp| stamp > now / 1000 + CLOCK_SKEW_SECONDS)
-    {
+    if sent.stamp().is_some_and(|stamp| stamp > latest) {
         return Ok(Accepted::ClockAhead);
     }
-    if matches!((sent.stamp(), last), (Some(stamp), Some(last)) if stamp < last) {
-        return Ok(Accepted::Dropped("an earlier sender timestamp"));
+    if let (Some(sent_at), Some(last)) = (sent.stamp(), last) {
+        if sent_at < last {
+            let dropped = drop("an earlier sender timestamp");
+            let is_behind = sent_at < now / 1000 - CLOCK_BEHIND_SECONDS;
+            if is_behind && told_today(facade, &holder, bridge_id, now)? {
+                return Ok(Accepted::ClockBehind);
+            }
+            return Ok(dropped);
+        }
     }
     let mut row = facade.make_value(LINE)?;
     row.set("lineHash", Value::string(&hash));
@@ -1084,6 +1104,27 @@ fn accept_follow(
         line_hash: hash,
         text: raw.trim().to_string(),
     })
+}
+
+/// Whether `holder` may be told now that its clock is behind, noted for a day (a row beside its lines, with no timestamp).
+fn told_today(facade: &EntityFacade, holder: &str, bridge_id: &str, now: i64) -> Result<bool, LibError> {
+    let hash = format!("clock-behind:{holder}");
+    let noted = facade
+        .find(LINE)?
+        .eq("lineHash", Value::string(&hash))
+        .disable_authz()
+        .one()?;
+    if noted.is_some() {
+        return Ok(false);
+    }
+    let mut row = facade.make_value(LINE)?;
+    row.set("lineHash", Value::string(&hash));
+    row.set("chatAddressId", Value::string(holder));
+    row.set("chatBridgeId", Value::string(bridge_id));
+    row.set("acceptedDate", stamp(now));
+    row.set("expireDate", stamp(now + 86_400_000));
+    row.create(facade)?;
+    Ok(true)
 }
 
 /// The seen hashes of `address_id` past their time go, but for those at its last accepted timestamp: a line sent again
@@ -1607,7 +1648,7 @@ fn factory_now() -> Option<std::sync::Arc<ExecutionContextFactory>> {
 /// `senderStamp` in seconds, else its packet's id `packetId`) from the registered address of key `externalKey`; with
 /// `externalEventId`, the accepted line is kept under the event id it is then posted as. With `followOnly` the checks of
 /// a line that changes what the radio follows ([`accept_follow`]), from a key linked to no one too. Out: outcome (accepted with
-/// `text`, the suffix taken off; dropped; refused; clockAhead or noMark with the answer), chatAddressId.
+/// `text`, the suffix taken off; dropped; refused; clockAhead, clockBehind or noMark with the answer), chatAddressId.
 fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(raw)) = (
         param(parameters, "externalKey"),
@@ -1653,6 +1694,10 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         Accepted::ClockAhead => out([
             ("outcome", Value::string("clockAhead")),
             ("text", Value::string(CLOCK_AHEAD)),
+        ]),
+        Accepted::ClockBehind => out([
+            ("outcome", Value::string("clockBehind")),
+            ("text", Value::string(CLOCK_BEHIND)),
         ]),
         Accepted::NoMark => out([("outcome", Value::string("noMark")), ("text", Value::string(NO_MARK))]),
     })
@@ -1703,7 +1748,7 @@ fn lock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match accept(facade, &address, &bridge_id, sent, &raw, None, Mode::Lock, now)? {
         Accepted::Line { .. } => {}
         Accepted::ClockAhead => return Ok(out([("text", Value::string(CLOCK_AHEAD))])),
-        Accepted::Dropped(_) | Accepted::Refused(_) | Accepted::NoMark => {
+        Accepted::Dropped(_) | Accepted::Refused(_) | Accepted::ClockBehind | Accepted::NoMark => {
             return Ok(out([("text", Value::string(""))]))
         }
     }

@@ -212,8 +212,9 @@ impl Incoming<'_> {
             Some("accepted") => true,
             // seen before, a counter used before, an earlier timestamp: dropped with no answer
             Some("dropped") => false,
-            // a radio whose clock is ahead, or whose message came without its packet's id, is told so, its line not taken
-            Some("clockAhead" | "noMark") => {
+            // a radio whose clock is ahead or far behind, or whose message came without its packet's id, is told so, its
+            // line not taken
+            Some("clockAhead" | "clockBehind" | "noMark") => {
                 self.reply(out.as_ref().ok().and_then(|out| word(out, "text")).unwrap_or(REFUSED));
                 false
             }

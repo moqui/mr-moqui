@@ -273,7 +273,9 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 **Around them.**
 
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
-  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
+  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead. One that changes what the radio follows and is
+  older than its last, with a timestamp more than an hour before the server's clock, is not taken either, and the radio is
+  told once a day that its clock is behind.
 - **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
   taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works. A session that is open stays open.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
