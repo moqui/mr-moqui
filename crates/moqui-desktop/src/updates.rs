@@ -280,8 +280,7 @@ impl Phase {
 }
 
 /// Whether an app of this bundle type puts an update in its own place: an AppImage, a macOS app or a Windows installer.
-/// A `.deb` or `.rpm` is installed as root by the system's package tools, from a file any program of the user could
-/// change between the check of its signature and the installation, so the user gets it from the release page.
+/// The system's package tools install a `.deb` or `.rpm` as root, so the app does not replace it.
 fn installs_in_place(bundle: Option<tauri::utils::config::BundleType>) -> bool {
     use tauri::utils::config::BundleType;
     !matches!(bundle, Some(BundleType::Deb | BundleType::Rpm))

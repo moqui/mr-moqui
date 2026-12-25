@@ -907,7 +907,8 @@ with no updater; `./moq help desktop` lists them:
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (the public key of `cargo tauri signer generate`, or its file) and
   `MOQUI_DESKTOP_UPDATER_ENDPOINT` (https URLs, separated by spaces) add `plugins.updater` and
   `createUpdaterArtifacts` to the config; both or neither. `TAURI_SIGNING_PRIVATE_KEY` (the key or its file) and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts.
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts. An AppImage, a macOS app and a Windows installer update in
+  place; an app installed from a `.deb` or `.rpm` opens the release page instead, whatever the build has.
 
 On Linux, `./moq desktop build` sets `STRACE_MODE=0` so quick-sharun does not start a node and its Postgres to
 discover libraries while bundling. The bundler creates the AppImage, and `./moq` makes it again without the bundler's

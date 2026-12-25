@@ -347,7 +347,8 @@ bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (from `cargo tauri signer generate`) and `MOQUI_DESKTOP_UPDATER_ENDPOINT`
   (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. When
   the release check finds a newer release the feed is asked; installing stops the node first, replaces the app and its
-  sidecar, and restarts (`src/updates.rs`).
+  sidecar, and restarts (`src/updates.rs`). An app installed from a `.deb` or `.rpm` does not replace itself: it opens
+  the release page.
 - **The release check** is in every build: the tray's "Check for updates…" and "Check for updates daily" (on by
   default) compare the app's version with the latest `v*` tag of the release repository
   (`moqui_client::release_check`, [Privacy](../../docs/Privacy.md)). A newer release is notified once, and the tray
