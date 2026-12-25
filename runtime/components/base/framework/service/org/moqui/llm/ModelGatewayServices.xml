@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Shared single-shot model gateway services over the OpenAI-compatible /llm/v1 API (ModelGateway.js).
+    A model call may not run inside a database transaction, so call#Model and check#ModelReadiness use
+    transaction="ignore". -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="call" noun="Model" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Run one chat completion call through the OpenAI-compatible /llm/v1 gateway using a configured
+            alias. Enforces one-run-per-key idempotency when idempotencyKey is set, validates parsed JSON output
+            against responseSchema when provided, and fails loudly with coded errors (MODEL_ALIAS_UNBOUND,
+            MODEL_UNAVAILABLE, MODEL_SCHEMA_MISMATCH, MODEL_INVALID_REQUEST) instead of returning empty results.</description>
+        <in-parameters>
+            <parameter name="alias" required="true"><description>Model gateway alias name</description></parameter>
+            <parameter name="messages" type="List" required="true"><description>List of OpenAI-compatible chat messages [{role, content}]</description></parameter>
+            <parameter name="responseSchema" type="Map"><description>Optional JSON schema object enforced on the parsed JSON answer</description></parameter>
+            <parameter name="idempotencyKey"><description>Optional key for one-run-per-key caching</description></parameter>
+            <parameter name="gatewayBaseUrl"><description>Optional gateway /llm/v1 base URL; defaults to configured gateway URL</description></parameter>
+            <parameter name="apiKey"><description>Optional Bearer API key for the gateway</description></parameter>
+            <parameter name="timeoutMs" type="Integer"><description>Optional HTTP timeout in milliseconds (default 60000)</description></parameter>
+            <parameter name="temperature" type="BigDecimal"><description>Optional sampling temperature</description></parameter>
+            <parameter name="maxTokens" type="Integer"><description>Optional max completion tokens</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="alias"/>
+            <parameter name="model"/>
+            <parameter name="content" allow-html="any"/>
+            <parameter name="parsed" type="Object"/>
+            <parameter name="usage" type="Map"/>
+            <parameter name="cached" type="Boolean"/>
+            <parameter name="idempotencyKey"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/llm/ModelGateway.js').execute('callModel', context))</script></actions>
+    </service>
+    <service verb="check" noun="ModelReadiness" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Verify that the /llm/v1 gateway is reachable and that GET /models lists every required alias.
+            Returns explicit System-page warning objects whenever an alias is unbound or the gateway cannot answer.</description>
+        <in-parameters>
+            <parameter name="requiredAliases" type="List" required="true"><description>Alias names required by the caller</description></parameter>
+            <parameter name="gatewayBaseUrl"><description>Optional gateway /llm/v1 base URL</description></parameter>
+            <parameter name="apiKey"><description>Optional Bearer API key for the gateway</description></parameter>
+            <parameter name="timeoutMs" type="Integer"><description>Optional HTTP timeout in milliseconds (default 10000)</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="ready" type="Boolean"/>
+            <parameter name="availableAliases" type="List"/>
+            <parameter name="missingAliases" type="List"/>
+            <parameter name="warnings" type="List"/>
+            <parameter name="gatewayBaseUrl"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/llm/ModelGateway.js').execute('checkReadiness', context))</script></actions>
+    </service>
+    <service verb="clear" noun="ModelGatewayCache" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Clear cached idempotent model gateway responses.</description>
+        <in-parameters>
+            <parameter name="idempotencyKey"><description>Optional key to clear; clears all keys when omitted</description></parameter>
+            <parameter name="alias"><description>Optional alias paired with idempotencyKey</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cleared" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/llm/ModelGateway.js').execute('clearCache', context))</script></actions>
+    </service>
+</services>

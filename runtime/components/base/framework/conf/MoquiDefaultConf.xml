@@ -622,6 +622,8 @@
             once), and the proxy's claimed request slots of each second, for a provider's requestsPerSecond (each server's) -->
         <cache name="maps.provider.proxy" type="local" expire-time-live="30" max-elements="5000" value-type="String"/>
         <cache name="maps.provider.slots" type="local" expire-time-live="5" max-elements="20000" value-type="String"/>
+        <!-- idempotent single-shot model gateway answers (org.moqui.llm.ModelGatewayServices.call#Model) -->
+        <cache name="llm.gateway.idempotency" type="local" expire-time-live="86400" max-elements="5000" value-type="String"/>
     </cache-list>
     <!-- sample-ratio: the share of traces whose spans below the request or job root are kept, decided from the trace id.
         At 0 the trace of an error or a slow root is kept (the tail rule); 1 keeps every span.
