@@ -209,7 +209,11 @@ pub(super) fn settle_among(
     // rows under a newer root key's keys are not this seal's to move or to mark
     origin::check(keeper, facade)?;
     let since = match since {
-        Some(since) => since,
+        Some(since) => {
+            // a database put back from before the new root key names the one before it again
+            keyring::mark_rows(facade, &root_id)?;
+            since
+        }
         None => {
             let without = waiting(&held_mark(&root_id));
             if !without.is_empty() {

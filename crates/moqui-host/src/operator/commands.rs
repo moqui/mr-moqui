@@ -437,7 +437,10 @@ pub(super) fn reset(keeper: &Keeper, facade: &moqui_core::entity::EntityFacade, 
         moqui_core::seal::keyring::accept_reset_all(keeper, facade)?
     } else {
         let key_id = moqui_core::seal::keyring::accept_reset(keeper, facade, purpose)?;
-        (vec![key_id], Vec::new())
+        (
+            vec![key_id],
+            moqui_core::seal::keyring::unopened_secrets(keeper, facade)?,
+        )
     };
     tracing::warn!(
         "Operator: the keyring's keys were reset ({purpose}): {}",

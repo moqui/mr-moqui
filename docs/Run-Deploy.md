@@ -1076,7 +1076,7 @@ reported has no level.
 | `moqui [options]` | Start the server in the foreground |
 | `moqui serve [options]` | Start it in the background. It returns once the server is listening and prints the address and process id; logs go only to the files. Stop it with SIGTERM |
 | `moqui load [name=value ...]` | Load data files into the configured database, then exit |
-| `moqui save-db <cluster-dir> <dump-file>` | `pg_dump` of an embedded cluster, usually `runtime/db/embedded`. A server may start or stop while it runs: the last of them to end stops the postmaster, and until its next start the server has the command's settings (200 connections, no `pg_stat_statements`), of which it warns |
+| `moqui save-db <cluster-dir> <dump-file>` | `pg_dump` of an embedded cluster, usually `runtime/db/embedded`. A server may start or stop while it runs: the last of them to end stops the postmaster, and the server has the settings it was started with (a command's: 200 connections, no `pg_stat_statements`) until it starts again with no other process using it, and warns where they are not its own |
 | `moqui load-save <cluster-dir> <dump-file>` | `pg_restore` into an embedded cluster; stop the server first |
 | `moqui tui [--path P] [--user U]` | The apps in this terminal, on this runtime; `--server URL` reaches a running server instead ([TUI](ui/TUI.md)) |
 | `moqui test`, `moqui test-client` | Component specs ([Testing](Build-Test.md#component-specs), [JS-Test-Client](dev/JS-Test-Client.md)) |
@@ -2082,7 +2082,8 @@ The database tells them (`moqui.security.SecretKeyringAck`, `crates/moqui-core/s
 
 - *Another root key.* The first key or stored secret names the database's root key. A server whose seal does not have it
   makes no key and writes no stored secret there, and says so; in a database from before this, one row that opens says it is
-  this seal's. What the file says of root keys before its own counts only where a row opens under what it holds for them,
+  this seal's. A seal that was given up (below) is refused so too, though its rows stay and open with it; whoever holds its
+  root key could still change its file to pass, so where that key is no longer trusted remove its rows. What the file says of root keys before its own counts only where a row opens under what it holds for them,
   and a name in a database with no key and no stored secret counts for nothing. A server refused so may not start at all.
   The way back is the database's own seal: with the server stopped move `db/seal.json` aside,
   `moqui operator init --from FILE` with its recovery bundle, start, and `moqui operator unseal --recovery`. Where
@@ -2335,7 +2336,8 @@ replaced so, as it says that this `seal.json` is an older one. One that lost its
 refused until the `SecretKeyring` rows come back from a backup (with the database's own backup they do), or an
 operator accepts the loss: `moqui operator keyring-reset field --accept` makes a new key above every generation, and
 the values under the lost key read as `_DECRYPT_FAILED_` and a random part. It replaces no key row that does not open, so
-the seal those rows are of, restored from its recovery bundle, still reads the values under them. A database copied from
+the seal those rows are of, restored from its recovery bundle, still reads the values under them; once the database is this
+seal's it makes no key and writes no secret there any more. A database copied from
 another server, to be used under this one's seal, is taken so, with `all` for each purpose whose keys none opens, and with the
 server stopped where it does not start. That too is refused where the rows are
 under another root key than the seal's (a `seal.json` from before a `rotate-root`): restore the seal from its newest

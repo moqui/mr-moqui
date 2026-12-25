@@ -374,3 +374,98 @@ fn a_mark_with_no_key_and_no_secret_is_no_ones() {
         assert_eq!(state(&facade).2, mark_of(&own), "{start}");
     }
 }
+
+fn new_root(server: &Server) {
+    server
+        .keeper
+        .rotate_root(RotateRoot {
+            shares: server.shares[..3].to_vec(),
+            passphrase: Some(PASSPHRASE.to_string().into()),
+        })
+        .unwrap();
+}
+
+/// The database names a new root key before the first row is moved to its keys. Stopped there, and with one more new root
+/// key made, the owner's file names it with keys that open no row, beside the one whose keys open them all.
+#[test]
+fn two_new_root_keys_with_no_row_moved_between_do_not_shut_the_owner_out() {
+    for switched in [false, true] {
+        let own = Server::new();
+        let facade = crate::testing::open();
+        own.write(&facade, "first").unwrap();
+        own.sign(&facade).unwrap();
+        new_root(&own);
+        keyring::mark_rows(&facade, &own.keeper.status().root_id).unwrap();
+        if switched {
+            let mut seal = own.keeper.seal_file().unwrap();
+            seal.previous[0].switched = Some(1);
+            seal.mac = Some(seal.mac_for(own.keeper.inner().root.as_ref().unwrap()).unwrap());
+            std::fs::write(own.keeper.path(), seal.to_text().unwrap()).unwrap();
+        }
+        new_root(&own);
+        own.write(&facade, "second").unwrap();
+        crate::seal::settle::settle_among(&own.keeper, &facade, &[], false, 2_000).unwrap();
+        assert_eq!(state(&facade).2, vec![format!("rows.{}", own.keeper.status().root_id)]);
+        assert!(secrets::row_value(&own.keeper, &facade, "first").unwrap().is_some());
+        own.sign(&facade).unwrap();
+    }
+}
+
+/// The rows of a seal that was given up stay and open under it, and it is not the database's any more for that: it writes
+/// nothing over what the new one has, also after that one's own new root key.
+#[test]
+fn a_seal_that_was_given_up_writes_nothing_though_its_rows_open() {
+    let (own, other) = (Server::new(), Server::new());
+    let facade = crate::testing::open();
+    own.write(&facade, "first").unwrap();
+    own.write(&facade, "shared").unwrap();
+    own.sign(&facade).unwrap();
+    keyring::accept_reset_all(&other.keeper, &facade).unwrap();
+    other.write(&facade, "shared").unwrap();
+    other.sign(&facade).unwrap();
+    for rotated in [false, true] {
+        if rotated {
+            new_root(&other);
+            crate::seal::settle::settle_among(&other.keeper, &facade, &[], false, 1_000).unwrap();
+        }
+        let before = state(&facade);
+        assert!(own.write(&facade, "shared").is_err(), "{rotated}");
+        assert!(own.write(&facade, "third").is_err(), "{rotated}");
+        assert!(keyring::earlier_seal(&own.keeper, &facade).is_some(), "{rotated}");
+        assert_eq!(state(&facade), before);
+        assert!(secrets::row_value(&other.keeper, &facade, "shared").unwrap().is_some());
+        // what is its own it still reads
+        assert!(secrets::row_value(&own.keeper, &facade, "first").unwrap().is_some());
+    }
+}
+
+/// `keyring-reset` of one purpose where no key and no secret is: a mark of another's rows does not stay beside its key.
+#[test]
+fn a_reset_in_an_empty_database_replaces_a_foreign_mark() {
+    let own = Server::new();
+    let facade = crate::testing::open();
+    keyring::mark_database(&facade, "rows.another").unwrap();
+    keyring::accept_reset(&own.keeper, &facade, SESSION).unwrap();
+    assert_eq!(state(&facade).2, mark_of(&own));
+    own.write(&facade, "first").unwrap();
+}
+
+/// A database put back from before a new root key, while the keys from before are still held: its rows are moved, and it
+/// names the new root key again, so the file from before is not taken for its own.
+#[test]
+fn a_database_from_before_a_new_root_key_names_it_again() {
+    let mut own = Server::new();
+    let (facade, backup) = (crate::testing::open(), crate::testing::open());
+    own.write(&facade, "first").unwrap();
+    own.write(&backup, "first").unwrap();
+    let earlier = own.text();
+    new_root(&own);
+    let newer = format!("rows.{}", own.keeper.status().root_id);
+    for database in [&facade, &backup] {
+        crate::seal::settle::settle_among(&own.keeper, database, &[], false, 1_000).unwrap();
+        assert_eq!(state(database).2, vec![newer.clone()]);
+        own.write(database, "second").unwrap();
+    }
+    own.restarted_with(&earlier, PASSPHRASE);
+    assert!(own.write(&backup, "third").is_err());
+}

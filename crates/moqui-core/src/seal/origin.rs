@@ -18,9 +18,13 @@
 //!
 //! - **Another root key.** The database names the root key its rows are under from the first key or stored secret on
 //!   ([`FIRST_MARK`]; after a new root key [`keyring::mark_rows`]). A seal without that root key makes no key and
-//!   writes no secret there. In a database that names none, one row that opens says it is this seal's. A root key the
-//!   file names before its own counts as this seal's only where a row opens under what it holds for it, and a mark in a
-//!   database with no key and no stored secret says nothing.
+//!   writes no secret there, also where a row still opens with it: the rows of a seal an operator gave up stay. In a
+//!   database that names none, one row that opens says it is this seal's. The root keys the file names before its own
+//!   count as this seal's only where a row opens under what it holds for one of them, and a mark in a database with no
+//!   key and no stored secret says nothing.
+//!
+//!   What this does not tell: a given-up seal whose file was changed, by whoever holds its root key, to name the
+//!   database's root key before its own. Its rows that stayed open, so it passes; only without those rows would it not.
 //! - **An earlier file of the same root key.** Each member's wraps of it are kept by a hash ([`WRAP_MARK`]). One that was
 //!   replaced and is there again undid a `rekey`: it is told at each start, and not refused, since it opens with nothing
 //!   newer than what it holds: an owner who has new recovery shares, or no shares, would be shut out by a refusal,
@@ -60,9 +64,10 @@ fn owner(keeper: &Keeper, facade: &EntityFacade) -> Result<Owner, Error> {
     // after a new root key only the seal that has it goes on, whatever still opens
     keyring::refuse_another_root(&keyring, facade)?;
     let marks = keyring::database_marks(facade)?;
-    // the seal's own root key alone: one it names before its own is shown by a row that opens
-    let ours = marks.iter().any(|mark| names(mark, &keyring.root));
-    if ours || key_opens || value_opens {
+    let roots = keyring.proven_roots(facade)?;
+    let ours = marks.iter().any(|mark| roots.iter().any(|root| names(mark, root)));
+    // a row that opens says it only where the database names no root key: those of a seal that was given up stay
+    if ours || (marks.is_empty() && (key_opens || value_opens)) {
         return Ok(Owner::Ours);
     }
     Ok(Owner::Another(first_root(&marks)))
@@ -116,6 +121,18 @@ pub(super) fn claim(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Error>
     keyring::mark_database(facade, &first_mark(keeper)?)
 }
 
+/// [`claim`] in a database with no key and no stored secret, whatever a mark there says; nothing in another.
+///
+/// # Errors
+///
+/// As [`claim`].
+pub(super) fn claim_empty(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Error> {
+    match owner(keeper, facade)? {
+        Owner::Nobody => claim(keeper, facade),
+        Owner::Ours | Owner::Another(_) => Ok(()),
+    }
+}
+
 /// An operator gave up what is under another seal's keys (`moqui operator keyring-reset PURPOSE --accept`): the database
 /// is this seal's from now on. Nothing after a new root key, whose mark stays.
 pub(super) fn take_over(keeper: &Keeper, facade: &EntityFacade) -> Result<(), Error> {
@@ -143,8 +160,8 @@ fn first_root(marks: &[String]) -> Option<String> {
 
 fn another(root: Option<&str>) -> Error {
     keyring::refused(format!(
-        "this server's seal is not the one the database's keys and stored secrets were made under{}: none of them opens \
-         with it, so no key is made and no secret is written there. Put that seal back from its recovery bundle: move \
+        "this server's seal is not the one the database's keys and stored secrets go with{}: no key is made and no \
+         secret is written there. Put that seal back from its recovery bundle: move \
          db/seal.json aside, then `moqui operator init --from FILE` (with the server stopped), start the server, and \
          `moqui operator unseal --recovery`. Where that seal is lost, or the database is a copy to be used under this \
          one, give up what is under its keys: `moqui operator keyring-reset all --accept`, which works with the server \

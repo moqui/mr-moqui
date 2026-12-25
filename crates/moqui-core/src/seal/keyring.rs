@@ -955,13 +955,15 @@ pub(crate) fn earlier_seal(keeper: &Keeper, facade: &EntityFacade) -> Option<Err
 }
 
 impl OpenKeyring {
-    /// The root keys this seal has, by their ids: its own, which its unseal checked, and of those `seal.json` names before
-    /// it each whose keys open a row of the database. The rest of the file is only what whoever wrote it says, and its
-    /// MAC proves no more than that they hold the file's own root key.
+    /// The root keys this seal has, by their ids: its own, which its unseal checked, and those `seal.json` names before it
+    /// where a key it holds for one of them opens a row of the database. With none that does they are only what whoever
+    /// wrote the file says, and its MAC proves no more than that they hold the file's own root key. All of them count then,
+    /// not that one alone: after two new root keys in a row the database can name the first while no row was moved to its
+    /// keys yet.
     ///
     /// While the rows are moved after a new root key (one pass of [`settle::settle`]), those not moved yet open under the
     /// keys from before, so whoever holds the old root key and its file may name the new one until that pass is done.
-    fn proven_roots(&self, facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    pub(super) fn proven_roots(&self, facade: &EntityFacade) -> Result<Vec<String>, Error> {
         let mut roots = vec![self.root.clone()];
         for named in &self.named {
             let keys = |key: &Key32| RowKeys::new(key.clone(), Vec::new());
@@ -973,7 +975,8 @@ impl OpenKeyring {
                 None => false,
             };
             if proven {
-                roots.push(named.root_id.clone());
+                roots.extend(self.named.iter().map(|named| named.root_id.clone()));
+                break;
             }
         }
         Ok(roots)
@@ -1205,6 +1208,7 @@ pub fn accept_reset(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Resul
     // lost one; a row that does not open cannot push it further. A signing key's is at least 2, so the key from the conf
     // (which verifies only while the floor is at most 1) verifies nothing after it.
     let signing = def.kind != Kind::Encryption;
+    origin::claim_empty(keeper, facade)?;
     let first = read.newest().max(recorded).max(u64::from(signing)).saturating_add(1);
     let now = now_millis();
     let previous_until = signing.then_some(now);
@@ -1272,7 +1276,17 @@ pub fn accept_reset_all(keeper: &Keeper, facade: &EntityFacade) -> Result<(Vec<S
     }
     refuse_another_root(&keyring, facade)?;
     origin::take_over(keeper, facade)?;
-    Ok((made, secrets::unopened(&keeper.secret_value_key()?, facade)?))
+    Ok((made, unopened_secrets(keeper, facade)?))
+}
+
+/// The names of the stored secrets that do not open under this seal, which an operator who gave up another seal's keys is
+/// told of.
+///
+/// # Errors
+///
+/// Sealed, or the rows cannot be read.
+pub fn unopened_secrets(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    secrets::unopened(&keeper.secret_value_key()?, facade)
 }
 
 /// What starts the rewrap of an encryption purpose's values after a rotation (the S1.5 rewrap job registers it): given

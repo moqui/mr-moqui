@@ -847,7 +847,10 @@ fn a_server_that_ends_first_leaves_the_postmaster_to_the_command() {
     let data_dir = command.data_dir().to_path_buf();
     let pid = postmaster_pid(&data_dir);
     let _kill = KillGuard(pid);
-    let (server, servers_driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    // what a server beside it is told of comes from the postmaster itself
+    assert_eq!(running_settings(&data_dir), Some((20, false)));
+    let (server, servers_driver) = EmbeddedCluster::start(&dir, 30).unwrap();
+    assert_eq!(running_settings(&data_dir), Some((20, false)));
     drop((servers_driver, server));
     assert!(process_live(pid), "the server stopped the command's postmaster {pid}");
     driver.connect_postgres().unwrap();

@@ -194,6 +194,25 @@ mod cluster {
             .ok()
     }
 
+    /// [`owner_turn`] for a process that ends by a signal: it goes on without the lock where that is held for long, as its
+    /// own thread that was interrupted may hold it.
+    fn short_turn(dir: &Path) -> Option<std::fs::File> {
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(OWNER_LOCK))
+            .ok()?;
+        for _ in 0..40 {
+            if file.try_lock().is_ok() {
+                return Some(file);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        None
+    }
+
     struct PostmasterLock {
         pid: u32,
         port: u16,
@@ -979,15 +998,9 @@ mod cluster {
             users.retain(|user| !takes_over(Some(user), &me, process_live));
             users.insert(0, me);
             cluster.adopted = false;
+            warn_of_settings(lock.pid, data_dir, options);
         } else if owner.same_namespace(&me) && !users.iter().any(|user| user.is(&me)) {
-            if owner.command && !options.command {
-                tracing::warn!(
-                    "Postmaster {} of {} was started by a command (moqui save-db or load-save): until this server's next \
-                     start it has that command's settings, {CLI_MAX_CONNECTIONS} connections and no pg_stat_statements",
-                    lock.pid,
-                    data_dir.display()
-                );
-            }
+            warn_of_settings(lock.pid, data_dir, options);
             users.push(me);
         } else {
             return Ok(cluster);
@@ -995,6 +1008,49 @@ mod cluster {
         write_users(&cluster.data_dir, &users);
         cluster.named = true;
         Ok(cluster)
+    }
+
+    /// Tell a server that the postmaster it did not start has other settings than its own: one a command started
+    /// ([`StartOptions::command`]) has that command's until the last process that uses it ends.
+    fn warn_of_settings(pid: u32, data_dir: &Path, options: &StartOptions) {
+        if options.command {
+            return;
+        }
+        let Some((connections, statements)) = running_settings(data_dir) else {
+            return;
+        };
+        if connections != options.max_connections || statements != options.pg_stat_statements {
+            tracing::warn!(
+                "Postmaster {pid} of {} was started with other settings than this server's, as one that moqui save-db or \
+                 load-save started has: {connections} connections in place of {}, pg_stat_statements {} in place of {}. \
+                 It keeps them until this server is started again with no other process using it",
+                data_dir.display(),
+                options.max_connections,
+                on_off(statements),
+                on_off(options.pg_stat_statements)
+            );
+        }
+    }
+
+    fn on_off(on: bool) -> &'static str {
+        if on {
+            "on"
+        } else {
+            "off"
+        }
+    }
+
+    /// The connections the postmaster of `data_dir` was started with and whether `pg_stat_statements` was preloaded, from
+    /// the command line that Postgres keeps beside the data; none where it does not say.
+    pub(crate) fn running_settings(data_dir: &Path) -> Option<(u32, bool)> {
+        let line = std::fs::read_to_string(data_dir.join("postmaster.opts")).ok()?;
+        let (_, rest) = line.split_once("max_connections=")?;
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let connections = rest.get(..digits)?.parse().ok()?;
+        Some((
+            connections,
+            line.contains("shared_preload_libraries=pg_stat_statements"),
+        ))
     }
 
     /// What a line of the owner file records: a process that uses the postmaster, the image of it that does, (on Linux) its
@@ -1960,6 +2016,7 @@ mod cluster {
     /// [`stop_postmaster`] of a postmaster this process is the last user of, cleanly, as its cluster's drop does: for a
     /// process that ends by a signal. One another process uses keeps running.
     pub fn stop_own_postmaster(data_dir: &Path, install_dir: &Path) {
+        let _turn = data_dir.parent().and_then(short_turn);
         let me = Owner::this_image(false);
         let named = users_of(data_dir).iter().any(|user| user.is(&me));
         if named && last_user(data_dir) && stop_postmaster(data_dir, install_dir, "fast") {
