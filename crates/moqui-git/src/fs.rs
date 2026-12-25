@@ -730,19 +730,19 @@ fn pack_bytes(path: &Path) -> u64 {
 }
 
 /// Run `receive`, which brings a pack into the repository at `path`, with a flag that is set once it passes `limits`:
-/// gitoxide looks at it at each read, ends with an error and removes the pack it had begun. What it answered, and which
-/// limit it passed.
+/// gitoxide looks at it at each read, and a read of an ssh or `git://` remote that waits ends by it too
+/// ([`crate::watched`]); it ends with an error and removes the pack it had begun. What it answered, and which limit it
+/// passed.
 fn within_limits<T>(
     path: &Path,
     until: Option<Instant>,
     limits: FetchLimits,
+    interrupt: &AtomicBool,
     receive: impl FnOnce(&AtomicBool) -> T,
 ) -> (T, Option<String>) {
-    let interrupt = AtomicBool::new(false);
     let had = pack_bytes(path);
     let (done, ended) = std::sync::mpsc::channel::<()>();
     std::thread::scope(|scope| {
-        let interrupt = &interrupt;
         let watch = scope.spawn(move || loop {
             match ended.recv_timeout(Duration::from_millis(500)) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -765,6 +765,26 @@ fn within_limits<T>(
         drop(done);
         (out, watch.join().ok().flatten())
     })
+}
+
+/// The transport of an ssh or `git://` `remote` whose reads end once `stop` is set ([`crate::watched`]). None for
+/// another scheme, whose client has a timeout for each read or reads a directory, and for ssh by a program that takes
+/// none of OpenSSH's options.
+fn watched_transport(
+    repo: &gix::Repository,
+    remote: &gix::Remote<'_>,
+    stop: &std::sync::Arc<AtomicBool>,
+) -> Result<Option<Box<dyn gix::protocol::transport::client::blocking_io::Transport + Send>>, Error> {
+    let (url, version) = remote
+        .sanitized_url_and_version(gix::remote::Direction::Fetch)
+        .map_err(|err| Error::new(format!("the remote's address was not taken: {err}")))?;
+    match url.scheme {
+        gix::url::Scheme::Git => Ok(Some(crate::watched::git_transport(&url, version, stop)?)),
+        gix::url::Scheme::Ssh => Ok(ssh_of(repo)
+            .ok()
+            .map(|command| Box::new(crate::watched::SshTransport::new(url, command, version, stop)) as Box<_>)),
+        _ => Ok(None),
+    }
 }
 
 /// Fetch `url` into the bare repository at `path` (created when it is not there), replacing local refs with the
@@ -839,13 +859,28 @@ pub(crate) fn fetch(
         .and_then(|remote| remote.with_refspecs(specs.iter().map(String::as_str), gix::remote::Direction::Fetch))
         .map_err(|err| Error::new(format!("bad git remote {}: {err}", moqui_core::outbound::redacted(url))))?;
     let secret = credentials.token.clone();
-    if secret.as_deref().is_some_and(moqui_core::entity::field_rw::is_decrypt_failed) {
+    if secret
+        .as_deref()
+        .is_some_and(moqui_core::entity::field_rw::is_decrypt_failed)
+    {
         return Err(Error::new(format!(
             "{} is not fetched: the repository's access token could not be decrypted; the server's log says why",
             moqui_core::outbound::redacted(url)
         )));
     }
-    let connection = remote.connect(gix::remote::Direction::Fetch).map_err(|err| {
+    let interrupt = std::sync::Arc::new(AtomicBool::new(false));
+    let watched = watched_transport(&repo, &remote, &interrupt).map_err(|err| {
+        Error::new(format!(
+            "cannot connect to {}: {}",
+            moqui_core::outbound::redacted(url),
+            err.message()
+        ))
+    })?;
+    let connection = match watched {
+        Some(transport) => Ok(remote.to_connection_with_transport(transport)),
+        None => remote.connect(gix::remote::Direction::Fetch),
+    };
+    let connection = connection.map_err(|err| {
         Error::of_kind(
             fetch_error_kind(&err),
             format!(
@@ -893,7 +928,7 @@ pub(crate) fn fetch(
         }
         _ => Ok(None),
     });
-    let (outcome, passed) = within_limits(&fetched_to.path, until, limits, |interrupt| {
+    let (outcome, passed) = within_limits(&fetched_to.path, until, limits, &interrupt, |interrupt| {
         connection
             .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
             .and_then(|prepare| prepare.receive(gix::progress::Discard, interrupt))
@@ -1023,6 +1058,11 @@ fn fetch_error_kind(err: &(dyn std::error::Error + 'static)) -> ErrorKind {
     if not_found {
         return ErrorKind::NotFound;
     }
+    fetch_text_kind(&error_text(err))
+}
+
+/// What `err` and each error under it say, a line each.
+pub(crate) fn error_text(err: &(dyn std::error::Error + 'static)) -> String {
     let mut text = String::new();
     let mut current = Some(err);
     while let Some(found) = current {
@@ -1030,7 +1070,7 @@ fn fetch_error_kind(err: &(dyn std::error::Error + 'static)) -> ErrorKind {
         text.push('\n');
         current = found.source();
     }
-    fetch_text_kind(&text)
+    text
 }
 
 /// [`fetch_error_kind`] by gix's text and the remote's: HTTP 401 and 403, credentials asked for with none to give or
