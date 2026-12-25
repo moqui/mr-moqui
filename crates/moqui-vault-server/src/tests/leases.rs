@@ -314,6 +314,14 @@ fn an_approval_without_the_approve_role_or_a_recent_sign_in_is_refused() {
         .unwrap();
     let approval = approve_in_client(&mut fixture.approver, &got["lease"], &got["wrappedItemKeys"]).unwrap();
 
+    // the item keys go to who may approve only
+    assert_eq!(got["wrappedItemKeys"].as_object().unwrap().len(), 1);
+    let managers = fixture
+        .maker
+        .call("get#VaultLease", json!({ "leaseId": lease_id }))
+        .unwrap();
+    assert_eq!(managers["wrappedItemKeys"], json!({}));
+
     // the manager has no approve role: even with the approver's approval in hand, and a recent sign-in
     strong_login(&fixture.maker.user, 0);
     let by_manager = call(

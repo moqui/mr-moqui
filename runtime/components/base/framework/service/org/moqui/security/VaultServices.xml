@@ -473,7 +473,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="VaultLease" type="rust" location="moqui_vault_server::lease::services::get_vault_lease">
         <description>A lease, to a member of its vault, its requester or a holder of VAULT_ADMIN: its state, the signed
             statement (lease, which the lease dialog shows and the approver's client checks against the lease key its
-            user checked, never a column), the items' wrapped keys the approver unwraps (wrappedItemKeys, by item id),
+            user checked, never a column), the items' wrapped keys the approver unwraps (wrappedItemKeys, by item id; none to
+            anyone without the vault's approve role),
             the items whose value is a deposit taken in without proof that this server made it (unprovedItems, by item id:
             unchecked, otherKey or refuted, as take#VaultDeposit was told), the lease key and its fingerprint, who asked and approved and when, and whether this cluster member holds its
             key (held).</description>

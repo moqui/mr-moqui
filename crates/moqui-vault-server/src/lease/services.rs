@@ -166,12 +166,13 @@ fn ask_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// A lease row for a reader: its state and the signed statement (which the dialog shows, never a column), with the
-/// item keys an approver unwraps and seals.
+/// A lease row for a reader: its state and the signed statement (which the dialog shows, never a column), and for one who
+/// may approve it (`approves`) the item keys their client unwraps and seals.
 fn lease_answer(
     facade: &EntityFacade,
     row: &EntityValue,
     held_here: bool,
+    approves: bool,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let lease = lease_of_row(row)?;
     let mut wrapped = serde_json::Map::new();
@@ -181,7 +182,9 @@ fn lease_answer(
             .eq("vaultItemId", Value::string(&item.item_id))
             .one()?
         {
-            wrapped.insert(item.item_id.clone(), json!(field(&item_row, "wrappedItemKey")));
+            if approves {
+                wrapped.insert(item.item_id.clone(), json!(field(&item_row, "wrappedItemKey")));
+            }
             let origin = field(&item_row, "depositOrigin");
             if !origin.is_empty() && origin != "proved" {
                 origins.insert(item.item_id.clone(), json!(origin));
@@ -230,7 +233,8 @@ fn get_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
     let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .ok_or_else(|| fail("No execution context is entered"))?;
     let held = registry(&factory).holds(&lease_id);
-    lease_answer(facade, &row, held)
+    let approves = approvers(facade, &field(&row, "vaultId"))?.contains(&me);
+    lease_answer(facade, &row, held, approves)
 }
 
 /// A lease row in a list: what the vault screens show, never a sealed key.
