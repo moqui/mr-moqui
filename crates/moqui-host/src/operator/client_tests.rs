@@ -58,9 +58,14 @@ fn an_exported_file_is_its_owners_alone_over_an_earlier_one_too() {
     };
     let stopped = left(".moqui-export-0123456789abcdef", 1);
     let kept = [left(".moqui-export-0123456789abcde0", 0), left(".moqui-export-mine", 1)];
-    write_private(&file, "fourth").unwrap();
+    std::os::unix::fs::symlink(&kept[1], dir.join(".moqui-export-0123456789abcde1")).unwrap();
+    // a directory named by a link is looked at too
+    let named = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-client-export").unwrap();
+    std::os::unix::fs::symlink(&dir, named.join("backups")).unwrap();
+    write_private(&named.join("backups/bundle.json"), "fourth").unwrap();
     assert!(!stopped.exists());
     assert!(kept.iter().all(|kept| kept.join("new").exists()));
+    let _ = std::fs::remove_dir_all(named);
     let _ = std::fs::remove_dir_all(dir);
 }
 

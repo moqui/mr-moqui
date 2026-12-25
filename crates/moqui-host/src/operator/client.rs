@@ -23,12 +23,13 @@
 //! services carried on one (§3.8): the way back to a server with no listener open, since the socket needs none.
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 
 use moqui_lib::error::Error;
+use rustix::fs::{Mode, OFlags};
 use serde_json::{json, Value};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -1349,29 +1350,45 @@ const EXPORT_DIR: &str = ".moqui-export";
 
 /// Remove from `dir` what an earlier export of this user's left when it was stopped: it may hold a whole bundle. One
 /// that was made within the last minute may be an export that runs now, and stays; one that is not removed is named.
+/// `dir` and what was left are opened, following no link, and all of it is removed relative to them, so a name that
+/// somebody exchanges meanwhile leads nowhere else.
 fn remove_left_exports(dir: &Path) {
+    use rustix::fs::AtFlags;
     use std::os::unix::fs::MetadataExt as _;
+    let open = |at: rustix::fd::BorrowedFd<'_>, name: &Path| {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        rustix::fs::openat(at, name, flags, Mode::empty())
+    };
+    // the directory a link names, and then that one and no other
+    let Some(parent) = std::fs::canonicalize(dir)
+        .ok()
+        .and_then(|real| open(rustix::fs::CWD, &real).ok())
+    else {
+        return;
+    };
     let me = rustix::process::geteuid().as_raw();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let ours = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(EXPORT_DIR)?.strip_prefix('-'))
-            .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        let left = ours
-            && std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| {
-                let old = meta
-                    .modified()
-                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() >= 60));
-                meta.is_dir() && meta.uid() == me && old
-            });
-        if !left {
+    for entry in rustix::fs::Dir::read_from(&parent).into_iter().flatten().flatten() {
+        let Some(name) = entry.file_name().to_str().ok().filter(|name| {
+            name.strip_prefix(EXPORT_DIR)
+                .and_then(|rest| rest.strip_prefix('-'))
+                .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        }) else {
+            continue;
+        };
+        let Ok(left) = open(parent.as_fd(), Path::new(name)).map(std::fs::File::from) else {
+            continue;
+        };
+        let stopped = left.metadata().is_ok_and(|meta| {
+            let old = |at: std::time::SystemTime| at.elapsed().is_ok_and(|age| age.as_secs() >= 60);
+            meta.uid() == me && meta.modified().is_ok_and(old)
+        });
+        if !stopped {
             continue;
         }
-        let path = entry.path();
-        // the one file it can hold, and then the directory: never a tree
-        let _ = std::fs::remove_file(path.join("new"));
-        match std::fs::remove_dir(&path) {
+        let path = dir.join(name);
+        // the one file it can hold, and then the directory, which goes only when it is empty: never a tree
+        let _ = rustix::fs::unlinkat(&left, "new", AtFlags::empty());
+        match rustix::fs::unlinkat(&parent, name, AtFlags::REMOVEDIR) {
             Ok(()) => eprintln!("Removed {}, which an export that was stopped had left", path.display()),
             Err(err) => eprintln!(
                 "An export that was stopped left {}, which could not be removed ({err}): remove it, as it may hold a \
