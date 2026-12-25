@@ -92,8 +92,30 @@ feature("a diagram shows this site's images and asks nothing of another host whi
                 generic: "classDiagram\n  class A {\n    +List~img src=https://far.example/a.png~ x\n  }",
                 theme: "%%{init: {\"themeCSS\": \".node { background: url(https://far.example/a.png) }\"}}%%\nflowchart LR\n  a --> b",
                 font: "%%{init: {\"fontFamily\": \"x; background: url(https://far.example/a.png)\"}}%%\nflowchart LR\n  a --> b",
+                quoted: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(\"https://far.example/a)b.png\"),color:#ff0000\n  class a x",
+                quotedSingle: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url('https://far.example/a)b.png'),color:#ff0000\n  class a x",
+                imageSet: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:image-set(\"https://far.example/a)b.png\" 1x),color:#ff0000\n  class a x",
+                imageSetSingle: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:-webkit-image-set('https://far.example/a)b.png' 1x),color:#ff0000\n  class a x",
+                notClosed: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(\"https://far.example/a.png\n  class a x",
+                own: `stateDiagram-v2\n  [*] --> a\n  classDef x background-image:url(${own}),color:#ff0000\n  class a x`,
+                semicolon: "stateDiagram-v2\n  [*] --> a\n  classDef x color:#ff0000,background-image:u;rl(https://far.example/a.png)\n  class a x",
+                directive: "stateDiagram-v2\n  [*] --> a\n  classDef x background-image:u%%{wrap}%%rl(https://far.example/a.png)\n  class a x",
+                nodeEntity: "flowchart LR\n  a@{ img: \"https#58;//far.example/a.png\", label: \"Picture\" } --> b",
+                nodeMarks: "flowchart LR\n  a@{ img: \"https\uFB02\u00B0\u00B058\u00B6\u00DF//far.example/a.png\", label: \"Picture\" } --> b",
                 front: "---\nconfig:\n  themeVariables:\n    xyChart:\n      backgroundColor: \"url(https://far.example/a.png)\"\n---\nxychart-beta\n  x-axis [a, b]\n  bar [1, 2]",
                 purify: "%%{init: {\"dompurifyConfig\": {\"FORBID_TAGS\": []}}}%%\nflowchart LR\n  a[\"<img src='https://far.example/a.png'> words\"] --> b",
+            }
+            // diagrams with nothing to load, some with words that look like it
+            const plain = {
+                front: "\n---\ntitle: Orders\nconfig:\n  theme: forest\n---\nflowchart LR\n  a --> b",
+                theme: "%%{init: {\"theme\": \"base\", \"themeVariables\": {\"primaryColor\": \"#ffcc00\"}}}%%\nflowchart LR\n  a --> b",
+                click: "flowchart LR\n  a --> b\n  click a \"https://far.example/page\" \"Open\"",
+                address: "flowchart LR\n  a[\"see https://far.example/page?x=1 or upload image(s)\"] --> b\n  style a fill:#f9f,stroke:#333;",
+                fragment: "stateDiagram-v2\n  [*] --> a\n  classDef x fill:url(#shade),color:#ff0000\n  class a x",
+                fragmentQuoted: "%%{init: {\"themeCSS\": \".node rect { filter: url('#shade'); }\"}}%%\nflowchart LR\n  a --> b",
+                methods: "classDiagram\n  class A {\n    +url()\n    +image(String name)\n  }",
+                icon: "flowchart LR\n  a[\"fa:fa-truck Ship\"] --> b",
+                math: "flowchart LR\n  a[\"$$\\frac{1}{2}$$\"] --> b",
             }
             const draw = async (text) => {
                 const node = document.createElement("pre")
@@ -107,9 +129,10 @@ feature("a diagram shows this site's images and asks nothing of another host whi
                     css: /url\([^)]*(far\.example|pwa-icon)/.test(node.innerHTML), words: Array.from(node.querySelectorAll("foreignObject"), (el) => el.textContent).join(" ") || node.textContent.trim() }
             }
             ;(async () => {
-                const out = { own: {}, far: {}, hidden: {} }
+                const out = { own: {}, far: {}, hidden: {}, plain: {} }
                 for (const [name, text] of Object.entries(kinds)) { out.own[name] = await draw(text(own)); out.far[name] = await draw(text(far)) }
                 for (const [name, text] of Object.entries(hidden)) out.hidden[name] = await draw(text)
+                for (const [name, text] of Object.entries(plain)) out.plain[name] = await draw(text)
                 // the policy does tell: a picture of another host the page itself shows
                 const before = window.asked.length
                 const image = new Image()
@@ -123,17 +146,17 @@ feature("a diagram shows this site's images and asks nothing of another host whi
         page.close()
         return out
     },
-    then({ own, far, hidden, told }) {
+    then({ own, far, hidden, plain, told }) {
         told == 1
-        // every one drawn: this site's picture shown, the other's left out, its words kept
-        Object.keys(own).filter((name) => !own[name].drawn || !(own[name].css || own[name].images.every((src) => src.endsWith("pwa-icon-192.png")))).join() == ""
-        Object.keys(own).filter((name) => own[name].images.length).join() == "edge,label,node,nodeLines,participant"
-        Object.keys(far).filter((name) => !far[name].drawn || far[name].css || far[name].images.length).join() == ""
+        // a picture of this site is shown, one of another left out with its words kept; an address in CSS leaves the text as it is
+        const names = (of, test) => Object.keys(of).filter((name) => test(of[name])).join()
+        names(own, (one) => one.drawn && one.images.length && one.images.every((src) => src.endsWith("pwa-icon-192.png"))) == "edge,label,node,nodeLines,participant"
+        names(far, (one) => one.drawn && !one.images.length) == "edge,label,node,nodeLines,participant"
         far.node.words.includes("Picture") && far.label.words.includes("[Picture] words") && far.edge.words.includes("[Picture] words")
-        Object.keys(far).filter((name) => far[name].asked.length).join() == ""
-        Object.keys(hidden).filter((name) => hidden[name].asked.length).join() == ""
-        // what cannot be taken out of the text is not drawn; the caller shows the text
-        Object.keys(hidden).filter((name) => !hidden[name].drawn).join() == "escapedKey,escapedValue,font,front,theme"
+        names(own, (one) => !one.drawn) == "person,style" && names(far, (one) => !one.drawn) == "person,style"
+        names(far, (one) => one.asked.length) == "" && names(hidden, (one) => one.asked.length) == ""
+        names(hidden, (one) => one.drawn) == "entity,generic,htmlEntity,markdown,media,purify,slashes,svg"
+        names(plain, (one) => !one.drawn || one.asked.length) == ""
         hidden.theme.words.startsWith("%%{init:")
     },
 })
