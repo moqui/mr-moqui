@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     HomeMain (before the rooms) and after HomeShortcuts. -->
 <!-- hemp: basic-comms:outline/CommsHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Home" default-menu-index="1" menu-image="sym_o_dashboard" menu-image-type="icon">
+        default-menu-title="Home" default-menu-index="1" menu-image="sym_o_home" menu-image-type="icon">
 
     <actions>
         <service-call name="org.moqui.comms.InboxServices.run#Operation" in-map="{operation: 'get#CommsHome'}" out-map="homeOut"/>

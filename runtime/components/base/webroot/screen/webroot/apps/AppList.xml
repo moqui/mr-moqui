@@ -35,7 +35,7 @@ component) whose actions-extend appends an entry to appSuites:
 <!-- hemp: webroot:outline/ApplicationList -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        require-authentication="true" default-menu-include="false" default-menu-title="App List">
+        require-authentication="true" default-menu-include="false" default-menu-title="App List" menu-image="sym_o_apps" menu-image-type="icon">
 
     <actions>
         <script><![CDATA[
