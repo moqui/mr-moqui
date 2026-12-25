@@ -2278,7 +2278,8 @@ No secret is in `runtime/.env` or the runtime directory ([Sealed-Secrets](../pla
 `CHANGEME` (a value the conf files or the process environment give wins over it), or a name of its own such as
 `tls-key/<name>`. A bootstrap secret goes to `seal.json`, so export the recovery bundle again after it, and is read at
 the next start; another goes to `SecretValue` once the database is open, and is read by this server at once and by the
-other members of a cluster within 30 seconds (each reads the rows again then). A new `entity-facade@crypt-pass` needs
+other members of a cluster within 30 seconds (each reads the rows again then; one with no database connection free uses
+the values it has until it can, with a warning in its log after 90 seconds). A new `entity-facade@crypt-pass` needs
 `--force`, and the pass it replaces becomes `entity-facade@crypt-pass-old`; `secret rm` refuses a crypt pass or a
 datasource password. Putting a secret removes a line an earlier build kept for it in `runtime/.env`. The value is read with the terminal's
 echo off, from standard input (a whole PEM piped in), or with `--file`, and is never printed: `secret list` gives names,
