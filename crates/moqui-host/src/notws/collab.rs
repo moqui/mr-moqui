@@ -288,7 +288,15 @@ pub(super) async fn handle(
     }
     match kind {
         "join" => join(factory, slot, doc, client, &message, scope),
-        "update" => update(factory, slot, &doc, &client, &message),
+        // a large board takes a while to check, and another's save may hold the room: not on the sockets' own threads. The
+        // socket's next frame waits for it, so its updates stay in order
+        "update" => {
+            let (factory, slot) = (Arc::clone(factory), Arc::clone(slot));
+            let ran = tokio::task::spawn_blocking(move || update(&factory, &slot, &doc, &client, &message));
+            if let Err(err) = ran.await {
+                tracing::error!("co-editing: an update was not handled: {err}");
+            }
+        }
         "awareness" => awareness(factory, slot, &doc, &client, &message),
         "leave" => leave(factory, slot.id, &doc, Some(&client)),
         _ => error(slot, &doc, &client, 400, &format!("unknown collab message {kind}")),
@@ -537,6 +545,16 @@ fn deliverable(
 /// Refused updates in a row past which a socket's clients leave the page.
 const REFUSED_IN_A_ROW: u32 = 5;
 
+/// Updates a minute that the document's rules may refuse before the socket's clients leave the page: after each the server
+/// makes its copy of a board anew.
+const REFUSED_A_MINUTE: u32 = 20;
+
+/// Whether one more update of the socket may be refused by the document's rules this minute.
+fn may_be_refused(slot_id: u64) -> bool {
+    static REFUSALS: OnceLock<Mutex<HashMap<u64, super::Bucket>>> = OnceLock::new();
+    super::take(REFUSALS.get_or_init(Default::default), &slot_id, REFUSED_A_MINUTE)
+}
+
 /// Whether the socket may send one more update (`update`) or awareness frame this minute: a token bucket per socket
 /// (`PresenceCaps`, SEC-TLS-113).
 fn within_rate(caps: &super::PresenceCaps, slot_id: u64, update: bool) -> bool {
@@ -592,7 +610,18 @@ fn update(factory: &ExecutionContextFactory, slot: &Slot, doc: &str, client: &st
         return error(slot, doc, client, 400, "update is not base64");
     };
     if let Err(refusal) = moqui_collab::apply(doc, &member.actor_key(), &update) {
-        return error(slot, doc, client, refusal.code, &refusal.message);
+        error(slot, doc, client, refusal.code, &refusal.message);
+        if matches!(refusal.code, 400 | 413 | 422) && !may_be_refused(slot.id) {
+            error(
+                slot,
+                doc,
+                client,
+                429,
+                "too many updates were refused; join the page again",
+            );
+            leave(factory, slot.id, doc, None);
+        }
+        return;
     }
     if let Some(facade) = factory.entity() {
         moqui_core::watch::document_changed(&facade, doc, &member.actor_key());
