@@ -162,6 +162,17 @@ pub fn parameters_of(body: &Json) -> BTreeMap<String, String> {
     out
 }
 
+/// The names of the parameters an address gives: its query's, and those of its path (`~name=value`), which a card shows
+/// and an approval keeps as they do the request's own.
+pub(super) fn names_in(address: &str) -> Vec<String> {
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let in_path = path.split('/').filter_map(|name| name.strip_prefix('~'));
+    in_path
+        .chain(query.split(['&', ';']))
+        .map(|pair| moqui_core::web::percent_decode(pair.split('=').next().unwrap_or_default()))
+        .collect()
+}
+
 /// Evaluate the Mutation `statement` of `canvas` with `state` (none: the state the page last posted) and hold it at the
 /// gate as the current user from the agent's origin.
 ///
@@ -223,7 +234,8 @@ pub fn hold(
     }
     let parameters = parameters_of(&body);
     // a canvas never posts a secret: a password form is a screen's, and a secret-named value is never shown or kept
-    if let Some(secret) = parameters.keys().find(|name| crate::tools::data::secret_name(name)) {
+    let mut names = parameters.keys().cloned().chain(names_in(&path));
+    if let Some(secret) = names.find(|name| crate::tools::data::secret_name(name)) {
         return Err(format!(
             "the Mutation {statement} sends {secret}, a secret; a canvas does not post secrets, so use the screen's own form"
         ));

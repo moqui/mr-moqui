@@ -1508,7 +1508,7 @@ the transaction that writes it, so no call overwrites a newer `write_ui` or anot
 
 The values a canvas posts (`state`, `values`) are taken as they are or refused, never cut: at most 100 values of 4,000
 characters, 20,000 in all (400, or for a Mutation `ok` false). A secret-named value is never stored, and a Mutation that
-would post one is refused (a canvas does not post secrets; a password form is a screen's own).
+would post one, in its body or its address, is refused (a canvas does not post secrets; a password form is a screen's own).
 
 - `canvasState`: `state` (the canvas's values by name, secret names left out, at most 20,000 characters) and `closed`.
   `{"artifactId", "version", "closed"}`. Closing it sends the `canvas.closed` signal.
