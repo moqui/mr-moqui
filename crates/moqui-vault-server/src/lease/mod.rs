@@ -324,7 +324,9 @@ impl LeaseRegistry {
 
     /// The signed statement of a new lease and its private key.
     fn statement(&self, facade: &EntityFacade, ask: &Ask) -> Result<(Lease, hpke::SecretKey), LibError> {
-        let vault = vault_row(facade, ask.vault_id, false)?;
+        // locked to the end of the caller's transaction, which holds the lease's row too: a deletion of the vault or of an
+        // item, a removal or a write comes before it, and is seen here, or after it, and ends or outdates the lease
+        let vault = vault_row(facade, ask.vault_id, true)?;
         if field(&vault, "vaultKindEnumId") != OPERATIONAL {
             return Err(fail("A lease is of an operational vault's items"));
         }
@@ -922,9 +924,6 @@ pub(crate) fn end_for_deleted(
     vault_id: &str,
     item_id: Option<&str>,
 ) -> Result<BTreeSet<String>, LibError> {
-    let factory = moqui_core::context::ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
-        .ok_or_else(|| fail("No execution context is entered"))?;
-    let registry = registry(&factory);
     let mut opened = BTreeSet::new();
     let mut leases = find(facade, LEASE)?.eq("vaultId", Value::string(vault_id));
     for name in ["leaseId", "leaseItems", "statusId", "approvedDate", "clusterMemberId"] {
@@ -957,7 +956,6 @@ pub(crate) fn end_for_deleted(
                 "its vault was deleted"
             };
             mark_ended(facade, &lease_id, REVOKED, None, why)?;
-            registry.forget(&lease_id);
             tell_member(facade, &lease_id, &field(&row, "clusterMemberId"), "revoked");
         }
         if item_id.is_none() {
@@ -1290,12 +1288,20 @@ pub(crate) fn before_shutdown(factory: &ExecutionContextFactory) {
     }
 }
 
-/// Tells the member that holds the lease it was approved or revoked, once the caller's transaction commits.
+/// Tells the member that holds the lease it was approved or revoked, once the caller's transaction commits. A revoked one
+/// this member holds is forgotten here at that moment too: a change that is rolled back leaves the operation its lease.
 pub(crate) fn tell_member(facade: &EntityFacade, lease_id: &str, member: &str, kind: &'static str) {
     let body = json!({ "leaseId": lease_id, "member": member, "kind": kind });
     let send = {
         let facade = facade.clone();
+        let held = (kind == "revoked")
+            .then(|| moqui_core::context::ExecutionContext::with_current(|ec| registry(ec.factory())))
+            .flatten();
+        let lease_id = lease_id.to_string();
         move || {
+            if let Some(registry) = held {
+                registry.forget(&lease_id);
+            }
             let message = moqui_core::notify::TopicMessage {
                 origin_id: moqui_core::notify::origin_id().to_string(),
                 message_id: String::new(),

@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use moqui_core::entity::EntityFacade;
+use moqui_core::transaction::TransactionAttribute;
+use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
@@ -571,7 +573,10 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     crate::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
     let open = crate::machine::machine_lease(&registry, &facade, "env-stale1", &fixture.vault_id, &bindings, "deploy")
         .unwrap();
-    // the maker writes the item with a new item key
+    // the maker writes the item with a new item key; a grant approved before that write seals nothing
+    super::login(&fixture.maker.user);
+    let late = crate::machine::ask_grant(&registry, &facade, "env-late", &fixture.vault_id, &bindings).unwrap();
+    approve(&mut fixture, &late.lease_id).unwrap();
     let label = json!({ "item_type": "login", "binding": PASSWORD, "name": PASSWORD });
     let body = json!({ "v": 1, "type": "login", "name": PASSWORD, "fields": { "password": "a-new-password-value" } });
     let mut write = |revision: i64, rotated: bool| {
@@ -602,6 +607,10 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
     };
     let leased = || registry.leased(&facade, &open.lease_id, PASSWORD, Some("password"));
     write(1, false);
+    let refused =
+        crate::machine::complete_grant(&registry, &facade, &late.lease_id, Duration::from_secs(5)).unwrap_err();
+    assert!(refused.message().contains("was changed or deleted since"), "{refused}");
+    assert!(!super::all_text(&facade, "moqui.security.vault.VaultMachineAccess").contains(&"env-late".to_string()));
     assert_eq!(leased().unwrap(), Value::string(SECRET));
     assert!(super::all_text(&facade, "moqui.security.vault.VaultEvent")
         .iter()
@@ -684,6 +693,17 @@ fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
     let waiting = ask(&registry, &facade, &fixture, &["AppInstance:deleted:other"]);
 
     super::strong_login(&fixture.maker.user, 0);
+    // a deletion that is rolled back leaves the operation its lease
+    sys(|| {
+        let tx = facade.transactions_for("moqui.security.vault.VaultLease").unwrap();
+        let undone: Result<(), LibError> = tx.run(TransactionAttribute::ForceNew, None, || {
+            lease::tell_member(&facade, &machine.lease_id, "local", "revoked");
+            assert!(registry.holds(&machine.lease_id));
+            Err(LibError::new("undone"))
+        });
+        undone.unwrap_err();
+    });
+    assert!(registry.holds(&machine.lease_id));
     let deleted = call("delete#VaultItem", json!({ "vaultItemId": fixture.password })).unwrap();
     assert_eq!(deleted["rotateItems"][0]["bindingKey"], json!(PASSWORD));
     assert!(!registry.holds(&machine.lease_id));

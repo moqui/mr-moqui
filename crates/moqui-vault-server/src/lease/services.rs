@@ -424,9 +424,6 @@ fn revoke_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail(format!("The lease {lease_id} has ended")));
     }
     mark_ended(facade, &lease_id, REVOKED, None, "revoked")?;
-    let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
-        .ok_or_else(|| fail("No execution context is entered"))?;
-    registry(&factory).forget(&lease_id);
     tell_member(facade, &lease_id, &field(&row, "clusterMemberId"), "revoked");
     Ok(out([
         ("leaseId", Value::string(lease_id)),
