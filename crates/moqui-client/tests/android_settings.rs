@@ -3381,12 +3381,23 @@ fn the_autofill_service_the_share_target_and_the_call_s_mute_are_declared_as_the
     );
     let files_kotlin = lex(&read(&kotlin.join("SharedFiles.kt")));
     let copy = body_of(&files_kotlin, "fun copy(").expect("SharedFiles.copy");
-    let refusal = copy.find("ShareRules.refused(").expect("the refusal");
+    let refusal = copy.find("taken(context, uri)").expect("the refusal");
+    let taken = body_of(&files_kotlin, "fun taken(").expect("SharedFiles.taken");
+    assert!(taken.contains("ShareRules.refused("));
     assert!(
         refusal < copy.find("openInputStream(uri)").expect("the stream read"),
         "refused before it is read"
     );
     assert!(copy.contains("ShareRules.FILES_MAX") && copy.contains("ShareRules.fits("));
+    // what another app answers a page's file field with is taken by the same rules, in wry's chrome client
+    let answered =
+        body_of(&lex(&activity_kotlin), "fun takesPicked(").map(|body| body.contains("SharedFiles.taken(this, uri)"));
+    assert_eq!(answered, Some(true), "MainActivity.takesPicked");
+    let chrome = lex(&read(
+        &root().join("crates/moqui-mobile/patches/wry/src/android/kotlin/RustWebChromeClient.kt"),
+    ));
+    let chosen = body_of(&chrome, "fun showFilePicker(").expect("showFilePicker");
+    assert!(chosen.contains("onReceiveValue(picked(res))") && !chosen.contains("onReceiveValue(res)"));
     let rules = read(&kotlin.join("ShareRules.kt"));
     let share_rs = read(&root().join("crates/moqui-mobile/src/share.rs"));
     assert!(rules.contains("const val FILES_MAX = 10") && share_rs.contains("pub(crate) const FILES_MAX: usize = 10;"));

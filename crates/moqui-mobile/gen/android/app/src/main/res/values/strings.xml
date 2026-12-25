@@ -93,6 +93,7 @@
     <string name="site_sign_in_close">Close</string>
     <string name="ask_continue">Continue</string>
     <string name="ask_not_now">Not now</string>
+    <string name="picked_refused">A file from that app cannot be sent from here. Pick it with another app, such as Files.</string>
     <string name="ask_open_settings">Open settings</string>
     <string name="ask_contacts_title">Your contacts</string>
     <string name="ask_location_title">Sharing your location</string>

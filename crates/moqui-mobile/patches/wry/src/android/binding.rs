@@ -233,7 +233,7 @@ fn handle_request(
 
   let reason_phrase = status.canonical_reason().unwrap_or("OK");
   let (mime_type, encoding) = if let Some(content_type) = response.headers().get(CONTENT_TYPE) {
-    let content_type = content_type.to_str().unwrap().trim();
+    let content_type = content_type.to_str().unwrap_or_default().trim();
     let mut s = content_type.split(';');
     let mime_type = s.next().unwrap().trim();
     let mut encoding = None;

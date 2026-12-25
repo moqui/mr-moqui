@@ -38,6 +38,11 @@ Only the main frame can invoke the app's commands.
   longer fails on a camera that returns no data. A cancelled capture's file goes at once; one handed to the page stays
   until the next webview's chrome client starts, which empties the folder, since the WebView reads it only when the
   page reads or uploads it (SEC-CLI-89, SEC-CLI-110).
+- `src/android/kotlin/RustWebChromeClient.kt` and `WryActivity.kt`: a file another app answers a page's file field with
+  (the picker's, or a camera app's own in place of the capture file) goes to the page only when the app says so
+  (`takesPicked`, `MainActivity.kt`), since the WebView reads it with the app's rights; the app's own capture file goes
+  as it is. The app takes what it takes from a share (`ShareRules.refused`).
+- `src/android/binding.rs`: an answer's `Content-Type` that is no text is an empty one, as its other headers are.
 - `src/android/kotlin/RustWebChromeClient.kt`: the camera, the microphone and the location go to the app's own origins
   only (`isPageOrigin`), so a frame of another origin in a server page is refused whatever the page delegates to it,
   and of the resources a page asks for only the camera and the microphone are granted, not protected media or MIDI

@@ -366,6 +366,13 @@ class MainActivity : TauriActivity() {
   /** A server page's media plays in the background ([MediaPlayback]): the webview is not paused with the activity. */
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active
 
+  /** A file another app answered a page's file field with goes to the page as a share's does ([SharedFiles.taken]). */
+  override fun takesPicked(uri: android.net.Uri): Boolean {
+    val taken = SharedFiles.taken(this, uri)
+    if (!taken) android.widget.Toast.makeText(this, R.string.picked_refused, android.widget.Toast.LENGTH_LONG).show()
+    return taken
+  }
+
   @Deprecated("Android's back, past the webview's own history")
   override fun onBackPressed() {
     // in a call, or with a mesh radio kept in the background, the app goes to the background rather than end (its

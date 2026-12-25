@@ -666,10 +666,8 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
       var res: Array<Uri?>? = null
       if (result?.resultCode == Activity.RESULT_OK) {
         // a camera app that ignores EXTRA_OUTPUT leaves the file empty and says where its video went, if anywhere
-        val taken: Uri? = if (videoFile.length() > 0) videoFileUri else result.data?.data
-        if (taken != null) {
-          res = arrayOf(taken)
-        }
+        // MR Moqui patch: the app's own file goes as it is, another one only as any picked file does ([picked])
+        res = if (videoFile.length() > 0) arrayOf(videoFileUri) else picked(arrayOf(result.data?.data))
       }
       if (res == null || res[0] != videoFileUri) {
         // cancelled, or the video is elsewhere: the file goes now
@@ -711,11 +709,20 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
             resultIntent
           )
         }
-        filePathCallback.onReceiveValue(res)
+        filePathCallback.onReceiveValue(picked(res))
       }
     } catch (e: ActivityNotFoundException) {
       filePathCallback.onReceiveValue(null)
     }
+  }
+
+  /**
+   * MR Moqui patch (crates/moqui-mobile/patches/README.md): of the files another app answered with, those the app lets
+   * the page have ([WryActivity.takesPicked]); null for none, as when the person picked nothing.
+   */
+  private fun picked(answer: Array<Uri?>?): Array<Uri?>? {
+    val taken = answer?.filter { it != null && activity.takesPicked(it) } ?: return null
+    return if (taken.isEmpty()) null else taken.toTypedArray()
   }
 
   private fun getValidTypes(currentTypes: Array<String>): Array<String> {

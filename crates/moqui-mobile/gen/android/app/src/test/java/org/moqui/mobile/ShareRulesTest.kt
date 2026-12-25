@@ -16,6 +16,8 @@ class ShareRulesTest {
         assertFalse(ShareRules.refused("content", "media", own, "com.android.providers.media.module", false))
         assertFalse(ShareRules.refused("content", "com.android.externalstorage.documents", own, "com.android.externalstorage", false))
         // a provider whose read permission the app holds is read by the app's own right: refused
+        // a cloud provider's document, as Android's own picker answers a page's file field with
+        assertFalse(ShareRules.refused("content", "com.google.android.apps.docs.storage", own, "com.google.android.apps.docs", false))
         assertTrue(ShareRules.refused("content", "com.example.files", own, "com.example", true))
     }
 
