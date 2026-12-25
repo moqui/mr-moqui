@@ -563,7 +563,7 @@ impl LeaseRegistry {
     /// the lease names): its item, whether the body is the item's current one, and its parsed body. The `VeLeaseUsed`
     /// event (`detail`) is written and committed first; when it cannot be written nothing is opened. An item a member
     /// wrote since the approval has a new item key, which this lease does not hold: the lease goes on with the revision
-    /// it was approved for ([`approved_body`]).
+    /// it was approved for ([`approved_body`]), and a second event says so.
     fn open_body(
         &self,
         facade: &EntityFacade,
@@ -662,7 +662,26 @@ impl LeaseRegistry {
         let sealed = unhex(&field(&item_row, "bodyCipher")).map_err(refused)?;
         let (body, current) = match moqui_vault::vault::open_item_body(&item_key, item_ref, &sealed) {
             Ok(body) => (body, true),
-            Err(_) => (approved_body(facade, &row, &item_row, &item_key, item_ref)?, false),
+            Err(_) => {
+                let body = approved_body(facade, &row, &item_row, &item_key, item_ref)?;
+                // which revision it is shows only here, before anything of it is handed out
+                events::write_alone(
+                    facade,
+                    Event {
+                        kind: "VeLeaseUsed",
+                        vault_id: Some(&vault_id),
+                        item_id: Some(&item.item_id),
+                        lease_id: Some(lease_id),
+                        actor,
+                        detail: Some(format!(
+                            "{binding}: its earlier revision {}, which the lease was approved for, was used; it was written since",
+                            body.revision
+                        )),
+                        ..Event::default()
+                    },
+                )?;
+                (body, false)
+            }
         };
         let parsed: Json =
             serde_json::from_slice(&body.json).map_err(|_| fail(format!("The item bound to {binding} is not JSON")))?;

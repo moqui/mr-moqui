@@ -596,11 +596,16 @@ fn machine_access_goes_stale_with_a_new_item_key_and_an_unapproved_grant_ends() 
         let refused = fixture.maker.call("update#VaultItem", update.clone()).unwrap_err();
         assert!(refused.contains("new item key"), "{refused}");
         update["newItemKey"] = json!(true);
-        fixture.maker.call("update#VaultItem", update).unwrap();
+        let written = fixture.maker.call("update#VaultItem", update).unwrap();
+        // the writer is told whose machine access goes stale with it
+        assert_eq!(written["staleEnvironments"], json!(["env-stale1"]));
     };
     let leased = || registry.leased(&facade, &open.lease_id, PASSWORD, Some("password"));
     write(1, false);
     assert_eq!(leased().unwrap(), Value::string(SECRET));
+    assert!(super::all_text(&facade, "moqui.security.vault.VaultEvent")
+        .iter()
+        .any(|event| event.contains("its earlier revision 1,")));
     write(2, true);
     let refused = leased().unwrap_err();
     assert!(refused.message().contains("ask again"), "{refused}");

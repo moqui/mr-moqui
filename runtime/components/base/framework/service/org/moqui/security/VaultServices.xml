@@ -275,7 +275,12 @@ along with this software (see the LICENSE.md file). If not, see
                 manager cannot rotate, plans/archive/Vault-Instances.md §4.7): the item's age starts again (rotatedDate). Taking a
                 deposit in, or changing notes, leaves it</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="revision" type="Long"/></out-parameters>
+        <out-parameters>
+            <parameter name="revision" type="Long"/>
+            <parameter name="staleEnvironments" type="List"><description>The environments whose machine access to the item went
+                stale with this write: a manager gives it again (ask#VaultMachineAccess), it is not renewed by
+                itself</description></parameter>
+        </out-parameters>
     </service>
     <service verb="list" noun="VaultItems" type="rust" location="moqui_vault_server::items::list_vault_items">
         <description>A vault's items, to a member: each wrapped item key, its key version and revision, and a personal

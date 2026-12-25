@@ -262,6 +262,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     }
     row.update(facade)?;
     crate::limits::check_items(facade, &vault, &me)?;
+    let mut stale = std::collections::BTreeSet::new();
     if new_item_key {
         let access = find(facade, crate::common::MACHINE_ACCESS)?
             .eq("vaultItemId", Value::string(&item_id))
@@ -269,6 +270,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
         for granted in access.iter() {
             let mut granted = granted.clone();
             granted.set("staleDate", now());
+            stale.insert(field(&granted, "environmentId"));
             granted.update(facade)?;
         }
     }
@@ -284,7 +286,13 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
-    Ok(out([("revision", Value::I64(revision + 1))]))
+    Ok(out([
+        ("revision", Value::I64(revision + 1)),
+        (
+            "staleEnvironments",
+            Value::List(stale.into_iter().map(Value::string).collect()),
+        ),
+    ]))
 }
 
 /// An item row for a member: its wrapped key and body (a personal vault's), or its clear columns and no body (an

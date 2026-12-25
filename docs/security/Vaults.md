@@ -85,7 +85,7 @@ ceiling checked; the same call changes the password or moves the vault to a gene
 - Every member's write of an operational item makes a new item key: the server made the one of a deposit, and opened
   the one of a lease, so it could read a later value under it. `item_seal` never keeps the key of an item with a label,
   and `update#VaultItem` refuses one without `newItemKey`. A lease open at the write goes on with the value it was
-  approved for, from the item's history; when the write says that the value changed at its source (`rotated`), or a
+  approved for, from the item's history, and an event of the lease says which revision that was; when the write says that the value changed at its source (`rotated`), or a
   rotation changed it, a read under the lease is refused and says to ask again. Machine access goes stale with the write.
 - `vault_key_forget` drops one opened vault key version, so a page can undo a `vault_rotate` whose server call failed.
 - A rename seals the header again (`header_seal` under the current key version) and stores it with
@@ -234,7 +234,10 @@ container the row keeps each Docker host and image repository it went to (`place
 take it elsewhere asks a lease that a member approves, once ([Run-Deploy](../Run-Deploy.md#provisioning)); the daily
 rotation goes on with the other items meanwhile. When an item
 is written, by a member or by a rotation at its source, it has a new item key, and its machine access goes stale: a lease under it is refused with `machineAccessStale` and the vault's
-page shows it, until machine access is given again. Revoking machine access (`revoke#VaultMachineAccess`) deletes the
+page shows it, until machine access is given again. The answer of `update#VaultItem` names those environments
+(`staleEnvironments`). Nothing gives the access again by itself: ask for it as the first time (`ask#VaultMachineAccess`
+with the environment and the item's binding), a member approves the lease, and the new item key is sealed for the
+environment. Revoking machine access (`revoke#VaultMachineAccess`) deletes the
 sealed keys, ends the environment's machine leases open on the vault, and names the items to rotate at their source,
 since the server could have kept them. Deleting an item, or its vault, does the same for every environment, and ends the
 leases that name it, waiting or open, on whichever cluster member holds them; the answer's `rotateItems` names the items
