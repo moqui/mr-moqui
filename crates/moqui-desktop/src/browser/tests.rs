@@ -226,8 +226,28 @@ fn what_the_tabs_keep_stays_small_and_on_the_computer() {
     };
     store::save_settings(&dir, &off);
     assert_eq!(store::settings(&dir), off);
-    store::record_visit(&dir, "web-node", "https://a.example/", "Alpha", 5);
-    store::record_visit(&dir, "web-node", "https://b.example/", "Beta", 6);
+    let mut waiting = Vec::new();
+    for (tab, profile, address, title, at) in [
+        ("web-1", "web-node", "https://a.example/", "a.example", 5),
+        ("web-2", "web-client", "https://c.example/", "Gamma", 5),
+        ("web-1", "web-node", "https://a.example/", "Alpha", 6),
+        ("web-1", "web-node", "https://b.example/", "Beta", 7),
+    ] {
+        store::note_visit(
+            &mut waiting,
+            store::Visit {
+                tab: tab.to_string(),
+                profile: profile.to_string(),
+                url: address.to_string(),
+                title: title.to_string(),
+                at,
+            },
+        );
+    }
+    assert_eq!(waiting.len(), 3, "a page's title is not a visit of its own");
+    store::record_visits(&dir, waiting);
+    assert_eq!(store::history(&dir, "web-node", "", 10).len(), 2);
+    assert_eq!(store::history(&dir, "web-client", "", 10)[0]["title"], json!("Gamma"));
     assert_eq!(store::history(&dir, "web-node", "alp", 10).len(), 1);
     assert_eq!(store::history(&dir, "web-node", "", 1).len(), 1);
     assert!(

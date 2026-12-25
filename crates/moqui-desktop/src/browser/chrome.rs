@@ -18,6 +18,8 @@
 //! does not depend on code a server sent. Its `browser_*` commands are its webview's alone, on its own page.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::ipc::CapabilityBuilder;
@@ -28,6 +30,9 @@ use super::{guard, store};
 
 /// The chrome's webview label.
 pub(crate) const CHROME: &str = "chrome";
+
+/// How long [`tell_soon`] waits for more.
+const TELL_AFTER: Duration = Duration::from_millis(80);
 
 /// The chrome's commands, each granted to its webview alone.
 pub(crate) const PERMISSIONS: [&str; 41] = [
@@ -156,6 +161,20 @@ pub(crate) fn tell(app: &AppHandle) {
         let script = format!("window.browserChanged && window.browserChanged({})", state(app));
         let _ = chrome.eval(script);
     }
+}
+
+/// [`tell`] in a moment, once for all that changes until then: what a page changes by itself (its title, its address,
+/// its loading) as often as it likes.
+pub(crate) fn tell_soon(app: &AppHandle) {
+    if super::browser(app).telling.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(TELL_AFTER).await;
+        super::browser(&app).telling.store(false, Ordering::Release);
+        tell(&app);
+    });
 }
 
 /// Only the chrome's own page calls these: its label and its document.
@@ -312,6 +331,7 @@ pub(crate) async fn browser_bookmarks(app: AppHandle, webview: Webview) -> Resul
 pub(crate) async fn browser_history(app: AppHandle, webview: Webview, query: Option<String>) -> Result<Value, String> {
     caller(&webview)?;
     let root = super::root(&app).ok_or("No config folder")?;
+    super::keep_visits(&app);
     Ok(Value::Array(store::history(
         &root,
         &super::profile(&app),
@@ -323,9 +343,7 @@ pub(crate) async fn browser_history(app: AppHandle, webview: Webview, query: Opt
 #[tauri::command]
 pub(crate) async fn browser_clear_history(app: AppHandle, webview: Webview) -> Result<(), String> {
     caller(&webview)?;
-    let root = super::root(&app).ok_or("No config folder")?;
-    store::clear_history(&root, &super::profile(&app));
-    Ok(())
+    super::clear_history(&app)
 }
 
 /// The browser's settings: links in tabs or the system browser, and web tabs off. Turned off, every tab closes.

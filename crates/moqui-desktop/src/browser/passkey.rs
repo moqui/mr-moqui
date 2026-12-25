@@ -25,7 +25,7 @@
 //! document again: a page that moved meanwhile gets nothing. A page can call the binding itself, but that only asks;
 //! nothing is made or signed without the user's pick in the chrome.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use moqui_client::vault::host::PasskeyUser;
@@ -35,6 +35,15 @@ use tauri::{AppHandle, Manager};
 
 use super::fill::{origin_of, own_origin, tab_devtools, Devtools};
 use crate::tools::host::host;
+
+/// The longest request a page's wrapper sends that is read: a challenge, a user and [`IDS_MAX`] credential ids fit.
+const REQUEST_MAX: usize = 128 * 1024;
+/// The requests of a tab that wait while one of it is read; more at once are left alone.
+const REQUESTS_WAITING: usize = 8;
+/// The longest challenge, as base64url text: a server's own is tens of bytes, a signed one a few thousand.
+const CHALLENGE_MAX: usize = 8 * 1024;
+/// The most credentials a request names that are looked at.
+const IDS_MAX: usize = 64;
 
 /// The binding the wrapper calls with a request.
 pub(crate) const BINDING: &str = "__moquiPasskeyAsk";
@@ -116,11 +125,16 @@ pub(crate) struct Ask {
     pub(crate) allow: Vec<String>,
 }
 
-/// The tabs' execution contexts (the frame each is of, and whether it is the frame's main world) and the asks.
+/// A tab's requests not read yet: the execution context each came from and what its page sent.
+type Requests = VecDeque<(i64, String)>;
+
+/// The tabs' execution contexts (the frame each is of, and whether it is the frame's main world), the requests being
+/// read (a tab is in it while a thread reads its) and the asks, at most one for a tab.
 #[derive(Default)]
 pub(crate) struct Passkeys {
     contexts: Mutex<HashMap<(u32, i64), (String, bool)>>,
     installed: Mutex<Vec<u32>>,
+    reading: Mutex<HashMap<u32, Requests>>,
     asks: Mutex<Vec<Ask>>,
     next: Mutex<u64>,
 }
@@ -180,12 +194,55 @@ fn event(app: &AppHandle, tab: u32, method: &str, params: &Value) {
             else {
                 return;
             };
-            let (handle, payload) = (app.clone(), payload.to_string());
-            // never on CEF's thread: the host reads the frame tree and asks the vault
-            std::thread::spawn(move || requested(&handle, tab, context, &payload));
+            if payload.len() > REQUEST_MAX || !queue(&state.reading, tab, context, payload) {
+                return;
+            }
+            // never on CEF's thread: the host reads the frame tree and asks the vault; one thread for a tab
+            let handle = app.clone();
+            let started = std::thread::Builder::new()
+                .name("passkey-requests".to_string())
+                .spawn(move || {
+                    while let Some((context, payload)) = next_request(&passkeys(&handle).reading, tab) {
+                        requested(&handle, tab, context, &payload);
+                    }
+                });
+            if let Err(err) = started {
+                tracing::warn!("A passkey request was not read: {err}");
+                moqui_lib::sync::lock(&state.reading).remove(&tab);
+            }
         }
         _ => {}
     }
+}
+
+/// Queue a request of tab `tab`; whether a thread is to be started for the tab, as none reads its requests now.
+fn queue(reading: &Mutex<HashMap<u32, Requests>>, tab: u32, context: i64, payload: &str) -> bool {
+    let mut reading = moqui_lib::sync::lock(reading);
+    let start = !reading.contains_key(&tab);
+    let waiting = reading.entry(tab).or_default();
+    if waiting.len() < REQUESTS_WAITING {
+        waiting.push_back((context, payload.to_string()));
+    }
+    start
+}
+
+/// The next request of tab `tab` to read; with none left its thread ends.
+fn next_request(reading: &Mutex<HashMap<u32, Requests>>, tab: u32) -> Option<(i64, String)> {
+    let mut reading = moqui_lib::sync::lock(reading);
+    let next = reading.get_mut(&tab).and_then(VecDeque::pop_front);
+    if next.is_none() {
+        reading.remove(&tab);
+    }
+    next
+}
+
+/// Put `ask` in place of what its tab asked before, which is answered as a request the page gave up: the page's last
+/// one is the one the user sees.
+fn put_ask(asks: &mut Vec<Ask>, ask: Ask) -> Vec<Ask> {
+    let (before, others): (Vec<Ask>, Vec<Ask>) = std::mem::take(asks).into_iter().partition(|kept| kept.tab == ask.tab);
+    *asks = others;
+    asks.push(ask);
+    before
 }
 
 /// A request a page's wrapper sent, read: a valid one waits for the user's pick; the others are answered at once.
@@ -244,6 +301,10 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
         answer(json!({ "error": "TypeError", "message": "No challenge" }));
         return;
     }
+    if challenge.len() > CHALLENGE_MAX {
+        answer(json!({ "error": "TypeError", "message": "The challenge is too long" }));
+        return;
+    }
     let list = |name: &str| -> Vec<String> {
         request[name]
             .as_array()
@@ -251,7 +312,7 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
             .unwrap_or_default()
             .iter()
             .filter_map(|id| id.as_str().map(str::to_string))
-            .take(64)
+            .take(IDS_MAX)
             .collect()
     };
     let create = request["kind"] == json!("create");
@@ -286,7 +347,7 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
         *next += 1;
         *next
     };
-    moqui_lib::sync::lock(&state.asks).push(Ask {
+    let ask = Ask {
         id,
         tab,
         context,
@@ -299,7 +360,12 @@ fn requested(app: &AppHandle, tab: u32, context: i64, payload: &str) {
         challenge,
         user,
         allow: list("allow"),
-    });
+    };
+    let before = put_ask(&mut moqui_lib::sync::lock(&state.asks), ask);
+    for ask in before {
+        let gone = json!({ "error": "AbortError", "message": "Another request of the page took its place" });
+        reply(&devtools, ask.context, ask.page_id, &gone);
+    }
     super::chrome::tell(app);
 }
 
@@ -368,17 +434,18 @@ pub(crate) fn answer(app: &AppHandle, id: u64, vault_id: Option<&str>, item_id: 
         asks.remove(at)
     };
     let devtools = tab_devtools(app, ask.tab)?;
+    // nothing is made or signed for a page that moved on
+    if !still_there(&devtools, &ask) {
+        super::chrome::tell(app);
+        return Err("The page changed: ask again".to_string());
+    }
     let result = respond(app, &ask, vault_id, item_id);
     let page_answer = match &result {
         Ok(answer) => answer.clone(),
         Err(_) => json!({ "error": "NotAllowedError", "message": "The request was not allowed" }),
     };
     // the document read again: a page that moved meanwhile gets nothing
-    let same = devtools
-        .frames()
-        .ok()
-        .and_then(|frames| frames.first().cloned())
-        .is_some_and(|top| top.id == ask.frame && top.loader == ask.loader);
+    let same = still_there(&devtools, &ask);
     if same {
         reply(&devtools, ask.context, ask.page_id, &page_answer);
     }
@@ -387,6 +454,15 @@ pub(crate) fn answer(app: &AppHandle, id: u64, vault_id: Option<&str>, item_id: 
         return Err("The page changed: ask again".to_string());
     }
     result.map(|_| ())
+}
+
+/// Whether the tab still shows the document that asked.
+fn still_there(devtools: &Devtools, ask: &Ask) -> bool {
+    devtools
+        .frames()
+        .ok()
+        .and_then(|frames| frames.first().cloned())
+        .is_some_and(|top| top.id == ask.frame && top.loader == ask.loader)
 }
 
 fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&str>) -> Result<Value, String> {
@@ -433,6 +509,11 @@ fn respond(app: &AppHandle, ask: &Ask, vault_id: Option<&str>, item_id: Option<&
     }
 }
 
+/// Tab `tab` shows another document: what the one before asked goes.
+pub(crate) fn tab_moved(app: &AppHandle, tab: u32) {
+    moqui_lib::sync::lock(&passkeys(app).asks).retain(|ask| ask.tab != tab);
+}
+
 /// Tab `tab` closed: its contexts and asks go (a request's page is gone with it).
 pub(crate) fn tab_closed(app: &AppHandle, tab: u32) {
     let state = passkeys(app);
@@ -440,3 +521,7 @@ pub(crate) fn tab_closed(app: &AppHandle, tab: u32) {
     moqui_lib::sync::lock(&state.asks).retain(|ask| ask.tab != tab);
     moqui_lib::sync::lock(&state.installed).retain(|of| *of != tab);
 }
+
+#[cfg(test)]
+#[path = "passkey_tests.rs"]
+mod tests;

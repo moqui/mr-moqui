@@ -575,43 +575,51 @@ verifies and is set up there.
 Choose **Web tabs…** from the tray (the menu bar icon on macOS) to enter an address for a first tab or to
 open the settings. With tabs open, ＋ opens another and ⋯ opens the same settings.
 
-A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab
-of the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why:
-the tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
-browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet.
-The strip over the tabs is the app's own: the tabs, ＋
-for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
-beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
-its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
-the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
-Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
-the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What
-you browse stays on this computer (`browser/` in the app's config folder, the tabs' own Chromium profile `web-<id>`).
+A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab of
+the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why: the
+tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
+browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet. The strip
+over the tabs is the app's own: the tabs, ＋ for a new one, the address line (an address, never a search), back, forward,
+reload, a bookmark, ◧ to show the app beside the page as a column, the counts of the app (each opens the column on its
+tray tab) and the call you are in, with its microphone and Leave. The menu has a new or private tab (one that keeps
+nothing after it closes), the bookmarks, the history with its search and Clear, the page's Open in the system browser,
+Print and zoom, the settings, and the Chromium version. A site asks for nothing it gets: the camera, microphone,
+location and notifications are refused and the strip says what was asked; a certificate that does not validate stops the
+page. A new window opens as a tab when you did something in the page for it. A mail address or phone number you follow
+in a page asks first, naming the site and whom it writes to or calls; Open shows the app's Compose or Dialer filled in,
+and you send or call there. In the app's own node it opens through the page you are on, so a call goes on. Downloads ask
+where to save. Neither the pages of a tab nor its downloads are checked against a list of harmful sites (Safe Browsing),
+as your regular browser may check them. What you browse stays on this computer (`browser/` in the app's config folder,
+the tabs' own Chromium profile `web-<id>`).
 
 A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
-scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
-node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
-`src/browser/`). Where Chromium runs without its sandbox (Windows and some Linux AppImages), or the user turned them off, there are
-no tabs and links open in the system browser.
+scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the ports
+the node listens on on this computer), and its label in no capability ([Autofill-Tools
+§3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab), `src/browser/`). Where Chromium runs without its
+sandbox (Windows and some Linux AppImages), or the user turned them off, there are no tabs and links open in the system
+browser.
 
 ### Filling a sign-in
 
-🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window
-with the sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site),
-and one fills the username and password. An http site is marked not secure. When nothing is for the site, the list
-offers your sign-ins to add the site to: a change you see in the vault, then it fills; there is no fill for a site an
-item does not name. A locked vault opens in Quick access. After a sign-in with a code, 🔢 Code fills the one-time code.
-In a vault you share, a fill or a copy is in the vault's events; in one only you hold, it is not sent.
+🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window with the
+sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site, nor one the
+site keeps in a sandbox because others wrote it), and one fills the username and password. An http site is marked not
+secure. When nothing is for the site, the list offers your sign-ins to add the site to: a change you see in the vault,
+then it fills; there is no fill for a site an item does not name. A locked vault opens in Quick access. After a sign-in
+with a code, 🔢 Code fills the one-time code. In a vault you share, a fill or a copy is in the vault's events; in one
+only you hold, it is not sent.
 
 On a form of your details or a card the same 🔑 offers your identities and private contacts, or your cards: each field
 the form names (name, email, phone, the address's parts, the card's name, number, expiry and code) takes the item's
-value, a country or month in a list chosen. A card fills only an https page. "From a contact…" fills the same form
-from your own details or a contact the server's apps let you see (in IronStone, Commons' contacts), with the vault
-locked too: the app asks the server (`/rest/s1/moqui/fill/sources`, the `fill-source` hook), lists each by its name and a
-line of its email, phone and city, and reads the one you pick again before it fills; its country goes to a `country`
-field as its code and to a `country-name` field as its name. On a form with a password, Save this
-sign-in keeps it as a new sign-in in a vault you choose, or updates the password of the sign-in that matches the site;
-on a sign-up, Generate a password types a new 20-character one into its password fields first.
+value, a country or month in a list chosen. It fills only the fields you can see: one that is transparent, cut off, off
+the page or under something else gets nothing. The list names what the form asks for before you pick, and says when the
+page is http. A card fills only an https page. "From a contact…" fills the same form from your own details or a contact
+the server's apps let you see (in IronStone, Commons' contacts), with the vault locked too: the app asks the server
+(`/rest/s1/moqui/fill/sources`, the `fill-source` hook), lists each by its name and a line of its email, phone and city,
+and reads the one you pick again before it fills; its country goes to a `country` field as its code and to a
+`country-name` field as its name. On a form with a password, Save this sign-in keeps it as a new sign-in in a vault you
+choose, or updates the password of the sign-in that matches the site; on a sign-up, Generate a password types a new
+20-character one into its password fields first.
 
 ### Keeping a page
 
@@ -625,13 +633,14 @@ in its notes. In the app's own node, the first keep asks you to sign in once in 
 ## Quick access
 
 The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small
-window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this
-computer's memory of it, or a vault's own password), search by name, site or username, and copy the username, the
-password or the one-time code. A copied value leaves the clipboard after 30 seconds; a password shows only while you
-hold Show; the window is left out of screen shares and closes after a minute with no input. With the app's own node,
-the first use asks you to sign in to the node once, which adds the app to your devices. Websites in Commons › Vault say
-how they match a site: its site with any subdomain (the default), this host only, this exact address and port, pages
-that start with it, or never.
+window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this computer's
+memory of it, or a vault's own password), search by name, site or username, and copy the username, the password or the
+one-time code. A copied value is marked as a secret, which clipboard managers and the system's clipboard history are to
+leave out, and leaves the clipboard after 30 seconds; a clipboard manager that ignores the mark may keep it; a password
+shows only while you hold Show; the window is left out of screen shares and closes after a minute with no input. With
+the app's own node, the first use asks you to sign in to the node once, which adds the app to your devices. Websites in
+Commons › Vault say how they match a site: its site with any subdomain (the default), this host only, this exact address
+and port, pages that start with it, or never.
 
 ## Calls
 

@@ -31,6 +31,9 @@ use tauri_runtime_cef::{WebAuthAsk, WebContentHooks, WebFindResult, WebKey, WebP
 
 use super::{chrome, store};
 
+/// The most permission requests, and the most sign-ins, of a tab that wait at once; one more is refused.
+const ASKS_MAX: usize = 20;
+
 /// The kinds a site may be asked for, by the name the store and the chrome know them by. Any other kind is refused
 /// without asking (notifications among them: a web tab's notifications have no way to the OS here).
 pub(crate) const ASKABLE: [(PermissionKind, &str); 3] = [
@@ -189,6 +192,11 @@ fn permission_asked(app: &AppHandle, label: &str, ask: Arc<WebPermissionAsk>) {
         Decided::Ask => {
             {
                 let mut asks = moqui_lib::sync::lock(asks(app));
+                if asks.permissions.iter().filter(|pending| pending.tab == label).count() >= ASKS_MAX {
+                    drop(asks);
+                    ask.refuse();
+                    return;
+                }
                 asks.next += 1;
                 let id = asks.next;
                 asks.permissions.push(PendingPermission {
@@ -352,6 +360,11 @@ fn auth_asked(app: &AppHandle, label: &str, ask: Arc<WebAuthAsk>) {
     }
     {
         let mut asks = moqui_lib::sync::lock(asks(app));
+        if asks.auths.iter().filter(|pending| pending.tab == label).count() >= ASKS_MAX {
+            drop(asks);
+            ask.cancel();
+            return;
+        }
         asks.next += 1;
         let id = asks.next;
         asks.auths.push(PendingAuth {

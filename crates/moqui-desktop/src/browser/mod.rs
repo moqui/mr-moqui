@@ -38,7 +38,9 @@ pub(crate) mod site;
 pub(crate) mod store;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::webview::{DownloadEvent, NewWindowResponse};
@@ -53,6 +55,10 @@ pub(crate) const PANEL_WIDTH: f64 = 400.0;
 pub(crate) const PAGE_MIN_WIDTH: f64 = 480.0;
 /// The most web tabs at once.
 pub(crate) const TABS_MAX: usize = 40;
+
+/// How long the visits of the tabs wait for their history file, so a page that changes its title or address often
+/// writes it once.
+const VISITS_AFTER: Duration = Duration::from_secs(2);
 
 /// A rectangle of the window, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -205,6 +211,12 @@ pub(crate) struct Tabs {
 #[derive(Default)]
 pub(crate) struct Browser {
     pub(crate) tabs: Mutex<Tabs>,
+    /// The chrome is about to be told ([`chrome::tell_soon`]).
+    telling: AtomicBool,
+    /// The visits not in their history file yet ([`record`]).
+    visits: Mutex<Vec<store::Visit>>,
+    /// Held while the history files are written or cleared.
+    history: Mutex<()>,
 }
 
 /// The tab label of web tab `id`.
@@ -463,6 +475,9 @@ fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
             });
             // what waited for another site goes, and a grant given once for it is taken back
             site::tab_moved(app, label, Some(&url.origin().ascii_serialization()));
+            if let Some(tab) = tab_of(app, label) {
+                passkey::tab_moved(app, tab.id);
+            }
             record(app, label);
         }
         // CEF 154 fails an HTTP authentication at once, never asking the app (plans/archive/Autofill-Tools.md §9 item 16), so
@@ -481,20 +496,54 @@ fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
     }
 }
 
-/// A web tab's history entry: its page now, in its profile, unless it is private.
+/// A web tab's history entry: its page now, in its profile, unless it is private; written in a moment
+/// ([`keep_visits`]).
 fn record(app: &AppHandle, label: &str) {
     let Some(tab) = tab_of(app, label).filter(|tab| !tab.private && tab.url.starts_with("http")) else {
         return;
     };
-    if let Some(root) = root(app) {
-        store::record_visit(
-            &root,
-            &tab.profile,
-            &tab.url,
-            &tab.title,
-            moqui_client::vault::now_ms() as u64,
+    let first = {
+        let mut visits = moqui_lib::sync::lock(&browser(app).visits);
+        let first = visits.is_empty();
+        store::note_visit(
+            &mut visits,
+            store::Visit {
+                tab: tab.label,
+                profile: tab.profile,
+                url: tab.url,
+                title: tab.title,
+                at: moqui_client::vault::now_ms() as u64,
+            },
         );
+        first
+    };
+    if first {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(VISITS_AFTER).await;
+            keep_visits(&app);
+        });
     }
+}
+
+/// Write the visits that wait to their history files: a moment after the first, before the history is read, and when
+/// the app quits.
+pub(crate) fn keep_visits(app: &AppHandle) {
+    let _writing = moqui_lib::sync::lock(&browser(app).history);
+    let visits = std::mem::take(&mut *moqui_lib::sync::lock(&browser(app).visits));
+    if let Some(root) = root(app).filter(|_| !visits.is_empty()) {
+        store::record_visits(&root, visits);
+    }
+}
+
+/// Clear the history of the profile now, what waits for its file too.
+pub(crate) fn clear_history(app: &AppHandle) -> Result<(), String> {
+    let root = root(app).ok_or("No config folder")?;
+    let profile = profile(app);
+    let _writing = moqui_lib::sync::lock(&browser(app).history);
+    moqui_lib::sync::lock(&browser(app).visits).retain(|visit| visit.profile != profile);
+    store::clear_history(&root, &profile);
+    Ok(())
 }
 
 /// A web tab's downloads: Chromium's save dialog, and a notification when one is saved, as the app's pages have.
@@ -520,7 +569,7 @@ pub(crate) fn tab_of(app: &AppHandle, label: &str) -> Option<Tab> {
         .cloned()
 }
 
-/// Change the tab of `label`, then tell the chrome.
+/// Change the tab of `label`, then tell the chrome in a moment.
 fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
     {
         let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
@@ -529,7 +578,7 @@ fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
         };
         change(tab);
     }
-    chrome::tell(app);
+    chrome::tell_soon(app);
 }
 
 /// The webview of web tab `id`.
