@@ -442,12 +442,25 @@ fn start(
     println!("Waiting for their shares (keep this running; its key is only in this process)...");
     let path = format!("/recoveries/{}", segment(&session_id));
     let began = Instant::now();
+    let mut told = Vec::new();
     let open = loop {
         let open = get_recent(remote, user, &path)?;
-        let count = open["deliveries"].as_array().map_or(0, Vec::len) as u64;
-        if count >= needed {
+        // the server sends the recovery key's wrap once the shares that count are enough
+        if open["recoveryWrap"].is_object() {
             break open;
         }
+        let not_counted: Vec<String> = open["notCounted"]
+            .as_array()
+            .map(|ids| ids.iter().filter_map(Value::as_str).map(shown).collect())
+            .unwrap_or_default();
+        for holder in not_counted.iter().filter(|holder| !told.contains(*holder)) {
+            println!(
+                "The share of {holder} does not count: they no longer hold VAULT_RECOVERY. Another holder is needed."
+            );
+        }
+        let given = open["deliveries"].as_array().map_or(0, Vec::len);
+        let count = given.saturating_sub(not_counted.len());
+        told = not_counted;
         if began.elapsed() > WAIT {
             return Err(Error::new(format!(
                 "{count} of {needed} shares after 30 minutes: start the recovery again"

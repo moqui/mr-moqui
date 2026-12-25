@@ -716,7 +716,9 @@ along with this software (see the LICENSE.md file). If not, see
             recovery key's record and maker's public halves, their own sealed share (held), the delivered shares (each with
             its holder's row and public halves), the vault's member-list chain (entries), the vault's
             revision, and, once the other holders' shares it needs are delivered and after a recent sign-in, the recovery
-            member's wrap of the current key version (recoveryWrap).</description>
+            member's wrap of the current key version (recoveryWrap); until then it is empty, and notCounted names the
+            holders whose delivered share does not count, since they no longer hold VAULT_RECOVERY or the
+            share.</description>
         <in-parameters><parameter name="recoverySessionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="session" type="Map"/>
@@ -727,6 +729,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="deliveries" type="List"/>
             <parameter name="entries" type="List"/>
             <parameter name="recoveryWrap" type="Map"/>
+            <parameter name="notCounted" type="List"/>
             <parameter name="revision" type="Long"/>
         </out-parameters>
     </service>

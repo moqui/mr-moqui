@@ -410,7 +410,8 @@ fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
 /// session, the recovery key's record and its maker's public halves, their own sealed share, the delivered shares (each
 /// with its holder's row and public halves), the vault's member-list chain and the vault's revision. The recovery
 /// member's wrap of the current key version comes only once the other holders' shares needed are delivered, and with a
-/// recent sign-in: a client may have kept a whole recovery key, and that wrap is what the key opens.
+/// recent sign-in: a client may have kept a whole recovery key, and that wrap is what the key opens. The holders whose
+/// delivered share does not count, who lost `VAULT_RECOVERY` or the share since, are named (`notCounted`).
 fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -454,7 +455,14 @@ fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
         .iter()
         .map(shapes::key_version_json)
         .collect();
-    let recovery_wrap = if counted_holders(facade, &session_id, &recovery_key_id, &me)?.len() >= others_needed(&key) {
+    let counted = counted_holders(facade, &session_id, &recovery_key_id, &me)?;
+    let not_counted: Vec<Value> = delivered_by(facade, &session_id)?
+        .iter()
+        .map(|delivered| field(delivered, "userId"))
+        .filter(|user_id| !counted.contains(user_id))
+        .map(Value::string)
+        .collect();
+    let recovery_wrap = if counted.len() >= others_needed(&key) {
         require_holder_rights()?;
         find(facade, MEMBER)?
             .eq("vaultId", Value::string(&vault_id))
@@ -475,6 +483,7 @@ fn get_vault_recovery_session(params: &Params, facade: &EntityFacade) -> Out {
         ("deliveries", value(&Json::Array(deliveries))),
         ("entries", value(&Json::Array(entries))),
         ("recoveryWrap", value(&recovery_wrap)),
+        ("notCounted", Value::List(not_counted)),
         ("revision", Value::I64(int_field(&vault, "revision"))),
     ]))
 }
