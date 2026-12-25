@@ -636,17 +636,51 @@ test("the header's buttons: Today, Alerts, a divider, Chat, Call, and one for ma
     assert.equal(vm.missedCalls, null);
     // where Call is the drawer's only tab no other button opens it, so it stays
     assert.deepEqual(brief(shown({ trayToday: null, trayNotifications: null, trayChat: null })), ["dialer", "mail /qapps/Comms/Inbox"]);
-    // the desktop app's browser opens the drawer by the key of the count pressed: the missed calls are the Call tab's
-    shown();
-    vm.onBrowse({ detail: { column: true, tab: "calls" } });
-    assert.deepEqual([vm.trayOpen, vm.trayTab], [true, "dialer"]);
+});
+
+test("beside a web tab of the desktop app a count opens its tab of the drawer or its screen, and the whole window has its page and drawer back", () => {
+    const all = { trayToday: "/qapps/Hub/Today", trayChat: "/qapps/Comms/Chat", trayNotifications: "/qapps/Hub/Alerts", trayDialer: "/qapps/Comms/Dialer",
+        mailScreen: "/qapps/Comms/Inbox", messagesScreen: "/qapps/Comms/Inbox?view=internal", callsScreen: "/qapps/Comms/Calls/History?outcome=missed" };
+    const vm = makeRoot({ linkBasePath: "/qapps", basePath: "/apps" }, { currentPathList: ["Hub", "Contacts"], $q: { screen: { width: 400, lt: { sm: true } } } });
+    const theme = (change) => { vm.shellData = { apps: [], shell: Object.assign({}, all, change), counts: {} }; };
+    const went = [];
+    vm.setUrl = (url) => went.push(url);
+    const press = (tab) => vm.onBrowse({ detail: { column: true, tab } });
+    const column = (on) => vm.onBrowse({ detail: { column: on } });
+    theme();
+    vm.shellCounts = { today: 1, calls: 2, email: 3, messages: 1 };
+    // the tab of a count is the one of its key, or the one that shows it
+    column(true);
+    assert.deepEqual([vm.trayOpen, vm.trayTab], [true, "today"]);
+    assert.deepEqual(["chat", "calls", "updates", "overdue", "approvals", "today"].map((key) => { press(key); return vm.trayTab; }),
+        ["chat", "dialer", "notifications", "today", "notifications", "today"]);
+    column(false);
+    assert.deepEqual([vm.trayOpen, went], [false, []]);
     // mail and messages have no tab: the screen of their button, with the drawer that would cover it shut
-    vm.onBrowse({ detail: { column: true, tab: "mail" } });
-    assert.deepEqual([went.slice(1), vm.trayOpen], [[all.mailScreen], false]);
-    vm.onBrowse({ detail: { column: true } });
-    assert.equal(vm.trayOpen, true);
-    vm.onBrowse({ detail: { column: false } });
-    assert.equal(vm.trayOpen, false);
+    column(true);
+    press("mail");
+    assert.deepEqual([went, vm.trayOpen], [[all.mailScreen], false]);
+    column(false);
+    assert.deepEqual([went.slice(1), vm.trayOpen], [["/qapps/Hub/Contacts"], false]);
+    // the drawer the user had open is open again, and the page is the one before the first press
+    vm.openTray("chat");
+    column(true);
+    press("mail");
+    vm.currentPathList = ["Comms", "Inbox"];
+    press("messages");
+    press("today");
+    column(false);
+    assert.deepEqual([went.slice(-1), vm.trayOpen, vm.trayTab], [["/qapps/Hub/Contacts"], true, "chat"]);
+    // once
+    const before = went.length;
+    column(true);
+    column(false);
+    assert.deepEqual([went.length, vm.trayOpen], [before, true]);
+    vm.closeTray();
+    // the missed calls without a Call tab: their screen, as the header's button
+    theme({ trayDialer: null });
+    press("calls");
+    assert.deepEqual([went.slice(-1), vm.trayOpen], [[all.callsScreen], false]);
 });
 
 test("the root's shell: the current app and its title, the + menu, the account menu, the tray tabs and the header counters", () => {

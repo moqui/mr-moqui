@@ -167,6 +167,9 @@ test("beside docked drawers it is as wide as the page's space lets it, its borde
         await dock(0, view - 600);
         assert.deepEqual(box(), { left: 200, width: 400 });
         assert.deepEqual(["aria-valuemin", "aria-valuemax", "aria-valuenow"].map((name) => border().getAttribute(name)), ["360", "400", "400"]);
+        // the outline of a floated tab dragged home is where it docks: beside the drawer at the right, not over it
+        const home = floats.kinds.tray.home("chat").rect;
+        assert.deepEqual([home.x, home.w], [200, 400]);
         // dragged wider than there is room for, the user's width stays; dragged narrower, that is the user's
         await drag(-150);
         assert.deepEqual([box().width, vm.trayWidth, saved.length], [400, 640, 0]);

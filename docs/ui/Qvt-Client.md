@@ -585,7 +585,7 @@ the tab's content until the new one is there (`m-dynamic-container.reload`). Whi
 minutes (`/shellCounts`) and the open tab reloaded. **A tab's screen that refreshes itself**: when the component the tab loaded has a
 `shellRefresh()` method, the tray calls it instead of mounting the screen again (`m-dynamic-container.shellRefresh`), so what it shows stays (an
 open chat room, a half-typed text or number, the focus); a `.qvue` tray screen that listens to the chat store refreshes its lists there, and
-the Dialer reads its recent numbers again. A tab's screen loads in its
+the Dialer reads its recent numbers again, and whether and from which numbers the user can call. A tab's screen loads in its
 best client mode, so a `STRT_TRAY_*` value names a `.qvue` screen without the extension. **Undock this tab** (`#m-tray-undock`, in
 the strip; not below 600 px nor on a handheld screen) makes the current tab a float of kind `tray` (400 by 560, its label
 and count badge) and takes it out of the strip; each tab floats on its own, and the root's `trayFloating` and

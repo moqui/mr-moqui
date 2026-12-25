@@ -12952,7 +12952,7 @@
                 // the page's space between the docked drawers, which the tray lies over: its width, and its right end from the
                 // window's left edge; m-shell-tray measures it, null before that
                 trayRoom: null,
-                quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
+                quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, browseLeft: null, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
                 recordWalk: recordWalk.load(),
                 shell: Object.assign({ logoUrl: "", title: "", logoutUrl: "/Login/logout", builtOn: "" }, config.shell), labels: Object.assign({}, qvt.shellLabels, config.labels)
@@ -13345,23 +13345,35 @@
             onAssistContext(event) {
                 if (moqui.assist && moqui.assist.withWebContext) moqui.assist.withWebContext((event && event.detail) || {});
             },
+            // the desktop app's side panel: beside a web tab this page is a 400 px column, with the tray open, on the tab of the count
+            // pressed (detail.tab, a key of shellCounts or mail) when one was; the whole window again (column false), it is as it was
             onBrowse(event) {
                 const detail = (event && event.detail) || {};
                 if (detail.column) {
-                    // mail and messages have no tab: their badge opens the screen of the header's button for them, which the
-                    // tray would cover in the column
-                    const mail = ["mail", "email", "messages"].includes(detail.tab)
-                        && this.headerCounters.find((one) => one.counts.includes("email") || one.counts.includes("messages"));
-                    if (mail) { this.closeTray(); this.setUrl(mail.url); return; }
-                    // a count's key is its tab's, but for the missed calls, which the Call tab counts
-                    const asked = detail.tab === "calls" ? "dialer" : detail.tab;
-                    const tab = this.trayTabs.some((t) => t.key === asked) ? asked
+                    // the tab that shows a count is the one of its key, but for these
+                    const asked = { updates: "notifications", approvals: "notifications", overdue: "today", calls: "dialer" }[detail.tab] || detail.tab;
+                    const hasTab = this.trayTabs.some((t) => t.key === asked);
+                    // mail and messages have no tab, nor the missed calls where the theme has no Call tab: the screen of the header's
+                    // link for them, which the tray would cover in the column. The page and the tray left for it are kept, once
+                    const counts = ["mail", "email", "messages"].includes(detail.tab) ? ["email", "messages"] : detail.tab === "calls" && !hasTab ? ["calls"] : [];
+                    const link = this.headerCounters.find((one) => !one.tray && one.counts.some((key) => counts.includes(key)));
+                    if (link) {
+                        if (!this.browseLeft) this.browseLeft = { url: this.currentLinkUrl, tab: this.trayOpen && !this.browseOpenedTray ? this.trayTab : null };
+                        this.closeTray();
+                        this.setUrl(link.url);
+                        return;
+                    }
+                    const tab = hasTab ? asked
                         : this.trayDockedTabs.some((t) => t.key === this.trayTab) ? this.trayTab : (this.trayDockedTabs[0] || {}).key;
                     if (!this.trayOpen) this.browseOpenedTray = true;
                     if (tab) this.openTray(tab);
-                } else if (this.browseOpenedTray) {
+                } else {
+                    const left = this.browseLeft;
+                    if (this.browseOpenedTray) this.closeTray();
                     this.browseOpenedTray = false;
-                    this.closeTray();
+                    this.browseLeft = null;
+                    if (left) this.setUrl(left.url);
+                    if (left && left.tab) this.openTray(left.tab);
                 }
             },
             toggleTray(key) {
@@ -13436,7 +13448,9 @@
                         const area = floats.state.area;
                         const canvas = root.document && root.document.getElementById("m-canvas");
                         const box = canvas ? canvas.getBoundingClientRect() : null;
-                        const right = box && box.width ? Math.min(box.right, area.x + area.w) : area.x + area.w;
+                        // left of a drawer docked at the right (Assist's), where the tray docks (trayRoom)
+                        const edge = this.trayRoom ? this.trayRoom.right : box && box.width ? box.right : area.x + area.w;
+                        const right = Math.min(edge, area.x + area.w);
                         const w = Math.min(this.trayWidthShown, area.w);
                         return { edge: "right", rect: { x: right - w, y: area.y, w, h: area.h } };
                     } });

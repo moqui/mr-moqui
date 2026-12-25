@@ -1752,21 +1752,32 @@ module.exports = {
     },
     methods: {
         // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
-        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
+        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back,
+        // or the home. A message left in Compose comes back as the draft it was saved as, once that save is answered
         onBrowse(event) {
             const detail = (event && event.detail) || {};
             if (detail.column) {
-                // the counts of mail and of messages are the mail view's, together (mail) or each alone
-                const key = detail.tab === 'email' || detail.tab === 'messages' ? 'mail' : detail.tab;
+                // the counts of mail and of messages are the mail view's, together (mail) or each alone; the missed calls the Dialer's
+                const key = { email: 'mail', messages: 'mail', calls: 'dialer' }[detail.tab] || detail.tab;
                 const item = key ? this.commsItems.find((one) => one.key === key) : null;
                 if (item && this.view !== item.view) {
-                    if (this.browseLeft == null) this.browseLeft = this.view ? this.currentLinkUrl : '';
+                    if (this.browseLeft == null) {
+                        this.browseLeft = { url: this.view ? this.currentLinkUrl : '', compose: this.view === 'compose' ? this.$refs.view : null };
+                    }
                     this.setUrl(item.link);
                 }
             } else if (this.browseLeft != null) {
-                const back = this.browseLeft;
+                const { url, compose } = this.browseLeft;
                 this.browseLeft = null;
-                if (back) this.setUrl(back);
+                // the server's start page is not opened again for this (goHome), but for one that still waits
+                if (!url) { this.goHome(this.startWaiting); return; }
+                if (!compose) { this.setUrl(url); return; }
+                const now = this.currentLinkUrl;
+                Promise.resolve(compose.leaving).then(() => {
+                    if (this.currentLinkUrl !== now) return;
+                    const id = compose.mode === 'email' && !compose.sent ? compose.draft.emailMessageId : null;
+                    this.setUrl(id ? this.commsLink + '/Inbox/Compose?emailMessageId=' + encodeURIComponent(id) : url);
+                });
             }
         },
         // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
@@ -2043,8 +2054,8 @@ module.exports = {
         },
         // the home: the chat panel, or the build's start screen, in place or as the server's page. The server's page waits
         // while the server is out of reach (its load would fail, with no way back to the shell): the shell says so, and
-        // opens it when the server answers again (startOnline).
-        goHome() {
+        // opens it when the server answers again (startOnline). open false: the home as it is, without that page opened again.
+        goHome(open = true) {
             this.view = null; this.currentPathList = []; this.currentParameters = {}; this.backStack = []; this.activeContainers = {};
             this.startReplaced = null;
             if (this.isOffline && this.mapsOn && isMapsApp({ path: this.startPath })) {
@@ -2053,7 +2064,7 @@ module.exports = {
                 return;
             }
             this.startWaiting = !!this.startPath && !this.route(this.startPath) && this.isOffline;
-            if (this.startPath && !this.startWaiting) this.setUrl(this.startPath, null, null, false);
+            if (this.startPath && !this.startWaiting && (open || this.route(this.startPath))) this.setUrl(this.startPath, null, null, false);
         },
         // the server answers again (the socket open, or a request of the shell's answered by it): the server's start page
         // that waited opens, once; startWaiting is the one guard of every way here, and the offline start's reload waits
@@ -35177,7 +35188,7 @@ module.exports = {
     name: 'Dialer',
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
+        return { loaded: false, loadFailed: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
             fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
             // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
             phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
@@ -35250,16 +35261,26 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadFailed = !!json.errors;
                 this.loadLines();
-            }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+            }, (err) => { this.loaded = this.loadFailed = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
         },
-        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers alone. What
-        // the user typed and chose stays, and so does the focus. The phone app shows its own Recents, not these.
+        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers, and whether
+        // and from which numbers the user can call now (a provider turned on, a number given or taken, a first load that
+        // failed). What the user typed and chose stays, and so does the focus: the number to call from changes only when it is
+        // not theirs (any more), and Hide my number takes the user's setting only when no load brought it yet. The phone app
+        // shows its own Recents and lines, not these.
         shellRefresh() {
             if (this.phone || this.noConnection || !this.loaded) return Promise.resolve();
             return moqui.request(this.url('dialerData'), { params: {} }).then((result) => {
                 const json = result.json || {};
-                if (!json.errors && Array.isArray(json.recentList)) this.data.recentList = json.recentList;
+                if (json.errors || !Array.isArray(json.callerIdList)) return;
+                this.data = Object.assign({ recentList: [] }, json);
+                if (!json.callerIdList.some((n) => n.phoneNumber === this.fromNumber)) {
+                    this.fromNumber = json.callerIdList.length ? json.callerIdList[0].phoneNumber : null;
+                }
+                if (this.loadFailed) this.hideCallerId = this.hideCallerId || !!json.hideCallerId;
+                this.loadFailed = false;
             }, () => null);
         },
         press(key, event) {

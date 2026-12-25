@@ -2362,6 +2362,45 @@ test("the Dialer's refresh by the shell reads the recent numbers again and leave
     }
 });
 
+test("the Dialer's refresh after a first load that failed, and after a change to the user's numbers or the provider, lets the user call, with their choices kept", async () => {
+    const path = "/apps/BasicComms/Calls/Dialer/dialerData";
+    const kept = answers[path], request = moqui.request, handleError = moqui.handleAjaxError;
+    const desk = { phoneNumber: "+15550100", description: "Desk" }, shop = { phoneNumber: "+15550200", description: "Shop" };
+    let answer = null;
+    moqui.request = (url, options) => (answer || String(url).split("?")[0] !== path ? request(url, options) : Promise.reject({ ok: false, status: 503, text: "" }));
+    moqui.handleAjaxError = () => {};
+    answers[path] = () => clone(answer);
+    const callButton = () => Array.from(document.querySelectorAll(".m-shell-view .m-dialer button")).find((el) => /Call$/.test(el.textContent.trim()));
+    try {
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        const dialer = await until(() => root.$refs.view && root.$refs.view.loaded && root.$refs.view, "the load that failed");
+        dialer.text = "+15557777";
+        await settle();
+        assert.equal(callButton().disabled, true);
+        // refused again, nothing changes
+        await dialer.shellRefresh();
+        assert.deepEqual([dialer.data.phoneActive, dialer.fromNumber], [false, null]);
+        const refreshed = async (json) => {
+            answer = Object.assign({ phoneActive: true, recentList: [], hideCallerId: true }, json);
+            await dialer.shellRefresh();
+            await settle();
+            return [callButton().disabled, dialer.fromNumber, dialer.hideCallerId, dialer.text];
+        };
+        // the user's setting comes with the first good answer, and later answers leave what the user set
+        assert.deepEqual(await refreshed({ callerIdList: [desk] }), [false, "+15550100", true, "+15557777"]);
+        dialer.hideCallerId = false;
+        assert.deepEqual(await refreshed({ callerIdList: [shop, desk] }), [false, "+15550100", false, "+15557777"]);
+        // the number chosen taken away; the provider turned off
+        assert.deepEqual(await refreshed({ callerIdList: [shop] }), [false, "+15550200", false, "+15557777"]);
+        assert.deepEqual(await refreshed({ callerIdList: [shop], phoneActive: false }), [true, "+15550200", false, "+15557777"]);
+    } finally {
+        moqui.request = request;
+        moqui.handleAjaxError = handleError;
+        if (kept) answers[path] = kept; else delete answers[path];
+        root.goHome();
+    }
+});
+
 // the shell's header as the desktop and the mobile app show it: its buttons by icon, with the label and the badge of each
 const headerButtons = () => Array.from(document.querySelectorAll("#shell .q-toolbar button")).map((el) => ({ el, label: el.getAttribute("aria-label"),
     icon: (el.querySelector(".q-icon") || {}).textContent, badge: (el.querySelector(".q-badge") || {}).textContent || "" }));
@@ -2442,8 +2481,42 @@ test("the strip over the web tabs has one badge for mail and messages where the 
         await until(() => root.view === "mail", "the inbox");
         root.onBrowse({ detail: { column: false } });
         await until(() => root.view === "dialer", "the view it left");
+        // from the home it goes back to the home
+        root.goHome();
+        root.onBrowse({ detail: { column: true, tab: "mail" } });
+        await until(() => root.view === "mail", "the inbox");
+        root.onBrowse({ detail: { column: false } });
+        await until(() => !root.view && document.querySelector(".m-shell-home"), "the home");
+        // the missed calls are the Dialer's, where the shell has it
+        const went = [];
+        root.$options.methods.onBrowse.call({ commsItems: [{ key: "dialer", view: "dialer", link: "the Dialer" }], view: null, browseLeft: null, $refs: {},
+            setUrl: (url) => went.push(url) }, { detail: { column: true, tab: "calls" } });
+        assert.deepEqual(went, ["the Dialer"]);
     } finally {
         frame.remove();
+        root.goHome();
+    }
+});
+
+test("a message left in Compose for the inbox beside a web tab comes back as its draft, saved as it was left", async () => {
+    server.online = true;
+    server.compose = null;
+    server.draftId = "E48";
+    server.saveDelay = 100;
+    try {
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Beside", "compose");
+        const compose = await until(() => { const now = root.$refs.view; return root.view === "compose" && now && now.state === "ready" && now.query.subject === "Beside" && now; }, "Compose ready");
+        compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        compose.draft.subject = "Beside a page";
+        await Vue.nextTick();
+        root.onBrowse({ detail: { column: true, tab: "mail" } });
+        await until(() => root.view === "mail", "the inbox");
+        root.onBrowse({ detail: { column: false } });
+        await until(() => root.view === "compose", "Compose again");
+        assert.equal(root.currentLinkUrl, "/qapps/BasicComms/Inbox/Compose?emailMessageId=E48");
+    } finally {
+        server.draftId = null;
+        server.saveDelay = 0;
         root.goHome();
     }
 });
