@@ -285,7 +285,12 @@ fn k_holders_recover_a_vault_to_a_members_new_key_and_every_member_is_told() {
         )
         .unwrap();
     let deliver = json!({ "recoverySessionId": session_id, "share": share });
+    let used =
+        || super::call_as("bob", "list#VaultRecoveryKeys", json!({})).unwrap()["recoveryKeyList"][0]["used"].clone();
+    assert_eq!(used(), json!(false));
     recent("h2", "deliver#VaultRecoveryShare", deliver.clone()).unwrap();
+    // h1's client can rebuild the key from here on, whether the recovery completes or not
+    assert_eq!(used(), json!(true));
     assert!(recent("h2", "deliver#VaultRecoveryShare", deliver)
         .unwrap_err()
         .contains("already"));
@@ -368,8 +373,6 @@ fn k_holders_recover_a_vault_to_a_members_new_key_and_every_member_is_told() {
     assert_eq!(recovery_notices(&facade, "alice"), 3);
     assert_eq!(recovery_notices(&facade, "bob"), 2);
     assert_eq!(recovery_notices(&facade, "h2"), 0);
-    let keys = super::call_as("bob", "list#VaultRecoveryKeys", json!({})).unwrap();
-    assert_eq!(keys["recoveryKeyList"][0]["used"], json!(true));
     let kinds = event_kinds(&bob, &vault_id);
     for kind in ["VeRecoveryStarted", "VeRecoveryShared", "VeRecovery"] {
         assert!(kinds.iter().any(|k| k == kind), "{kind} in {kinds:?}");

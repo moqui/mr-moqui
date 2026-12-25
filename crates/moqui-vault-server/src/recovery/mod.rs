@@ -191,13 +191,22 @@ pub(crate) fn check_one_recovery(entry: &KeyVersion) -> Result<(), LibError> {
     Ok(())
 }
 
-/// Marks a recovery key used: a recovery rebuilt it whole in the recovering holder's client (the limit of Shamir,
-/// §3.12). The managers of every vault that lists it are told to replace it (`remove#VaultMember` of it with a new
-/// recovery key listed in the same rotation), and the key list shows it as used.
+/// Marks a recovery key used: a recovery has the shares that rebuild it whole in the recovering holder's client (the
+/// limit of Shamir, §3.12). The managers of every vault that lists it are told to replace it once that recovery ended
+/// (`remove#VaultMember` of it with a new recovery key listed in the same rotation), and the key list shows it as used.
+/// It still recovers the vaults that list it until then. Its first use is marked and told; a later one changes nothing.
 pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<(), LibError> {
-    if let Some(mut row) = key_row(facade, recovery_key_id)? {
-        row.set("usedDate", crate::common::now());
-        row.update(facade)?;
+    let row = find(facade, RECOVERY_KEY)?
+        .eq("recoveryKeyId", Value::string(recovery_key_id))
+        .for_update(true)
+        .one()?;
+    match row {
+        Some(row) if !field(&row, "usedDate").is_empty() => return Ok(()),
+        Some(mut row) => {
+            row.set("usedDate", crate::common::now());
+            row.update(facade)?;
+        }
+        None => {}
     }
     let listed = find(facade, crate::common::MEMBER)?
         .eq(
@@ -238,7 +247,8 @@ pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<
         .topic(TOPIC)
         .user_ids(managers)
         .title(format!(
-            "Recovery key {recovery_key_id} was used: replace it in the vaults you manage that list it"
+            "Recovery key {recovery_key_id} was used: once that recovery ended, replace it in the vaults you manage that \
+             list it"
         ))
         .message_map(message)
         .persist(true)

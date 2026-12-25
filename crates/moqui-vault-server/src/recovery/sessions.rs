@@ -315,7 +315,9 @@ fn list_vault_recovery_sessions(_params: &Params, facade: &EntityFacade) -> Out 
 }
 
 /// `deliver#VaultRecoveryShare`: another holder's share, sealed in their client to the session's ephemeral key and
-/// signed with their active key. One share per holder per session; never the recovering holder's own.
+/// signed with their active key. One share per holder per session; never the recovering holder's own. With the last one
+/// needed the recovering holder's client can rebuild the whole recovery key, whatever becomes of the session (completed,
+/// cancelled, run out), so the key is marked used in this transaction.
 fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
     let _authz = authz_off();
     let me = user()?;
@@ -372,6 +374,11 @@ fn deliver_vault_recovery_share(params: &Params, facade: &EntityFacade) -> Out {
             ..Event::default()
         },
     )?;
+    let key = key_row(facade, &session.recovery_key_id)?.ok_or_else(|| fail("The session's recovery key is gone"))?;
+    // every share given counts here, one of a holder who lost the permission since too: the client has it
+    if delivered_by(facade, &session_id)?.len() >= others_needed(&key) {
+        super::mark_used(facade, &session.recovery_key_id)?;
+    }
     Ok(out([("recoverySessionId", Value::string(session_id))]))
 }
 
@@ -590,8 +597,6 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     row.set("statusId", Value::string(COMPLETED));
     row.set("endedDate", now());
     row.update(facade)?;
-    // the recovering client held the whole recovery key: it is used, and every vault that lists it should replace it
-    super::mark_used(facade, &session.recovery_key_id)?;
     let mut holders: Vec<String> = shares.into_iter().collect();
     holders.insert(0, me.clone());
     events::write(
