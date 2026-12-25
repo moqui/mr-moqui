@@ -3330,8 +3330,9 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   may pick it besides `AgentUse`; `sessionMaxTokens` and `sessionMaxCost` cap a session over all its requests.
 - **The browser worker** is `moqui browser-worker --listen ADDR --token-file FILE` (or `--token-env NAME`), a mode of
   the same binary that loads no conf. The node dials the workers of `calls/presenter@worker-urls` with the bearer token
-  of `@token` or `@token-file`, or starts a child worker on a loopback port when none is named (development: a child
-  runs as the node's user). Each session gets its own Chromium with a fresh profile, its sandbox on, DevTools over a
+  of `@token` or `@token-file`, or starts a child worker when none is named (development: a child
+  runs as the node's user, with a named list of its environment; it opens a loopback port and tells the node which on
+  its standard output, and gets a new token at each start). Each session gets its own Chromium with a fresh profile, its sandbox on, DevTools over a
   pipe, WebRTC taken away in the content tab's pages, uploads refused (a file chooser opens no dialog and is given no
   file), and a filtering proxy that lets it reach only this server's origin (`calls/presenter@server-url`, else the
   origin `moqui test --serve` serves on, else `https://localhost` and the HTTPS port). The workers and their room are in

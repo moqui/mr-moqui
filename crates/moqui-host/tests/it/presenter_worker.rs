@@ -575,12 +575,10 @@ fn a_child_worker_ends_with_its_server() {
     };
     match std::env::var(ROLE).as_deref() {
         Ok("worker") => {
-            let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-            let listen = format!("127.0.0.1:{port}");
             // no browser is needed, so none is started
             let args = [
                 "--listen",
-                &listen,
+                "127.0.0.1:0",
                 "--token-env",
                 "MOQUI_TEST_WORKER_TOKEN",
                 "--with-parent",

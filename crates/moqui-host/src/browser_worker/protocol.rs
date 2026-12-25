@@ -40,6 +40,8 @@ use serde_json::{json, Value};
 pub const ROOM_SECONDS: u64 = 10;
 /// Seconds of silence from its node after which a worker ends that connection's sessions.
 pub const SILENT_SECONDS: u64 = 30;
+/// What a child worker says first on its standard output, before the port it listens on.
+pub const PORT_LINE: &str = "browser worker port ";
 /// The `error` values of a failed `reply`.
 pub const ERRORS: [&str; 10] = [
     "busy",
