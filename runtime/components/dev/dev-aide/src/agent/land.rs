@@ -306,9 +306,8 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
     }
     given.push(&update.head);
     let dir = &update.from.dir;
-    let out = git
-        .run(dir, Mode::Write, &given, &author_env(&context), None)
-        .map_err(fault)?;
+    let env = author_env(&context);
+    let out = git.run(dir, Mode::Write, &given, &env, None).map_err(fault)?;
     let root = context.root(&update.from.id).map_err(fault)?;
     audit_git(
         &context,
@@ -336,6 +335,11 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
     }
     if landing::half_done(&git, dir).is_some() {
         let _ = git.run(dir, Mode::Write, &["merge", "--abort"], &[], None);
+    }
+    // it was all committed before, and a merge that is not made moves no branch
+    let kept = format!("The work is still committed on {}.", update.branch);
+    if let Some(why) = crate::identity::refusal(&git, dir, &env, &out, &kept, "try again") {
+        return Err(ToolError::new("git", format!("Not merged: {why}")));
     }
     Err(ToolError::new(
         "git",
@@ -563,11 +567,12 @@ fn merge_all(context: &Context, approval_id: &str, landings: &Landings) -> Json 
         };
         answer["failed"] = json!(format!("{} was not merged: {} {state}", one.pair.into.label, not.why));
         answer["notLanded"] = json!(rest);
-        answer["next"] = json!(if made.is_empty() {
+        let next = if made.is_empty() {
             "Nothing has landed. Tell the user why."
         } else {
             "Only a part has landed, and it stays: tell the user which, and what keeps the rest. Land again when that is solved."
-        });
+        };
+        answer["next"] = json!(crate::identity::next(&not.why, next));
     }
     if !made.is_empty() {
         answer["reload"] = reload(context, &made);

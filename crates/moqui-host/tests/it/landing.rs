@@ -383,6 +383,125 @@ fn a_conflict_is_solved_in_the_worktree_and_worktrees_land_together() {
     assert!(results.last().unwrap().contains("\"not_allowed\""), "{results:?}");
 }
 
+/// On a machine whose git has no name and email the agent's commit, its merge and its landing each say so, to the agent and to the
+/// user, and the work is still there; so does what the user commits, merges and picks in the Workspace. Set, it goes on.
+#[test]
+fn work_that_git_commits_for_nobody_is_told_and_kept() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let site = &gate.runtime.join("components/addon/my-site");
+    // the server's git and this test's alike
+    for name in ["AUTHOR_NAME", "AUTHOR_EMAIL", "COMMITTER_NAME", "COMMITTER_EMAIL"] {
+        std::env::remove_var(format!("GIT_{name}"));
+    }
+    for (name, value) in [
+        ("HOME", gate.runtime.display().to_string()),
+        ("XDG_CONFIG_HOME", gate.runtime.display().to_string()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null".to_string()),
+        ("GIT_CONFIG_NOSYSTEM", "1".to_string()),
+        ("GIT_TERMINAL_PROMPT", "0".to_string()),
+    ] {
+        std::env::set_var(name, value);
+    }
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    let worktree = &session.worktree;
+    // git makes none up of the account and the host, whatever this machine is called
+    git(site, &["config", "user.useConfigOnly", "true"]);
+    let branch = out(worktree, &["symbolic-ref", "--short", "HEAD"]);
+    let state = |dir: &Path| (out(dir, &["rev-parse", "HEAD"]), out(dir, &["status", "--porcelain"]));
+    let nobody = "git on this server has no name and email set, which every commit needs.";
+    let go = |args: Json| session.go(factory, Mode::Auto, vcs(args));
+    // as the user, in the Workspace
+    let call = |name: &str, parameters: &[(&str, &str)]| {
+        let ctx = factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let given = [("rootId", "my-site")].iter().chain(parameters);
+        let given = given.map(|(name, value)| ((*name).to_string(), Value::string(*value)));
+        let done = moqui_core::service::sync(&format!("org.moqui.devaide.VcsServices.{name}"), &given.collect());
+        let errors = ctx.message().errors().join("; ");
+        match done {
+            Ok(_) if errors.is_empty() => Ok(()),
+            Ok(_) => Err(errors),
+            Err(why) => Err(format!("{why} {errors}")),
+        }
+    };
+
+    write(worktree, "docs/a.md", "# A\n");
+    let (head, _) = state(worktree);
+    let commit_it = || json!({"action": "commit", "root": "my-site", "files": ["docs/a.md"], "summary": "A"});
+    let (run_id, _, results) = go(commit_it());
+    let told = results.last().unwrap();
+    assert!(
+        told.contains("\"no_identity\"")
+            && told.contains(nobody)
+            && told.contains("Nothing is lost: what was staged still is.")
+            && told.contains("pass the commands on to them"),
+        "{told}"
+    );
+    assert_eq!(approvals(factory, &run_id)[0][0], "AgaFailed");
+    assert_eq!(state(worktree), (head, "A  docs/a.md".to_string()));
+    commit(worktree, "A");
+
+    write(site, "docs/b.md", "# B\n");
+    call("stage#Files", &[("paths", "docs/b.md")]).unwrap();
+    let told = call("commit#Changes", &[("summary", "B")]).unwrap_err();
+    assert!(
+        told.contains(&format!("Not committed: {nobody}")) && !told.contains("pass the commands on"),
+        "{told}"
+    );
+    assert_eq!(state(site).1, "A  docs/b.md");
+    commit(site, "B");
+
+    let (there, here) = (state(worktree), state(site));
+    let kept = format!("The work is still committed on {branch}.");
+    let (_, _, results) = go(json!({"action": "merge_main", "root": "my-site"}));
+    let told = results.last().unwrap();
+    assert!(
+        told.contains("\"no_identity\"") && told.contains(&format!("Not merged: {nobody} {kept}")),
+        "{told}"
+    );
+    let (run_id, _, _) = go(json!({"action": "land"}));
+    let told = last(&session.approve(factory, &run_id));
+    assert!(
+        told.contains(&format!("my-site was not merged: {nobody} {kept}"))
+            && told.contains("Nothing has landed")
+            && told.contains("pass the commands on to them"),
+        "{told}"
+    );
+    let told = call("merge#Branch", &[("branch", &there.0), ("mergeCommit", "true")]).unwrap_err();
+    assert!(
+        told.contains(&format!("Not committed: {nobody} Nothing was changed.")),
+        "{told}"
+    );
+    assert_eq!((state(worktree), state(site)), (there.clone(), here.clone()));
+    let told = call("cherryPick#Commit", &[("commitId", &there.0)]).unwrap_err();
+    assert!(
+        told.contains(&format!("{nobody} The change is there, staged and not committed."))
+            && told.contains("commit it."),
+        "{told}"
+    );
+    assert_eq!(state(site), (here.0, "A  docs/a.md".to_string()));
+
+    // set, what was picked is committed as told
+    settle(site);
+    call("commit#Changes", &[("summary", "A, picked")]).unwrap();
+    assert_eq!(out(site, &["log", "-1", "--format=%an %s"]), "Test A, picked");
+    let (_, _, results) = go(json!({"action": "merge_main", "root": "my-site"}));
+    assert!(results.last().unwrap().contains("\"merged\":\"m"), "{results:?}");
+    let (run_id, _, _) = go(json!({"action": "land"}));
+    session.approve(factory, &run_id);
+    assert_eq!(
+        out(site, &["rev-list", "--parents", "-1", "HEAD"]).split(' ').count(),
+        3
+    );
+}
+
 /// Specs that ran on files not yet committed count for a landing of a commit of exactly those files, in one commit or two: what
 /// a run tested is the content of the tree. One run before an edit that lands too does not count.
 #[test]

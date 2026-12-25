@@ -538,6 +538,7 @@ pub(super) fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json
             super::json(&result)
         }
         Err(error) => {
+            let error = crate::identity::for_agent(error);
             approval::finish(ctx, approval_id, false, &json!({"error": error.instruction}));
             error.outcome()
         }

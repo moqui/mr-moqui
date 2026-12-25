@@ -345,6 +345,36 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
     assert!(land.0 .0.join("shop/ran.txt").is_file());
 }
 
+/// Where git knows no name and email the landing says so, and that the work is on its branch: where it lands nothing changed.
+#[test]
+fn a_landing_of_nobody_is_told_and_changes_nothing() {
+    let land = Land::new("nobody", &["shop"]);
+    land.write("wt-shop/docs/a.md", "new\n");
+    land.commit("wt-shop", "New");
+    let found = land.look(&["shop"]).remove(0);
+    for args in [
+        ["config", "--unset", "user.name"],
+        ["config", "--unset", "user.email"],
+        ["config", "user.useConfigOnly", "true"],
+    ] {
+        land.run("shop", &args);
+    }
+    let env = crate::identity::tests::nobody(&land.0 .0);
+    let not = found.make(&git(), &env, "Land", true).unwrap_err();
+    assert!(
+        not.why.starts_with("git on this server has no name and email set")
+            && not.why.contains("The work is still committed on agent/x.")
+            && not.left == Some(Vec::new()),
+        "{not:?}"
+    );
+    assert_eq!(land.run("shop", &["rev-parse", "HEAD"]), found.head);
+    assert_eq!(land.run("shop", &["rev-parse", "agent/x"]), found.branch_head);
+    assert_eq!(land.run("shop", &["status", "--porcelain"]), "");
+    land.run("shop", &["config", "user.name", "Test"]);
+    land.run("shop", &["config", "user.email", "test@example.com"]);
+    assert!(found.make(&git(), &env, "Land", true).is_ok());
+}
+
 /// What is hidden is counted in all that lands: a part of a change that the card has no room for, and the message too.
 #[test]
 fn the_card_counts_what_is_hidden_where_it_shows_nothing_too() {

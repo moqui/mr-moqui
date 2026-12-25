@@ -90,24 +90,32 @@ fn may_conflict(context: &Context, root: &Root, output: git::Output, what: &str)
         out.insert("conflict".into(), Value::Bool(false));
         return Ok(out);
     }
-    let unmerged = git::parse_status(
+    let entries = git::parse_status(
         &context
             .git()
             .read(&root.path, &["status", "--porcelain=v2", "-z"])
             .unwrap_or_default(),
     )
-    .entries
-    .iter()
-    .any(|entry| entry.conflicted);
-    if unmerged {
+    .entries;
+    if entries.iter().any(|entry| entry.conflicted) {
         out.insert("conflict".into(), Value::Bool(true));
-        Ok(out)
-    } else {
-        Err(output
-            .checked(what)
-            .err()
-            .unwrap_or_else(|| LibError::new(format!("git {what} failed"))))
+        return Ok(out);
     }
+    // git asks who commits before it merges, as a rule, and once it has applied another commit
+    let staged = || entries.iter().any(|entry| !matches!(entry.index, '.' | '?' | '!'));
+    let (kept, then) = if operation(context, root, false).is_some() || (what != "merge" && staged()) {
+        ("The change is there, staged and not committed.", "commit it")
+    } else {
+        ("Nothing was changed.", "try again")
+    };
+    let env = crate::vcs::author_env(context);
+    if let Some(why) = crate::identity::refusal(&context.git(), &root.path, &env, &output, kept, then) {
+        return Err(LibError::new(format!("Not committed: {why}")));
+    }
+    Err(output
+        .checked(what)
+        .err()
+        .unwrap_or_else(|| LibError::new(format!("git {what} failed"))))
 }
 
 /// A commit id or a ref name a read takes: hexadecimal, or a branch or tag name, with `~n` or `^` after it.

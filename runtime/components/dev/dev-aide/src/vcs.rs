@@ -858,6 +858,10 @@ fn commit(
     let output = context.git().run(&root.path, Mode::Write, &args, &env, Some(message))?;
     let shown = format!("{}{}", output.stdout, output.stderr);
     if !output.success() {
+        let kept = "Nothing is lost: what was staged still is.";
+        if let Some(why) = crate::identity::refusal(&context.git(), &root.path, &env, &output, kept, "try again") {
+            return Err(LibError::new(format!("Not committed: {why}")));
+        }
         return Err(LibError::new(format!("git commit: {}", shown.trim())));
     }
     let id = context

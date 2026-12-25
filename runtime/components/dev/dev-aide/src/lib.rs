@@ -40,6 +40,7 @@ pub mod git;
 mod hemp;
 mod hosted;
 mod hosting;
+mod identity;
 mod libraries;
 mod local_run;
 mod notify;
