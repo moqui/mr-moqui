@@ -207,42 +207,19 @@ fn vault_err(err: String) -> Error {
     Error::new(err)
 }
 
-/// Asks for a line on the terminal; a secret is read with echo off when the input is a terminal. The answer is
-/// cleared from memory when dropped.
+/// Asks for a line on the terminal; a secret is read with the terminal's echo off, and refused where it stays on. The
+/// answer is cleared from memory when dropped.
 fn ask(label: &str, secret: bool) -> Result<Zeroizing<String>, Error> {
+    let quiet = if secret { crate::echo::echo_off()? } else { None };
     eprint!("{label}: ");
     let _ = std::io::stderr().flush();
-    #[cfg(unix)]
-    let restore = if secret { echo_off() } else { None };
     let mut line = Zeroizing::new(String::with_capacity(256));
     let read = std::io::stdin().read_line(&mut line);
-    #[cfg(unix)]
-    if let Some(saved) = restore {
-        use std::os::fd::AsFd as _;
-        let _ = rustix::termios::tcsetattr(std::io::stdin().as_fd(), rustix::termios::OptionalActions::Now, &saved);
-        eprintln!();
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
+    drop(quiet);
     read.map_err(|err| Error::new(format!("{label}: {err}")))?;
     let trimmed = line.trim_end_matches(['\r', '\n']).len();
     line.truncate(trimmed);
     Ok(line)
-}
-
-/// Turns the terminal's echo off; the settings to put back, or none when the input is not a terminal.
-#[cfg(unix)]
-fn echo_off() -> Option<rustix::termios::Termios> {
-    use std::os::fd::AsFd as _;
-    let stdin = std::io::stdin();
-    if !rustix::termios::isatty(stdin.as_fd()) {
-        return None;
-    }
-    let saved = rustix::termios::tcgetattr(stdin.as_fd()).ok()?;
-    let mut quiet = saved.clone();
-    quiet.local_modes.remove(rustix::termios::LocalModes::ECHO);
-    rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &quiet).ok()?;
-    Some(saved)
 }
 
 /// The REST login with the password, then the second factor's code when the account has one.

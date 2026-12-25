@@ -378,7 +378,9 @@ it all again, since a server that has been changed would not.
 
 `moqui vault --server URL --user USERNAME <command>` is a vault client on your own machine. It runs the same vault
 crate natively, so the key passphrase and every key stay in its process; each run signs in with your password and
-second factor and keeps nothing of the sign-in.
+second factor and keeps nothing of the sign-in. A password, passphrase or key is typed with the terminal's echo off, and
+refused in a terminal whose echo stays on (Git for Windows' own window: use PowerShell or cmd there); answers from a pipe
+are read as they come.
 
 | Command | What it does |
 |---|---|

@@ -318,6 +318,10 @@ libc = { workspace = true }
 # window size, and the session leader of `moqui term-exec`. A workspace dependency already; these features add no crate.
 rustix = { workspace = true, features = ["pty", "process", "termios", "fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# The console's echo, off while a secret is typed (src/echo.rs): the windows-sys the tree already has.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # A host session as another OS account (src/term/runas.rs, plans/archive/Terminal-Fancy2.md §4.6): the thread's credentials,
 # which on Linux are the one-threaded term-exec child's. No crate is added.

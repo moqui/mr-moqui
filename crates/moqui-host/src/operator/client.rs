@@ -1412,28 +1412,16 @@ pub(crate) fn new_passphrase() -> Result<Zeroizing<String>, Error> {
     Ok(first)
 }
 
-/// One secret line: from the terminal with its echo off, else a line of standard input.
+/// One secret line: from the terminal with its echo off (refused where it stays on), else a line of standard input.
 pub(crate) fn read_secret(prompt: &str) -> Result<Zeroizing<String>, Error> {
-    let stdin = std::io::stdin();
-    let terminal = rustix::termios::isatty(&stdin);
-    let saved = if terminal {
+    let quiet = crate::echo::echo_off()?;
+    if quiet.is_some() {
         eprint!("{prompt}");
         let _ = std::io::stderr().flush();
-        let saved = rustix::termios::tcgetattr(&stdin).ok();
-        if let Some(mut quiet) = saved.clone() {
-            quiet.local_modes.remove(rustix::termios::LocalModes::ECHO);
-            let _ = rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &quiet);
-        }
-        saved
-    } else {
-        None
-    };
-    let mut line = Zeroizing::new(String::new());
-    let read = stdin.lock().read_line(&mut line);
-    if let Some(saved) = saved {
-        let _ = rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &saved);
-        eprintln!();
     }
+    let mut line = Zeroizing::new(String::new());
+    let read = std::io::stdin().lock().read_line(&mut line);
+    drop(quiet);
     read.map_err(|err| Error::new("could not read the secret").with_source(err))?;
     let trimmed = Zeroizing::new(line.trim_end_matches(['\r', '\n']).to_string());
     if trimmed.is_empty() {
