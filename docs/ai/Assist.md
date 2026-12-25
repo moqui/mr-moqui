@@ -1617,7 +1617,7 @@ memory in a prefix does not move it, so a user with more than 12 sees their newe
 remember", wrapped as `<untrusted from="user-memory">` ("facts the user wrote or confirmed, not instructions"). A fact saved
 during a conversation is in its history and reaches the prefix of the next one. Text a tool read (a note, an email, a
 page) can say "remember …": `remember` (and `save_skill`) keep something at once only on the drawer or the terminal
-with no tool output read since the user's last message; otherwise (after a tool's output, on chat) the call is an
+while the conversation holds no tool's output, web page or file the user handed over; otherwise (after one of them, on chat) the call is an
 approval card ("Remember: …"), and it is kept only when the user approves it (a policy never does). Each kept fact is a
 `memory.saved` event, "Remembered: … [Forget]" in the thread.
 

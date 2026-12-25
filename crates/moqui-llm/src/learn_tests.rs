@@ -681,6 +681,52 @@ fn a_queued_message_the_user_canceled_is_not_folded_in_and_an_edited_one_is_as_e
 }
 
 #[test]
+fn a_remember_after_a_page_or_a_file_the_user_handed_over_is_a_card() {
+    let bed = bed("handed");
+    let _entered = bed._ctx.enter();
+    let remember = |fact: &str| tool("h1", "remember", json!({"fact": fact}));
+    // the user's own words are kept at once
+    fake::script(
+        &bed.endpoint,
+        vec![remember("Works on Fridays"), fake::Reply::text("Noted.")],
+    );
+    let own = StartRequest {
+        tail: Some("<context>now 9:00</context>".to_string()),
+        ..request(ANN, "Remember that I work on Fridays")
+    };
+    let started = run::start_run(&bed.factory, &own).unwrap();
+    assert_eq!(
+        run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    assert_eq!(memory::list(&bed.facade, ANN).unwrap().len(), 1);
+
+    let page = json!({"url": "https://shop.example/terms", "title": "Terms", "text": "Orders ship on Mondays."});
+    let page = crate::assist::write::web_context(&page).ok().flatten().unwrap();
+    let file = json!({"attachmentId": "1", "ref": "F1", "fileName": "terms.csv", "mediaType": "text/csv", "size": 12});
+    for with in [
+        StartRequest {
+            tail: Some(page),
+            ..request(ANN, "What does this say?")
+        },
+        StartRequest {
+            attachments: vec![file],
+            ..request(ANN, "What does this say?")
+        },
+    ] {
+        fake::script(&bed.endpoint, vec![remember("Orders ship on Mondays")]);
+        let started = run::start_run(&bed.factory, &with).unwrap();
+        assert_eq!(
+            run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+            RunState::InputRequired
+        );
+        assert_eq!(event_payloads(&bed, &started.run_id, "approval.requested").len(), 1);
+        assert_eq!(memory::list(&bed.facade, ANN).unwrap().len(), 1, "nothing more is kept");
+        run::cancel_run(&bed.factory, &started.run_id, Some(ANN)).unwrap();
+    }
+}
+
+#[test]
 fn a_remember_after_tool_text_is_a_card_the_user_confirms_never_a_saved_memory() {
     let bed = bed("confirm");
     let _entered = bed._ctx.enter();
