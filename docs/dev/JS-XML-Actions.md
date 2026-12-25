@@ -186,7 +186,9 @@ failed the request's values stay as they were, for the error response. In a serv
 holds its own parameters.
 
 This is what the `<service-call>` element does. A script that calls a service takes the answer as it is, or merges it into
-a map of its own; and a call that the actions skip changes no name, so set the name to null before the condition.
+a map of its own (`report = null` first, as the Accounting reports of mr-boss do; `found = Object.assign({}, found || {},
+answer)` alone keeps the request's `found`); and a call that the actions skip changes no name, so set the name to null
+before the condition.
 
 Declare as `<parameter>` what a screen takes under the name of a result that one of its calls may leave out.
 
