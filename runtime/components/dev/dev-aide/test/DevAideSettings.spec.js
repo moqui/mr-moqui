@@ -97,7 +97,7 @@ feature("Settings names, for a root whose AGENTS.md is followed, the branch whos
     },
     then({git, labels, followed, information, without, page, errors}) {
         !git || followed.length > 0
-        followed.every(({branch, there, why}) => (branch || why) && typeof there == "boolean")
+        followed.every(({branch, there, review}) => (branch || review) && typeof there == "boolean")
         information
         !without
         errors.length == 0

@@ -107,10 +107,15 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.devaide.WorkspaceServices.get#Roots" in-map="{instructions: true}" out-map="info"/>
         <!-- whose AGENTS.md is followed now: the tree's branch, or the default branch while the tree has a merge request's commits -->
         <script><![CDATA[
+            const say = (text, values) => ec.resource.expand(text, '', values)
             const followedNow = (followed) => {
                 if (!followed) return ''
-                if (!followed.branch) return `None: the tree has ${followed.why}, and it is not known which that is`
-                return followed.branch + (followed.there ? '' : ', which has no AGENTS.md') + (followed.why ? `: the tree has ${followed.why}` : '')
+                const {branch, number} = followed
+                if (!branch) return say('None: the tree has commits of a merge request, and which branch is the default one is not known', {})
+                const said = [followed.there ? branch : say('${branch} (no committed AGENTS.md)', {branch})]
+                if (followed.review && number) said.push(say('the tree has commits of merge request !${number} that ${branch} has not', {number, branch}))
+                else if (followed.review) said.push(say('the tree has commits of a merge request that ${branch} has not', {branch}))
+                return said.join(': ')
             }
             roots = info.roots.map(root => ({...root, followedNow: followedNow(root.followed)}))
         ]]></script>

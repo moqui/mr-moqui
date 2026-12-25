@@ -254,7 +254,7 @@ pub(crate) struct Review {
 }
 
 impl Review {
-    /// `commits of merge request !7 that main has not`.
+    /// `commits of merge request !7 that origin/main has not`.
     pub(crate) fn told(&self) -> String {
         let of = match &self.number {
             Some(number) => format!("merge request !{number}"),
@@ -265,15 +265,12 @@ impl Review {
     }
 }
 
-/// The name of a branch's ref, as a person knows it: without the remote it is of.
+/// The name of a branch's ref, as a person knows it: a remote's with the remote (`origin/main`), which the local one of the
+/// name may be ahead of.
 fn branch_name(name: &str) -> String {
-    let remote = || {
-        name.strip_prefix("refs/remotes/")?
-            .split_once('/')
-            .map(|(_, branch)| branch)
-    };
+    let of_remote = || name.strip_prefix("refs/remotes/");
     name.strip_prefix("refs/heads/")
-        .or_else(remote)
+        .or_else(of_remote)
         .unwrap_or(name)
         .to_string()
 }
@@ -365,8 +362,8 @@ fn owners_revision(git: &crate::git::Git, main: &Root) -> Option<Revision> {
     })
 }
 
-/// Whose `AGENTS.md` of `root` the agents follow now, for Settings: `branch`, whether it has one (`there`), and `why` it is
-/// not the branch of the tree, where it is not. None for a root whose instructions are not followed, or with no git.
+/// Whose `AGENTS.md` of `root` the agents follow now, for Settings: `branch`, whether it has one (`there`), and where it is not
+/// the branch of the tree (`review`), the `number` of the merge request that is why, where it is known which. None for a root whose instructions are not followed, or with no git.
 pub(crate) fn followed(context: &Context, root: &Root) -> Option<serde_json::Value> {
     if !root.trusts_instructions() {
         return None;
@@ -391,7 +388,8 @@ pub(crate) fn followed(context: &Context, root: &Root) -> Option<serde_json::Val
     Some(serde_json::json!({
         "branch": branch,
         "there": committed(context, root, FILE).is_some(),
-        "why": revision.review.map(|review| review.told()),
+        "review": revision.review.is_some(),
+        "number": revision.review.and_then(|review| review.number),
     }))
 }
 

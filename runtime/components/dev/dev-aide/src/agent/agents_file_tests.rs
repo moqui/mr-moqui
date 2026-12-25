@@ -361,7 +361,7 @@ fn a_merge_requests_branch_has_the_default_branchs_instructions() {
             .starts_with("base has commits of merge request !7 that main has not: "));
         assert_eq!(
             super::followed(&context, &context.roots[0]).unwrap(),
-            serde_json::json!({"branch": "main", "there": true, "why": "commits of merge request !7 that main has not"})
+            serde_json::json!({"branch": "main", "there": true, "review": true, "number": "7"})
         );
     };
     held();
@@ -378,7 +378,7 @@ fn a_merge_requests_branch_has_the_default_branchs_instructions() {
     git(&["branch", "-q", "-f", "main", "look"]);
     assert_eq!(
         super::followed(&context, &context.roots[0]).unwrap(),
-        serde_json::json!({"branch": "develop", "there": true, "why": null})
+        serde_json::json!({"branch": "develop", "there": true, "review": false, "number": null})
     );
     let text = told(&context, &WIDE, false).unwrap();
     assert!(
