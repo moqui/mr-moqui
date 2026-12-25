@@ -72,6 +72,9 @@ pub const WORKTREES: &str = "worktrees";
 pub struct Resolved {
     /// The full path (canonical up to the deepest part that exists).
     pub path: PathBuf,
+    /// The entry of that name itself: `path`, but where the last part is a symlink the link and not what it leads to. What
+    /// is deleted or moved.
+    pub entry: PathBuf,
     /// The path relative to the root, with `/` separators.
     pub relative: String,
     /// The path relative to the root where it really leads, a symlink on the way followed: what a lock by place (the
@@ -112,43 +115,11 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
     for name in rest.iter().rev() {
         canonical.push(name);
     }
-    if !inside(&canonical, root) {
-        return Err(Error::new(format!("{relative} leads outside its root")));
-    }
     let runtime = runtime.canonicalize().ok();
-    if let Ok(after_root) = canonical.strip_prefix(root) {
-        if after_root
-            .components()
-            .any(|part| matches!(part, Component::Normal(name) if is_hidden(&name.to_string_lossy())))
-        {
-            return Err(Error::new(format!(
-                "{relative} is under .git, which the dev-aide does not open"
-            )));
-        }
-    }
-    if build_output(&canonical, root, runtime.as_deref(), components) {
-        return Err(Error::new(format!("{relative} is a build output (target)")));
-    }
-    for runtime in runtimes(&canonical, Some(root), runtime.as_deref()) {
-        for denied in DENIED_RUNTIME {
-            if inside(&canonical, &runtime.join(denied)) {
-                return Err(Error::new(format!(
-                    "{relative} is runtime/{denied}, which the dev-aide does not open"
-                )));
-            }
-        }
-        if env_copy(&canonical, &runtime) {
-            return Err(Error::new(format!(
-                "{relative} is a copy of runtime/.env, which the dev-aide does not open"
-            )));
-        }
-        // the agents' worktrees are roots of their own (crate::worktree), not files of the tree that holds the runtime
-        let worktrees = runtime.join(WORKTREES);
-        if inside(&canonical, &worktrees) && !inside(root, &worktrees) {
-            return Err(Error::new(format!(
-                "{relative} is in runtime/{WORKTREES}, which are roots of their own"
-            )));
-        }
+    may_open(&canonical, root, runtime.as_deref(), components, relative)?;
+    let entry = entry_of(&path).unwrap_or_else(|| canonical.clone());
+    if entry != canonical {
+        may_open(&entry, root, runtime.as_deref(), components, relative)?;
     }
     let real = canonical.strip_prefix(root).map_or_else(
         |_| parts.join("/"),
@@ -162,9 +133,64 @@ pub fn resolve(root: &Path, runtime: &Path, components: &[&Path], relative: &str
     );
     Ok(Resolved {
         path: canonical,
+        entry,
         relative: parts.join("/"),
         real,
     })
+}
+
+/// The symlink at `path` itself, by the canonical path of the directory it is in; none where there is no symlink.
+fn entry_of(path: &Path) -> Option<PathBuf> {
+    std::fs::symlink_metadata(path).ok().filter(|meta| meta.is_symlink())?;
+    Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+}
+
+/// That `canonical`, which `relative` names, is in `root` and nothing that the dev-aide does not open.
+fn may_open(
+    canonical: &Path,
+    root: &Path,
+    runtime: Option<&Path>,
+    components: &[&Path],
+    relative: &str,
+) -> Result<(), Error> {
+    if !inside(canonical, root) {
+        return Err(Error::new(format!("{relative} leads outside its root")));
+    }
+    if let Ok(after_root) = canonical.strip_prefix(root) {
+        if after_root
+            .components()
+            .any(|part| matches!(part, Component::Normal(name) if is_hidden(&name.to_string_lossy())))
+        {
+            return Err(Error::new(format!(
+                "{relative} is under .git, which the dev-aide does not open"
+            )));
+        }
+    }
+    if build_output(canonical, root, runtime, components) {
+        return Err(Error::new(format!("{relative} is a build output (target)")));
+    }
+    for runtime in runtimes(canonical, Some(root), runtime) {
+        for denied in DENIED_RUNTIME {
+            if inside(canonical, &runtime.join(denied)) {
+                return Err(Error::new(format!(
+                    "{relative} is runtime/{denied}, which the dev-aide does not open"
+                )));
+            }
+        }
+        if env_copy(canonical, &runtime) {
+            return Err(Error::new(format!(
+                "{relative} is a copy of runtime/.env, which the dev-aide does not open"
+            )));
+        }
+        // the agents' worktrees are roots of their own (crate::worktree), not files of the tree that holds the runtime
+        let worktrees = runtime.join(WORKTREES);
+        if inside(canonical, &worktrees) && !inside(root, &worktrees) {
+            return Err(Error::new(format!(
+                "{relative} is in runtime/{WORKTREES}, which are roots of their own"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The runtimes that hold `path`: the server's, and that of any checkout or worktree it is in, which keeps its secrets and

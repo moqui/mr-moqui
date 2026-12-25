@@ -356,7 +356,7 @@ impl Context {
     /// they may open and write by its own path. A link in it goes as a link, wherever it leads.
     pub(crate) fn may_take(&self, root: &Root, resolved: &confine::Resolved) -> Result<(), LibError> {
         self.may_write(root, &resolved.relative)?;
-        let mut left = vec![(resolved.path.clone(), resolved.real.clone())];
+        let mut left = vec![(resolved.entry.clone(), resolved.real.clone())];
         while let Some((path, relative)) = left.pop() {
             if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
                 continue;
@@ -1374,7 +1374,7 @@ fn rename_path(
             )?
             .checked("mv")?;
     } else {
-        std::fs::rename(&from.path, &to.path).map_err(|err| LibError::new(err.to_string()))?;
+        std::fs::rename(&from.entry, &to.entry).map_err(|err| LibError::new(err.to_string()))?;
     }
     audit::record(
         &context.facade,
@@ -1415,6 +1415,16 @@ fn delete_path(
     Ok(out)
 }
 
+/// Delete the entry `resolved` names: a directory with all that is in it, and of a symlink the link alone.
+pub(crate) fn delete_entry(resolved: &confine::Resolved) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(&resolved.entry)?.is_dir() {
+        std::fs::remove_dir_all(&resolved.entry)
+    } else {
+        // a link to a directory is a directory of its own kind on Windows
+        std::fs::remove_file(&resolved.entry).or_else(|err| std::fs::remove_dir(&resolved.entry).map_err(|_| err))
+    }
+}
+
 /// `path` removed (a directory with all in it), with its audit row (`detail`, as a save's) and the reload that takes it
 /// out of the running server and the index. `base` is the hash the file must still have. Out: the reload's report.
 ///
@@ -1435,12 +1445,7 @@ pub(crate) fn remove_path(
         return Err(LibError::new("it changed meanwhile, so it was not deleted"));
     }
     context.confirm_conf(root, resolved)?;
-    if resolved.path.is_dir() {
-        std::fs::remove_dir_all(&resolved.path)
-    } else {
-        std::fs::remove_file(&resolved.path)
-    }
-    .map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
+    delete_entry(resolved).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
     audit::record(
         &context.facade,
         &Write {

@@ -295,7 +295,7 @@ fn remove_outline_image(
         return Err(LibError::new(format!("{name} changed since it was read; reload")));
     }
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
-    std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(format!("{name}: {err}")))?;
+    crate::workspace::delete_entry(&resolved).map_err(|err| LibError::new(format!("{name}: {err}")))?;
     audit::record(
         &context.facade,
         &Write {

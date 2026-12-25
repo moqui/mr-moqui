@@ -352,9 +352,9 @@ fn remove_screen(
         .ok()
         .map(|bytes| crate::workspace::sha256(&bytes));
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
-    std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
+    crate::workspace::delete_entry(resolved).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
     let left = subscreens.and_then(|directory| {
-        let gone = std::fs::remove_dir_all(&directory.path);
+        let gone = crate::workspace::delete_entry(directory);
         gone.err()
             .map(|err| format!("{}/ was not removed: {err}", directory.relative))
     });
@@ -369,7 +369,10 @@ fn remove_screen(
             ..Default::default()
         },
     );
-    let report = moqui_devkit::reload_paths(&context.factory, &[resolved.path.clone(), files.directory.path.clone()]);
+    let report = moqui_devkit::reload_paths(
+        &context.factory,
+        &[resolved.entry.clone(), files.directory.entry.clone()],
+    );
     if let Some(why) = left {
         return Err(LibError::new(format!("{} was removed, and {why}", resolved.relative)));
     }
@@ -427,12 +430,12 @@ fn move_screen(
     if let Some(parent) = to.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| LibError::new(err.to_string()))?;
     }
-    std::fs::rename(&from.path, &to.path).map_err(|err| LibError::new(format!("{}: {err}", from.relative)))?;
-    let (old_dir, new_dir) = (from_files.directory.path.clone(), to_files.directory.path.clone());
+    std::fs::rename(&from.entry, &to.entry).map_err(|err| LibError::new(format!("{}: {err}", from.relative)))?;
+    let (old_dir, new_dir) = (from_files.directory.entry.clone(), to_files.directory.entry.clone());
     if let Some(directory) = subscreens {
         if let Err(err) = std::fs::rename(&old_dir, &new_dir) {
             // the screen stays with its subscreens
-            let back = match std::fs::rename(&to.path, &from.path) {
+            let back = match std::fs::rename(&to.entry, &from.entry) {
                 Ok(()) => String::new(),
                 Err(back) => format!(" ({} is there now: {back})", to.relative),
             };
@@ -493,7 +496,7 @@ fn move_screen(
     }
     let report = moqui_devkit::reload_paths(
         &context.factory,
-        &[from.path.clone(), to.path.clone(), old_dir, new_dir],
+        &[from.entry.clone(), to.entry.clone(), old_dir, new_dir],
     );
     let mut out = Parameters::new();
     if subscreens.is_some() {
