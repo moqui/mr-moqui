@@ -817,6 +817,21 @@ fn a_program_that_succeeds_without_reading_its_input_is_an_error() {
     assert!(error.contains("ended before reading its input"), "{error}");
 }
 
+/// The program gets the environment any child gets, and not the rest of the server's.
+#[cfg(unix)]
+#[test]
+fn a_seal_program_gets_only_the_environment_a_child_needs() {
+    let environment = super::methods::tpm::run("/usr/bin/env", &[], b"").unwrap();
+    let environment = String::from_utf8(environment.to_vec()).unwrap();
+    let names: Vec<&str> = environment
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .collect();
+    assert!(names.contains(&"PATH"), "{names:?}");
+    // cargo gives each test this one
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some() && !names.contains(&"CARGO_MANIFEST_DIR"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_recovery_shares() {

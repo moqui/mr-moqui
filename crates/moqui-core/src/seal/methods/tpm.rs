@@ -66,9 +66,13 @@ fn program(conf: &SealConf) -> Result<String, Error> {
         })
 }
 
-/// Run `command` with `args`, `input` on its standard input, and give its standard output.
+/// Run `command` with `args`, `input` on its standard input, and give its standard output. Of the server's environment
+/// it gets the names every child gets ([`moqui_lib::env::limit_child_env`]) and systemd's own, the credentials
+/// directory among them.
 pub(crate) fn run(command: &str, args: &[&str], input: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let mut child = Command::new(command)
+    let mut started = Command::new(command);
+    moqui_lib::env::limit_child_env(&mut started, &["CREDENTIALS_DIRECTORY", "SYSTEMD_*"]);
+    let mut child = started
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
