@@ -324,10 +324,11 @@ pub(crate) async fn viewer_copy(
     .await
 }
 
-/// Put `value` on the clipboard, and take it off after [`CLIPBOARD_SECONDS`] unless something else was copied since.
+/// Put `value` on the clipboard, marked so that clipboard histories leave it out (those that heed the mark), and take
+/// it off after [`CLIPBOARD_SECONDS`] unless something else was copied since.
 pub(crate) fn copy_for_a_while(app: &AppHandle, value: Zeroizing<String>) -> Result<(), String> {
     app.clipboard()
-        .write_text(value.to_string())
+        .write_secret(value.as_str())
         .map_err(|err| format!("The clipboard did not take it: {err}"))?;
     let app = app.clone();
     std::thread::spawn(move || {
