@@ -1109,6 +1109,13 @@ fn to_reaches_only_a_person_the_sender_could_find() {
         bed.messages(&direct),
         vec![("alice".to_string(), "are you there".to_string())]
     );
+    // the same line heard again once the room is followed no more: nothing is followed or said again
+    let sent = u32::try_from(now() / 1000).unwrap() + 5;
+    assert_eq!(bed.hears_at(sent, "to bob on my way"), Vec::<String>::new());
+    assert_eq!(bed.hears_at(sent + 1, "unfollow 1"), vec!["Unfollowed 1 Bob Brown"]);
+    assert_eq!(bed.hears_at(sent, "to bob on my way"), Vec::<String>::new());
+    assert_eq!(bed.messages(&direct).len(), 2);
+    assert_eq!(bed.count("moqui.chat.MeshFollow", &[("thruDate", Value::Null)]), 0);
 }
 
 #[test]
