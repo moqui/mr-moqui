@@ -297,11 +297,16 @@ object ContactsSync {
         }
     }
 
-    /** The person's word on the deletions [held], those asked about alone: kept as [decision] for the sync it asks for. */
+    /**
+     * The person's word on the deletions [held], those asked about alone: kept as [decision] for the sync it asks for.
+     * Delete on the server is said of the day's deletions, which are no longer counted; Bring them back leaves the count.
+     */
     private fun decideHeld(context: Context, account: Account, accountId: String, held: List<Long>, decision: String) {
         val prefs = prefs(context)
         val ids = ContactsRules.idsOf(prefs.getString("$decision.$accountId", null)).toSet() + held
-        prefs.edit().putString("$decision.$accountId", ContactsRules.idsText(ids)).remove("held.$accountId").apply()
+        val edit = prefs.edit().putString("$decision.$accountId", ContactsRules.idsText(ids)).remove("held.$accountId")
+        if (decision == "deletesApproved") edit.remove("deletesSent.$accountId")
+        edit.apply()
         requestSync(account, manual = true)
     }
 
@@ -431,7 +436,9 @@ object ContactsSync {
             return
         }
         val more = plan.optJSONObject("deletesSent") ?: JSONObject()
-        val lately = sent + more.keys().asSequence().map { ContactsRules.Deleted(now, more.optInt(it), it) }
+        // read again: the person may have answered for them meanwhile ([decideHeld])
+        val before = ContactsRules.deletedOf(prefs(app).getString("deletesSent.$accountId", null), now)
+        val lately = before + more.keys().asSequence().map { ContactsRules.Deleted(now, more.optInt(it), it) }
         prefs(app).edit().putString("deletesSent.$accountId", ContactsRules.deletedText(lately)).apply()
         val failed = apply(account, provider, local, plan, result)
         val stats = plan.optJSONObject("stats") ?: JSONObject()
