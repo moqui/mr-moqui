@@ -369,6 +369,10 @@ list), so a person asked to join sees it.
   `VeRecoveryShared`, `VeRecovery`, `VeRecoveryCancelled`; a recovery key made is `VeRecoveryKeyMade`), and a start and
   the end are notices to every member of the vault (topic `VaultRecovery`), so a member can cancel a recovery they did
   not ask for.
+- **There is no waiting time.** A recovery can complete as soon as its shares are in, which holders who act together do
+  in minutes, so a cancel may come too late: what protects the vault is that it takes k holders. A member who sees a
+  recovery they did not ask for end tells a manager, who removes the member it gave access to, which gives the vault a
+  new key, and changes at their source the values it holds.
 - **The limit.** k holders who also hold a copy of the database could open every vault with recovery on with that
   recovery key; `VAULT_RECOVERY`, the recent sign-in, the event and the notice are rules the server keeps, not
   cryptography. For a personal shared-key vault with recovery on, k holders acting together are administrators who can
