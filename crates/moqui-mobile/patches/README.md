@@ -18,7 +18,8 @@ Only the main frame can invoke the app's commands.
   listeners gets no IPC. The patch omits wry's `addJavascriptInterface` fallback, which every frame would get.
 - `src/android/kotlin/RustWebViewClient.kt`: a frame's own navigation is not handed to the app's navigation handler,
   which decides the main frame's. The renderer gone (`onRenderProcessGone`) makes the activity again with a new WebView
-  rather than ending the app's process (a second within a minute ends the activity).
+  rather than ending the app's process (a second within a minute ends the activity), after `WryActivity.onRendererGone`,
+  where the app leaves the page's calls (`CallManager.rendererGone`).
 - `src/android/kotlin/proguard-wry.pro`: keeps `Ipc.attach`, which Rust calls.
 - `src/android/kotlin/RustWebView.kt`: `javaScriptCanOpenWindowsAutomatically` is off (wry turns it on), so a page
   opens no window, and so sends the phone nowhere, without the user's gesture.
@@ -32,7 +33,7 @@ Only the main frame can invoke the app's commands.
   refused, so a page of one account's server cannot ask as the app for another account's password (SEC-CLI-119).
   `pageServer` is called by the app's Rust (`src/android.rs`), so its keep rule is in the app's `proguard-rules.pro`.
 - `src/android/kotlin/RustWebChromeClient.kt`: a camera capture from a page's file input, photo or video, is written
-  to `captures/` in the app's cache (`createCaptureFile`), the FileProvider's one path (`res/xml/file_paths.xml`), not
+  to `captures/` in the app's cache (`createCaptureFile`), a path of the FileProvider's (`res/xml/file_paths.xml`), not
   to the external files folder or, for a video, where the camera app puts it; the video takes `EXTRA_OUTPUT` and no
   longer fails on a camera that returns no data. A cancelled capture's file goes at once; one handed to the page stays
   until the next webview's chrome client starts, which empties the folder, since the WebView reads it only when the
@@ -55,7 +56,8 @@ Only the main frame can invoke the app's commands.
   in portrait at once; it takes its own orientation again when the phone is upright (an OrientationEventListener).
 - `src/android/kotlin/WryActivity.kt`: `keepWebViewRunning()` (false unless the app says so): while it is true the
   activity's pause does not pause the webview, so a page's audio and its timers go on in the background
-  (`MediaPlayback.kt`, src/media.rs).
+  (`MediaPlayback.kt`, src/media.rs). `requestPermissions` is open, so the app knows while a page's question for the
+  camera or the microphone is open, and answers one just refused itself (`MainActivity.kt`).
 - `src/android/main_pipe.rs`: a `GetUrl` answer to a caller that stopped waiting is dropped. wry unwrapped the send,
   so a URL asked from the main thread (it times out, then the main thread answers) aborted the app.
 

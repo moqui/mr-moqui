@@ -26,6 +26,10 @@
 //!   through WebrootCall.js once the host hands it the answer.
 //! - **Decline** is the server's `declineCall` transition, posted with the ring's account's device key without the
 //!   WebView ([`decline`]); only that account's server is told of the call.
+//! - **A page that is gone** with its calls (the WebView's renderer crashed, or Android ended it): the legs it had
+//!   ([`Legs`], from its `call_state`) are left for it ([`leave`]), so the others do not wait for the server's timeout.
+//!   A person who comes back is not put out by it: the leave names the page's connection, so the server refuses one
+//!   that comes after the next page's, and a join waits for a leave on its way ([`Legs::comes_back`]).
 //! - **Push registration:** the FCM token (or an account's UnifiedPush endpoint), kept in `push.json` of the client's
 //!   directory with each account's registration and push keys, goes to each account's server once per token, at a
 //!   sign-in, and is taken back before a sign-out or a removal revokes the key.
@@ -297,12 +301,12 @@ pub(crate) struct Asked {
     pub(crate) comms_root: String,
 }
 
-/// How a decline went.
+/// How a decline, or a leave, went.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Declined {
-    /// The server declined the call for the user (or it was over there already).
+    /// The server declined (or left) the call for the user, or it was over there already.
     Told,
-    /// The server answered, and did not decline it: why (`notFound`, `notRinging`...).
+    /// The server answered, and did not: why (`notFound`, `notRinging`...).
     Refused(String),
     /// The server was not told: why.
     Failed(String),
@@ -310,14 +314,138 @@ pub(crate) enum Declined {
 
 /// Decline the call `id` on the server of `asked`, the ring's account.
 pub(crate) fn decline(asked: &Asked, id: &str, poster: &dyn Poster) -> Declined {
-    let path = transition_path(&asked.comms_root, "declineCall");
-    match poster.post(&asked.account, &asked.key, &path, &[("callSessionId", id)]) {
+    tell(asked, "declineCall", &[("callSessionId", id)], poster)
+}
+
+/// Leave the call of `lost` on the server of `asked`, its account: that leg only, never another device's, and only the
+/// connection the page had, not one made since (a page that came back).
+pub(crate) fn leave(asked: &Asked, lost: &Leg, poster: &dyn Poster) -> Declined {
+    let generation = lost.generation.map(|number| number.to_string());
+    let mut form = vec![("callSessionId", lost.call.as_str()), ("callLegId", lost.leg.as_str())];
+    if let Some(generation) = &generation {
+        form.push(("generation", generation));
+    }
+    tell(asked, "leaveCall", &form, poster)
+}
+
+/// The call that a page's request goes back to (`joinCall`, or `moveCall` to this device), of a form's `body`; `Some("")`
+/// when the body does not say which.
+pub(crate) fn joins(path: &str, body: &[u8]) -> Option<String> {
+    let bare = path.split_once('?').map_or(path, |(bare, _)| bare);
+    let (rest, name) = bare.rsplit_once('/')?;
+    if !rest.ends_with("/Calls") || !matches!(name, "joinCall" | "moveCall") {
+        return None;
+    }
+    let form = tauri::Url::parse(&format!("http://form.invalid/?{}", String::from_utf8_lossy(body))).ok()?;
+    let named = form.query_pairs().find(|(name, _)| name == "callSessionId");
+    Some(named.map(|(_, id)| id.into_owned()).unwrap_or_default())
+}
+
+/// The leg and the connection's number of the server's word that a page's media is bound (the socket's `joined` frame).
+pub(crate) fn joined_frame(frame: &str) -> Option<(String, u64)> {
+    // most frames are others: only one that may be it is parsed
+    if !frame.contains("\"joined\"") {
+        return None;
+    }
+    let frame: Value = serde_json::from_str(frame).ok()?;
+    if frame["rtc"] != "joined" {
+        return None;
+    }
+    Some((
+        call_id(frame["callLegId"].as_str()?)?.to_string(),
+        frame["generation"].as_u64()?,
+    ))
+}
+
+/// Post the call transition `name` for `asked`.
+fn tell(asked: &Asked, name: &str, form: &[(&str, &str)], poster: &dyn Poster) -> Declined {
+    let path = transition_path(&asked.comms_root, name);
+    match poster.post(&asked.account, &asked.key, &path, form) {
         Ok((status, json)) if status < 400 => match json["reasonCode"].as_str() {
             None => Declined::Told,
             Some(reason) => Declined::Refused(reason.to_string()),
         },
         Ok((status, _)) => Declined::Failed(format!("HTTP {status}")),
         Err(err) => Declined::Failed(err),
+    }
+}
+
+/// A leg of the shell's page in a call: the call's id, the leg's, and the account it is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Leg {
+    pub(crate) call: String,
+    pub(crate) leg: String,
+    pub(crate) account: String,
+    /// The number of the page's connection to it, once the page is lost ([`Legs::bound`]).
+    pub(crate) generation: Option<u64>,
+}
+
+/// The legs the shell's page has in its calls, one in the call and one on hold at most, as its `call_state` says them.
+#[derive(Debug, Default)]
+pub(crate) struct Legs {
+    here: Vec<Leg>,
+    /// Those of a page whose renderer went, until they are left ([`Self::take_lost`]).
+    lost: Vec<Leg>,
+    /// The calls whose leave is on its way.
+    leaving: Vec<String>,
+    /// The number of the page's connection to each leg, the last one.
+    bound: BTreeMap<String, u64>,
+}
+
+impl Legs {
+    /// The page's call `call` is in `state`: `joined` with its `leg` is in it from now on (a new leg of the same call, a
+    /// rejoin, takes the earlier one's place), `left` is not. Any other state changes nothing.
+    pub(crate) fn said(&mut self, call: &str, state: &str, leg: Option<&str>, account: Option<String>) {
+        if !matches!(state, "joined" | "left") {
+            return;
+        }
+        self.here.retain(|here| here.call != call);
+        if let ("joined", Some(leg), Some(account)) = (state, leg.and_then(call_id), account) {
+            self.here.push(Leg {
+                call: call.to_string(),
+                leg: leg.to_string(),
+                account,
+                generation: None,
+            });
+        }
+    }
+
+    /// The server bound the page's media to `leg`, by its connection `generation` ([`joined_frame`]).
+    pub(crate) fn bound(&mut self, leg: String, generation: u64) {
+        self.bound.insert(leg, generation);
+    }
+
+    /// The page goes to another document: its legs are its own to leave.
+    pub(crate) fn page_gone(&mut self) {
+        self.here.clear();
+        self.bound.clear();
+    }
+
+    /// The page's renderer is gone, so it can leave nothing: whether it had a leg, for [`Self::take_lost`].
+    pub(crate) fn renderer_gone(&mut self) -> bool {
+        for mut leg in std::mem::take(&mut self.here) {
+            leg.generation = self.bound.get(&leg.leg).copied();
+            self.lost.push(leg);
+        }
+        !self.lost.is_empty()
+    }
+
+    /// The legs a renderer that went had, each once: their leaves are on their way until [`Self::all_left`].
+    pub(crate) fn take_lost(&mut self) -> Vec<Leg> {
+        self.leaving.extend(self.lost.iter().map(|leg| leg.call.clone()));
+        std::mem::take(&mut self.lost)
+    }
+
+    /// The leaves of [`Self::take_lost`] are answered, or given up.
+    pub(crate) fn all_left(&mut self) {
+        self.leaving.clear();
+    }
+
+    /// The person goes back to `call` (empty: not known which): a leave of it not sent yet is not sent. Whether one is on
+    /// its way, for which the join waits.
+    pub(crate) fn comes_back(&mut self, call: &str) -> bool {
+        self.lost.retain(|leg| leg.call != call);
+        self.leaving.iter().any(|leaving| call.is_empty() || leaving == call)
     }
 }
 

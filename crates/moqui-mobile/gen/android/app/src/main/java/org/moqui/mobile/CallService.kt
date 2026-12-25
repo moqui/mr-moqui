@@ -174,7 +174,7 @@ class CallService : Service() {
             } else {
                 builder = NotificationCompat.Builder(context, CALL_CHANNEL)
                     .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle(if (answered != null) "Call in progress" else "Declining the call")
+                    .setContentTitle(if (answered != null) "Call in progress" else "Ending the call")
                     .setCategory(NotificationCompat.CATEGORY_CALL)
                     .setOngoing(true)
                     .setContentIntent(appLink(context))

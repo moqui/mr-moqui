@@ -1493,6 +1493,10 @@ function leave(p) {
     if (p.callLegId) return refuse('notFound', 'Call not found')
     return { call: view(session, me), repeated: true }
   }
+  // left for a page that was lost, by the generation of its connection: a page that joined the leg since stays in the call
+  if (p.generation && find(CONNECTION).condition('callLegId', leg.callLegId).condition('generation', '>', Number(p.generation)).count() > 0) {
+    return { call: view(session, me), reasonCode: 'cameBack' }
+  }
   return leaveLeg(session, leg, 'CerHangup', me)
 }
 

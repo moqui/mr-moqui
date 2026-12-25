@@ -324,7 +324,8 @@ test("the phone's Answer: the call's screen answers the call the app hands it, t
         if (name === "callState" && held[id]) return new Promise((resolve) => { held[id] = () => resolve(answer()); });
         return Promise.resolve(name === "callState" ? answer() : {});
     };
-    call.answer = (id) => { answered.push(id); return Promise.resolve({ callLegId: "L-" + id }); };
+    const videos = {};
+    call.answer = (id, video) => { answered.push(id); videos[id] = video; return Promise.resolve({ callLegId: "L-" + id }); };
     call.loadRecording = () => {};
     const screen = moqui.qvtComponents["m-call"];
     const vm = Object.assign(screen.data.call({ $root: { currentParameters: {} } }), { callSessionId: "A1", $root: { currentParameters: { answer: "true" } },
@@ -333,13 +334,16 @@ test("the phone's Answer: the call's screen answers the call the app hands it, t
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
     const open = (id) => { vm.callSessionId = id; screen.watch.callSessionId.call(vm); };
     try {
+        vm.$root.currentParameters.video = "false";
         vm.load();
         await settle();
         assert.deepEqual(answered, ["A1"], "the call answered on the phone is answered here");
         // left, its screen still showing: the phone answers the next call, which opens on the same screen
+        delete vm.$root.currentParameters.video;
         open("A2");
         await settle();
         assert.deepEqual(answered, ["A1", "A2"], "the next call answered on the phone is answered too");
+        assert.deepEqual(videos, { A1: false, A2: true }, "with sound alone when the camera was refused, and the next with video");
         vm.load();
         await settle();
         assert.deepEqual(answered, ["A1", "A2"], "a load again answers nothing twice");
@@ -417,6 +421,26 @@ test("the mobile app's native call: its audio routes, picture-in-picture, Teleco
     }
 });
 
+// The microphone refused at the Answer on the phone, or a computer with none: the page still joins, to hear and see
+test("a page with no microphone and no camera still offers a connection and joins", async () => {
+    reset();
+    const send = call.send, frames = [];
+    call.send = (frame) => frames.push(frame);
+    try {
+        Object.assign(state, { current: "C1", legId: "L1", phase: "joining", calls: { C1: view("C1") } });
+        await call.connectWith(null, []);
+        const join = frames.find((frame) => frame.rtc === "join");
+        assert.ok(join, "joined");
+        assert.match(join.sdp, /^m=audio /m);
+        assert.match(join.sdp, /^a=inactive/m);
+    } finally {
+        call.send = send;
+        if (call.pc) call.pc.close();
+        call.pc = call.unsubscribe = null;
+        reset();
+    }
+});
+
 // Review findings of phase 4's Android part: a held call that ends or moves tells the app; Telecom's hold of the call
 // this page is in, with another on hold, is refused; a hold on its way answers once; Telecom's mute; joined with its name
 test("the app's native calls: a held call gone tells the app, one hold at a time, Telecom's mute, joined with its name", async () => {
@@ -470,16 +494,16 @@ test("the app's native calls: a held call gone tells the app, one hold at a time
         state.calls.C2 = { callSessionId: "C2", participants: [{ userId: "bob", displayName: "Bob" }], roomName: "Ops" };
         let joinedDone = null;
         const order = [];
-        window.moquiDesktop = { callState: (id, what, name) => {
-            order.push(what + (name ? ":" + name : ""));
+        window.moquiDesktop = { callState: (id, what, name, leg) => {
+            order.push(what + (name ? ":" + name : "") + (leg ? ":" + leg : ""));
             return what === "joined" ? new Promise((resolve) => { joinedDone = resolve; }) : Promise.resolve();
         } };
         const told2 = call.tellJoined("C2", "video");
         await Promise.resolve();
-        assert.deepEqual(order, ["joined:Bob"], "the kind waits for joined");
+        assert.deepEqual(order, ["joined:Bob:L2"], "the page's leg with it; the kind waits for joined");
         joinedDone();
         await told2;
-        assert.deepEqual(order, ["joined:Bob", "video"]);
+        assert.deepEqual(order, ["joined:Bob:L2", "video"]);
         delete state.calls.C2;
         // the call screen's token: each mount a newer one
         assert.ok(Number(call.screenToken()) < Number(call.screenToken()));
@@ -1184,4 +1208,140 @@ test("a guest asks for their recording notice once a recording, not again at eac
         assert.deepEqual(asked, ["recordingState", "recordingState"]);
         assert.equal(call.state.recordingOf.C1.recording.state, "recording");
     } finally { call.guest = saved.guest; call.state.recordingOf = saved.recordingOf; }
+});
+
+// Seen on the phone: Allow pressed after the caller gave up left the camera and the microphone on for a call that was over
+test("a camera or microphone that opens once its call is over goes off", async () => {
+    reset();
+    const media = navigator.mediaDevices, prior = { ask: media.getUserMedia, share: media.getDisplayMedia, pc: call.pc, cameraTx: call.cameraTx,
+        prepareKeys: call.prepareKeys, connect: call.connect };
+    let allow = [];
+    const opened = [];
+    const device = (...kinds) => {
+        const one = stream(...kinds);
+        one.stopped = 0;
+        one.getTracks().forEach((track) => (track.stop = () => { one.stopped += 1; track.readyState = "ended"; }));
+        opened.push(one);
+        return one;
+    };
+    // the browser's question: it opens the devices when it is allowed
+    media.getUserMedia = (wanted) => new Promise((resolve) => allow.push(() => resolve(device(...["audio", "video"].filter((kind) => wanted[kind])))));
+    media.getDisplayMedia = () => new Promise((resolve) => allow.push(() => resolve(device("video"))));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    const press = async () => { allow.splice(0).forEach((open) => open()); await settle(); };
+    const off = (what) => {
+        assert.ok(opened.length, what + ": opened");
+        opened.splice(0).forEach((one) => assert.equal(one.stopped, one.getTracks().length, what));
+        assert.equal(state.localStream, null, what);
+    };
+    const live = () => Object.assign(state, { current: "C1", legId: "L1", phase: "connected", localStream: null, calls: { C1: view("C1") } });
+    call.prepareKeys = () => Promise.resolve(null);
+    call.connect = () => Promise.resolve(null);
+    try {
+        // the answer: the call ends under the question
+        call.join("C1", "L1", { video: true });
+        await settle();
+        call.hangUp("ended");
+        await press();
+        off("answered");
+        // ended before the browser was asked: it is not asked, and the preview the join brought goes off
+        let keys = null;
+        call.prepareKeys = () => new Promise((resolve) => (keys = resolve));
+        call.join("C1", "L1", { video: true, stream: device("audio", "video") });
+        call.hangUp("ended");
+        keys(null);
+        await settle();
+        assert.equal(allow.length, 0, "not asked");
+        off("the preview");
+        // left and joined again under the question: one stream is the call's, the other goes off
+        call.prepareKeys = () => Promise.resolve(null);
+        call.join("C1", "L1", { video: true });
+        await settle();
+        call.hangUp("left");
+        call.join("C1", "L1", { video: true });
+        await settle();
+        await press();
+        assert.deepEqual(opened.map((one) => one.stopped), [2, 0], "the first is off, the call's is on");
+        call.hangUp("left");
+        off("left");
+
+        // the camera turned on later
+        live();
+        call.pc = { close() {} };
+        call.addVideo();
+        call.hangUp("ended");
+        await press();
+        off("the camera turned on");
+
+        // the other camera, asked for and being put in as the call ends
+        const flip = async (end) => {
+            live();
+            const old = device("audio", "video");
+            let put = null;
+            state.localStream = old;
+            call.cameraTx = { sender: { replaceTrack: () => new Promise((resolve) => (put = resolve)) } };
+            const flipped = call.flipCamera();
+            if (end === "asked") call.hangUp("ended");
+            await press();
+            if (end === "putting") { call.hangUp("ended"); put(); }
+            assert.equal(await flipped, false);
+            off("the other camera, " + end);
+        };
+        await flip("asked");
+        await flip("putting");
+
+        // the screen's share
+        live();
+        call.pc = { close() {} };
+        state.stage = { kind: "screen", callLegId: "L1", requests: [] };
+        const shared = call.shareScreen("window");
+        await settle();
+        call.hangUp("ended");
+        await press();
+        assert.equal(await shared, false);
+        off("the screen");
+
+        // the lobby's preview: its screen left, its call over, and a guest's page
+        const screen = moqui.qvtComponents["m-call"].methods;
+        const lobby = (known) => ({ video: true, call: state, preview: null, inThis: false, known, listDevices() {}, startMeter() {} });
+        let page = lobby(view("C1"));
+        screen.startPreview.call(page);
+        screen.startPreview.call(page);
+        assert.equal(allow.length, 1, "asked once");
+        screen.stopPreview.call(page);
+        await press();
+        off("the screen left");
+        page = lobby(view("C1"));
+        screen.startPreview.call(page);
+        page.known = view("C1", { status: "ended" });
+        await press();
+        off("the lobby's call over");
+        page = lobby(view("C1"));
+        screen.startPreview.call(page);
+        await press();
+        assert.equal(page.preview && page.preview.stopped, 0, "a preview still wanted stays on");
+        screen.stopPreview.call(page);
+        off("the preview stopped");
+        page = Object.assign(lobby(view("C1")), { stopPreview: screen.stopPreview });
+        screen.startPreview.call(page);
+        await press();
+        const over = moqui.qvtComponents["m-call"].watch["known.status"];
+        over.call(page, "active");
+        assert.equal(page.preview && page.preview.stopped, 0, "a call that goes on keeps its preview");
+        over.call(page, "ended");
+        off("the lobby's call over with the preview on");
+        const guest = moqui.qvtComponents["m-call-guest"];
+        page = { video: true, phase: "lobby", preview: null };
+        guest.methods.startPreview.call(page);
+        guest.beforeUnmount.call(page);
+        await press();
+        off("the guest's page left");
+        assert.equal(page.preview, null);
+    } finally {
+        media.getUserMedia = prior.ask;
+        media.getDisplayMedia = prior.share;
+        Object.assign(call, { pc: prior.pc, cameraTx: prior.cameraTx, prepareKeys: prior.prepareKeys, connect: prior.connect, screenStream: null });
+        reset();
+        state.stage = { kind: null, callLegId: null, requests: [] };
+    }
 });

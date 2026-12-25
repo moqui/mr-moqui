@@ -478,7 +478,16 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
             _ => {}
         }
     }
-    let name = extended.or(plain).unwrap_or_default();
+    Some(file_name(&extended.or(plain).unwrap_or_default()))
+}
+
+/// The most bytes of a [`file_name`]: a file system takes 255, a `.part` or a number beside it included.
+const NAME_MAX: usize = 200;
+
+/// `name`, a server's or a page's, as a plain name to save a file under, with no directory in it; `download` when
+/// nothing is left of it. A run of white space is one, so a long one does not put the extension out of sight.
+#[must_use]
+pub fn file_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or("");
     // a name any desktop can save: no characters Windows refuses, no leading dot, no trailing dot or space; no
     // character that reorders or hides what follows it, as a right-to-left override makes `invoice\u{202E}fdp.exe`
@@ -493,17 +502,48 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
             }
         })
         .collect();
+    let mut space = false;
+    let name: String = name
+        .chars()
+        .filter(|c| {
+            let again = space && c.is_whitespace();
+            space = c.is_whitespace();
+            !again
+        })
+        .collect();
     let name = name.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
     let numbered = stem.len() == 4
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
         && stem.ends_with(|c: char| c.is_ascii_digit());
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered;
-    Some(match (name.is_empty(), reserved) {
+    match (name.is_empty(), reserved) {
         (true, _) => "download".to_string(),
         (false, true) => format!("_{name}"),
-        (false, false) => name.to_string(),
-    })
+        (false, false) => clipped_name(name),
+    }
+}
+
+/// `name` in at most [`NAME_MAX`] bytes, its extension kept.
+fn clipped_name(name: &str) -> String {
+    if name.len() <= NAME_MAX {
+        return name.to_string();
+    }
+    let (stem, extension) = name
+        .rsplit_once('.')
+        .filter(|(_, extension)| extension.len() <= 16)
+        .unwrap_or((name, ""));
+    let dot = usize::from(!extension.is_empty());
+    let mut end = stem.len().min(NAME_MAX - extension.len() - dot);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    let stem = stem[..end].trim_end();
+    if extension.is_empty() {
+        stem.to_string()
+    } else {
+        format!("{stem}.{extension}")
+    }
 }
 
 /// `%XX` decoded as UTF-8, lossy.

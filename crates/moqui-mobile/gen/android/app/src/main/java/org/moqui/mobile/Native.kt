@@ -34,6 +34,12 @@ object Native {
     @JvmStatic external fun init(context: Context, dataDir: String): Boolean
     @JvmStatic external fun pushToken(dataDir: String, token: String)
     @JvmStatic external fun decline(dataDir: String, callSessionId: String, account: String): String?
+    /** The person tapped the page ([MainActivity.dispatchTouchEvent]): it may save one file with no question. */
+    @JvmStatic external fun pageTapped()
+    /** The page went with its renderer: whether it had a call, which [leaveLost] then leaves. */
+    @JvmStatic external fun rendererGone(): Boolean
+    /** Leave the calls of the page that went, on their account's server: what happened. */
+    @JvmStatic external fun leaveLost(dataDir: String): String?
     @JvmStatic external fun ringAccount(dataDir: String, pushId: String): String?
     @JvmStatic external fun callLink(callSessionId: String, account: String, video: Boolean, hangUp: Boolean): String?
     @JvmStatic external fun hangUp(callSessionId: String)
@@ -146,6 +152,16 @@ object Native {
             vaultLock()
         } catch (err: Throwable) {
             Log.e(TAG, "The vault was not locked", err)
+        }
+    }
+
+    /** [pageTapped], once the library is loaded. */
+    fun pageTappedSafe() {
+        if (ready != true) return
+        try {
+            pageTapped()
+        } catch (err: Throwable) {
+            Log.w(TAG, "A tap was not told", err)
         }
     }
 

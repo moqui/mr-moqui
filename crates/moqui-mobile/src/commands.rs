@@ -540,7 +540,8 @@ pub(crate) fn call_audio_route(
 
 /// The shell's call `callSessionId` is in `state` ([`CALL_STATES`]): the native call (the Telecom call, the foreground
 /// service, the showing over the lock screen) is kept while the page has the call and ended after. The shell's only
-/// (it owns the calls); the native code acts only on a call it answered.
+/// (it owns the calls); the native code acts only on a call it answered. `leg` (with `joined`) is the page's leg in it,
+/// which the host leaves when the page's renderer goes.
 #[tauri::command(async)]
 pub(crate) fn call_state(
     app: AppHandle,
@@ -549,6 +550,7 @@ pub(crate) fn call_state(
     call_session_id: String,
     state: String,
     name: Option<String>,
+    leg: Option<String>,
 ) -> Result<(), String> {
     let host = host(&app)?;
     // the check and the telling under one lock with the page's end, so a joined of a page going is told before its end
@@ -563,6 +565,8 @@ pub(crate) fn call_state(
         .ok_or("Not a call state")?;
     // the call's name for a car or a watch (with joined): the room, or the other people
     let name = call_name(name.as_deref());
+    let account = host.signed_in();
+    moqui_lib::sync::lock(&host.legs).said(id, state, leg.as_deref(), account);
     #[cfg(target_os = "android")]
     crate::android::page_call_state(id, state, &name)?;
     #[cfg(not(target_os = "android"))]

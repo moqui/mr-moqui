@@ -262,6 +262,55 @@
         remove: (key) => ask("draft_remove", { key: String(key || "") }),
         saveFile: (file, name) => base64Of(file).then((data) => ask("file_save", { name: String(name || (file && file.name) || "file"), data }))
     });
+    // ---- downloads (src/download.rs, docs/ui/Mobile-Client.md "Downloads"): the WebView saves nothing itself ----
+    const pageAsk = shell ? shellAsk : ask;
+    const PART = 3 * 1024 * 1024;
+    // a file the page made, in parts, to the phone's Downloads (MoquiLib saveBlob, and a link to a blob below)
+    const saveFile = async ({ name, blob }) => {
+        let id = null;
+        for (let at = 0; at === 0 || at < blob.size; at += PART) {
+            const data = blob.size ? await base64Of(blob.slice(at, at + PART)) : "";
+            id = await pageAsk("download_blob", { part: { id, name: String(name || ""), kind: blob.type || null, data, end: at + PART >= blob.size } });
+        }
+    };
+    // the blobs behind the page's blob: URLs, which the shell's policy lets no fetch read; a page often revokes one
+    // right after its click
+    const blobs = new Map();
+    const makeUrl = URL.createObjectURL.bind(URL);
+    const dropUrl = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (of) => {
+        const url = makeUrl(of);
+        if (of instanceof Blob) blobs.set(url, of);
+        return url;
+    };
+    URL.revokeObjectURL = (url) => { blobs.delete(String(url)); dropUrl(url); };
+    const dataBlob = (url) => {
+        const [, kind, coded, body] = /^data:([^,]*?)(;base64)?,([^]*)$/i.exec(url);
+        return new Blob([coded ? fromBase64(decodeURIComponent(body)) : decodeURIComponent(body)], { type: kind });
+    };
+    // follow a link with `download`: whether the host saves it (one to another site is the WebView's)
+    const saveLink = (link) => {
+        const url = new URL(link.href, location.href);
+        let saving;
+        if (blobs.has(link.href)) saving = saveFile({ name: link.download, blob: blobs.get(link.href) });
+        else if (url.protocol === "data:") saving = Promise.resolve().then(() => saveFile({ name: link.download, blob: dataBlob(link.href) }));
+        else if (url.origin === location.origin) saving = pageAsk("download_url", { url: url.pathname + url.search, name: link.download || null });
+        else return false;
+        saving.catch((err) => console.info("moqui-mobile: a download was not saved", err));
+        return true;
+    };
+    const savable = (link) => link instanceof HTMLAnchorElement && link.hasAttribute("download") && !!link.href;
+    window.addEventListener("click", (event) => {
+        if (event.defaultPrevented) return;
+        const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
+        if (savable(link) && saveLink(link)) event.preventDefault();
+    });
+    // a click by script on a link that is not in the page reaches no listener of the page's
+    const clickLink = HTMLElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+        if (this.isConnected || !savable(this) || !saveLink(this)) clickLink.call(this);
+    };
+
     // the shell's notifications carry its nonce, so the host shows them as the app's; a server page's title names its
     // server (commands.rs notification_title, SEC-CLI-119)
     const notify = (options) => {
@@ -426,7 +475,7 @@
         // hosts the account's server publishes, so the app asks the host for bounded ranges (full speed) for it
         const mediaRelay = (url) => "/__moqui-app/media?url=" + encodeURIComponent(String(url || ""));
         // pushDelivers: the chat's notifications come by FCM, not from the page's socket (plans/archive/Comms-Messaging.md §7.2 rule 7)
-        window.moquiDesktop = Object.freeze({ socket, outbox, drafts, vault, notify, windowSeen, media, mediaRelay, links, pushDelivers: true, location,
+        window.moquiDesktop = Object.freeze({ socket, outbox, drafts, saveFile, vault, notify, windowSeen, media, mediaRelay, links, pushDelivers: true, location,
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),
@@ -476,7 +525,7 @@
         return;
     }
     window.moquiDesktop = Object.freeze({
-        socket, drafts, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
+        socket, drafts, saveFile, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
         // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5)
         notifyClear: (tag, upTo) => invoke("notify_clear", { tag: String(tag || ""), upTo: Number(upTo) > 0 ? Math.floor(Number(upTo)) : null }),
         // the account view's notification check (§7.6): the phone's state, a fix of one item, a test through the server;
@@ -553,8 +602,9 @@
             speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
         }),
         // the shell's call joined or over (WebrootCall.js): the phone's native call (MT2) is kept while it lasts
-        callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
-            name: name ? String(name) : null })
+        // (leg, with joined: the page's own, which the app leaves for a page whose renderer went)
+        callState: (callSessionId, state, name, leg) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
+            name: name ? String(name) : null, leg: leg ? String(leg) : null })
             .catch((err) => console.info("The call state was not told to the app", err)),
         // the call's microphone (WebrootCall.js hostStatus, plans/archive/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
         // the call's notification shows Mute or Unmute by it
