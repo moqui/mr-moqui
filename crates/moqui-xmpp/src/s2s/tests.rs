@@ -802,3 +802,25 @@ async fn the_domains_served_change_while_it_runs() {
     a.s2s.set_domains(Vec::new());
     assert_eq!(a.s2s.primary(), "c.example");
 }
+
+/// The senders of what is not returned are counted by server, and told of in one log line each few minutes.
+#[test]
+fn what_is_not_returned_is_logged_now_and_then_with_its_count() {
+    let mut unreturned = super::Unreturned::default();
+    let now = std::time::Instant::now();
+    assert_eq!(unreturned.count("a.example", now), Some(1));
+    for _ in 0..5 {
+        assert_eq!(unreturned.count("a.example", now), None);
+    }
+    assert_eq!(
+        unreturned.count("b.example", now),
+        Some(1),
+        "another server has its own line"
+    );
+    let later = now + super::UNRETURNED_LOG_EVERY;
+    assert_eq!(unreturned.count("a.example", later), Some(6));
+    for n in 0..2 * super::UNRETURNED_DOMAINS {
+        unreturned.count(&format!("s{n}.example"), later);
+    }
+    assert!(unreturned.0.len() <= super::UNRETURNED_DOMAINS + 1);
+}

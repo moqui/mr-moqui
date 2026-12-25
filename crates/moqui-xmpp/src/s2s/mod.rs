@@ -40,7 +40,7 @@ use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use minidom::Element;
 use moqui_lib::sync::lock;
@@ -149,6 +149,35 @@ const RETURNED_OF_ONE: usize = pool::QUEUE / 4;
 /// How many stanzas of each remote domain wait to be returned.
 type Returning = Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
 
+/// How often one domain's stanzas that were not returned to their senders are logged.
+const UNRETURNED_LOG_EVERY: Duration = Duration::from_secs(300);
+/// The domains whose stanzas were not returned that are kept to be logged one by one; the others are logged together.
+const UNRETURNED_DOMAINS: usize = 1_000;
+
+/// The stanzas whose senders were not told that they did not go, by domain (empty: of the domains past
+/// [`UNRETURNED_DOMAINS`]): how many since the last log line, and when that was.
+#[derive(Default)]
+struct Unreturned(std::collections::HashMap<String, (u64, Option<Instant>)>);
+
+impl Unreturned {
+    /// Count one of `domain` at `now`; how many to log now, with this one.
+    fn count(&mut self, domain: &str, now: Instant) -> Option<u64> {
+        let due = |logged: &Option<Instant>| {
+            logged.is_none_or(|at| now.saturating_duration_since(at) >= UNRETURNED_LOG_EVERY)
+        };
+        if self.0.len() >= UNRETURNED_DOMAINS && !self.0.contains_key(domain) {
+            self.0.retain(|_, (count, logged)| *count > 0 || !due(logged));
+        }
+        let known = self.0.len() < UNRETURNED_DOMAINS || self.0.contains_key(domain);
+        let (count, logged) = self.0.entry(if known { domain } else { "" }.to_string()).or_default();
+        *count += 1;
+        due(logged).then(|| {
+            *logged = Some(now);
+            std::mem::take(count)
+        })
+    }
+}
+
 /// Federation on one node: the settings, the TLS, the outbound streams and the limits every stream shares.
 pub struct S2s {
     config: S2sConfig,
@@ -159,6 +188,7 @@ pub struct S2s {
     /// The errors of stanzas that could not go, on their way to the router ([`hand_back`]).
     returned: mpsc::Sender<(String, Element)>,
     returning: Returning,
+    unreturned: std::sync::Mutex<Unreturned>,
     resolver: Arc<dyn resolve::Resolver>,
     connector: Arc<dyn Connector>,
     pub limits: limits::Limits,
@@ -203,6 +233,7 @@ impl S2s {
             router,
             returned,
             returning,
+            unreturned: std::sync::Mutex::default(),
             resolver,
             connector,
             pool: pool::Pool::default(),
@@ -332,7 +363,8 @@ impl S2s {
 
     /// Return `stanza`, which could not go to `domain`, to its sender as a stanza error (RFC 6120 §8.3.3), unless it
     /// is an error or a result itself, or a presence, whose sender nobody tells: an iq's error to the request that waits
-    /// for it at once, a message's in its turn ([`hand_back`]), one domain's in at most [`RETURNED_OF_ONE`] places.
+    /// for it at once, a message's in its turn ([`hand_back`]), one domain's in at most [`RETURNED_OF_ONE`] places; past
+    /// those the sender is not told, which the log says.
     pub(crate) fn bounce(&self, domain: &str, stanza: &Element, condition: &str) {
         let kind = attr(stanza, "type");
         if kind == "error" || stanza.name() == "presence" || (stanza.name() == "iq" && kind == "result") {
@@ -358,7 +390,14 @@ impl S2s {
             has_place
         };
         if !waiting {
-            tracing::debug!("XMPP s2s: too many stanzas come back: one to {domain} is not returned to its sender");
+            let count = lock(&self.unreturned).count(domain, Instant::now());
+            if let Some(count) = count {
+                tracing::warn!(
+                    "XMPP s2s: {domain} is not reached and too many stanzas come back: the senders of {count} to it are not \
+                     told (logged at most every {} minutes for a server)",
+                    UNRETURNED_LOG_EVERY.as_secs() / 60
+                );
+            }
         }
     }
 }
