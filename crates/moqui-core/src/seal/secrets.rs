@@ -1052,9 +1052,12 @@ pub struct Listed {
     /// The generation `seal.json` names, where the row is of an earlier one and is refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded: Option<u64>,
+    /// `seal.json` names `generation`, and the database holds no row of it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
-/// The stored secrets' names, kinds and generations, by name.
+/// The stored secrets' names, kinds and generations, by name, with those whose rows are gone from the database.
 ///
 /// # Errors
 ///
@@ -1070,6 +1073,7 @@ pub fn list_from(keeper: &Keeper, facade: Option<&EntityFacade>) -> Result<Vec<L
                 kind: "bootstrap",
                 generation,
                 recorded: None,
+                missing: false,
             },
         );
     }
@@ -1077,9 +1081,11 @@ pub fn list_from(keeper: &Keeper, facade: Option<&EntityFacade>) -> Result<Vec<L
         let keys = keeper.secret_value_key()?;
         let recorded = keeper.secret_generations();
         let rows = read_rows(facade, || facade.find(ENTITY)?.list())?;
+        let mut gone = recorded.clone();
         for row in rows.iter() {
             let (name, generation) = (field(row, "secretName"), generation_of(row));
             note_name(&name);
+            gone.remove(&name);
             let recorded = recorded.get(&name).copied().filter(|recorded| generation < *recorded);
             if recorded.is_none() && matches!(open_row(&keys, row), Ok(None)) {
                 continue;
@@ -1091,6 +1097,19 @@ pub fn list_from(keeper: &Keeper, facade: Option<&EntityFacade>) -> Result<Vec<L
                     kind: "value",
                     generation,
                     recorded,
+                    missing: false,
+                },
+            );
+        }
+        for (name, generation) in gone {
+            out.insert(
+                name.clone(),
+                Listed {
+                    name,
+                    kind: "value",
+                    generation,
+                    recorded: None,
+                    missing: true,
                 },
             );
         }

@@ -196,6 +196,12 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                     listed["kind"].as_str().unwrap_or_default(),
                     listed["generation"]
                 );
+                if listed["missing"] == Value::Bool(true) {
+                    println!(
+                        "    missing: seal.json names this generation, and the database has no row of it. Put it again, or \
+                         restore the database from a backup"
+                    );
+                }
                 if let Some(recorded) = listed["recorded"].as_u64() {
                     println!(
                         "    not used: seal.json names generation {recorded}. Put it again, or after a restored backup take \

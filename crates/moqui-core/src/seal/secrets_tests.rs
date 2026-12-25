@@ -100,7 +100,8 @@ fn a_secret_value_is_sealed_under_its_name_and_generation_and_a_moved_row_does_n
         name: "ops-token".to_string(),
         kind: "value",
         generation: 2,
-        recorded: None
+        recorded: None,
+        missing: false
     }));
     assert!(remove_from(&again, Some(&facade), "ops-token").unwrap());
     assert!(read_from(&again, &facade, "ops-token").unwrap().is_none());
@@ -415,6 +416,9 @@ fn a_generated_secret_is_made_again_above_the_generation_the_seal_names() {
     let first = crate::testing::open();
     let made = row_or_create(&keeper, &first, name, || random_secret().unwrap()).unwrap();
     let clean = crate::testing::open();
+    let listed = list_from(&keeper, Some(&clean)).unwrap();
+    let gone = listed.iter().find(|one| one.name == name).unwrap();
+    assert!(gone.missing && gone.generation == 1, "recorded, and no row");
     let again = row_or_create(&keeper, &clean, name, || random_secret().unwrap()).unwrap();
     assert_ne!(made, again);
     assert_eq!(generation_of(&row(&clean, name).unwrap()), 2);

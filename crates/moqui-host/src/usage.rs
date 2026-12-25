@@ -1048,7 +1048,8 @@ moqui operator <command> [--socket PATH | --files]
                              is read with echo off, from standard input, or from PATH, and is never printed.
                              A new entity-facade@crypt-pass needs --force; the old one becomes crypt-pass-old
     secret list              The kept secrets' names, kinds (bootstrap or value) and generations, and which of them
-                             the server does not use, as the database holds an earlier one than seal.json names
+                             the server does not use, as the database holds an earlier one than seal.json names, or
+                             none at all
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
     secret accept NAME|all   After you restored the database from a backup: use the secret it holds, or every one,
                              though seal.json names a later generation. On a cluster run it on one member. With the
