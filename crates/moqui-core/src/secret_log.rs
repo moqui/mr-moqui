@@ -606,12 +606,12 @@ pub fn retention_days() -> u64 {
 }
 
 /// Delete the log's rows older than [`retention_days`] (the daily job `purge_SecretAccessLog_daily`), each chunk in a
-/// transaction of its own, so one that fails leaves its rows for the next run. The log is create-only: nothing else
-/// deletes from it. Returns the rows deleted.
+/// transaction of its own, so one that fails leaves its rows for the next run and the others go. The log is create-only:
+/// nothing else deletes from it. Returns the rows deleted.
 ///
 /// # Errors
 ///
-/// The rows could not be read.
+/// The rows could not be read, or a chunk failed: the rows of the other chunks stay deleted.
 pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
     let days = retention_days();
     if days == 0 {
@@ -629,6 +629,12 @@ pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
             crate::user::stamp_value(cutoff),
         ))
         .purge_create_only(None)?;
+    if purged.failed_chunks > 0 {
+        return Err(Error::new(format!(
+            "{} chunks of {ENTITY} were not purged and are left for the next run; {} rows were deleted",
+            purged.failed_chunks, purged.deleted
+        )));
+    }
     Ok(u64::try_from(purged.deleted).unwrap_or(0))
 }
 
