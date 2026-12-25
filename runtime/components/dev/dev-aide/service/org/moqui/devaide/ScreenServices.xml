@@ -78,7 +78,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="remove" noun="Screen" type="rust" location="dev_aide::screens::remove_screen" allow-remote="false">
-        <description>A screen's file and its directory of subscreens, refused naming what references it unless confirm; audited.</description>
+        <description>A screen's file and its directory of subscreens, a link of either name as the link alone. Unless
+            confirm it is refused, naming what references it and the files that no commit has as they are; audited.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="path" required="true"/>

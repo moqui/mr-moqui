@@ -30,7 +30,7 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use crate::confine::Resolved;
-use crate::roots::{self, Root};
+use crate::roots::{self, Root, RootKind};
 use crate::site;
 use crate::tier::Tier;
 use crate::workspace::{json_value, text, Context};
@@ -295,6 +295,45 @@ impl ScreenFiles {
         Ok(Self { file, directory })
     }
 
+    /// The files of the two paths that no commit has as they are: changed, never added, or ignored, and every one of a root
+    /// that git does not keep. A link counts as the one file it is.
+    fn in_no_commit(&self, context: &Context, root: &Root) -> Result<Vec<String>, LibError> {
+        let own = |resolved: &Resolved| {
+            let entry = resolved.entry.strip_prefix(&root.path);
+            entry.map_or_else(
+                |_| resolved.relative.clone(),
+                |own| own.to_string_lossy().replace('\\', "/"),
+            )
+        };
+        if root.kind == RootKind::Git {
+            let (file, directory) = (own(&self.file), own(&self.directory));
+            let args = ["--untracked-files=all", "--ignored=matching", "--", &file, &directory];
+            let status = context.git().status(&root.path, &args)?;
+            return Ok(status.entries.into_iter().map(|entry| entry.path).collect());
+        }
+        let mut found = Vec::new();
+        let mut left = vec![self.file.entry.clone(), self.directory.entry.clone()];
+        while let Some(path) = left.pop() {
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {
+                    let entries = std::fs::read_dir(&path).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+                    let entries =
+                        entries.map_err(|err| LibError::new(format!("{}: {err}", self.directory.relative)))?;
+                    left.extend(entries.iter().map(std::fs::DirEntry::path));
+                }
+                Ok(_) => found.push(
+                    path.strip_prefix(&root.path)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                ),
+                Err(_) => {}
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
     /// The directory of the subscreens, where there is one.
     fn subscreens(&self) -> Option<&Resolved> {
         Some(&self.directory).filter(|directory| directory.path.is_dir())
@@ -333,20 +372,34 @@ fn remove_screen(
     let refs = screen_refs(&context, &location)?;
     let mut out = Parameters::new();
     out.insert("refs".into(), json_value(&refs));
-    if !refs.is_empty() && text(parameters, "confirm") != "true" {
-        let named: Vec<String> = refs
-            .iter()
-            .take(5)
-            .map(|entry| format!("{}:{}", entry["path"].as_str().unwrap_or_default(), entry["line"]))
-            .collect();
-        let with = subscreens.map_or(String::new(), |directory| format!(" (with {}/)", directory.relative));
-        return Err(LibError::new(format!(
-            "{}{with} is used by {} ({}{}): confirm to remove it anyway",
-            resolved.relative,
-            refs.len(),
-            named.join(", "),
-            if refs.len() > 5 { ", …" } else { "" }
-        )));
+    if text(parameters, "confirm") != "true" {
+        let some = |named: &mut dyn Iterator<Item = String>, count: usize| {
+            let named: Vec<String> = named.take(5).collect();
+            format!("{count} ({}{})", named.join(", "), if count > 5 { ", …" } else { "" })
+        };
+        let mut why = Vec::new();
+        if !refs.is_empty() {
+            let mut named = refs
+                .iter()
+                .map(|entry| format!("{}:{}", entry["path"].as_str().unwrap_or_default(), entry["line"]));
+            why.push(format!("is used by {}", some(&mut named, refs.len())));
+        }
+        let lost = files.in_no_commit(&context, root)?;
+        if !lost.is_empty() {
+            let count = lost.len();
+            why.push(format!(
+                "would go for good with files that no commit has as they are: {}",
+                some(&mut lost.into_iter(), count)
+            ));
+        }
+        if !why.is_empty() {
+            let with = subscreens.map_or(String::new(), |directory| format!(" (with {}/)", directory.relative));
+            return Err(LibError::new(format!(
+                "{}{with} {}: confirm to remove it anyway",
+                resolved.relative,
+                why.join(", and ")
+            )));
+        }
     }
     let before = std::fs::read(&resolved.path)
         .ok()

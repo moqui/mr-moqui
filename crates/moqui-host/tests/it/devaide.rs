@@ -2510,19 +2510,39 @@ fn the_screen_tree_orders_moves_and_removes() {
         .contains("not moved or deleted whole"));
     assert!(site.join("screen/Site/Child.xml").is_file() && site.join("screen/Site/Child/Deep.xml").is_file());
     std::fs::remove_dir_all(site.join("screen/Site/Child/lib")).unwrap();
-    let removed = call(
+    // unless it is confirmed, the files that no commit has are named
+    let refused = call(
         &factory,
         "john.doe",
         &format!("{SCREENS}remove#Screen"),
-        &[
-            ("rootId", "my-site"),
-            ("path", "screen/Site/Child.xml"),
-            ("confirm", "true"),
-        ],
+        &[("rootId", "my-site"), ("path", "screen/Site/Child.xml")],
     )
-    .unwrap();
+    .unwrap_err();
+    assert!(
+        refused.contains("no commit has") && refused.contains("screen/Site/Child/Deep.xml"),
+        "{refused}"
+    );
+    let removed = remove("screen/Site/Child.xml").unwrap();
     assert_eq!(text(&removed, "directory"), "screen/Site/Child");
     assert!(!site.join("screen/Site/Child.xml").exists() && !site.join("screen/Site/Child").exists());
+    // a directory that is a link moves and goes as the link, and what it leads to stays
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(site.join("shared")).unwrap();
+        std::fs::write(site.join("shared/Kept.xml"), leaf).unwrap();
+        std::fs::write(site.join("screen/Site/Linked.xml"), leaf).unwrap();
+        std::os::unix::fs::symlink("../../shared", site.join("screen/Site/Linked")).unwrap();
+        let parameters = [
+            ("rootId", "my-site"),
+            ("path", "screen/Site/Linked.xml"),
+            ("to", "screen/Site/Led.xml"),
+        ];
+        call(&factory, "john.doe", &format!("{SCREENS}move#Screen"), &parameters).unwrap();
+        let led = site.join("screen/Site/Led");
+        assert!(led.is_symlink() && !site.join("screen/Site/Linked").is_symlink());
+        remove("screen/Site/Led.xml").unwrap();
+        assert!(!led.is_symlink() && site.join("shared/Kept.xml").is_file());
+    }
 
     // an upstream parent: the default in the site's screen-extend of it
     update(&[
