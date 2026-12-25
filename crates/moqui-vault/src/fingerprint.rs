@@ -181,6 +181,15 @@ impl KeyCheck {
         Ok(())
     }
 
+    /// The lease key `checker` checked with this row, none when it is a check of a person's key.
+    pub fn lease_key(&self, checker: &VerifyingKey) -> Result<Option<VerifyingKey>, Error> {
+        self.signed_by(checker)?;
+        if !self.is_lease_key() {
+            return Ok(None);
+        }
+        VerifyingKey::from_bytes(&self.checked_verify).map(Some)
+    }
+
     /// Whether `checker` signed this row, a check of a personal key or of the lease key.
     pub fn signed_by(&self, checker: &VerifyingKey) -> Result<(), Error> {
         checker.verify(Statement::KeyCheck, &refs(&self.signed_parts()), &self.signature)

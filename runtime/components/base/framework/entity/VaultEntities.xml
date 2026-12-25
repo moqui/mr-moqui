@@ -142,6 +142,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="vaultId" type="id"/>
         <field name="itemKeyWrapEnumId" type="id"/>
         <field name="wrappedItemKey" type="text-long"/>
+        <field name="depositSignature" type="text-medium"><description>VwDeposit only: the server's lease key over the
+            item, its label and the wrapped item key, by which a member's client knows that the server deposited
+            it</description></field>
         <field name="keyVersion" type="number-integer"/>
         <field name="itemKeyVersion" type="number-integer"><description>The key version the item key was made at; a
             rotation rewraps the item key (keyVersion) and leaves this, so the item's first write after a key-version
@@ -214,6 +217,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="wrappedItemKey" type="text-long"/>
         <field name="keyVersion" type="number-integer"/>
         <field name="bodyCipher" type="text-very-long"/>
+        <field name="depositSignature" type="text-medium"><description>As VaultItem's</description></field>
         <field name="vaultItemTypeId" type="id"/>
         <field name="bindingKey" type="text-medium"/>
         <field name="itemName" type="text-medium"/>

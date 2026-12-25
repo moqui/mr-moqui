@@ -28,7 +28,7 @@ use crate::keys::Key32;
 use crate::names::{refs, ItemLabel, Names, Purpose};
 use crate::personal::{self, PersonalKey, PersonalPublic};
 use crate::rng::Rng;
-use crate::sign::{Statement, VerifyingKey, SIGNATURE_LEN};
+use crate::sign::{SigningKey, Statement, VerifyingKey, SIGNATURE_LEN};
 use crate::Error;
 
 const GENERATED_INFO: &[u8] = b"moqui-vault generated key";
@@ -523,6 +523,37 @@ pub fn wrap_item_key_to_deposit(
         &[],
         item_key.as_bytes(),
         rng,
+    )
+}
+
+/// What the server signs of a deposit with its lease key: the vault, the item, the key version and the label, and the
+/// wrapped item key's hash. The deposit key's public half is in the clear, so whoever writes the vault's rows could wrap
+/// a key to it; only the server's lease key makes this signature. The body is not in it: only the wrapped item key
+/// opens it, and a genuine one is known to the server alone.
+fn deposited_parts(item: ItemRef, wrapped: &[u8]) -> Vec<Vec<u8>> {
+    let mut parts = item.names(Purpose::DepositItemKey).parts(&[]);
+    parts.push(Sha256::digest(wrapped).to_vec());
+    parts
+}
+
+/// The server's signature over an item key it wrapped to the deposit key.
+pub fn sign_deposited(lease_key: &SigningKey, item: ItemRef, wrapped: &[u8]) -> Vec<u8> {
+    lease_key
+        .sign(Statement::DepositedItem, &refs(&deposited_parts(item, wrapped)))
+        .to_vec()
+}
+
+/// A client's check that the server with `lease_key` deposited this item key.
+pub fn verify_deposited(
+    lease_key: &VerifyingKey,
+    item: ItemRef,
+    wrapped: &[u8],
+    signature: &[u8],
+) -> Result<(), Error> {
+    lease_key.verify(
+        Statement::DepositedItem,
+        &refs(&deposited_parts(item, wrapped)),
+        signature,
     )
 }
 

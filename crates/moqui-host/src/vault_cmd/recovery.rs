@@ -245,17 +245,18 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
                 name => json!({ "item_type": text(item, "vaultItemTypeId"), "binding": text(item, "bindingKey"), "name": name }),
             };
             json!({ "item_id": item["vaultItemId"], "wrapped_item_key": item["wrappedItemKey"], "label": label,
-                    "deposited": text(item, "itemKeyWrapEnumId") == "VwDeposit" })
+                    "deposited": text(item, "itemKeyWrapEnumId") == "VwDeposit", "deposit_signature": item["depositSignature"] })
         })
         .collect();
     let operational = text(&vault["vault"], "vaultKindEnumId") == "VkOperational";
     let recovery = recovery_keys_arg(&chosen);
+    let lease_key = remote.get("/vaults/leaseKey", &[])?;
     let rotated = client
         .call(
             "vault_rotate",
             json!({ "entries": vault["entries"], "members": members, "items": rows, "operational": operational,
                     "key_checks": key_checks, "recovery_keys": recovery, "header_cipher": vault["vault"]["headerCipher"],
-                    "deposit_wrapped_private": vault["depositWrappedPrivate"] }),
+                    "deposit_wrapped_private": vault["depositWrappedPrivate"], "lease_key": lease_key["leaseKey"] }),
         )
         .map_err(vault_err)?;
     remote.post(
@@ -269,6 +270,17 @@ fn replace(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
         "Recovery key {key} replaces {} in {vault_id}; the vault key was rotated.",
         shown(&old)
     );
+    for item in rotated["unproved"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let why = match text(item, "origin").as_str() {
+            "refuted" => "the server's lease key, which you checked, did not sign it",
+            _ => "you have not checked the server's lease key",
+        };
+        println!(
+            "Taken in without proof that the server deposited it: item {} ({why}). Check its value at its source before \
+             you approve a lease of it.",
+            shown(&text(item, "item_id"))
+        );
+    }
     Ok(())
 }
 

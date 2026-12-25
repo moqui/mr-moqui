@@ -272,6 +272,88 @@ fn an_items_revision_is_in_its_body_and_an_older_copy_is_refused() {
     assert_eq!(call(&mut s.alice, &mut rng, older).unwrap()["revision"], json!(2));
 }
 
+/// A deposited item says where it came from by the server's lease key: proved to a person who checked that key, told as
+/// not proved to one who has not, and taken in against a checked key only on their word; a removal waits on none.
+#[test]
+fn a_deposit_is_proved_by_the_lease_key_its_person_checked() {
+    let mut rng = TestRng::new("ops-deposit-origin");
+    let mut s = shared(&mut rng);
+    let label = json!({ "item_type": "login", "binding": "AppInstance:1:redis", "name": "redis" });
+    let made = call(
+        &mut s.alice,
+        &mut rng,
+        json!({ "op": "deposit_key_new", "vault_id": "v", "key_version": 1 }),
+    )
+    .unwrap();
+    let hex_of = |name: &str| unhex(made["deposit"][name].as_str().unwrap()).unwrap();
+    let deposit = vault::DepositPublic {
+        vault_id: "v".to_string(),
+        key_version: 1,
+        public: crate::hpke::PublicKey::from_bytes(&hex_of("public")).unwrap(),
+        signer_user_id: "alice".to_string(),
+        signer_key_id: "pk-alice".to_string(),
+        signature: hex_of("signature"),
+    };
+    let item = ItemRef {
+        vault_id: "v",
+        item_id: "d",
+        key_version: 1,
+        label: Some(crate::names::ItemLabel {
+            item_type: "login",
+            binding: "AppInstance:1:redis",
+            name: "redis",
+        }),
+    };
+    let alice = public_of(&s.alice_made, "public").unwrap().verify;
+    let item_key = vault::new_item_key(&mut rng);
+    let wrapped = vault::wrap_item_key_to_deposit(&deposit, &alice, &item_key, item, &mut rng).unwrap();
+    let (server, other) = (SigningKey::random(&mut rng), SigningKey::random(&mut rng));
+    let key_of = |key: &SigningKey| hex(key.verifying_key().as_bytes());
+    let check = call(
+        &mut s.alice,
+        &mut rng,
+        json!({ "op": "key_check_make", "lease_key": key_of(&server), "checked_at": 1,
+                "fingerprint": fingerprint::lease_key(&server.verifying_key()) }),
+    )
+    .unwrap();
+    let genuine = hex(&vault::sign_deposited(&server, item, &wrapped));
+    let forged = hex(&vault::sign_deposited(&other, item, &wrapped));
+    let adopt = |signature: &str, lease_key: &str, checks: Value, take: bool| {
+        json!({ "op": "deposit_adopt", "vault_id": "v", "item_id": "d", "key_version": 1, "label": label,
+                "deposit_wrapped_private": made["wrapped_private"], "wrapped_item_key": hex(&wrapped),
+                "deposit_signature": signature, "lease_key": lease_key, "key_checks": checks, "take_unproved": take })
+    };
+    let mut origin = |request: Value| {
+        call(&mut s.alice, &mut rng, request).map(|answer| answer["origin"].as_str().unwrap().to_string())
+    };
+    let refused = Err(format!("refused: {UNPROVED_DEPOSIT}"));
+    let stated = key_of(&server);
+    assert_eq!(
+        origin(adopt(&genuine, &stated, json!([check]), false)).unwrap(),
+        "proved"
+    );
+    // a deposit from before the server's lease key changed is proved by the check of the key before
+    assert_eq!(
+        origin(adopt(&genuine, &key_of(&other), json!([check]), false)).unwrap(),
+        "proved"
+    );
+    assert_eq!(origin(adopt(&genuine, &stated, json!([]), false)).unwrap(), "unchecked");
+    assert_eq!(origin(adopt(&forged, &stated, json!([check]), false)), refused);
+    assert_eq!(origin(adopt("", &stated, json!([check]), false)), refused);
+    assert_eq!(
+        origin(adopt(&forged, &stated, json!([check]), true)).unwrap(),
+        "refuted"
+    );
+
+    let rotate = json!({ "op": "vault_rotate", "entries": [s.entry], "operational": true, "key_checks": [check],
+        "members": [{ "user_id": "alice", "role": "manage", "key_id": "pk-alice", "public": s.alice_made["public"] }],
+        "lease_key": stated, "deposit_wrapped_private": made["wrapped_private"],
+        "items": [{ "item_id": "d", "label": label, "wrapped_item_key": hex(&wrapped), "deposited": true,
+                    "deposit_signature": forged }] });
+    let rotated = call(&mut s.alice, &mut rng, rotate).unwrap();
+    assert_eq!(rotated["unproved"], json!([{ "item_id": "d", "origin": "refuted" }]));
+}
+
 #[test]
 fn a_lease_is_approved_only_under_a_checked_lease_key_and_its_time_limit() {
     let mut rng = TestRng::new("ops-lease");

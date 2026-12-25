@@ -123,6 +123,13 @@ the deposit key's private half and wrapping it by the vault key (`deposit_adopt`
 then. A removal never waits on one: its rotation takes every deposited item in on the way (`vault_rotate` with the old
 deposit key's wrapped private half).
 
+The deposit key's public half is no secret, so the server signs each deposit with its lease key (`depositSignature`, over
+the item, its label and the wrapped item key). A client that has a check of that key proves with it that the server made
+the deposit (`deposit_adopt` answers `origin` `proved`); one the checked key did not sign is refused until the user says
+to take it in anyway (`take_unproved`). A user who never compared the lease key is told that the origin is not proved
+(`unchecked`), and nothing is refused. A removal goes on in every case, and its rotation answers what it could not prove
+(`unproved`).
+
 ### Leases
 
 A lease is how the server uses operational items (§3.7):
@@ -243,7 +250,8 @@ provision's undo (`withdraw_item`) takes only a first revision, never a rotated 
 **Taking a deposit in.** `take#VaultDeposit` takes a member's client's rewrap of a deposited item's key from the deposit
 key to the vault key (`deposit_adopt`), at the vault's current key version, naming the revision it was made from; the
 body stays as it is. A vault's page in System › Vaults offers *Take in* for its deposited items: the vault worker loads
-as the lease dialog's does, the key passphrase opens the personal key there, and only the wrapped item keys come back.
+as the lease dialog's does, the key passphrase opens the personal key there, and only the wrapped item keys come back. The page says which items the server's lease
+key did not prove, and takes one that it did not sign in only when *Take in anyway* is set.
 
 Removing a member from an operational vault rotates the vault key, but the removed member may have kept item keys or
 values, so the removal's answer (`rotationOffer`) lists the vault's items: which the instance manager can rotate at
@@ -384,7 +392,7 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 | Passwords | Argon2id v1.3. The floor m=64 MiB, t=3, p=1 and the ceiling m=256 MiB, t=6, p=4 are refused below and above; the target starts at the floor, and a wrap under it opens and is wrapped again at the target. The parameters and a 16-byte salt are stored with each wrap |
 | Keys from keys | HKDF-SHA256. A recovery code or a generated key is 256 random bits as Crockford base32 in groups of four, so it needs no Argon2id |
 | Public-key wraps | HPKE (RFC 9180) base mode: the hybrid post-quantum KEM MLKEM768-X25519 (X-Wing, draft-ietf-hpke-pq, KEM id 0x647a), HKDF-SHA256, AES-256-GCM, single shot, `enc (1120 bytes) ‖ ciphertext`; a public key is 1216 bytes. A wrap recorded today is read later only by breaking both ML-KEM-768 and X25519. Keys and wraps of the X25519-only suite before it (to Dec 2026) are refused with an error naming them, with no migration |
-| Signatures | Ed25519, verified strictly, over a statement: `moqui-vault-signature/1`, its kind and its parts, length-prefixed. The kinds: member wrap, key version, deposit key, recovery key, recovery share, recovery session, recovery session share, delivery, lease, lease approval, key check, approver set, unsealed proof, unseal key, share confirm, proof rotated |
+| Signatures | Ed25519, verified strictly, over a statement: `moqui-vault-signature/1`, its kind and its parts, length-prefixed. The kinds: member wrap, key version, deposit key, deposited item, recovery key, recovery share, recovery session, recovery session share, delivery, lease, lease approval, key check, approver set, unsealed proof, unseal key, share confirm, proof rotated |
 | Shares | Shamir over GF(2^8), constant time, k of n with 1 < k ≤ n ≤ 255. A share's text is `share-<index>-` and base32 of its value with a SHA-256 checksum, so a typo is caught |
 | Fingerprints | Six proquints (five-letter pronounceable words) over 96 bits of SHA-256 of both public keys of a personal key, or of the lease key |
 | Memory | Keys are `Key32` and the types over it: cleared on drop, compared in constant time, `Debug` redacted |

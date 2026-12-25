@@ -518,6 +518,7 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         let key = rewrapped.get(&field(&row, "vaultItemId")).cloned().unwrap_or_default();
         row.set("wrappedItemKey", Value::string(key));
         row.set("itemKeyWrapEnumId", Value::string("VwVault"));
+        row.set("depositSignature", Value::Null);
         row.set("keyVersion", Value::I64(new_version));
         row.update(facade)?;
     }

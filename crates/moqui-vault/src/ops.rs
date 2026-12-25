@@ -84,6 +84,30 @@ struct OpenedItem<'a> {
 /// Why an item's body is refused when the client opened a later one before (`seen_revision`).
 pub const OLDER_ITEM: &str = "an older copy of the item than one already seen";
 
+/// Why a deposit is not taken in: this person checked the server's lease key, and it did not sign the deposit.
+pub const UNPROVED_DEPOSIT: &str = "the server's lease key did not sign this deposit";
+
+/// What a client can say of where a deposited item came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// Signed by a lease key this person checked.
+    Proved,
+    /// The person has not checked the server's lease key: not proved, and not refused.
+    Unchecked,
+    /// The person checked the server's lease key, and it did not sign this.
+    Refuted,
+}
+
+impl Origin {
+    fn as_str(self) -> &'static str {
+        match self {
+            Origin::Proved => "proved",
+            Origin::Unchecked => "unchecked",
+            Origin::Refuted => "refuted",
+        }
+    }
+}
+
 /// Whether a call names an item's current row, which the client's memory of its revisions is of; not with
 /// `current: false`.
 pub fn is_current(args: &Value) -> bool {
@@ -462,9 +486,14 @@ impl Session {
                     item.key_version,
                     &bytes_of(args, "deposit_wrapped_private")?,
                 )?;
-                let item_key = vault::unwrap_deposited_item_key(&deposit, &bytes_of(args, "wrapped_item_key")?, item)?;
+                let given = bytes_of(args, "wrapped_item_key")?;
+                let origin = self.deposit_origin(args, args, item, &given)?;
+                if origin == Origin::Refuted && args.get("take_unproved").and_then(Value::as_bool) != Some(true) {
+                    return Err(Error::Refused(UNPROVED_DEPOSIT));
+                }
+                let item_key = vault::unwrap_deposited_item_key(&deposit, &given, item)?;
                 let wrapped = vault::wrap_item_key(vault_key, &item_key, item, rng);
-                Ok(json!({ "wrapped_item_key": hex(&wrapped) }))
+                Ok(json!({ "wrapped_item_key": hex(&wrapped), "origin": origin.as_str() }))
             }
             "item_seal" => self.item_seal(args, rng),
             "item_open" => {
@@ -628,6 +657,39 @@ impl Session {
         )
     }
 
+    /// Whether the server made the deposit in `row` (`deposit_signature`): its signature under a lease key this person
+    /// checked. The server is not trusted for it: `lease_key`, the key it says it signs with now, only tells a person
+    /// who has checked that key (a deposit it did not sign is refuted) from one who never compared it, whose client
+    /// can say no more than that the origin is not proved.
+    fn deposit_origin(&self, args: &Value, row: &Value, item: ItemRef, wrapped: &[u8]) -> Result<Origin, Error> {
+        let mine = self.me()?.key.public().verify;
+        let signature = match row.get("deposit_signature").and_then(Value::as_str) {
+            Some(given) => unhex(given)?,
+            None => Vec::new(),
+        };
+        let checked: Vec<VerifyingKey> = self
+            .key_checks(args)?
+            .iter()
+            .filter_map(|check| check.lease_key(&mine).ok().flatten())
+            .collect();
+        if checked
+            .iter()
+            .any(|key| vault::verify_deposited(key, item, wrapped, &signature).is_ok())
+        {
+            return Ok(Origin::Proved);
+        }
+        let stated = match args.get("lease_key").and_then(Value::as_str) {
+            Some(_) => Some(verify_of(args, "lease_key")?),
+            None => None,
+        };
+        // signed by a lease key the server says is its own and this person has not checked: a new one, or none checked
+        let unchecked = stated.is_some_and(|key| !checked.contains(&key));
+        Ok(match checked.is_empty() || unchecked {
+            true => Origin::Unchecked,
+            false => Origin::Refuted,
+        })
+    }
+
     /// Rotates the open vault key to the next version (§3.9, Remove): signs the next entry, rewraps the item keys,
     /// wraps to each remaining member (each key checked) and, for an operational vault, makes a new deposit key.
     fn vault_rotate(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
@@ -654,6 +716,8 @@ impl Session {
             _ => None,
         };
         let mut wrapped = Vec::with_capacity(item_rows.len());
+        // a removal does not wait on where a deposit came from: it goes on, and the answer names what was not proved
+        let mut unproved = Vec::new();
         for row in item_rows {
             let given = bytes_of(row, "wrapped_item_key")?;
             if row.get("deposited").and_then(Value::as_bool) != Some(true) {
@@ -669,6 +733,10 @@ impl Session {
                 key_version: old_version,
                 label: label_of(row)?,
             };
+            let origin = self.deposit_origin(args, row, item, &given)?;
+            if origin != Origin::Proved {
+                unproved.push(json!({ "item_id": item.item_id, "origin": origin.as_str() }));
+            }
             let item_key = vault::unwrap_deposited_item_key(deposit, &given, item)?;
             wrapped.push(vault::wrap_item_key(
                 self.vault_key(&vault_id, old_version)?,
@@ -738,7 +806,7 @@ impl Session {
         self.keep_vault_key(&vault_id, key_version, rotated.vault_key)?;
         Ok(json!({
             "entry": key_version_json(&entry), "key_version": key_version, "item_keys": item_keys,
-            "member_wraps": member_wraps, "deposit": deposit, "header_cipher": header_cipher,
+            "member_wraps": member_wraps, "deposit": deposit, "header_cipher": header_cipher, "unproved": unproved,
         }))
     }
 
@@ -1356,6 +1424,7 @@ fn statement_of(name: &str) -> Result<crate::sign::Statement, Error> {
         Statement::MemberWrap,
         Statement::KeyVersion,
         Statement::DepositKey,
+        Statement::DepositedItem,
         Statement::RecoveryKey,
         Statement::RecoverySession,
         Statement::RecoverySessionShare,

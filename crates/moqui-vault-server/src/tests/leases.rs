@@ -1073,14 +1073,24 @@ fn the_server_refuses_a_deposit_key_with_no_managers_signature() {
         .unwrap();
     assert_eq!(row["itemKeyWrapEnumId"], json!("VwDeposit"));
     let label = json!({ "item_type": "login", "binding": "AppInstance:demo:redis", "name": "AppInstance:demo:redis" });
+    let lease_key = fixture.maker.call("get#VaultLeaseKey", json!({})).unwrap();
+    let check = fixture
+        .maker
+        .op(
+            json!({ "op": "key_check_make", "lease_key": lease_key["leaseKey"], "fingerprint": lease_key["fingerprint"],
+                    "checked_at": 1 }),
+        )
+        .unwrap();
     let adopted = fixture
         .maker
         .op(
             json!({ "op": "deposit_adopt", "vault_id": fixture.vault_id, "item_id": deposited, "key_version": 1,
                     "label": label, "deposit_wrapped_private": vault["depositWrappedPrivate"],
-                    "wrapped_item_key": row["wrappedItemKey"] }),
+                    "wrapped_item_key": row["wrappedItemKey"], "deposit_signature": row["depositSignature"],
+                    "lease_key": lease_key["leaseKey"], "key_checks": [check] }),
         )
         .unwrap();
+    assert_eq!(adopted["origin"], json!("proved"));
     let body = sys(|| {
         let item = facade
             .find("moqui.security.vault.VaultItem")

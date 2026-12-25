@@ -38,6 +38,8 @@ pub enum Statement {
     KeyVersion,
     /// An operational vault's deposit public key (§3.2).
     DepositKey,
+    /// An item key the server deposited, by its lease key: where the item came from (§3.2).
+    DepositedItem,
     /// An organization recovery key's public half (§3.10).
     RecoveryKey,
     /// A recovery-key share wrapped to a holder (§3.10, split k of n).
@@ -73,6 +75,7 @@ impl Statement {
             Statement::MemberWrap => "member-wrap",
             Statement::KeyVersion => "key-version",
             Statement::DepositKey => "deposit-key",
+            Statement::DepositedItem => "deposited-item",
             Statement::RecoveryKey => "recovery-key",
             Statement::RecoveryShare => "recovery-share",
             Statement::RecoverySession => "recovery-session",

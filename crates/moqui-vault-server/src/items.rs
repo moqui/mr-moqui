@@ -225,6 +225,7 @@ fn update_vault_item(params: &Params, facade: &EntityFacade) -> Out {
     }
     row.set("itemKeyWrapEnumId", Value::string("VwVault"));
     row.set("wrappedItemKey", Value::string(wrapped));
+    row.set("depositSignature", Value::Null);
     row.set("keyVersion", Value::I64(key_version));
     row.set("bodyCipher", Value::string(body));
     row.set("revision", Value::I64(revision + 1));
@@ -287,6 +288,7 @@ const ITEM_FIELDS: &[&str] = &[
     "vaultId",
     "itemKeyWrapEnumId",
     "wrappedItemKey",
+    "depositSignature",
     "keyVersion",
     "itemKeyVersion",
     "bodyCipher",
@@ -511,6 +513,7 @@ fn take_vault_deposit(params: &Params, facade: &EntityFacade) -> Out {
     keep_history(facade, &row, Some(&me))?;
     row.set("itemKeyWrapEnumId", Value::string("VwVault"));
     row.set("wrappedItemKey", Value::string(wrapped));
+    row.set("depositSignature", Value::Null);
     row.set("revision", Value::I64(revision + 1));
     row.set("lastModifiedDate", now());
     row.set("lastModifiedByUserId", Value::string(&me));
