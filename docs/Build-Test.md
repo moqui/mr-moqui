@@ -1032,8 +1032,10 @@ In the Play Console, once:
   with a short video or description of the incoming call, and the foreground service of type `location`
   (`FOREGROUND_SERVICE_LOCATION`, `LocationShareService`): a live location share the user starts in Maps with its
   audience and end, sent while it lasts with a notification and Stop, started only from the app in front, with a short
-  video of a share started, its notification and Stop. The app asks for no `ACCESS_BACKGROUND_LOCATION`, so Play's
-  background location declaration does not apply ([Mobile-Client, Live location](ui/Mobile-Client.md#live-location)).
+  video of a share started, its notification and Stop. The app declares `ACCESS_BACKGROUND_LOCATION` and asks for it
+  only after a share has started, so that the share goes on after the phone or the service restarts: Play's background
+  location declaration applies, with a video of that request ([Mobile-Client, Live
+  location](ui/Mobile-Client.md#live-location)).
 - **Privacy policy:** [docs/Privacy.md](Privacy.md), at its GitHub address, which the app's account menu and sign-in
   open (plans/archive/Security-Review.md SEC-CLI-122).
 - **Data safety**, from the merged manifest's permissions (`app/build/intermediates/merged_manifest/release/`, which has
