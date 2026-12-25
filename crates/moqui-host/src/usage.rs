@@ -1051,9 +1051,11 @@ moqui operator <command> [--socket PATH | --files]
                              the server does not use, as the database holds an earlier one than seal.json names, or
                              none at all
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
-    secret accept NAME|all   After you restored the database from a backup: use the secret it holds, or every one,
-                             though seal.json names a later generation. On a cluster run it on one member. With the
-                             server stopped it works on the database itself, as end-links does
+    secret accept NAME|all [--yes]
+                             After you restored the database from a backup: use the secret it holds, or every one,
+                             though seal.json names a later generation. It lists them first, with their dates, and
+                             asks; --yes does not ask. On a cluster run it on one member. With the server stopped it
+                             works on the database itself, as end-links does
     rotate PURPOSE|all [--emergency] [--force]
                              A new version of a keyring purpose (field, vault-machine, session, pass-handle,
                              email-view, server-grant, bounce-tag, mcp-state; all: each the database holds), active at
@@ -1507,7 +1509,7 @@ pub fn command_usage(command: &str) -> Error {
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
              | rekey --method M [--recovery] | recovery-shares | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | secret accept NAME|all | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | secret rm NAME | secret accept NAME|all [--yes] | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
              [--socket PATH | --files]"

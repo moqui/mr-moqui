@@ -320,6 +320,15 @@ fn read_again(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Opti
     Ok(read_from(keeper, facade, name)?.map(|value| value.to_string()))
 }
 
+/// What `moqui operator secret accept` does once the operator agreed to what it lists.
+fn accept(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Vec<String>, Vec<String>), Error> {
+    let listed: Vec<_> = waiting(keeper, facade, name)?
+        .into_iter()
+        .map(|one| (one.name, one.held))
+        .collect();
+    operator_accept(keeper, facade, &listed)
+}
+
 fn recorded(keeper: &Keeper, name: &str) -> Option<u64> {
     keeper.seal_file().unwrap().secret_generations.get(name).copied()
 }
@@ -346,8 +355,8 @@ fn a_stored_secret_of_an_earlier_generation_waits_for_an_operator_to_take_it() {
     // a restart names it still
     assert_eq!(recorded(&opened(&scratch, "dev"), "ops-token"), Some(2));
     // nothing waits: accept has nothing to do
-    assert!(operator_accept(&keeper, &facade, "ops-token").is_err());
-    assert_eq!(operator_accept(&keeper, &facade, "all").unwrap(), (vec![], vec![]));
+    assert!(accept(&keeper, &facade, "ops-token").is_err());
+    assert_eq!(accept(&keeper, &facade, "all").unwrap(), (vec![], vec![]));
 
     // the database is restored from the backup
     restore(&facade, &backup);
@@ -365,7 +374,17 @@ fn a_stored_secret_of_an_earlier_generation_waits_for_an_operator_to_take_it() {
     let one = listed.iter().find(|one| one.name == "ops-token").unwrap();
     assert_eq!((one.generation, one.recorded), (1, Some(2)));
 
-    let (taken, failed) = operator_accept(&member, &facade, "all").unwrap();
+    let waits = waiting(&member, &facade, "all").unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!((waits[0].held, waits[0].recorded, waits[0].removed), (1, 2, false));
+    assert!(waits[0].written.ends_with(" UTC"), "{waits:?}");
+    // only as it was listed
+    let (taken, failed) = operator_accept(&member, &facade, &[("ops-token".to_string(), 7)]).unwrap();
+    assert!(
+        taken.is_empty() && failed[0].contains("changed since it was listed"),
+        "{failed:?}"
+    );
+    let (taken, failed) = accept(&member, &facade, "all").unwrap();
     assert_eq!((taken, failed), (vec!["ops-token".to_string()], vec![]));
     for server in [&keeper, &member] {
         assert_eq!(
@@ -405,6 +424,14 @@ fn a_removed_secret_stays_removed_on_every_member() {
         read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
         Some("the second")
     );
+    // a backup from after the removal: what waits is the removal, and taken it is one again
+    assert!(remove_from(&keeper, Some(&facade), "ops-token").unwrap());
+    let removal = row(&facade, "ops-token").unwrap();
+    write_to(&keeper, Some(&facade), "ops-token", "the third").unwrap();
+    restore(&facade, &removal);
+    assert!(waiting(&keeper, &facade, "ops-token").unwrap()[0].removed);
+    assert_eq!(accept(&keeper, &facade, "ops-token").unwrap().0, ["ops-token"]);
+    assert!(read_again(&keeper, &facade, "ops-token").unwrap().is_none());
 }
 
 /// A clean database under a kept seal has its generated secrets made again, above the generation the seal names.
@@ -430,7 +457,7 @@ fn a_generated_secret_is_made_again_above_the_generation_the_seal_names() {
     assert_eq!(generation_of(&row(&clean, name).unwrap()), 4);
     // the database from before is kept as it is, for an operator to take
     assert!(row_or_create(&keeper, &first, name, || random_secret().unwrap()).is_err());
-    assert_eq!(operator_accept(&keeper, &first, name).unwrap().0, [name]);
+    assert_eq!(accept(&keeper, &first, name).unwrap().0, [name]);
     assert_eq!(row_or_create(&keeper, &first, name, || unreachable!()).unwrap(), made);
 }
 

@@ -221,7 +221,10 @@ fn accepted_with_the_server_stopped(seeded: &Seeded, socket: &Path, server: moqu
     std::os::unix::fs::symlink(&seeded.cluster_dir, &embedded).unwrap();
     std::env::set_var("MOQUI_RUNTIME", &seeded.runtime);
     std::env::set_var("MOQUI_FRAMEWORK", framework_dir());
-    let accept = || moqui_host::dispatch(["operator", "--files", "secret", "accept", "ops-stopped-token"]);
+    let accept = || {
+        let name = "ops-stopped-token";
+        moqui_host::dispatch(["operator", "--files", "secret", "accept", name, "--yes"])
+    };
     accept().unwrap();
     // it waits no more
     assert!(accept().is_err());
@@ -450,8 +453,20 @@ fn secrets_out_of_the_runtime(seeded: &Seeded, socket: &Path) {
         "the-relay-token-value"
     );
     // no stored secret is from before what the seal names
-    let accepted = call(socket, json!({"command": "secret-accept", "name": "all"})).unwrap();
-    assert_eq!((&accepted["accepted"], &accepted["failed"]), (&json!([]), &json!([])));
+    let waiting = call(socket, json!({"command": "secret-accept", "name": "all"})).unwrap();
+    assert_eq!(waiting["waiting"], json!([]));
+    // one that was not listed is not taken
+    let listed = json!([{"name": "ops-relay-token", "held": 1}]);
+    let accepted = call(
+        socket,
+        json!({"command": "secret-accept", "name": "all", "listed": listed}),
+    )
+    .unwrap();
+    assert_eq!(accepted["accepted"], json!([]));
+    assert!(
+        accepted["failed"][0].as_str().unwrap().contains("nothing to accept"),
+        "{accepted}"
+    );
     let removed = call(socket, json!({"command": "secret-rm", "name": "ops-relay-token"})).unwrap();
     assert_eq!(removed["removed"], true);
     assert!(secrets::named("ops-relay-token").is_none());

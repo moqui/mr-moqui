@@ -211,8 +211,27 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        ["secret", "accept", name] => {
-            let answer = to.call(json!({"command": "secret-accept", "name": name}))?;
+        ["secret", "accept", name, options @ ..] => {
+            let yes = match options {
+                [] => false,
+                ["--yes"] => true,
+                _ => return Err(crate::usage::command_usage("operator")),
+            };
+            // on the files, this asks what the answer below asks while it has their database open
+            let mut answer = to.call(json!({"command": "secret-accept", "name": name, "yes": yes}))?;
+            if answer["waiting"].is_array() {
+                let waiting = answer["waiting"].take();
+                answer = if accept_agreed(&waiting, yes) {
+                    to.call(json!({"command": "secret-accept", "name": name, "listed": waiting}))?
+                } else {
+                    json!({"declined": true})
+                };
+            }
+            if answer["declined"] == Value::Bool(true) {
+                return Err(Error::new(
+                    "nothing was taken: the stored secrets listed are not used until one is put again or accepted",
+                ));
+            }
             let names =
                 |field: &str| -> Vec<String> { answer[field].as_array().into_iter().flatten().map(text_of).collect() };
             let (accepted, failed) = (names("accepted"), names("failed"));
@@ -1220,6 +1239,48 @@ bundle made before, and the root key in it is the one in use: export the bundle 
 and destroy the old ones. Where an old bundle may be in other hands with old shares, only a new root key ends them:
 moqui operator rotate-root. A member of a cluster that was restored from another one's bundle has that one's shares: run
 this on each member.";
+
+/// Show the stored secrets that wait to be taken as the database holds them, and ask whether to (not with `yes`).
+pub(super) fn accept_agreed(waiting: &Value, yes: bool) -> bool {
+    let lines = waiting_lines(waiting);
+    if lines.is_empty() {
+        return true;
+    }
+    println!("{}", lines.join("\n"));
+    yes || agreed("Use them as the database holds them")
+}
+
+/// What [`accept_agreed`] shows, a line each: nothing when none waits.
+fn waiting_lines(waiting: &Value) -> Vec<String> {
+    let waiting = waiting.as_array().map_or(&[][..], Vec::as_slice);
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["The database holds these stored secrets from before the ones seal.json names:".to_string()];
+    for one in waiting {
+        lines.push(format!(
+            "  {}  generation {}{}, seal.json names {}{}",
+            text_of(&one["name"]),
+            one["held"],
+            one["written"]
+                .as_str()
+                .map(|at| format!(" of {at}"))
+                .unwrap_or_default(),
+            one["recorded"],
+            if one["removed"] == Value::Bool(true) {
+                ": a removal, taken it is removed again"
+            } else {
+                ""
+            }
+        ));
+    }
+    lines.push(
+        "Take them only after you restored this database from a backup. One that was changed since then because it had \
+         leaked comes back as it was: change it again after this (moqui operator secret put NAME), at its provider too."
+            .to_string(),
+    );
+    lines
+}
 
 /// Whether the operator answers `question` with a yes, at the terminal or by a line of standard input.
 fn agreed(question: &str) -> bool {

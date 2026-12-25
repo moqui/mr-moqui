@@ -918,40 +918,97 @@ pub fn operator_remove(keeper: &Keeper, facade: Option<&EntityFacade>, name: &st
     remove_from(keeper, facade, &name)
 }
 
-/// `moqui operator secret accept`: take what the database holds for the secret `name` (every one with `all`) where its
-/// row is of an earlier generation than `seal.json` names, as after a restored backup. The row is written again above the
-/// generation recorded, so every member of a cluster takes it and the row as it was is refused still. The names taken,
-/// and with `all` why any other was not.
+/// A stored secret that waits for an operator: its row is of an earlier generation than `seal.json` names, as in a
+/// database restored from a backup ([`waiting`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Waiting {
+    pub name: String,
+    /// The generation of the row, and the one `seal.json` names.
+    pub held: u64,
+    pub recorded: u64,
+    /// When the row's value was written, in UTC.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub written: String,
+    /// The row says that the secret was removed: taken, there is none.
+    pub removed: bool,
+}
+
+/// The stored secrets that wait for an operator to take them ([`operator_accept`]): `name`, or `all`.
 ///
 /// # Errors
 ///
-/// The server is sealed or has no seal, the store cannot be read, or `name`'s row is not one refused so or cannot be
-/// written.
+/// The server is sealed or has no seal, the store cannot be read, or `name` does not wait so.
+pub fn waiting(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<Vec<Waiting>, Error> {
+    let name = canonical(name);
+    if keeper.is_ephemeral() {
+        return Err(no_seal("no secret is kept"));
+    }
+    let keys = keeper.secret_value_key()?;
+    let recorded = keeper.secret_generations();
+    let rows = read_rows(facade, || facade.find(ENTITY)?.list())?;
+    let mut out = Vec::new();
+    for row in rows.iter() {
+        let one = field(row, "secretName");
+        if name != "all" && one != name {
+            continue;
+        }
+        let held = generation_of(row);
+        // one that does not open is not used whichever it is
+        let opened = open_row(&keys, row);
+        match recorded.get(&one).filter(|recorded| held < **recorded) {
+            Some(recorded) if name != "all" || opened.is_ok() => out.push(Waiting {
+                held,
+                recorded: *recorded,
+                written: match row.get("lastUpdatedStamp") {
+                    Some(Value::Timestamp(at)) => at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
+                    _ => String::new(),
+                },
+                removed: opened?.is_none(),
+                name: one,
+            }),
+            None if name != "all" => return Err(nothing_to_accept(&name)),
+            _ => {}
+        }
+    }
+    if name != "all" && out.is_empty() {
+        return Err(Error::new(format!("the database holds no secret {name}")));
+    }
+    out.sort_unstable_by(|one, other| one.name.cmp(&other.name));
+    Ok(out)
+}
+
+fn nothing_to_accept(name: &str) -> Error {
+    Error::new(format!(
+        "the stored secret {name} is in use as the database holds it: there is nothing to accept"
+    ))
+}
+
+/// `moqui operator secret accept`: take the rows that a restored database holds, each `listed` with the generation that
+/// the operator was shown ([`waiting`]): each is written again above the generation `seal.json` names, so every member
+/// of a cluster takes it, and a removed one stays removed. The names taken, and why each other was not.
+///
+/// # Errors
+///
+/// The server is sealed or has no seal, or the store cannot be read.
 pub fn operator_accept(
     keeper: &Keeper,
     facade: &EntityFacade,
-    name: &str,
+    listed: &[(String, u64)],
 ) -> Result<(Vec<String>, Vec<String>), Error> {
-    let name = canonical(name);
     if keeper.is_ephemeral() {
         return Err(no_seal("no secret is kept"));
     }
     let keys = writing_keys(keeper, facade)?;
     let recorded = keeper.secret_generations();
-    let names = if name == "all" {
-        load_all(&keys, &recorded, facade)?.refused.into_keys().collect()
-    } else {
-        vec![name.clone()]
-    };
     let (mut taken, mut failed) = (Vec::new(), Vec::new());
-    for one in names {
-        match accept_row(&keys, facade, &one, recorded.get(&one).copied()) {
+    for (one, held) in listed {
+        let one = canonical(one);
+        match accept_row(&keys, facade, &one, *held, recorded.get(&one).copied()) {
             Ok(generation) => {
                 record(keeper, facade, &[(one.clone(), generation)]);
                 taken.push(one);
             }
-            Err(err) if name == "all" => failed.push(format!("{one}: {err}")),
-            Err(err) => return Err(err),
+            Err(err) => failed.push(format!("{one}: {err}")),
         }
     }
     taken.sort_unstable();
@@ -969,9 +1026,15 @@ pub fn operator_accept(
     Ok((taken, failed))
 }
 
-/// Write the row `name`, of an earlier generation than `recorded`, again above it, in a transaction of its own: the
-/// generation written. The row keeps the date its value was written.
-fn accept_row(keys: &RowKeys, facade: &EntityFacade, name: &str, recorded: Option<u64>) -> Result<u64, Error> {
+/// Write the row `name`, of the generation `held` and an earlier one than `recorded`, again above it, in a transaction
+/// of its own: the generation written. The row keeps the date its value was written.
+fn accept_row(
+    keys: &RowKeys,
+    facade: &EntityFacade,
+    name: &str,
+    held: u64,
+    recorded: Option<u64>,
+) -> Result<u64, Error> {
     let written = facade
         .transactions_for(ENTITY)?
         .run(TransactionAttribute::ForceNew, None, || {
@@ -983,10 +1046,13 @@ fn accept_row(keys: &RowKeys, facade: &EntityFacade, name: &str, recorded: Optio
                 Ok(value) => value,
                 Err(err) => return Ok(Err(err)),
             };
+            if generation_of(&row) != held {
+                return Ok(Err(Error::new(
+                    "its row changed since it was listed: run the command again",
+                )));
+            }
             if check_generation(name, generation_of(&row), recorded).is_ok() {
-                return Ok(Err(Error::new(format!(
-                    "the stored secret {name} is in use as the database holds it: there is nothing to accept"
-                ))));
+                return Ok(Err(nothing_to_accept(name)));
             }
             let generation = next_generation(keys, Some(&row), recorded);
             row.set("generation", Value::I64(i64::try_from(generation).unwrap_or(i64::MAX)));

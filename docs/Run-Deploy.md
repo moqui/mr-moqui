@@ -1997,7 +1997,7 @@ moqui operator init --from FILE          # restore a bundle on a clean runtime, 
 moqui operator secret put NAME           # keep a secret (echo off, stdin, or --file PATH); never printed
 moqui operator secret list               # the kept secrets' names, kinds and generations
 moqui operator secret rm NAME
-moqui operator secret accept all         # after a restored backup: use the stored secrets the database holds
+moqui operator secret accept all         # after a restored backup: use the stored secrets the database holds (listed first)
 moqui operator listeners                 # each listener: state, address, since when and why, connections
 moqui operator factor-recovery           # recoveries of a lost second factor that wait for a second administrator
 moqui operator factor-recovery start ada --verified in-person --note "..."   # the only administrator's own: prints a code
@@ -2289,8 +2289,10 @@ in `runtime/.env`.
 the secret. A row of an earlier generation is not used: the log has an alert, `secret list` marks it, and what needs the
 secret fails with an error naming it. That is what a database restored from a backup looks like for each secret that was
 put, removed or made again since the backup. If you restored it, run `moqui operator secret accept all` (or give one
-name): each such secret is used as the database holds it, for every member of the cluster; run it on one member, and on
-another too if that one still names a secret. With the server stopped it works on the database itself, for a server that
+name). It lists each such secret with the generation the database holds and its date, the one `seal.json` names, and
+whether it is a removal, and asks (`--yes` does not). With a `yes` each is used as the database holds it, for every member
+of the cluster; run it on one member, and on another too if that one still names a secret. A secret that was changed since
+the backup because it had leaked comes back as it was: put a new one again. With the server stopped it works on the database itself, for a server that
 does not start as the restored database holds an earlier cluster certificate. If nobody restored the database, do not
 accept: someone wrote to it. Put each secret named again (`moqui operator secret put NAME`), or for a generated one
 remove it (`secret rm`), and the server makes a new one at its next use (where the server does not start for the

@@ -110,6 +110,30 @@ fn a_command_that_takes_a_passphrase_is_hardened_from_its_start() {
     }
 }
 
+/// What waits to be taken is shown with its generations, its date and a removal as one, and what to do about a secret
+/// that had leaked; with nothing that waits, nothing is asked.
+#[test]
+fn a_secret_accept_lists_what_waits_before_it_asks() {
+    assert!(super::accept_agreed(&json!([]), false));
+    let waiting = json!([
+        {"name": "ops-token", "held": 1, "recorded": 3, "written": "2026-12-01 08:00 UTC", "removed": false},
+        {"name": "old-token", "held": 2, "recorded": 4, "removed": true},
+    ]);
+    assert!(super::accept_agreed(&waiting, true));
+    let lines = super::waiting_lines(&waiting);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(
+        lines[1],
+        "  ops-token  generation 1 of 2026-12-01 08:00 UTC, seal.json names 3"
+    );
+    assert!(
+        lines[2].contains("generation 2, seal.json names 4: a removal"),
+        "{}",
+        lines[2]
+    );
+    assert!(lines[3].contains("leaked") && lines[3].contains("secret put NAME"));
+}
+
 #[test]
 fn a_listener_command_names_its_state_and_its_options() {
     let off = listener_request("HTTPS", "off", &["--now", "--reason", "incident 12", "--no-persist"]).unwrap();

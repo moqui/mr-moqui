@@ -80,6 +80,9 @@ struct Request {
     confirm_public_http: bool,
     confirm_dependents: bool,
     persist: bool,
+    /// `secret-accept`: the secrets the operator was shown and agreed to take, each with its row's generation; none
+    /// asks what waits.
+    listed: Option<Vec<(String, u64)>>,
     /// `end-links`: what to end, or why the request does not say it.
     end_links: Option<Result<Ask, String>>,
 }
@@ -117,8 +120,13 @@ impl Request {
                 .collect(),
             _ => Vec::new(),
         };
+        let listed = value["listed"].as_array().map(|listed| {
+            let one = |one: &Value| Some((one["name"].as_str()?.to_string(), one["held"].as_u64()?));
+            listed.iter().filter_map(one).collect()
+        });
         Ok(Self {
             command,
+            listed,
             method,
             passphrase,
             auth,
@@ -336,13 +344,15 @@ pub(crate) fn run(keeper: &Keeper, access: Access, uid: u32, line: &str) -> Valu
     }
     let acted = Acted::of(&request);
     let sealing = request.command == "seal";
+    let asking = request.command == "secret-accept" && request.listed.is_none();
     // the keys are dropped before anything waits for the database, which the seal then closes
     let open = if sealing { database(keeper) } else { None };
     if let Some(acted) = acted.as_ref().filter(|_| sealing) {
         acted.log(uid, "asked");
     }
     let answer = command(keeper, uid, request);
-    if let Some(acted) = acted {
+    // what waits was only shown
+    if let Some(acted) = acted.filter(|_| !(asking && answer.is_ok())) {
         let outcome = acted.outcome(&answer);
         if sealing {
             acted.log(uid, &outcome);
@@ -564,7 +574,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
         }
         "secret-accept" => {
             let name = secret_name(request.name)?;
-            accept(keeper, database(keeper), &name)
+            match request.listed {
+                Some(listed) => accept(keeper, database(keeper), &listed),
+                None => {
+                    let waiting = secrets::waiting(keeper, &open_database(database(keeper))?, &name)?;
+                    Ok(json!({"ok": true, "waiting": waiting}))
+                }
+            }
         }
         "listeners" => {
             let factory = serving(keeper)?;
@@ -979,15 +995,25 @@ fn settled(keeper: &Keeper) -> Option<String> {
     answer
 }
 
-/// [`accept`] of `name` ([`secrets::given_name`]) on the database `facade` of a server that is stopped, recorded for
-/// the user `uid` as [`run`] does.
+/// `secret accept` of `name` ([`secrets::given_name`]) on the database `facade` of a server that is stopped, recorded
+/// for the user `uid` as [`run`] does: what waits is taken when `agreed` says so of its list, and `declined` answered
+/// else.
 pub(super) fn accept_stopped(
     keeper: &Keeper,
     facade: Option<EntityFacade>,
     name: &str,
     uid: u32,
+    agreed: impl FnOnce(&Value) -> bool,
 ) -> Result<Value, Error> {
-    let answer = accept(keeper, facade.clone(), name);
+    let asked = open_database(facade.clone()).and_then(|facade| secrets::waiting(keeper, &facade, name));
+    let answer = match asked {
+        Ok(waiting) if !agreed(&json!(waiting)) => return Ok(json!({"ok": true, "declined": true})),
+        Ok(waiting) => {
+            let listed: Vec<_> = waiting.into_iter().map(|one| (one.name, one.held)).collect();
+            accept(keeper, facade.clone(), &listed)
+        }
+        Err(err) => Err(err),
+    };
     let acted = Acted {
         what: format!("secret accept {name}"),
         entity: secrets::ENTITY,
@@ -1009,11 +1035,15 @@ pub(super) fn accept_not_opened(name: &str, uid: u32) {
     .log(uid, "failed, the runtime's database was not opened");
 }
 
-/// `secret-accept`: the stored secrets a restored database holds from before are taken, `name`'s or `all`.
-fn accept(keeper: &Keeper, facade: Option<EntityFacade>, name: &str) -> Result<Value, Error> {
-    let facade = facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))?;
-    let (taken, failed) = secrets::operator_accept(keeper, &facade, name)?;
+/// `secret-accept`: the stored secrets a restored database holds from before are taken, those `listed`.
+fn accept(keeper: &Keeper, facade: Option<EntityFacade>, listed: &[(String, u64)]) -> Result<Value, Error> {
+    let (taken, failed) = secrets::operator_accept(keeper, &open_database(facade)?, listed)?;
     Ok(json!({"ok": true, "accepted": taken, "failed": failed}))
+}
+
+/// The database `facade`, once it is open.
+fn open_database(facade: Option<EntityFacade>) -> Result<EntityFacade, Error> {
+    facade.ok_or_else(|| Error::new("this server does not serve yet: its database is not open"))
 }
 
 /// The name a `secret` command gives.

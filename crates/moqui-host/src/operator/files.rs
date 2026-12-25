@@ -150,6 +150,7 @@ impl Files {
             self.check_owner()?;
             self.log(true);
             // a server that does not start for a secret its restored database holds from before is helped here
+            let yes = request["yes"] == Value::Bool(true);
             let opened = Arc::new(AtomicBool::new(false));
             let (accepted, seen) = (name.clone(), Arc::clone(&opened));
             let answer = super::end_links::with_stopped(&self.runtime, &self.framework, false, move |factory| {
@@ -157,7 +158,8 @@ impl Files {
                     .seal_keeper()
                     .ok_or_else(|| Error::new("this runtime has no seal: it keeps no secret"))?;
                 seen.store(true, Ordering::SeqCst);
-                super::commands::accept_stopped(&keeper, factory.entity(), &accepted, uid)
+                let agreed = |waiting: &Value| super::client::accept_agreed(waiting, yes);
+                super::commands::accept_stopped(&keeper, factory.entity(), &accepted, uid, agreed)
                     .map_err(|err| Error::new(err.message()))
             });
             if answer.is_err() && !opened.load(Ordering::SeqCst) {
