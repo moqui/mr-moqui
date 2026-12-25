@@ -2822,8 +2822,11 @@ fn the_later_work_of_a_session_keeps_the_scope_of_its_sign_in() {
     assert_eq!(origin.floor_scope.as_deref(), Some(XMPP_SCOPE));
     logout_local().unwrap();
     for whole in [None, Some("")] {
+        let ctx = ctx.factory().new_context();
+        let _guard = ctx.enter();
         internal_login_scoped("ada", whole).unwrap();
         assert!(!session::narrow_credential());
+        assert!(crate::user::has_permission("CONF_EDIT").unwrap());
     }
 }
 
