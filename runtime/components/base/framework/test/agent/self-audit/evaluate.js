@@ -48,7 +48,9 @@ function seed(runNumber) {
         call("create#" + P + "AgentConversation", {conversationId, userId: "SA_EVAL_" + one.person, agentId: "assist", statusId: "AgcActive", lastMessageSeq: one.texts.length, lastMessageDate: end, createdDate: new Date(start), pageStateJson: JSON.stringify({path: one.page})})
         const {agentRunId} = call("create#" + P + "AgentRun", {conversationId, agentId: "assist", userId: "SA_EVAL_" + one.person, statusId: "AgrCompleted", submittedDate: new Date(start), endedDate: end})
         one.texts.forEach((textValue, i) => {
-            const {agentMessageId} = call("create#" + P + "AgentMessage", {conversationId, messageSeq: i + 1, agentRunId, role: i % 2 ? "assistant" : "user", createdDate: new Date(start + i * 60000)})
+            const agentMessageId = conversationId + "_M" + (i + 1)
+            // createdDate is set on the value: create# and setAll leave a creation stamp out, and it would be now, after what the run left
+            ec.entity.makeValue(P + "AgentMessage").setAll({agentMessageId, conversationId, messageSeq: i + 1, agentRunId, role: i % 2 ? "assistant" : "user"}).set("createdDate", new Date(start + i * 60000)).create()
             call("create#" + P + "AgentMessagePart", {agentMessageId, partSeq: 1, partKindEnumId: "AgpkText", textValue})
         })
         if (one.tool) call("create#" + P + "AgentToolCall", {agentRunId, stepSeq: 1, toolName: one.tool.toolName, statusId: one.tool.statusId, resultSummary: one.tool.resultSummary, startedDate: new Date(start + 90000), takenBackDate: one.tool.takenBack ? new Date(start + 150000) : null})
