@@ -261,8 +261,31 @@ pub(crate) fn matches(core: &Client, request: &Request) -> Value {
                     "insecure": candidate.insecure })
         })
         .collect();
+    let status = vaults.host_status(&account);
     json!({ "signedIn": true, "locked": false, "items": items, "site": request.site(), "connection": request.connection(),
-            "vaults": open_vaults(&vaults.host_status(&account)) })
+            "vaults": open_vaults(&status), "leftOut": left_out(&status) })
+}
+
+/// What a host session's status says of items left out as older copies than this phone has seen, a line for each vault: an
+/// item missing from the matches may be one. Null when none is.
+pub(crate) fn left_out(status: &Value) -> Value {
+    let lines: Vec<String> = status["vaults"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|vault| {
+            let said = vault["leftOut"].as_str()?;
+            Some(match vault["name"].as_str().filter(|name| !name.is_empty()) {
+                Some(name) => format!("{name}: {said}"),
+                None => said.to_string(),
+            })
+        })
+        .collect();
+    if lines.is_empty() {
+        Value::Null
+    } else {
+        json!(lines.join("\n"))
+    }
 }
 
 /// The open vaults of a host session's status, by id and name: where a new sign-in can be saved.

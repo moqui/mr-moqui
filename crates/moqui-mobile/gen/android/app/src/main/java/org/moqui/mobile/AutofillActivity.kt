@@ -194,8 +194,10 @@ class AutofillActivity : Activity() {
         if (!answer.optBoolean("signedIn", true)) { note.text = "Sign in to a server in MR Moqui first"; return }
         val items = answer.optJSONArray("items")
         val site = answer.optString("site", "").takeIf { it.isNotBlank() && it != "null" }
+        // items the vault left out as older copies than this phone has seen: the one looked for may be among them
+        val leftOut = answer.optString("leftOut", "").takeIf { it.isNotBlank() && it != "null" }?.let { "\n$it" } ?: ""
         if (items == null || items.length() == 0) {
-            note.text = if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app"
+            note.text = (if (site != null) "Nothing in your vault is for $site" else "Nothing in your vault is for this app") + leftOut
             if (site == null) showOthers()
             return
         }
@@ -204,7 +206,7 @@ class AutofillActivity : Activity() {
             "http" -> "\n" + getString(R.string.autofill_connection_http)
             "unknown" -> "\n" + getString(R.string.autofill_connection_unknown)
             else -> ""
-        }
+        } + leftOut
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
             list.addView(button(itemLabel(item)) { pick(item.optString("vaultId"), item.optString("itemId")) })

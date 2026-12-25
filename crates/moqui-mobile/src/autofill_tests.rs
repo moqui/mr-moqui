@@ -20,7 +20,7 @@ use serde_json::json;
 
 use zeroize::Zeroizing;
 
-use super::{open_vaults, save_uri, Request, Save};
+use super::{left_out, open_vaults, save_uri, Request, Save};
 
 const CHROME: &str = "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83";
 const APP: &str = "aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233";
@@ -156,6 +156,15 @@ fn the_open_vaults_are_where_a_new_sign_in_goes() {
         vec![json!({ "vaultId": "v1", "name": "Personal" })]
     );
     assert!(open_vaults(&json!({ "open": false })).is_empty());
+}
+
+/// Items left out as older copies are told with their vault's name, and nothing is said when none is.
+#[test]
+fn the_items_left_out_are_told_by_vault() {
+    let status = json!({ "vaults": [{ "name": "Home", "leftOut": "1 of its items" }, { "name": "", "leftOut": "2 of its items" },
+                                    { "name": "Work", "leftOut": null }] });
+    assert_eq!(left_out(&status), json!("Home: 1 of its items\n2 of its items"));
+    assert!(left_out(&json!({ "vaults": [{ "name": "Work", "leftOut": null }] })).is_null());
 }
 
 #[test]
