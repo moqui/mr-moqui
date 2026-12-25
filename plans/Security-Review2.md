@@ -14,12 +14,12 @@
 > The reading of the anonymous surface (pass P1, the release gate) was done on December 22 and 23, in four waves: fifteen
 > readers by component, nine by an attacker's route, and two for the 95 entries that a first or second reading had only
 > sampled. Each of the 590 entries was read whole or traced in both readings. The High, Medium
-> and Low findings are fixed; 16 Info are open. The final pin and the check of every entry come just before the release.
+> and Low findings are fixed, and the Info are fixed or closed. The final pin and the check of every entry come just before the release.
 >
 > The reading of what a signed-in user reaches, and of the units that no one had read (groups A, B, C10 and D, the
 > changed files on no unit's list, our forks of dependencies, and passes P3, P8 and P9), was done on December 23. The
-> 15 High and 115 Medium findings listed from it are fixed, and 211 Low ones are fixed or accepted, each with its row;
-> 20 Low and 122 Info are open.
+> 15 High and 115 Medium findings listed from it are fixed, and 231 Low ones are fixed or accepted, each with its row;
+> The 122 Info are fixed or closed. None is open.
 >
 > Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
@@ -648,7 +648,7 @@ second check of step 6.
 | E3, E4 release scripts, containers, units | e | Read: 45 whole, 41 traced, 2 sampled | A release build made and compared at the final pin |
 | E5 native code | a, c | The patch sites of the desktop and phone runtimes were read with B18 to B20 | The MySQL driver's `transmute`; fuzzing |
 | P3 stored credentials | d | Done: 141 families of credentials followed from their making to their end | Backups that are kept elsewhere |
-| P7 chains | | Not started | All: the open Low findings and the closed leads are its start |
+| P7 chains | | Not started | All: the Low findings that were fixed last and the closed leads are its start |
 | P8 second check | a to e | Most of the findings above Info were read again by a second reader who did not write them, the High ones first; others by the reviewer of the fix. A few were refuted, and one could not be settled by reading | The final pin |
 | P9 second reading | c | Done by an attacker's route for A22, A23, A27, B18 to B20, B23's files and D16. 169 paths were followed to a sound end | The other units have had one reading |
 
@@ -757,14 +757,14 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 20, by area ([below](#open-low-findings)), all of the desktop and phone apps. The smaller points
-  from the reviews of the fixes and of the filter rules are done.
+- **The Low findings** of the reading, the smaller points from the reviews of the fixes and of the filter rules, and the Info
+  findings: done (2026-12-25).
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
   one ([Gaps](#gaps)).
-- **Left by the owner's decision, 2026-12-23**: the open Info findings of the anonymous surface, and the two Medium
+- **Left by the owner's decision, 2026-12-23**: the two Medium
   findings of round 1 that are fixed in part, SEC-DAT-82 and SEC-CLI-81
   ([Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)).
-- **The open findings of the anonymous surface**: 16 Info. What the readers found wrong in the maps is corrected, and
+- **The anonymous surface**: no finding is open. What the readers found wrong in the maps is corrected, and
   the sign-in pathways they listed are in [Sign-In-Pathways](../docs/security/Sign-In-Pathways.md).
 - **Decided by the owner, 2026-12-23:** with pipelines off, the managers of a repository still see its past runs, and
   nobody else does; a commit's `.diff` past its limit is refused with an error, never cut short; 120 delivery steps and a
@@ -823,7 +823,7 @@ services run. Beyond these, no test covers the following, and a person looks at 
 As of 2026-12-24; filled at the close with a table of both reviews together.
 
 **The scripted runs and the anonymous surface.** The 16 from the scripted runs and
-SEC-COM-225 are fixed; of the rest the Medium, the Low and 9 Info are fixed, and 16 Info are open. The hardening
+SEC-COM-225 are fixed; of the rest the Medium and the Low are fixed, and the 25 Info are fixed or closed. The hardening
 listed under the table of findings has no numbers and is not counted.
 
 | Area | Critical | High | Medium | Low | Info | All |
@@ -858,7 +858,7 @@ is added later, and the counts with it.
 | AI | | 6 | 26 | | 19 | 51 |
 | BAP | 3 | 8 | 26 | | 5 | 42 |
 | BOS | 2 | 24 | 27 | | 10 | 63 |
-| CLI | | 4 | 3 | 20 | 18 | 45 |
+| CLI | | 4 | 23 | | 18 | 45 |
 | CLU | 1 | 2 | 9 | | 3 | 15 |
 | COM | | 17 | 23 | | 10 | 50 |
 | DAT | | 5 | 26 | | 17 | 48 |
@@ -875,7 +875,7 @@ is added later, and the counts with it.
 | SUP | 1 | 2 | 3 | | 1 | 7 |
 | TLS | 2 | 11 | 13 | | 8 | 34 |
 | WEB | 1 | 1 | 4 | | 2 | 8 |
-| **All** | **15** | **115** | **211** | **20** | **122** | **483** |
+| **All** | **15** | **115** | **231** | **0** | **122** | **483** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
@@ -916,9 +916,9 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-AI-203 | `moqui-llm/src/mcp/resources/wiki.rs` | A wiki page read by its old address after a move skips the rule that keeps a room's pages from agents | Low | reported, fixed 2026-12-23: the rule is asked of the space the page is in now. No test covers a moved page (F4-3) |
 | SEC-AI-204 | `moqui-ml-api/src/chat.rs` | A request's tool results are matched to its calls in quadratic time, and in the gateway before its quota and limits | Low | reported, fixed 2026-12-23: calls are found by id in a table, and the messages are read once the quota and limits have passed (F9-1) |
 | SEC-AI-205 | `moqui-llm/src/gateway/pictures.rs` `remote_content` | The gateway's check for inline content knows four key names, so other media addresses pass (SEC-AI-100) | Low | reported, fixed 2026-12-23: media is inline under every name a part has for it; only the conversation's own text may be an address (F9-2) |
-| SEC-AI-206 | `moqui-ml-proto/src/message.rs` | The server reads an answer of up to 4 GiB from its helper into memory | Info | reported, open (F9-3) |
-| SEC-AI-207 | `moqui-llm/src/gateway/mod.rs` `forward` | In a stream, a model server's own error frame reaches the caller | Info | reported, open (F9-4) |
-| SEC-AI-208 | `moqui-ml-helper/src/api/calls.rs` | Engine error detail is kept for the helper's management log | Info | reported, open (F9-5) |
+| SEC-AI-206 | `moqui-ml-proto/src/message.rs` | The server reads an answer of up to 4 GiB from its helper into memory | Info | reported, fixed 2026-12-25: 512 MiB at most, and no more than was announced (F9-3) |
+| SEC-AI-207 | `moqui-llm/src/gateway/mod.rs` `forward` | In a stream, a model server's own error frame reaches the caller | Info | reported, fixed 2026-12-25: the caller gets a text of the gateway (F9-4) |
+| SEC-AI-208 | `moqui-ml-helper/src/api/calls.rs` | Engine error detail is kept for the helper's management log | Info | reported, fixed 2026-12-25: the log names the kind of the error alone (F9-5) |
 | SEC-AI-209 | `moqui-llm/src/a2a/`; the run event streams | The event streams of runs and A2A tasks never look at their credential again | Low | reported, fixed 2026-12-23: asked again every 60 seconds (S3-3) |
 | SEC-AI-210 | `moqui-llm/src/a2a/push.rs` | An A2A task's push notifications go on after the key, client or permission that asked for them ended | Low | reported, fixed 2026-12-23: asked before each notification; the config goes when its access has ended (S3-4) |
 | SEC-AI-103, -105, -107, -109 | The presenter ([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)) | Outside a content session's fence; a removed director; a page's title unwrapped; handshakes held open | | fixed, December 2026 |
@@ -1055,8 +1055,28 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-CLI-207 | `tauri-plugin-sim-dialer`: `SimCallActivity.kt`, `SimInCallService.kt` | A press of Answer for one carrier call could answer a later one | Low | confirmed, fixed 2026-12-24: Answer, Decline and Reply name their call and act once. To be checked by a person on a phone (U7-1) |
 | SEC-CLI-208 | `webroot/js/WebrootVue.qvt.js` | Reading a Markdown text loaded the images it named from other hosts | Low | confirmed, fixed 2026-12-25: they are links, and a diagram draws none and names nothing outside itself in its CSS (G6a-2) |
 | SEC-CLI-209 | `webroot/js/moqui-html.js`; `moqui-core/src/notify/message.rs` | A notification's link could have any scheme in the `/apps` client | Low | confirmed, fixed 2026-12-25: both clients follow app paths, http, https, mailto and tel alone, and the server sends no other (G6a-5) |
+| SEC-CLI-210 | `moqui-desktop/src/browser/fill.rs`; `moqui-vault/src/passkey.rs` | The vault went by a frame's address alone, also when the document in it was not of that site | Low | confirmed, fixed 2026-12-25: a frame is filled only when its document is of the site (U6-2) |
+| SEC-CLI-211 | `moqui-desktop/src/browser/` | A web page could open the computer's mail and call programs by itself, as often as it liked | Low | confirmed, fixed 2026-12-25: the person says so in the strip (U6-3, X2-5) |
+| SEC-CLI-212 | `moqui-desktop/src/browser/passkey.rs` | A page's passkey requests, titles and questions to the app had no limit | Low | confirmed, fixed 2026-12-25: each has one (U6-4, X2-4) |
+| SEC-CLI-213 | `moqui-desktop/src/browser/guard.rs` | A web tab reached ports that the app's own node listens on | Low | confirmed, fixed 2026-12-25: it reaches none of the node's TCP ports; a name that resolves to this computer, and what other programs listen on, stay the site's own matter (U6-5) |
+| SEC-CLI-214 | `moqui-desktop/src/browser/fill.rs` | The vault filled fields a person does not see, and did not list them | Low | confirmed, fixed 2026-12-25: only fields that show, and the picker lists them (U6-6, X2-7) |
+| SEC-CLI-215 | our patch of the CEF binding | A page's request header with other than plain ASCII ended the desktop app | Low | confirmed, fixed 2026-12-25: it goes on as its bytes, and an address that is too long gets a 414 (U6-7) |
+| SEC-CLI-216 | `moqui-desktop/src/tools/viewer.rs` | A password copied from the vault stayed in clipboard histories | Low | confirmed, fixed 2026-12-25: it is marked for them to leave out (X3-4) |
+| SEC-CLI-217 | `moqui-desktop/src/updates.rs` | An update of a .deb or .rpm install lay in a folder of the user's between its check and its installation | Low | confirmed, fixed 2026-12-25: such an install opens the release page; the AppImage and macOS update in place (X3-2) |
+| SEC-CLI-218 | `tauri-plugin-sim-dialer`, Android | A SIM call showed the name the network gave as if it were a contact's | Low | confirmed, fixed 2026-12-25: the contact's name, or the number with the network's name marked as such (U7-2) |
+| SEC-CLI-219 | `moqui-mobile`, Android `ScreenShare.kt` | A consent given after a screen share had ended started the capture | Low | confirmed, fixed 2026-12-25: it starts nothing (U7-3) |
+| SEC-CLI-220 | `moqui-mobile`, Android `LocationShare.kt` | A phone's location share went on past the end the person had agreed to when the server gave a later one | Low | confirmed, fixed 2026-12-25: the person is asked, and it stops or pauses at the agreed end (U7-4) |
+| SEC-CLI-221 | `moqui-mobile/src/autofill.rs` | The phone's vault could take a page in a browser it does not know for the form of an app | Low | confirmed, fixed 2026-12-25: an app that shows a web page gets none of the app's sign-ins (U8-3) |
+| SEC-CLI-222 | `moqui-mobile/src/commands.rs` | A sign-in to a web site for the server did not say which server gets the session, and left the site's cookies in the app | Low | confirmed, fixed 2026-12-25: it says so, and leaves none (U8-4) |
+| SEC-CLI-223 | `moqui-mobile`, Android autofill | The phone's picker did not say that a page is not secure | Low | confirmed, fixed 2026-12-25: it does, as the desktop's (U8-5) |
+| SEC-CLI-224 | `moqui-mobile`, Android `MeshRadio.kt` | The guide took a radio paired in Android for one whose link is authenticated | Low | confirmed, fixed 2026-12-25: the guide says what a pairing tells; the radio's own key is not compared (X2-8) |
+| SEC-CLI-225 | our patch of wry, Android | A file another app gave to a page's file field was read with the app's own rights | Low | confirmed, fixed 2026-12-25: it is taken by the rules of a shared one (X3-3) |
+| SEC-CLI-226 | `moqui-client/src/carddav/plan.rs` | Contacts deleted on the phone, by any app, were deleted on the server however many they were | Low | confirmed, fixed 2026-12-25: many at once, or over a day, only after the person says so (X3-6) |
+| SEC-CLI-227 | `moqui-mobile`, Android manifest | Another app could put a screen of its own into the app's task | Low | confirmed, fixed 2026-12-25: no activity has an affinity but those with a task of their own (X3-7) |
+| SEC-CLI-228 | `moqui-mobile`, Android `CallRules.kt` | A push of a call that came late rang as a new one | Low | confirmed, fixed 2026-12-25: it shows as a missed call, and a ring ends after five minutes (Za-1) |
+| SEC-CLI-229 | `moqui-client/src/lan.rs` | An app took every key it had learned for a server on the local network, with no end | Low | confirmed, fixed 2026-12-25: it keeps those the server names now, for thirty days (N15-1) |
 | SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
-| SEC-CLU-202 | `moqui-host/src/lan/mod.rs` | Any TLS client can ask for the link key's certificate, which names the product | Info | reported, open (F10-7) |
+| SEC-CLU-202 | `moqui-host/src/lan/mod.rs` | Any TLS client can ask for the link key's certificate, which names the product | Info | reported, closed 2026-12-25: documented, with the setting to turn it off (F10-7) |
 | SEC-CLU-203 | `moqui-host/src/manage_link/accept.rs`, `edge_link/accept.rs` | A pairing or check connection may send messages of the link's full size (4 and 16 MiB), decoded before the call is refused. The manager's is on the default HTTPS port. Round 1 rated this class Low (SEC-TLS-17, SEC-AI-88); Medium here, as it needs no credential | Medium | confirmed in code, fixed 2026-12-22: 64 KiB a message until the caller is known (F15-1) |
 | SEC-CLU-204 | `moqui-host/src/manage_link/accept.rs` `serve_up` | The manager link has no limit on refused up connections | Low | reported, fixed 2026-12-23: a source refused often is refused before the look-up, unless its key is one pinned here, as on the edge link (F15-2, S5 E044-1) |
 | SEC-CLU-205 | `moqui-host/src/manage_link/accept.rs` `pair_allowed` | The manager's Pair limit counts exact addresses in a table with no bound | Low | reported, fixed 2026-12-23: counted by network in the bounded table the edge link uses (F15-3, S5 E044-1) |
@@ -1064,8 +1084,8 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-CLU-207 | `moqui-host/src/ssh/server.rs`, `moqui-core/src/user/setup.rs` `initial_admin_local` | Over an edge node's SSH tunnel, first-administrator setup takes a loopback address the edge node names as this machine, and asks no setup secret. Needs SSH open through the tunnel and no account yet. The reader rated it Low; Medium here for what it gives | Medium | confirmed, fixed 2026-12-22: a client through an edge node gives the setup secret (S5 E029-2) |
 | SEC-CLU-208 | `moqui-host/src/edge_link/tunnel.rs` | An edge node's tunnel ports have no share for each source | Low | reported, fixed 2026-12-23: a source has at most a quarter of a tunnel port's connections (S5 E042-1) |
 | SEC-CLU-209 | `moqui-host/src/edge_link/accept.rs`, `hosts.rs` | A refused pairing attempt reloads the edge node's host table | Low | reported, fixed 2026-12-23: only a pairing that was made loads the table again (S5 E043-1) |
-| SEC-CLU-210 | `moqui-host/src/edge_link/accept.rs` | The edge link's Probe answers anyone | Info | reported, open (S5 E043-3) |
-| SEC-CLU-211 | `moqui-instance/src/shares.rs` | An instance whose own server was taken over while unsealed can deposit seal bundles and share sets without limit | Info | reported, open (R1-4) |
+| SEC-CLU-210 | `moqui-host/src/edge_link/accept.rs` | The edge link's Probe answers anyone | Info | reported, closed 2026-12-25: by design and documented, pairing reads the role from the answer (S5 E043-3) |
+| SEC-CLU-211 | `moqui-instance/src/shares.rs` | An instance whose own server was taken over while unsealed can deposit seal bundles and share sets without limit | Info | reported, fixed 2026-12-25: both have a limit for each instance and day (R1-4) |
 | SEC-CLU-212 | `moqui-host/src/notws/rtc.rs` | A paired node could name what this server runs for one of its calls | High | confirmed, fixed 2026-12-23: only the services the conf lists run, and for a paired node's call only a delegated one on that node (N8-1) |
 | SEC-CLU-213 | `moqui-instance/src/plan.rs`, `rotate/` | What is approved when logins are given to an instance's containers does not name every place they go to | Medium | confirmed, fixed 2026-12-23: the lease names the image and the Docker host of each container (K2a-3) |
 | SEC-CLU-214 | `moqui-host/src/manage_link/` | Revoking an instance's link closes it only on the cluster member that ran it | Medium | confirmed, fixed 2026-12-23: a link whose key is no longer pinned ends on every member (K2a-4, P3c-6) |
@@ -1078,7 +1098,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-CLU-221 | `moqui-instance/src/database.rs` | The database clients of the manager did not check the server's certificate | Low | confirmed, fixed 2026-12-25: they check it against the one the manager made, before a value is staged (K2a-6) |
 | SEC-CLU-222 | `moqui-host/src/manage_link/accept.rs`; `moqui-instance/src/transit.rs` | An accepted instance's link had no limit on calls, streams or bytes | Low | confirmed, fixed 2026-12-25: it has, and an unseal from a new address always leaves its row (K2a-8) |
 | SEC-CLU-223 | `moqui-instance/src/services.rs` | Two environments with names alike shared one container network | Low | confirmed, fixed 2026-12-25: the name tells them apart, and a network of another environment is refused (K2a-11) |
-| SEC-COM-201 | basic-comms `ChatJoin.xml`, `CallGuest.xml` | Joining by an invitation link, and a call guest's transitions, run on a plain GET | Info | reported, open (F3-4) |
+| SEC-COM-201 | basic-comms `ChatJoin.xml`, `CallGuest.xml` | Joining by an invitation link, and a call guest's transitions, run on a plain GET | Info | reported, closed 2026-12-25: the pages ask first now (F3-4) |
 | SEC-COM-202 | framework `ChatServices.xml` `remove#Member`; `chat/XmppFederation.js` | Someone of another server taken out of a room keeps getting its messages, and may join again. Needs federation, off by default | Medium | confirmed in code, fixed 2026-12-22: taken out, they are an occupant no more, and come back only by a moderator's invitation (F11-1, S4-2) |
 | SEC-COM-203 | `moqui-llm/src/chat.rs` `external_members` | Someone of another server who joined a room and has not written is not counted as an outside member, so agents act there and their answers go out. Needs federation | Medium | confirmed in code, fixed 2026-12-22: an outside member from joining on (F11-2, S4-2) |
 | SEC-COM-204 | framework `ChatBridgeServices.xml` `process#InboundItem` | Files a remote sender names are fetched one after another on a request worker, in the message's transaction. Needs federation | Medium | confirmed in code, fixed 2026-12-22: fetched outside the transaction on threads of their own, with a limit on time and bytes (F11-3, S4-5) |
@@ -1099,13 +1119,13 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-COM-219 | framework `call/Calls.js` `guestJoin` | A removed or denied call guest comes back by the same link | Low | reported, fixed 2026-12-23: after a removal or a refusal every later guest of that meeting waits to be let in (F14-4) |
 | SEC-COM-220 | framework `call/CallRecordings.js` | A guest can give and withdraw consent without limit, pausing everyone's recording each time | Low | reported, fixed 2026-12-23: consent is given again at most five times in ten minutes; a withdrawal is always taken (F14-5) |
 | SEC-COM-221 | framework `call/Voicemail.js`, `Voice.js` | There is no limit on the messages one caller leaves or one voicemail box holds | Low | reported, fixed 2026-12-23: a box holds 500 messages (`voicemail@max-messages`) and takes ten an hour from one caller; a full one says so (F14-8) |
-| SEC-COM-222 | framework `call/MeetingBoardAccess.js` | A meeting board's guest reaches every image of the board's wiki page, not only those on the board | Info | reported, open (F14-6) |
-| SEC-COM-223 | framework `call/CallRecordings.js` `recordingView` | A guest is told the recorder's internal error text | Info | reported, open (F14-9) |
-| SEC-COM-224 | rsipstack 0.8.13 | A malformed UDP SIP request is answered before the block list and the rate see it | Info | reported, open (F14-10) |
+| SEC-COM-222 | framework `call/MeetingBoardAccess.js` | A meeting board's guest reaches every image of the board's wiki page, not only those on the board | Info | reported, closed 2026-12-25: a guest needs a name that the board showed them (F14-6) |
+| SEC-COM-223 | framework `call/CallRecordings.js` `recordingView` | A guest is told the recorder's internal error text | Info | reported, fixed 2026-12-25: a guest gets the state alone (F14-9) |
+| SEC-COM-224 | rsipstack 0.8.13 | A malformed UDP SIP request is answered before the block list and the rate see it | Info | reported, closed 2026-12-25: documented; the answer is of the library, and small (F14-10) |
 | SEC-COM-225 | `moqui-xmpp/src/client.rs`; `moqui-channels/src/jmp_client.rs` | The client of a JMP number's account on another server takes message copies as XEP-0280 asks | High | fixed 2026-12-22 from reading, no test written for it (S4-1) |
 | SEC-COM-226 | `moqui-host/src/rtc/tcp.rs`, `turn.rs` | A media connection over TCP keeps its slot without ever authenticating | Low | reported, fixed 2026-12-23: a connection that has not proved itself in 15 to 20 seconds is closed (S5 E037-1) |
 | SEC-COM-227 | `moqui-host/src/xmpp/wire.rs`; framework `chat/XmppFederation.js` | A stanza from the edge node may name the local node's own domain as its sender. Needs `s2s-through-edge`, off by default | Low | reported, fixed 2026-12-23: a stanza is taken only from its stream's own domain, never from one of ours (S5 E043-2) |
-| SEC-COM-228 | framework `chat/ChatExternal.js`, `XmppFederation.js` | The name one user gave a contact on another server is the contact's name for everyone, until the contact next writes in or joins a room | Info | confirmed, open (found while fixing) |
+| SEC-COM-228 | framework `chat/ChatExternal.js`, `XmppFederation.js` | The name one user gave a contact on another server is the contact's name for everyone, until the contact next writes in or joins a room | Info | confirmed, fixed 2026-12-25 with SEC-COM-262 (found while fixing) |
 | SEC-COM-229 | framework `call/Calls.js`; `chat/ChatServices.xml` | A person taken out of a room could stay in the room's call | Medium | confirmed, fixed 2026-12-23: who leaves a room, or is taken out of it, leaves its call (G6b-1) |
 | SEC-COM-230 | `moqui-channels/src/jmp_commands.rs` | A person with a number of their own could change more of its voice trunk than their own account | Medium | confirmed, fixed 2026-12-23: a number's own trunk carries that number alone, at an address that is checked (G6b-5) |
 | SEC-COM-231 | `moqui-mesh/src/helper/network.rs`; the GPL helper | A direct message over Meshtastic was tied to a radio's number, not to the key it was registered with | Medium | confirmed, fixed 2026-12-23: the server names the key it means, the helper sends only while the radio holds that key, and a radio with a new key is linked again (U4-2) |
@@ -1221,7 +1241,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-FIL-222 | `moqui-host/src/term_cli.rs`, `src/tui.rs` | The command line client sent its key over plain HTTP, and to where a redirect led | Low | confirmed, fixed 2026-12-25: HTTPS or the machine itself, and no redirect is followed (G5b-7, G5b-8) |
 | SEC-GIT-201 | `moqui-git/src/ci/runner/mod.rs` | A job that prints one unbroken line, or prints faster than the server takes it, grows the runner's memory without end | Low | fixed: a line is cut at a cap, and the channel is bounded |
 | SEC-GIT-202 | `moqui-git/src/hosting.rs`, `lib.rs` `indexed_at`; `compare` | The path index is built for each commit id asked for, with no limit on time or on builds at once, and compare has no limit | Medium | confirmed in code, fixed 2026-12-22: one shared build an index, two at once, each caller waits a limited time; compare has limits (F7-2, S9-3) |
-| SEC-GIT-203 | `moqui-git/src/ci/runner_http.rs` | The runner endpoint returns internal error text | Info | reported, open (F13-8) |
+| SEC-GIT-203 | `moqui-git/src/ci/runner_http.rs` | The runner endpoint returns internal error text | Info | reported, fixed 2026-12-25: the text goes to the log (F13-8) |
 | SEC-GIT-204 | `moqui-git/src/diff.rs` `walk`, `index.rs` `diff_trees` | Comparing two trees has no limit on depth, trees read or files listed, so an abnormal tree pushed to a public repository makes one anonymous read costly | Medium | confirmed in code, fixed 2026-12-22: every comparison goes through one walk with limits on depth, trees, files, path bytes and time (S9-2) |
 | SEC-GIT-205 | framework `git/GitReviewServices.xml`; `mr-mantle` `smithy/SmithyReviews.js`; `mr-boss` and `mr-pass` review pages | An approval did not say which commit its reviewer had read | Medium | confirmed, fixed 2026-12-23: every approval names the commit, and one of another commit is refused (G2a-2) |
 | SEC-GIT-206 | `moqui-git/src/mirror.rs`; `moqui-core/src/user/mod.rs` | A push mirror went on after the account that gave its credential was closed | Medium | confirmed, fixed 2026-12-23: a closed account decides nothing as its user, so the mirror pauses and says so (P3c-1) |
@@ -1289,7 +1309,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-PSF-201 | mr-pass `service/pass/Account.js` `clearRemoteSession` | Sign-out on a remote frontend keeps the session's guest order links for the next person at that browser | Low | reported, fixed 2026-12-23: the browser's session starts over, as at a local sign-out (F5-4, S6-2) |
 | SEC-PSF-202 | `moqui-core/src/script/theme/markup.rs` | The theme check reads comments in `<title>` and `<textarea>`, and by the reader's word CDATA in an `<svg>`, unlike a browser, so markup it refuses can reach a site's pages (threat model I57). The site's CSP stops script and other origins' forms and frames, not a page refresh | Medium | confirmed in code, fixed 2026-12-22: what the two would read differently is refused in each part of a theme; the composed page is not checked (F8-2, S8-1) |
 | SEC-PSF-203 | `moqui-core/src/script/theme/markup.rs`, `svg.rs` | A CSS function name written with escapes skips the address check in SVG presentation attributes; the site's CSP stops the load | Low | reported, fixed 2026-12-23: the attributes are checked as CSS, escapes decoded (S8-2) |
-| SEC-PSF-204 | mr-pass `screen/Shared/Headers.js` | The page cache rule does not know a dev instance's session cookie | Info | reported, open (S8-4) |
+| SEC-PSF-204 | mr-pass `screen/Shared/Headers.js` | The page cache rule does not know a dev instance's session cookie | Info | reported, fixed 2026-12-25 (S8-4) |
 | SEC-PSF-205 | `mr-mantle` `smithy/SmithyCore.js`, `forum/Forum.js` | A member whom a site's staff suspended or removed kept their roles in Smithy | Medium | confirmed, fixed 2026-12-23: staff's decision counts in Smithy too: pages, REST, git and mail (T5-1) |
 | SEC-PSF-206 | `mr-mantle` `forum/Forum.js` `leaveSite` | A suspended member who left the site could join it again | Medium | confirmed, fixed 2026-12-23: leaving keeps the staff's decision (T5b-2) |
 | SEC-PSF-207 | `mr-mantle` `smithy/SmithyAgreements.js` | The agreement panel named the account behind a commit's email address | Medium | confirmed, fixed 2026-12-23: it shows the commit's own author name and what is missing (T5-4) |
@@ -1326,7 +1346,7 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-TLS-201 | `moqui-core/src/telemetry/received.rs`, `ingest.rs` | The stores of received metrics are capped by a count of series for all senders, not by size, and record before the queue accepts, so one ingest key can grow memory and shut others' new series out | Medium | confirmed in code, fixed 2026-12-22: bounded in bytes too, shared by the senders, and only what the queue took is counted (F10-1) |
 | SEC-TLS-202 | `moqui-host/src/http/serve.rs` `h2_answer` | A gRPC telemetry call on the HTTPS listener has no time limit while it holds a shared permit | Low | reported, fixed 2026-12-23: a call waits as long as on the gRPC listener's own port (F10-5) |
 | SEC-TLS-203 | `moqui-host/src/http.rs` `status_allowed` | Behind a proxy on the same machine, `/health` and `/metrics` answer everyone until `client-ip-header` is set | Low | reported, fixed 2026-12-23: a request a local proxy passed on without a believed header is answered 404, on `/status` too (SEC-WEB-224) (F10-6) |
-| SEC-TLS-204 | `moqui-report/src/annotations.rs` | An ingest key can write a release or a marker in another sender's name | Info | reported, open (F10-8) |
+| SEC-TLS-204 | `moqui-report/src/annotations.rs` | An ingest key can write a release or a marker in another sender's name | Info | reported, fixed 2026-12-25: an instance writes in its own name alone (F10-8) |
 | SEC-TLS-205 | `moqui-collab/src/nesting.rs`; our fork of yrs | The numbers in a co-editing update were not all checked before the library added them up, which could end the server | High | confirmed, fixed 2026-12-23: an update whose numbers do not fit is refused, by our check and in the fork (G3-1) |
 | SEC-TLS-206 | tools `Tools/Data/Grid.qvue`, the SQL result grid | The data grid and the SQL result grid put stored text into the page as HTML | High | confirmed, fixed 2026-12-23: a value is shown as text (Zc-1) |
 | SEC-TLS-207 | `moqui-collab/src/markdown.rs` | A co-edited page's text could be written out far larger than the page | Medium | confirmed, fixed 2026-12-23: the text has a largest size, and a version past it is refused with the reason (G3-2) |
@@ -1366,11 +1386,11 @@ in is one of Marble's screens, whichever component holds the corrected code.
 | SEC-WEB-213 | framework `UserServices.xml` `update#Password` | A mailed reset password and a second-factor code sign in without the password being changed | Low | reported, fixed 2026-12-23: one marker of what the session proved; a reset password leads to a password change only (F2-4, S2-3) |
 | SEC-WEB-214 | framework `UserServices.xml` `reset#Password` | Anyone can replace an account's mailed reset password every five minutes | Low | reported, fixed 2026-12-23: each mailed password stays good for its own time, three at most (F2-5) |
 | SEC-WEB-215 | `moqui-core/src/user/session.rs` `end_sessions_using` | A session waiting for its second factor outlives a password change | Low | reported, fixed 2026-12-23: the marker ends with the password it was made on, and after ten minutes (F2-6, S2-4) |
-| SEC-WEB-216 | framework `UserServices.xml` `send#ExternalAuthcCode` | A session waiting for its second factor reads the whole address or number, and has no hourly limit on codes | Info | reported, open (F2-7) |
+| SEC-WEB-216 | framework `UserServices.xml` `send#ExternalAuthcCode` | A session waiting for its second factor reads the whole address or number, and has no hourly limit on codes | Info | reported, fixed 2026-12-25: masked until the sign-in is finished (F2-7) |
 | SEC-WEB-217 | `moqui-host/src/shed.rs` `select_targets` | Load shedding turns away known clients before a new one that caused the load | Low | reported, fixed 2026-12-23: all of a new client's traffic counts as growth (F10-2) |
 | SEC-WEB-218 | `moqui-core/src/screen/cache.rs`, `url.rs` `resolve_with` | The cache of resolved paths is limited by count, not size, and is filled before sign-in with the caller's whole path | Medium | confirmed in code, fixed 2026-12-22: a path with parameters of its own or a long one is not kept (S1-2) |
 | SEC-WEB-220 | `moqui-core/src/service/user_keys.rs`, `user/session.rs` | A cookie session begun with an unscoped login key goes on after the key is revoked or ends | Low | reported, fixed 2026-12-23: it ends with the key, at the session's next request; a socket already open goes on until then (S2-5) |
-| SEC-WEB-221 | mr-boss `Admin/Users/UserDetail.xml` | Login as writes a log line but no audit row | Info | reported, open (S2-6) |
+| SEC-WEB-221 | mr-boss `Admin/Users/UserDetail.xml` | Login as writes a log line but no audit row | Info | reported, fixed 2026-12-25: it writes the row that Tools writes (S2-6) |
 | SEC-WEB-223 | `moqui-core/src/screen/render.rs` `save_parameters` | A request another site started can change the signed-in user's saved screen parameters | Low | confirmed, fixed 2026-12-23: such a request saves nothing (R2-2) |
 | SEC-WEB-224 | webroot `webroot.xml` `status` | Behind a proxy on the same machine, `/status` answers everyone until `client-ip-header` is set, as `/health` did (SEC-TLS-203) | Low | fixed 2026-12-23: `/status` answers by the rule of `/health` and `/metrics`, one function for the three (`moqui-core/src/web/status.rs`), and others get 404 |
 | SEC-WEB-225 | tools `System/Security/UserAccount/UserAccountDetail/VerifyTotp.xml` | The page that shows an authenticator's QR code put a value of its address into the page as HTML | High | confirmed, fixed 2026-12-23: the page draws the code itself and shows only what the service answers (S1-1) |
@@ -1419,23 +1439,21 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-20 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately. When one is fixed in master its row joins the table above, and its area's count goes down.
-
-| Area | What it covers | Open Low |
-| --- | --- | ---: |
-| CLI | The browser pages, the desktop app and the phone app | 20 |
-| **All** | | **20** |
+None. The 171 that were open on December 24 were taken up in 16 batches, each read by agents that did not write it, and
+have their rows above, but for a row that needs more time before it is public.
 
 ### Info findings of December 23
 
-122 findings are Info: a sentence in the documentation, a small limit, or something that is so by design. They are
-open unless this list says otherwise. What an administrator may want to know:
+122 findings were Info: a sentence in the documentation, a small limit, or something that is so by design. Each was read
+again on December 24: about 80 were worth a fix or a sentence and have it, or were found done, and about 40 are closed, as by
+design, not reached by anything, or not worth their change. Six ranked as Low and were fixed with the Low ones. What an
+administrator may want to know:
 
 - After a restore, credentials that were ended since the backup work again. Who restores ends them again, with `moqui
-  operator end-links` and the accounts' own page (P3a-7, P3c-4). A restore does not compare the bundle's database with
-  its keyring (K1a-11).
-- Where a system cannot hold the media helper in its sandbox, the helper still counts as ready, with a warning in its
-  log. `media@require-sandbox` makes it refuse instead (U3-4).
+  operator end-links` and the accounts' own page (P3a-7, P3c-4). A restore names the database a bundle is of, and warns
+  when it is another (K1a-11).
+- Where a system cannot hold the media helper in its sandbox, the helper still counts as ready, and its readiness says
+  what is missing. `media@require-sandbox` makes it refuse instead (U3-4).
 - By design, and documented: an administrator switches self-approval on for production and procedures (B2c-2), opening
   balances are entered by one person (T1b-6), and an Android build with no Firebase takes the push service that the
   phone has (X3-5).
@@ -1467,7 +1485,7 @@ From the reading of December 23:
   whether the applicant works for another organization (B1b-5); the groups that a hire gives do ask. A commit that
   names a task is listed on it, whatever its project (T3-11). They are closed in the table.
 - **Kept by the owner's decision:** either project's manager approves the whole week of a contractor who belongs to no
-  organization. "Login as" writes a log line and no audit row (SEC-WEB-221, which stays open). Several payments to one
+  organization. "Login as" in BOSS wrote no audit row until December 25 (SEC-WEB-221). Several payments to one
   payee on one day are not added up for the amount that needs a second person. A phone number that passes to another
   person keeps a trunk that others use, with a warning to the administrator.
 - **Changed by the owner's decision, with no finding:**

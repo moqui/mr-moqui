@@ -707,7 +707,8 @@ archived plan:
   requester before a request that is not a GET or a form submit leaves (`Fetch.requestPaused`, with a
   `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](archive/Autofill-Tools.md) §7.4 decides, a bot
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
-  cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
+  cannot reach the content tab's WebRTC, a refusal of downloads, a limit on how deep a page is read, and a page's own error
+  texts marked as from outside. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
 - **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
   ([Assist-Upgrades](archive/Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
