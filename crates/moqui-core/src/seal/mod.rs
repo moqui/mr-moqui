@@ -140,12 +140,12 @@ impl SealConf {
     }
 
     /// The settings from the merged conf of a boot, the environment names it applied and the conf `files` it merged. The
-    /// settings that place the
-    /// socket, pace the unseal attempts, name the program the `tpm` method runs, and say where the `kms` and `transit`
-    /// methods send the root key and whose credential they send come only from the conf files (the server's user can
-    /// write `runtime/.env`, and its children set the environment): one an environment name or `runtime/.env` set is
-    /// ignored, with an error logged, and its default is used. The purpose is the conf files' when one of those would
-    /// lower it ([`seal_purpose`]), also with an error logged.
+    /// settings that place the socket, pace the unseal attempts, say how many shares are made and how many open, name
+    /// the program the `tpm` method runs, and say where the `kms` and `transit` methods send the root key and whose
+    /// credential they send come only from the conf files (the server's user can write `runtime/.env`, and its children
+    /// set the environment): one an environment name or `runtime/.env` set is ignored, with an error logged, and what
+    /// the files say is used. The purpose is the conf files' when one of those would lower it ([`seal_purpose`]), also
+    /// with an error logged.
     ///
     /// # Errors
     ///
@@ -161,9 +161,10 @@ impl SealConf {
             if set_outside {
                 tracing::error!(
                     "{selector} is set by an environment name or runtime/.env, which the server's own user can write: \
-                     it is ignored and its default used; set it in a conf file (plans/archive/Sealed-Secrets.md §3.3)"
+                     it is ignored and the conf files' value used; set it in a conf file \
+                     (plans/archive/Sealed-Secrets.md §3.3)"
                 );
-                return String::new();
+                return files_attribute(files, selector);
             }
             conf_attribute(conf, selector)
         };
@@ -174,9 +175,8 @@ impl SealConf {
             text.parse()
                 .map_err(|_| Error::new(format!("{selector} is {text:?}, not a whole number")))
         };
-        let shares = u8::try_from(number("seal@shares", 5, conf_attribute(conf, "seal@shares"))?).unwrap_or(u8::MAX);
-        let threshold =
-            u8::try_from(number("seal@threshold", 3, conf_attribute(conf, "seal@threshold"))?).unwrap_or(u8::MAX);
+        let shares = u8::try_from(number("seal@shares", 5, protected("seal@shares"))?).unwrap_or(u8::MAX);
+        let threshold = u8::try_from(number("seal@threshold", 3, protected("seal@threshold"))?).unwrap_or(u8::MAX);
         if threshold < 2 || threshold > shares {
             return Err(Error::new(format!(
                 "seal@threshold {threshold} must be at least 2 and at most seal@shares {shares}"
@@ -617,13 +617,20 @@ pub fn seal_purpose(conf: &MNode, overrides: &[Override], files: &[crate::contex
     if !outside || merged == "production" {
         return merged;
     }
+    Some(files_attribute(files, PURPOSE))
+        .filter(|purpose| !purpose.is_empty())
+        .unwrap_or_else(|| "production".to_string())
+}
+
+/// What the conf `files` themselves say of the attribute `selector`: the last that sets it, empty when none does.
+fn files_attribute(files: &[crate::context::ConfFile], selector: &str) -> String {
     files
         .iter()
         .rev()
         .filter_map(|file| MNode::parse_file(&file.path).ok())
-        .map(|node| conf_attribute(&node, PURPOSE))
-        .find(|purpose| !purpose.is_empty())
-        .unwrap_or_else(|| "production".to_string())
+        .map(|node| conf_attribute(&node, selector))
+        .find(|value| !value.is_empty())
+        .unwrap_or_default()
 }
 
 /// The keeper of `runtime_dir` for a process that works on its seal with no server and no boot (`moqui operator` on the

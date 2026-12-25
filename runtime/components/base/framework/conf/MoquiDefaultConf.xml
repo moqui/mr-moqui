@@ -27,8 +27,8 @@
         say, on the socket itself. shares and threshold: the recovery shares made at init, threshold of shares recover
         the root key, and the shamir method's shares. systemd-creds-command: the tpm method's program, an absolute path,
         empty for /usr/bin/systemd-creds or /bin/systemd-creds. unseal-max-delay-seconds: the longest wait after wrong
-        passphrases or shares, which doubles from one second. socket, systemd-creds-command and
-        unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
+        passphrases or shares, which doubles from one second. socket, shares, threshold,
+        systemd-creds-command and unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
         is ignored. kms-*: the kms method (plans/archive/Sealed-Secrets.md S11): kms-provider aws, gcp or azure; kms-key the key
         (an AWS key id, ARN or alias, a GCP projects/.../cryptoKeys/... name, an Azure key URL); kms-region AWS's;
         kms-endpoint and kms-token-endpoint the API's and the tokens' addresses in place of the provider's;

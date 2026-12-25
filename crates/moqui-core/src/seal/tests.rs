@@ -1055,7 +1055,7 @@ fn a_restore_refuses_a_bundle_that_is_not_sound() {
 }
 
 #[test]
-fn the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files() {
+fn the_socket_pacing_share_and_tpm_program_settings_come_only_from_the_conf_files() {
     use crate::context::conf_env::{Outcome, Override, Source};
     let conf = moqui_lib::node::MNode::parse_text(
         "conf",
@@ -1092,6 +1092,38 @@ fn the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files() {
             overridden.systemd_creds_command.as_str()
         ),
         ("", 300, "")
+    );
+    // the share counts too, each as the last conf file that sets it says; the method may be set outside
+    let scratch = Scratch::new();
+    let files: Vec<crate::context::ConfFile> = [("first", "7", "4"), ("last", "", "5")]
+        .iter()
+        .map(|(name, shares, threshold)| {
+            let path = scratch.0.join(format!("{name}.xml"));
+            std::fs::write(
+                &path,
+                format!(r#"<moqui-conf><seal shares="{shares}" threshold="{threshold}"/></moqui-conf>"#),
+            )
+            .unwrap();
+            crate::context::ConfFile {
+                path,
+                role: crate::context::ConfRole::Runtime,
+            }
+        })
+        .collect();
+    let merged = moqui_lib::node::MNode::parse_text(
+        "conf",
+        r#"<moqui-conf><seal method="shamir" shares="2" threshold="2"/></moqui-conf>"#,
+    )
+    .unwrap();
+    let overrides = [
+        set_by("seal@method", Source::Environment),
+        set_by("seal@shares", Source::DotEnv),
+        set_by("seal@threshold", Source::Environment),
+    ];
+    let counted = SealConf::from_gate(&merged, &overrides, &files).unwrap();
+    assert_eq!(
+        (counted.shares, counted.threshold, counted.method.as_str()),
+        (7, 5, "shamir")
     );
     let relative = moqui_lib::node::MNode::parse_text(
         "conf",

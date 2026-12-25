@@ -2991,9 +2991,9 @@ along with this software (see the LICENSE.md file). If not, see
                 the runtime; empty for db/operator.sock. A development setup, not a protection boundary. Read from the
                 conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shares" type="non-neg-int-expandable" default="5"><xs:annotation><xs:documentation>The
-                recovery shares made at init, and the shamir method's.</xs:documentation></xs:annotation></xs:attribute>
+                recovery shares made at init, and the shamir method's. Read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threshold" type="non-neg-int-expandable" default="3"><xs:annotation><xs:documentation>How
-                many shares recover the root key: at least 2, at most shares.</xs:documentation></xs:annotation></xs:attribute>
+                many shares recover the root key: at least 2, at most shares. Read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="systemd-creds-command" type="xs:string"><xs:annotation><xs:documentation>The
                 tpm method's program, an absolute path; empty for /usr/bin/systemd-creds or /bin/systemd-creds. Read from
                 the conf files only.</xs:documentation></xs:annotation></xs:attribute>

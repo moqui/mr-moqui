@@ -2068,9 +2068,9 @@ status`; the recovery shares open it, and `moqui operator unseal` tries the meth
 
 The method is fixed at init: `seal.json` records it, and a conf, `.env` or environment that names another is ignored
 and logged, so whoever can write those files cannot move the server to the `dev` seal. Only `rekey` changes it.
-`seal@socket`, `seal@systemd-creds-command`, `seal@unseal-max-delay-seconds` and the `kms-*` and `transit-*`
-settings are read from the conf files only: an environment name or `runtime/.env` that sets one is ignored, with an
-error logged. For the seal's own rules (the `dev` seal made at a first start, and refused on a production instance)
+`seal@socket`, `seal@shares`, `seal@threshold`, `seal@systemd-creds-command`, `seal@unseal-max-delay-seconds` and the
+`kms-*` and `transit-*` settings are read from the conf files only: an environment name or `runtime/.env` that sets one
+is ignored, with an error logged, and the conf files' value used. For the seal's own rules (the `dev` seal made at a first start, and refused on a production instance)
 `instance@purpose` is the conf files' when an environment name or `runtime/.env` would lower it: one that sets `dev`
 over a production conf is ignored there, with an error logged, while the components still load by the merged purpose. A
 process property (`-D`, as `./moq run -D` and the Desktop app's node pass it) stands, and so does an outside
