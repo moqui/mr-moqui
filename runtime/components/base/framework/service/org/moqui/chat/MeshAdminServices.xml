@@ -148,8 +148,8 @@ along with this software (see the LICENSE.md file). If not, see
             (a line that only changes what the radio follows: follow, unfollow, quiet) it is dropped when seen before or
             older than its sender's last, from a key linked to no one too, and asks for neither the trusted link, the MAC nor
             the wait. Out outcome
-            (accepted, dropped, refused, clockAhead, noMark), text (the suffix taken off, or the answer of the last
-            two), lineHash, chatAddressId.</description>
+            (accepted, dropped, refused, clockAhead, clockBehind, noMark), text (the suffix taken off, or the answer of the last
+            three), lineHash, chatAddressId.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="externalKey" required="true"/>
