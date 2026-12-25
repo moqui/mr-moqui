@@ -560,8 +560,8 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .value
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| Error::new("secret put needs a value"))?;
-            secrets::operator_put(keeper, database(keeper).as_ref(), &name, &value, request.force)?;
-            Ok(json!({"ok": true, "name": secrets::canonical(&name)}))
+            let warning = secrets::operator_put(keeper, database(keeper).as_ref(), &name, &value, request.force)?;
+            Ok(json!({"ok": true, "name": secrets::canonical(&name), "warning": warning}))
         }
         "secret-list" => {
             let listed = secrets::list_from(keeper, database(keeper).as_ref())?;

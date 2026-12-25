@@ -372,17 +372,20 @@ impl Keeper {
 }
 
 /// Record the generations `seen` in the database, once they are committed there. A failure is logged, as the rows are
-/// kept: the next read of them tries again. Not in a simulation, whose rows go when it ends.
-fn record(keeper: &Keeper, facade: &EntityFacade, seen: &[(String, u64)]) {
+/// kept: the next read of them tries again, and it is answered for the operator who put one. Not in a simulation, whose
+/// rows go when it ends.
+fn record(keeper: &Keeper, facade: &EntityFacade, seen: &[(String, u64)]) -> Option<String> {
     if seen.is_empty() || facade.sim_active() {
-        return;
+        return None;
     }
-    if let Err(err) = keeper.record_secret_generations(seen) {
-        tracing::error!(
-            "seal.json does not name the newest generation of the stored secrets yet, which the next read of them \
-             tries again: {err}"
-        );
-    }
+    let err = keeper.record_secret_generations(seen).err()?;
+    let said = format!(
+        "seal.json does not name the newest generation of the stored secrets yet: {err}. The server tries again each time \
+         it reads them, and until then an earlier row put back in the database would be taken for the current one: look at \
+         the owner, the mode and the free space of runtime/db"
+    );
+    tracing::error!("{said}");
+    Some(said)
 }
 
 fn text(bytes: Zeroizing<Vec<u8>>) -> Result<Zeroizing<String>, Error> {
@@ -663,8 +666,8 @@ fn put_row(
 }
 
 /// Write `value` as the row `name`, its generation above the row's and the one `seal.json` names, in a transaction of
-/// its own, and record it.
-fn write_row(keeper: &Keeper, facade: &EntityFacade, name: &str, value: &str) -> Result<(), Error> {
+/// its own, and record it: what [`record`] says of it.
+fn write_row(keeper: &Keeper, facade: &EntityFacade, name: &str, value: &str) -> Result<Option<String>, Error> {
     let keys = writing_keys(keeper, facade)?;
     let recorded = keeper.secret_generations().get(name).copied();
     let generation = facade
@@ -676,9 +679,9 @@ fn write_row(keeper: &Keeper, facade: &EntityFacade, name: &str, value: &str) ->
             put_row(&keys, facade, held.is_some(), name, generation, Some(value))?;
             Ok(generation)
         })?;
-    record(keeper, facade, &[(name.to_string(), generation)]);
+    let warning = record(keeper, facade, &[(name.to_string(), generation)]);
     note_name(name);
-    Ok(())
+    Ok(warning)
 }
 
 /// Create the rows of one generated secret (both halves of the cluster pair together) in one transaction: none of
@@ -844,6 +847,16 @@ pub fn row_or_create(
 ///
 /// The server is sealed or has no seal, or the store cannot be written.
 pub fn write_to(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str, value: &str) -> Result<(), Error> {
+    write_warned(keeper, facade, name, value).map(drop)
+}
+
+/// [`write_to`], with what the one who put it should know: that `seal.json` could not record it.
+fn write_warned(
+    keeper: &Keeper,
+    facade: Option<&EntityFacade>,
+    name: &str,
+    value: &str,
+) -> Result<Option<String>, Error> {
     let name = canonical(name);
     if name.is_empty() {
         return Err(Error::new("a secret has a name"));
@@ -854,15 +867,15 @@ pub fn write_to(keeper: &Keeper, facade: Option<&EntityFacade>, name: &str, valu
     if is_bootstrap(&name) {
         keeper.set_bootstrap_secret(&name, value.as_bytes())?;
         note_name(&name);
-        return Ok(());
+        return Ok(None);
     }
     let facade = facade.ok_or_else(|| Error::new(format!("the secret {name} is kept once the database is open")))?;
-    write_row(keeper, facade, &name, value)?;
+    let warning = write_row(keeper, facade, &name, value)?;
     let mut cache = lock(&keeper.secret_values);
     if cache.loaded_at.is_some() {
         cache.hold(&name, Zeroizing::new(value.to_string()));
     }
-    Ok(())
+    Ok(warning)
 }
 
 /// Whether `name` is a pass the database's encrypted fields or its connection depend on: the crypt passes and the
@@ -872,7 +885,8 @@ fn guarded(name: &str) -> bool {
 }
 
 /// `moqui operator secret put`: [`write_to`], refusing to replace the crypt pass unless `force`, and then keeping the
-/// pass it replaces as `entity-facade@crypt-pass-old`, so the fields written under it still read.
+/// pass it replaces as `entity-facade@crypt-pass-old`, so the fields written under it still read. A warning
+/// is for the operator: the secret is kept.
 ///
 /// # Errors
 ///
@@ -883,7 +897,7 @@ pub fn operator_put(
     name: &str,
     value: &str,
     force: bool,
-) -> Result<(), Error> {
+) -> Result<Option<String>, Error> {
     let name = canonical(name);
     if name == CRYPT_PASS {
         if let Some(old) = keeper.bootstrap_secret(CRYPT_PASS)?.map(text).transpose()? {
@@ -898,7 +912,7 @@ pub fn operator_put(
             }
         }
     }
-    write_to(keeper, facade, &name, value)
+    write_warned(keeper, facade, &name, value)
 }
 
 /// `moqui operator secret rm`: [`remove_from`], refused for a crypt pass or a datasource password, which the encrypted

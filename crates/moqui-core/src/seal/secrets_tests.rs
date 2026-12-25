@@ -434,6 +434,34 @@ fn a_removed_secret_stays_removed_on_every_member() {
     assert!(read_again(&keeper, &facade, "ops-token").unwrap().is_none());
 }
 
+/// A secret that is put while `seal.json` cannot be written is kept, and the operator is told; the next read records
+/// it.
+#[cfg(unix)]
+#[test]
+fn a_put_says_when_seal_json_could_not_record_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return; // root writes in any directory
+    }
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch, "dev");
+    let facade = crate::testing::open();
+    let put = |value: &str| operator_put(&keeper, Some(&facade), "ops-token", value, false).unwrap();
+    assert_eq!(put("the first"), None);
+    let db = file::path_in(&scratch.0).parent().unwrap().to_path_buf();
+    let mode = |mode| std::fs::set_permissions(&db, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let warning = put("the second");
+    mode(0o700);
+    assert!(warning.unwrap().contains("runtime/db"));
+    assert_eq!(recorded(&keeper, "ops-token"), Some(1));
+    assert_eq!(
+        read_again(&keeper, &facade, "ops-token").unwrap().as_deref(),
+        Some("the second")
+    );
+    assert_eq!(recorded(&keeper, "ops-token"), Some(2));
+}
+
 /// A clean database under a kept seal has its generated secrets made again, above the generation the seal names.
 #[test]
 fn a_generated_secret_is_made_again_above_the_generation_the_seal_names() {

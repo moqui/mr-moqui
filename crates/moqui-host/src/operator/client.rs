@@ -185,6 +185,9 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
                 "Kept the secret {} (its value is never shown).",
                 answer["name"].as_str().unwrap_or(name)
             );
+            if let Some(warning) = answer["warning"].as_str() {
+                println!("Warning: {warning}");
+            }
             Ok(())
         }
         ["secret", "list"] => {
