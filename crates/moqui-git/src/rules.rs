@@ -36,6 +36,8 @@ pub(crate) struct BranchRule {
     pub require_merge_request: bool,
     pub required_approvals: u32,
     pub dismiss_stale_approvals: bool,
+    /// The approval of who pushed commits that no other approval covers does not count.
+    pub exclude_pusher_approvals: bool,
     pub required_contexts: Vec<String>,
     /// Merge method enumIds (`GmmMerge`, ...); any when empty.
     pub allowed_methods: Vec<String>,
@@ -97,6 +99,7 @@ impl BranchRule {
                 .and_then(|text| text.split('.').next().and_then(|whole| whole.parse().ok()))
                 .unwrap_or(0),
             dismiss_stale_approvals: flag(row, "dismissStaleApprovals"),
+            exclude_pusher_approvals: flag(row, "excludePusherApprovals"),
             required_contexts: list(field(row, "requiredStatusContexts")),
             allowed_methods: list(field(row, "allowedMergeMethods")),
             push_group: field(row, "pushUserGroupId"),

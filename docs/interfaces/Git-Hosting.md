@@ -753,7 +753,9 @@ error (`fs::fetch_error_kind`).
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full
 ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
-to requested), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
+to requested), `excludePusherApprovals` (off by default: the approval of a user who pushed commits the merge would bring
+counts only once another counted reviewer has approved a head that holds these commits; who pushed a commit is
+`GitCommitPush`'s user), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
 and only they merge a merge request while no rule of the ref asks for an approval; with `requiredApprovals` 1 or more
 anyone with the update right merges one that has its approvals).
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes

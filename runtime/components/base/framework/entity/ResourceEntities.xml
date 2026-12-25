@@ -437,6 +437,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requiredApprovals" type="number-integer"/>
         <field name="dismissStaleApprovals" type="text-indicator"><description>A new head of the source sets its
             approvals back to requested</description></field>
+        <field name="excludePusherApprovals" type="text-indicator"><description>The approval of a user who pushed commits
+            the merge would bring does not count, until another user's approval covers these commits</description></field>
         <field name="requiredStatusContexts" type="text-long"><description>Comma separated commit status contexts that
             must be success on the head before a merge</description></field>
         <field name="allowedMergeMethods" type="text-long"><description>Comma separated GitMergeMethod enumIds; any
