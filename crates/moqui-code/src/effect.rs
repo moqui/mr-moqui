@@ -36,7 +36,7 @@ use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use crate::support::{int_of, json_of, json_text, millis_of, now_millis, stamp, text_of};
+use crate::support::{int_of, json_of, json_text, millis_of, stamp, text_of};
 
 pub(crate) const EFFECT: &str = "moqui.agent.code.AgentCodeEffect";
 
@@ -99,7 +99,10 @@ pub fn backoff_millis(attempt: i64) -> i64 {
 ///
 /// When the insert fails.
 pub fn enqueue(facade: &EntityFacade, spec: &EffectSpec) -> Result<String, Error> {
-    let now = now_millis();
+    enqueue_at(facade, spec, moqui_core::cluster::db_now(facade))
+}
+
+pub(crate) fn enqueue_at(facade: &EntityFacade, spec: &EffectSpec, now: i64) -> Result<String, Error> {
     let mut row = facade.make_value(EFFECT)?;
     row.set_sequenced_id_primary(facade)?;
     row.set("effectType", Value::string(&spec.effect_type));
@@ -114,25 +117,49 @@ pub fn enqueue(facade: &EntityFacade, spec: &EffectSpec) -> Result<String, Error
     Ok(text_of(&row, "effectId").unwrap_or_default())
 }
 
-/// The open rows due at `now`, oldest first, less those of a thread whose oldest open row waits in backoff.
-fn due(rows: &[EntityValue], now: i64) -> Vec<&EntityValue> {
+/// The ready rows that may run now, oldest first, skipping any row whose thread has an older open row waiting in
+/// backoff or actively running, and picking at most one row per thread per pass.
+fn due_candidates<'a>(ready_rows: &'a [EntityValue], unready_rows: &[EntityValue]) -> Vec<&'a EntityValue> {
+    let mut oldest_unready: BTreeMap<String, (i64, String)> = BTreeMap::new();
+    for row in unready_rows {
+        let Some(thread) = text_of(row, "conversationId") else {
+            continue;
+        };
+        let key = (
+            millis_of(row, "createdDate").unwrap_or(i64::MIN),
+            text_of(row, "effectId").unwrap_or_default(),
+        );
+        oldest_unready
+            .entry(thread)
+            .and_modify(|existing| {
+                if key < *existing {
+                    *existing = key.clone();
+                }
+            })
+            .or_insert(key);
+    }
     let mut blocked = BTreeSet::new();
     let mut picked = Vec::new();
-    for row in rows {
+    for row in ready_rows {
         let thread = text_of(row, "conversationId");
         if thread.as_ref().is_some_and(|thread| blocked.contains(thread)) {
             continue;
         }
-        let status = text_of(row, "statusId").unwrap_or_default();
-        let ready = match status.as_str() {
-            QUEUED => millis_of(row, "nextAttemptDate").is_none_or(|next| next <= now),
-            RUNNING => millis_of(row, "leaseExpireDate").is_none_or(|end| end <= now),
-            _ => false,
-        };
-        if ready {
-            picked.push(row);
+        if let Some(thread) = &thread {
+            let candidate_key = (
+                millis_of(row, "createdDate").unwrap_or(i64::MIN),
+                text_of(row, "effectId").unwrap_or_default(),
+            );
+            if oldest_unready
+                .get(thread)
+                .is_some_and(|unready_key| unready_key < &candidate_key)
+            {
+                // a thread runs its effects in order: an older unready row holds the later ones
+                blocked.insert(thread.clone());
+                continue;
+            }
         }
-        // a thread runs its effects in order: one open row holds the later ones
+        picked.push(row);
         if let Some(thread) = thread {
             blocked.insert(thread);
         }
@@ -142,20 +169,65 @@ fn due(rows: &[EntityValue], now: i64) -> Vec<&EntityValue> {
 
 /// Claim the due rows for `owner`. Each claim locks the row and checks its status and lease, so two nodes never run
 /// one row.
-fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Error> {
+pub(crate) fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Error> {
+    let now_stamp = stamp(now);
+    let ready_condition = Condition::or(vec![
+        Condition::and(vec![
+            Condition::equals("statusId", Value::string(QUEUED)),
+            Condition::or(vec![
+                Condition::is_null("nextAttemptDate"),
+                Condition::less_equal("nextAttemptDate", now_stamp.clone()),
+            ]),
+        ]),
+        Condition::and(vec![
+            Condition::equals("statusId", Value::string(RUNNING)),
+            Condition::or(vec![
+                Condition::is_null("leaseExpireDate"),
+                Condition::less_equal("leaseExpireDate", now_stamp.clone()),
+            ]),
+        ]),
+    ]);
     let rows = facade
         .find(EFFECT)?
-        .condition(Condition::is_in(
-            "statusId",
-            vec![Value::string(QUEUED), Value::string(RUNNING)],
-        ))
+        .condition(ready_condition)
         .order_by("createdDate", false)
         .order_by("effectId", false)
         .limit(CLAIM_LIMIT * 4)
         .disable_authz()
         .list()?;
+    let threads: Vec<Value> = rows
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "conversationId"))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(Value::string)
+        .collect();
+    let unready = if threads.is_empty() {
+        Vec::new()
+    } else {
+        let unready_condition = Condition::and(vec![
+            Condition::is_in("conversationId", threads),
+            Condition::or(vec![
+                Condition::and(vec![
+                    Condition::equals("statusId", Value::string(QUEUED)),
+                    Condition::greater("nextAttemptDate", now_stamp.clone()),
+                ]),
+                Condition::and(vec![
+                    Condition::equals("statusId", Value::string(RUNNING)),
+                    Condition::greater("leaseExpireDate", now_stamp),
+                ]),
+            ]),
+        ]);
+        facade
+            .find(EFFECT)?
+            .condition(unready_condition)
+            .disable_authz()
+            .list()?
+            .into_values()
+    };
     let mut claimed = Vec::new();
-    for row in due(rows.values(), now)
+    for row in due_candidates(rows.values(), &unready)
         .into_iter()
         .take(usize::try_from(CLAIM_LIMIT).unwrap_or(50))
     {
@@ -204,8 +276,17 @@ fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Er
     Ok(claimed)
 }
 
-fn finish(facade: &EntityFacade, effect: &Effect, owner: &str, outcome: Result<(), String>) -> Result<(), Error> {
-    let now = now_millis();
+fn finish(facade: &EntityFacade, effect: &Effect, owner: &str, outcome: Result<(), String>) -> Result<bool, Error> {
+    finish_at(facade, effect, owner, moqui_core::cluster::db_now(facade), outcome)
+}
+
+pub(crate) fn finish_at(
+    facade: &EntityFacade,
+    effect: &Effect,
+    owner: &str,
+    now: i64,
+    outcome: Result<(), String>,
+) -> Result<bool, Error> {
     let mut fields: Vec<(String, Value)> = vec![
         ("leaseOwner".to_string(), Value::Null),
         ("leaseExpireDate".to_string(), Value::Null),
@@ -225,13 +306,16 @@ fn finish(facade: &EntityFacade, effect: &Effect, owner: &str, outcome: Result<(
             ));
         }
     }
-    facade
+    // Fence by statusId and attemptCount so a stale worker (even on the same leaseOwner) cannot clobber a newer claim.
+    let updated = facade
         .find(EFFECT)?
         .eq("effectId", Value::string(&effect.effect_id))
         .eq("leaseOwner", Value::string(owner))
+        .eq("statusId", Value::string(RUNNING))
+        .eq("attemptCount", Value::I64(effect.attempt))
         .disable_authz()
         .update_all(fields)?;
-    Ok(())
+    Ok(updated > 0)
 }
 
 /// What one pass did.
@@ -248,7 +332,7 @@ pub struct Pass {
 ///
 /// When the claim itself fails.
 pub fn run_due(facade: &EntityFacade, owner: &str) -> Result<Pass, Error> {
-    let effects = claim(facade, owner, now_millis())?;
+    let effects = claim(facade, owner, moqui_core::cluster::db_now(facade))?;
     let mut pass = Pass::default();
     for effect in effects {
         let outcome = match handler(&effect.effect_type) {
@@ -270,8 +354,18 @@ pub fn run_due(facade: &EntityFacade, owner: &str) -> Result<Pass, Error> {
         } else {
             pass.done += 1;
         }
-        if let Err(err) = finish(facade, &effect, owner, outcome) {
-            tracing::error!("agent code: effect {} was not marked: {err}", effect.effect_id);
+        match finish(facade, &effect, owner, outcome) {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    "agent code: stale finish for effect {} try {} was fenced off",
+                    effect.effect_id,
+                    effect.attempt
+                );
+            }
+            Err(err) => {
+                tracing::error!("agent code: effect {} was not marked: {err}", effect.effect_id);
+            }
         }
     }
     Ok(pass)
@@ -283,7 +377,11 @@ pub fn run_due(facade: &EntityFacade, owner: &str) -> Result<Pass, Error> {
 ///
 /// When the delete fails.
 pub fn clean(facade: &EntityFacade) -> Result<usize, Error> {
-    let before = now_millis() - DONE_KEEP_DAYS * 24 * 60 * 60 * 1000;
+    clean_at(facade, moqui_core::cluster::db_now(facade))
+}
+
+pub(crate) fn clean_at(facade: &EntityFacade, now: i64) -> Result<usize, Error> {
+    let before = now - DONE_KEEP_DAYS * 24 * 60 * 60 * 1000;
     let removed = facade
         .find(EFFECT)?
         .eq("statusId", Value::string(DONE))

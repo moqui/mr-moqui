@@ -28,12 +28,18 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="recordsRemoved" type="Long"/></out-parameters>
         <actions>
             <script>
-                const basisTimestamp = new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - daysToKeep * 86400000).toISOString()
+                const nowMs = ec.user.timestampMillis(ec.user.nowTimestamp)
+                const basisTimestamp = new Date(nowMs - daysToKeep * 86400000).toISOString()
                 recordsRemoved = ec.entity.find("moqui.service.job.ServiceJobRun")
                         .condition(ec.entity.conditionFactory.makeCondition("startTime", "&lt;", basisTimestamp))
                         .disableAuthz().purge(maxSeconds)
+                const nowTimestamp = new Date(nowMs).toISOString()
+                receiptsRemoved = ec.entity.find("moqui.service.OperationReceipt")
+                        .condition("receiptKind", "workflow")
+                        .condition(ec.entity.conditionFactory.makeCondition("expireDate", "&lt;", nowTimestamp))
+                        .disableAuthz().purge(maxSeconds)
             </script>
-            <log level="info" message="Removed ${recordsRemoved} ServiceJobRun records."/>
+            <log level="info" message="Removed ${recordsRemoved} ServiceJobRun records and ${receiptsRemoved} expired workflow OperationReceipt records."/>
         </actions>
     </service>
 </services>

@@ -109,3 +109,43 @@ fn a_thread_whose_run_was_ended_calls_no_more_services() {
     let after = call().expect_err("no such service");
     assert!(!after.to_string().contains("run was ended"), "{after}");
 }
+
+/// Lease.tla parity: verify_lease requires matching owner, run, unexpired lease, and exact leaseGeneration;
+/// renew detects a generation takeover even when leaseOwner and jobRunId match.
+#[test]
+fn stale_lease_generation_is_refused_and_detected_on_renewal() {
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let instance = super::super::jobs::own_instance(ctx.factory());
+    let now = crate::cluster::db_now(&facade);
+
+    let mut lock = facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
+    lock.set("jobName", Value::string("GEN_JOB"));
+    lock.set("jobRunId", Value::string("R-GEN"));
+    lock.set("leaseOwner", Value::string(&instance));
+    lock.set("leaseExpireDate", stamp(now + 60_000));
+    lock.set("leaseGeneration", Value::I64(2));
+    lock.create(&facade).unwrap();
+
+    assert!(super::verify_lease(&facade, "GEN_JOB", "R-GEN", Some(&instance), 2).unwrap());
+    assert!(
+        !super::verify_lease(&facade, "GEN_JOB", "R-GEN", Some(&instance), 1).unwrap(),
+        "stale generation must be refused"
+    );
+    assert!(
+        !super::verify_lease(&facade, "GEN_JOB", "R-GEN", Some("other-node"), 2).unwrap(),
+        "wrong owner must be refused"
+    );
+
+    let runs = ctx.factory().extension(|_| LocalRuns::default());
+    let stale_interrupt = runs.insert_started_with_generation("R-GEN", "GEN_JOB", Duration::ZERO, None, 1);
+    let renewal = renew(ctx.factory()).unwrap();
+    assert_eq!(renewal.lost, ["R-GEN"]);
+    assert!(
+        stale_interrupt.load(Ordering::SeqCst),
+        "stale generation must be interrupted on renewal"
+    );
+}
