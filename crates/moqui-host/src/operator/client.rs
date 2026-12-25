@@ -65,6 +65,8 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             return bind_and_exec(path, rest);
         }
     }
+    // it reads passphrases and shares, and with no server holds the root key
+    moqui_core::seal::memory::harden_process();
     let mut socket: Option<PathBuf> = None;
     let mut on_files = false;
     let mut rest = Vec::new();

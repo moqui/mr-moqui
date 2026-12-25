@@ -42,6 +42,7 @@ pub const AGENT_RUN: &str = "MOQUI_AGENT_RUN";
 /// (`ptrace`, `/proc/<pid>/mem`) reads its keys. A failure is logged and the server goes on. In an agent's run ([`AGENT_RUN`])
 /// no core dump alone, with a warning, until the conf says that it is a production server ([`close_production`]).
 pub fn harden_process() {
+    AT_OPEN.store(false, Ordering::SeqCst);
     #[cfg(unix)]
     {
         use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
@@ -64,12 +65,31 @@ pub fn harden_process() {
     close();
 }
 
+/// Whether this process is hardened as it comes to a seal ([`harden_at_open`]).
+static AT_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Have this process hardened ([`harden_process`]) when it first comes to a seal, before one is read or an operator is
+/// asked for a passphrase or a share: the entry of a `moqui` command, which is hardened only when it opens a runtime. A
+/// process that hosts a server in its own code, as a test does, does not call it.
+pub fn harden_at_open() {
+    AT_OPEN.store(true, Ordering::SeqCst);
+}
+
+/// Before a seal is read: harden the process that asked for it with [`harden_at_open`]; not a test run's, whose seals
+/// are its scratch runtimes' own.
+pub(crate) fn before_seal(production: bool) {
+    if !super::test_run() && AT_OPEN.swap(false, Ordering::SeqCst) {
+        harden_process();
+    }
+    close_production(production);
+}
+
 /// [`harden_process`] left the process open for [`AGENT_RUN`].
 static LEFT_OPEN: AtomicBool = AtomicBool::new(false);
 
-/// Before a seal is read, so before any key is here: a process that [`AGENT_RUN`] left open is closed when it is a
+/// So before any key is here: a process that [`AGENT_RUN`] left open is closed when it is a
 /// `production` server's, by its conf files as the seal takes them, and the variable is an error.
-pub(crate) fn close_production(production: bool) {
+fn close_production(production: bool) {
     if production && LEFT_OPEN.swap(false, Ordering::SeqCst) {
         tracing::error!(
             "{AGENT_RUN} is set on a production server: it is ignored, and the process is closed to others"
