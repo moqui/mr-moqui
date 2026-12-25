@@ -1167,15 +1167,18 @@
             them. 8 suits one clamd as it ships (MaxThreads 10); more servers on one clamd share its threads. -->
         <malware-scan address="" timeout-seconds="60" max-bytes="104857600" over-size="refuse" max-scans="8"/>
         <!-- What is asked of each file a person gives the server by a form, DAV, SFTP, PASS or in a service's own form, before it is
-            kept; both are off.
+            kept; all are off.
             refuse-archive-links: a zip, tar or tar.gz that holds a symbolic or hard link, cannot be read or unpacks to over
             1 GB is refused. remove-image-metadata: a jpeg, png or webp is kept without where and when it was taken, with what and
             by whom (EXIF, XMP, IPTC, comments); its picture, colors and the way up it is shown stay. One it cannot be taken
             off is refused; other kinds of files are kept as they came.
+            image-max-pixels: the most pixels (width times height) of a jpeg, png, gif, webp, bmp, tiff, heic or avif, by its
+            header; one of more, or whose size cannot be read, is refused. Empty is no limit, since a phone may take photos of
+            200 million pixels; 64000000 is the most this server makes a thumbnail of.
             personal-drive-max-bytes and personal-drive-max-files: the most each user's own drive (My files) may hold, also
             when the drive's own limits are higher; empty is no limit but the drive's. -->
-        <uploads refuse-archive-links="false" remove-image-metadata="false" personal-drive-max-bytes=""
-                personal-drive-max-files=""/>
+        <uploads refuse-archive-links="false" remove-image-metadata="false" image-max-pixels=""
+                personal-drive-max-bytes="" personal-drive-max-files=""/>
         <!-- resource reference class needs to implement the ResourceReference interface -->
         <resource-reference scheme="http" class="org.moqui.resource.UrlResourceReference"/>
         <resource-reference scheme="https" class="org.moqui.resource.UrlResourceReference"/>
