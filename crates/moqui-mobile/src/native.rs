@@ -1618,9 +1618,11 @@ mod entries {
         account: JString<'caller>,
     ) -> jlong {
         env.with_env(|env| -> Result<jlong, jni::errors::Error> {
-            let dir = client_dir(&data_dir.try_to_string(env)?);
-            let account = account.try_to_string(env)?;
-            Ok(super::clock_offset(&dir, &account).unwrap_or(jlong::MIN))
+            // an error is no offset either, where the default would be one of 0
+            let (Ok(dir), Ok(account)) = (data_dir.try_to_string(env), account.try_to_string(env)) else {
+                return Ok(jlong::MIN);
+            };
+            Ok(super::clock_offset(&client_dir(&dir), &account).unwrap_or(jlong::MIN))
         })
         .resolve::<LogErrorAndDefault>()
     }
