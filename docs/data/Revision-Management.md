@@ -277,11 +277,15 @@ reaches a drive they own or are a current `ResourceDriveMember` of (a user or a 
 `RdpManage`; a `ResourceShare` to the user, one of their groups or their party grants its permission on its path and
 below (`RspView`, `RspEdit`, or `RspUpload`: files may only be added). A share gives this while the one who made it still
 has the edit right on its path themselves, as a member or by a share that works, and a share an application made with no
-maker always does; nobody shares with themselves. A share with a group or a party is declined by each member for
-themselves (`ResourceShareDecline`), and the others have it as before. The shares and links of an item in the trash give
+maker always does; nobody shares with themselves. A share with a group or a party is accepted or declined by each member
+for themselves (`ResourceShareDecline`), and the others have it as before. `get#Shares` tells a share's maker and the drive's
+managers the `state` of each share and link: it works, its item is in the trash, or its maker may no longer edit the item (of a
+link: no longer manages the drive), so a manager shares again or ends it. The shares and links of an item in the trash give
 nothing, also when something new is at its path: a restore brings them back, and a delete for good ends them
 (`resource/Shares.js`). A write over a file keeps them: an upload is a new version of it, and a WebDAV move or copy over it,
-as a program that saves by a temporary file makes, leaves them with the path (`keep#ReplacedShares`). A mirror and an archived drive are read only. What
+as a program that saves by a temporary file makes, leaves them with the path (`keep#ReplacedShares`). A file removed under the
+drive's services, by a git push to the drive's repository or in the file manager on storage other than the database, does not go
+to the trash: its shares stay and give nothing until a file is at the path again, so end those meant for that file alone. A mirror and an archived drive are read only. What
 the user cannot reach is "not found". `get#DriveAccess` answers the level, and every service asks it, so a records drive's
 rule (below) holds for every caller.
 
