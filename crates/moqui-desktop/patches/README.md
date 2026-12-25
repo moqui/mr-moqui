@@ -63,6 +63,11 @@ and for an open-ended range it was told no length.
 - `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
   fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
 
+A page may send a header the `http` crate does not take, or an address over its longest; the app goes on with either.
+
+- `src/cef_impl/request_handler.rs`: `append_header` keeps a header's bytes and leaves out one that is none, and a
+  request whose address is not taken is answered 414.
+
 A page may use the native vault only from a window whose own document is a vault screen's
 (`moqui_client_tauri::vault`). Chromium sends a custom scheme no `Sec-Fetch-Dest`, so the app's protocol handler could not
 tell that document's request from a frame's.
