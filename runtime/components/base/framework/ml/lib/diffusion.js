@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// What diffusion transformers share (plans/Image-Generation.md): `ec.ml.require('lib/diffusion.js')`.
+// What diffusion transformers share (plans/archive/Image-Generation.md): `ec.ml.require('lib/diffusion.js')`.
 //
 // - `flow_sigmas(steps, {shift, mu})`: the noise levels of a flow-matching Euler sampler, `steps + 1` of them from 1
 //   down to 0 (diffusers' FlowMatchEulerDiscreteScheduler over `linspace(1, 1/steps, steps)`): `shift` moves them as

@@ -84,7 +84,7 @@ fi
 if [ -n "$nvcc_dir" ]; then
     PATH="$nvcc_dir:$PATH" run -p moqui-ml --features cuda --all-targets "$@"
 fi
-# candle's Vulkan (plans/Candle-Vulkan.md: the default helper's where glslc is, ./moq build) where glslc is (GLSLC when
+# candle's Vulkan (plans/archive/Candle-Vulkan.md: the default helper's where glslc is, ./moq build) where glslc is (GLSLC when
 # set, else on the PATH, as ./moq build looks): its shaders are compiled when candle builds; skipped, saying so, without
 # it
 # (GLSLC a path or a name on the PATH; one that does not compile a compute shader is none, and one without the optional
@@ -130,7 +130,7 @@ if grep -E '^moqui-embedded-data ' <<<"$host_tree"; then
     exit 1
 fi
 # The engine's catalog, store, need and hardware detection, the helper protocol, and OpenAI's API (the gateway's and the
-# helper's serve mode's translation), alone (plans/archive/ML-Helper.md §2.1, plans/Candle-Vulkan.md §6): the server
+# helper's serve mode's translation), alone (plans/archive/ML-Helper.md §2.1, plans/archive/Candle-Vulkan.md §6): the server
 # links them without the engine, so none may bring candle or gemm into its tree.
 run -p moqui-ml-meta --all-targets "$@"
 run -p moqui-ml-proto --all-targets "$@"

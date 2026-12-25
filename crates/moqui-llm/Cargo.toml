@@ -27,7 +27,7 @@ moqui-ml-proto = { workspace = true, optional = true }
 moqui-helper = { workspace = true, optional = true, features = ["process"] }
 # OpenAI's API for the built-in engine (the gateway's reading of requests and writing of answers, and the reading of
 # tool calls from a model's text, src/gateway and src/local/chat.rs), shared with the helper's serve mode
-# (plans/Candle-Vulkan.md §6); no candle.
+# (plans/archive/Candle-Vulkan.md §6); no candle.
 moqui-ml-api = { workspace = true }
 # The device names a model's settings may give, read as ml@device reads them, in every build (src/local/admin.rs);
 # no candle (plans/archive/ML-Helper.md §2.1).

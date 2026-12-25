@@ -38,7 +38,7 @@
 //!   endpoint (its `/v1/audio/...`, a form or JSON the gateway builds, never the caller's) or on the built-in engine
 //!   (the `local` protocol: WAV or Ogg Opus in; WAV, PCM or Ogg Opus out, PCM streamed as the model speaks). Their use
 //!   is estimated at a token a kilobyte of audio, plus the prompt or the text.
-//! - Images (plans/Image-Generation.md): `POST /images/generations` takes OpenAI's JSON (a prompt, a size, and a `seed` of
+//! - Images (plans/archive/Image-Generation.md): `POST /images/generations` takes OpenAI's JSON (a prompt, a size, and a `seed` of
 //!   this server's own) for a caller who also has [`imagine::PERMISSION`], and answers one PNG in base64, from a model on
 //!   the built-in engine or an OpenAI-shaped endpoint ([`imagine::make_with`]).
 //!   `POST /images/edits` is the same of 1 to 4 images, in OpenAI's form ([`prepare_edit`]).

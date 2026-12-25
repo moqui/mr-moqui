@@ -4,7 +4,7 @@
 //! checkout's HEAD moves.
 //!
 //! And the framework's model scripts and catalog (`runtime/components/base/framework/ml`), listed for the standalone
-//! helper to carry in its binary (`src/standalone/scripts.rs`, plans/Candle-Vulkan.md §6 RH3): each `.js`, `.json` and
+//! helper to carry in its binary (`src/standalone/scripts.rs`, plans/archive/Candle-Vulkan.md §6 RH3): each `.js`, `.json` and
 //! `.txt` file there, by its path relative to it, in `$OUT_DIR/framework_ml.rs`.
 
 #[path = "../moqui-embedded-data/git_revision.rs"]

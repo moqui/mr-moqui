@@ -28,7 +28,7 @@
 //!   subject to the same endpoint, model and turn policy as Chat Completions.
 //! - **The stream** ([`open_stream`]): the engine's [`LocalEngine::chat`] runs on a thread of its own within the
 //!   process-wide permits ([`super::with_permit`]), its text read by [`ScriptText`] (moqui-ml-api's `script`, which
-//!   the helper's serve mode shares; plans/Candle-Vulkan.md §6) into the facade's own events, written
+//!   the helper's serve mode shares; plans/archive/Candle-Vulkan.md §6) into the facade's own events, written
 //!   as the fake protocol's event stream (`started`, `text`, `reasoning`, `tool`, `args`, `tool_end`, `usage`,
 //!   `finish`), or a `local_error` event naming the [`LocalError`]'s code. The call's deadline and its abort (a cancel,
 //!   or the caller no longer reading) end the engine's call.

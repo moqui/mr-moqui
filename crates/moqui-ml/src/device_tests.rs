@@ -211,7 +211,7 @@ fn gpu(ordinal: usize, name: &str, kind: &str) -> VulkanGpu {
     }
 }
 
-/// `auto` on candle's Vulkan (plans/Candle-Vulkan.md V6, VK4): the first discrete GPU; one that is not discrete
+/// `auto` on candle's Vulkan (plans/archive/Candle-Vulkan.md V6, VK4): the first discrete GPU; one that is not discrete
 /// (integrated, virtual, other) only alone and only when it won its probe; else none (the CPU).
 #[test]
 fn auto_takes_a_discrete_vulkan_gpu_then_another_that_won_its_probe() {

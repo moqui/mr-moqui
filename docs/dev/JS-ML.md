@@ -297,7 +297,7 @@ D35, D40); the catalog sets it for both.
 ## Whole models in Rust
 
 A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
-(plans/Qwen4-Local.md §5; `ml/qwen4.js`).
+(plans/archive/Qwen4-Local.md §5; `ml/qwen4.js`).
 
 - `new ec.ml.NemoChonk(first, second, options)` opens the two MXFP4_MOE GGUF shards in order.
   For Concise v2 Q3_K pass the ordered pair and set `expert_quant: "Q3_K"`.

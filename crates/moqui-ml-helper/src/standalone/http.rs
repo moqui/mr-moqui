@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The standalone helper's HTTP client for `pull` (plans/Candle-Vulkan.md §6, RH3): moqui-ml-meta's download
+//! The standalone helper's HTTP client for `pull` (plans/archive/Candle-Vulkan.md §6, RH3): moqui-ml-meta's download
 //! [`Transport`] on reqwest's blocking client, TLS on rustls with aws-lc checked against the OS trust store (a proxy
 //! from `HTTPS_PROXY` taken as reqwest takes it). No redirect is followed here (the download follows them, https only)
 //! and no header is sent but the download's `Range` (no user agent). Each wait, for an answer's head and for each read

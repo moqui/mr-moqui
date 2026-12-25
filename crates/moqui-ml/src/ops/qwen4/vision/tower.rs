@@ -27,7 +27,7 @@
 //! loses nothing to speak of (3e-8 of them) and halves their memory. Attention runs at f16 there except on Metal
 //! (see [`attention_layout`]). Everything else is f32: a product's matrix is widened for the product. With all of it at f16, a few
 //! tokens of pages of small text came out far off (a cosine of 0.85), for a quarter less time on a large image
-//! (plans/Qwen4-Local.md §8).
+//! (plans/archive/Qwen4-Local.md §8).
 //!
 //! Attention runs a few hundred queries at a time, so that its scores take the same memory for any image: all of them
 //! at once would be 4 GiB at f32 for 8,160 patches (a 1920 by 1080 screenshot), and 16 GiB for the largest image.
@@ -91,7 +91,7 @@ pub struct Block {
 /// The tower's weights and what it is.
 ///
 /// The merger's activation is the exact GELU, as the published model has it (`nn.GELU()`); llama.cpp uses the tanh form
-/// there too, so the outputs differ from its by that much (plans/Qwen4-Local.md, Vision).
+/// there too, so the outputs differ from its by that much (plans/archive/Qwen4-Local.md, Vision).
 #[derive(Debug, Clone)]
 pub struct Tower {
     /// The patch embedding's two kernels added: `(d, 768)`, a patch's values by channel, row and column.

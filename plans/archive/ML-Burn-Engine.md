@@ -1,6 +1,6 @@
 # The built-in engine on Burn
 
-**Archived 2026-12-13: Burn removed from the code.** Once candle had Vulkan ([Candle-Vulkan](../Candle-Vulkan.md)),
+**Archived 2026-12-13: Burn removed from the code.** Once candle had Vulkan ([Candle-Vulkan](Candle-Vulkan.md)),
 Burn's engine was in no package and its builds ran only on request, so it was removed rather than kept current. The
 last commit with it is `7cc1df2b110e717e1509cb63ec262bc4bede747e` (mr-moqui master, 2026-12-12): its
 `crates/moqui-ml/src/tensor/burn_arm`, the `burn`, `burn-cuda`, `burn-vulkan` and `burn-metal` features, `ml@engine`

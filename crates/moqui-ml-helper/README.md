@@ -21,7 +21,7 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
 - `src/api/`: the serve mode, `moqui-ml-helper serve --listen <addr:port> [--config <file>] [--keys <file>]
   [--tls-cert <pem> --tls-key <pem>] [--allow-unconfined]`: OpenAI's API over HTTP from this engine (moqui-ml-api's
   reading and writing), for a server on another machine ([Ml-Helper, Serve
-  mode](../../docs/interfaces/Ml-Helper.md#serve-mode), [Candle-Vulkan](../../plans/Candle-Vulkan.md) §6).
+  mode](../../docs/interfaces/Ml-Helper.md#serve-mode), [Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6).
 - `src/standalone/`: the helper with no server
   ([Ml-Helper, Standalone](../../docs/interfaces/Ml-Helper.md#standalone)): its settings (a TOML `--config` and flags
   such as `--models` and `--model`), the framework's model scripts and catalog carried in the binary (`build.rs` lists

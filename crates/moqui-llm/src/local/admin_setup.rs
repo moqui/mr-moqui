@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A built-in model's setup page (System › LLM and Agents › Models › Built-in › Set up; plans/Qwen4-Local.md §6,
+//! A built-in model's setup page (System › LLM and Agents › Models › Built-in › Set up; plans/archive/Qwen4-Local.md §6,
 //! "Setting up a local model"; the `ml` feature): the settings its catalog entry offers ([`OfferedSetting`]), each
 //! shown with its value and set or cleared one at a time, checked as its type says; its own plan at those settings
 //! before a load (the helper's `ask_place` answer, [`PlanReport`]) and its last load's refusal with its numbers; the
@@ -220,7 +220,7 @@ pub fn helper_note(entry: &CatalogEntry, gpus: Option<&[&str]>, installed: &dyn 
                  the driver's; docs/Build-Test.md, A CUDA build)",
             ),
             "vulkan" => {
-                // Vulkan is the default helper's, built where glslc is (plans/Candle-Vulkan.md V6)
+                // Vulkan is the default helper's, built where glslc is (plans/archive/Candle-Vulkan.md V6)
                 said.push(format!(
                     "{} runs on a GPU through Vulkan, which the default model helper ({}) has when it was built where \
                      glslc is (./moq build says so when it is not; docs/Build-Test.md, The ML helpers) and the \

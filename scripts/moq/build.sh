@@ -1197,7 +1197,7 @@ build_gpl_helper() {
 # moqui-ml-helper (crates/moqui-ml-helper), the built-in engine's program, which a package with the ml feature starts
 # and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the default helper beside every
 # such package's moqui (Metal and Accelerate on macOS; candle's Vulkan elsewhere where glslc is found,
-# plans/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
+# plans/archive/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
 # looks for beside it.
 
 # Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
@@ -1257,7 +1257,7 @@ ml_helper_glslc_missing() {
 }
 
 # glslc, the GLSL to SPIR-V compiler candle's Vulkan shaders are compiled with when the helper builds
-# (plans/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
+# (plans/archive/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
 # (ml_helper_glslc_compiles). Nothing else: one that does not run, or does not compile, is none (ml_helper_glslc_warning
 # says which). One without an optional extension still builds Vulkan, less the variants that need it
 # (ml_helper_glslc_partial says which).
@@ -1406,7 +1406,7 @@ ml_helper_cuda_check() {
 # Build the default helper for the package $1 with the profile of its moqui, in the workspace's target directory, so
 # it lands beside moqui at target/<package>/moqui-ml-helper: with candle's Vulkan (--features vulkan, GLSLC naming the
 # glslc found) where glslc is found and the system is not macOS, else without it after a warning, the build going on
-# (plans/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
+# (plans/archive/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
 # and one without an optional extension is said (ml_helper_glslc_partial); then $2... are
 # the cargo arguments of ./moq build, of which only those ml_helper_cargo_args keeps go to it. A failure stops the
 # build.

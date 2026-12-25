@@ -47,7 +47,7 @@ members = [
     "crates/moqui-ml-meta",
     "crates/moqui-ml-proto",
     # OpenAI's API for the built-in engine's models, which the gateway and the helper's serve mode both speak
-    # (plans/Candle-Vulkan.md §6, RH1); no candle and no framework.
+    # (plans/archive/Candle-Vulkan.md §6, RH1); no candle and no framework.
     "crates/moqui-ml-api",
     # The engine in a helper process the server supervises (plans/archive/ML-Helper.md §2.1, H-4): the server links no
     # candle.
@@ -157,7 +157,7 @@ moqui-ml = { path = "crates/moqui-ml" }
 moqui-ml-meta = { path = "crates/moqui-ml-meta" }
 moqui-ml-proto = { path = "crates/moqui-ml-proto" }
 # OpenAI's API for the built-in engine: requests read, answers and streams written, tool calls read from a model's text
-# (plans/Candle-Vulkan.md §6); moqui-llm's gateway links it.
+# (plans/archive/Candle-Vulkan.md §6); moqui-llm's gateway links it.
 moqui-ml-api = { path = "crates/moqui-ml-api" }
 # The engine's helper binary and its serve loop (plans/archive/ML-Helper.md §2.1, H-4); moqui-llm's tests run its loop
 # in their own process.
@@ -615,7 +615,7 @@ bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 # MIT OR Apache-2.0; already in the tree under candle.
 rayon = "1.12"
 # A GGUF's CPU tensors borrowed from a read-only map of the file instead of copied (moqui-ml src/weights/gguf.rs,
-# plans/Candle-Upstream.md B). MIT OR Apache-2.0; already in the tree under candle.
+# plans/archive/Candle-Upstream.md B). MIT OR Apache-2.0; already in the tree under candle.
 memmap2 = "0.9"
 # The Metal device's name and working set for moqui-ml's hardware report, in a metal build only. MIT; the release candle's
 # metal feature already links.
@@ -636,7 +636,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # QTensor::indexed_moe_forward and a whole SwiGLU mixture of experts (moe_swiglu_cpu) with an expert-major AVX-512
 # kernel for prompts, AVX2 quantization of activations to Q8_0 and Q8_K, a GGUF's CPU and Metal tensors mapped from the
 # file, not copied (QStorage::from_mapped, Content::from_mmap; upstream's #4061 and #3785, ported,
-# plans/Candle-Upstream.md B), and fused ops for Gated DeltaNet, hyper-connections, decoder steps and gated attention
+# plans/archive/Candle-Upstream.md B), and fused ops for Gated DeltaNet, hyper-connections, decoder steps and gated attention
 # (candle_nn::gated_delta_net, hyper_connection, fused). candle-nn comes from the same workspace.
 candle-core = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
 candle-nn = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }

@@ -37,7 +37,7 @@
 //!   (and `io_uring_setup`, whose operations a filter cannot see) with an error, so the helper cannot reach a pathname
 //!   Unix socket, such as a local database's, which Landlock before its ABI 9 does not cover, nor send UDP. The sockets
 //!   a GPU driver made at the hello stay usable.
-//! - **Serving** ([`confine_serving`], the serve mode, plans/Candle-Vulkan.md §6 RH2): the same, with the offered
+//! - **Serving** ([`confine_serving`], the serve mode, plans/archive/Candle-Vulkan.md §6 RH2): the same, with the offered
 //!   models' scripts, directories and libraries read too. Its listener was bound before, and accepting on it needs no
 //!   right to bind, so no TCP port is granted: it binds and connects nowhere (Landlock's ABI 4), and accepting makes
 //!   no new socket, so seccomp holds as in the stdin mode. A kernel before ABI 4 has no TCP rules: the seccomp filter

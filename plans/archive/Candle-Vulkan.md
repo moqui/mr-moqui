@@ -1,11 +1,15 @@
 # Vulkan on candle
 
+> Archived 2026-12-25: built: Vulkan, helpers on other machines and in containers, pools, and (MH5) the local helper in a container.
+> The guides are [Built-In-Models](../../docs/ai/Built-In-Models.md), [Ml-Helper](../../docs/interfaces/Ml-Helper.md) and
+> [Run-Deploy](../../docs/Run-Deploy.md); what is left is in [ML-Helper-Initial](../ML-Helper-Initial.md#after-010).
+
 Status 2026-12-12: V0 to V6 and RH1 to RH5 done (§4, §6); V7 (hardware) is the user's. Qwen4 runs on Vulkan level with llama.cpp's Vulkan on one card and split decode; prompts on a split and Qwen3-4B's are short of it (§4's V4 row). §6 plans the helper on another machine, serving OpenAI's API. §7 (2026-12-13) plans one server managing many helpers: an admin API, pools, and the helper as an instance kind. The user's goal that day was Vulkan on candle, not on Burn: one GPU path for AMD, Intel
 and other GPUs, and for NVIDIA without the CUDA toolkit, small enough to be in the default build. Metal stays the
 default on macOS, and CUDA stays a build option for NVIDIA. As with CUDA ([Qwen4-Local](Qwen4-Local.md) S3), the work
 goes until speed is roughly level with llama.cpp's Vulkan backend on the same device; more tuning comes after 0.1.0.
 Burn's build options, out of the packages and the default checks since V6, were removed from the code on 2026-12-13
-([ML-Burn-Engine](archive/ML-Burn-Engine.md) names the last commit with them).
+([ML-Burn-Engine](ML-Burn-Engine.md) names the last commit with them).
 
 For the Glimmer prompt, generation and DFlash measurements and the next kernel work, see
 [Vulkan-Glimmer](Vulkan-Glimmer.md).
@@ -44,7 +48,7 @@ is near a merge:
 
 **Burn's Vulkan** (CubeCL) was in our engine then as `moqui-ml-helper-vulkan` (removed since).
 - It adds 91 MiB stripped to the helper.
-- On decode loops, candle's CUDA was 5 to 8 times faster than Burn ([ML-Burn-Engine](archive/ML-Burn-Engine.md) §3).
+- On decode loops, candle's CUDA was 5 to 8 times faster than Burn ([ML-Burn-Engine](ML-Burn-Engine.md) §3).
 - Qwen4 runs only on candle, so Burn's Vulkan cannot run it at all.
 
 **This box** has three Vulkan devices: NVIDIA's driver on both cards, and RADV on the 9900X's integrated GPU
@@ -167,10 +171,10 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
 
 **What there is today.**
 - **The local helper.** It is a child of the server, speaking length-prefixed frames over its standard input and output
-  ([Ml-Helper](../docs/interfaces/Ml-Helper.md)). It runs the model scripts itself, so prompts, templates and sampling
+  ([Ml-Helper](../../docs/interfaces/Ml-Helper.md)). It runs the model scripts itself, so prompts, templates and sampling
   are already on the helper's side. It gets everything from the server's `configure`: its settings, the script
   directories and the models location. Its sandbox refuses every socket.
-- **The OpenAI-compatible gateway** (`crates/moqui-llm/src/gateway`, [Gateway](../docs/ai/Gateway.md)) serves the
+- **The OpenAI-compatible gateway** (`crates/moqui-llm/src/gateway`, [Gateway](../../docs/ai/Gateway.md)) serves the
   built-in models from the server process. It answers `/chat/completions`, `/responses`, `/embeddings`,
   `/audio/transcriptions` and `/audio/speech`, reading the request into the local protocol's chat (`local_chat`) and
   its events back into the API's answer. Tool calls are read from the model's text (`local::chat`'s `ToolText`) and
@@ -248,7 +252,7 @@ UI in the System app beside the other instance management:
 
 ### What there is (2026-12-13)
 
-- **Instance management** (System › Instances; [Run-Deploy, Managed instances](../docs/Run-Deploy.md);
+- **Instance management** (System › Instances; [Run-Deploy, Managed instances](../../docs/Run-Deploy.md);
   `crates/moqui-instance`).
   - It drives Docker and Podman hosts over the Docker Engine API (`moqui_lib::docker`). The host types are `docker`
     and `fake`.
@@ -280,9 +284,9 @@ UI in the System app beside the other instance management:
   - `LlmFeatureBinding` is keyed by `featureId`: each feature has one model and one fallback.
   - `Registry::unreachable_fallback` falls back to an endpoint marked `local`.
 
-**Implementation.** See the [integration checks](ML-Helper-Validation.md). For the current operator flow see [pairing](../docs/interfaces/Ml-Helper.md#pairing-with-a-managing-server),
-[setup](../docs/ai/Built-In-Models.md#choosing-a-helper), [routing](../docs/ai/Gateway.md#serving-one-model-from-several-helpers)
-and [provisioning](../docs/Run-Deploy.md#provisioning-an-ml-helper). MH1–4 use a distinct registration
+**Implementation.** See the [integration checks](ML-Helper-Validation.md). For the current operator flow see [pairing](../../docs/interfaces/Ml-Helper.md#pairing-with-a-managing-server),
+[setup](../../docs/ai/Built-In-Models.md#choosing-a-helper), [routing](../../docs/ai/Gateway.md#serving-one-model-from-several-helpers)
+and [provisioning](../../docs/Run-Deploy.md#provisioning-an-ml-helper). MH1–4 use a distinct registration
 for each remote machine. The local child stays on the local engine. Its existing settings rows and
 manual inference endpoints require no key migration. Remote model settings belong to the paired
 helper's state and the manager caches them under its `LlmHelper`. `LlmModelServer` retains routing
@@ -372,7 +376,7 @@ Still open: which of these phases come before 0.1.0. The user is still weighing 
   - A conversation that fails over loses its parked context on the old member (Qwen4's), and its prompt runs again on
     the new one.
 - **Through mr-moqui only (VK11).**
-  - The gateway (`/llm/v1`, [Gateway](../docs/ai/Gateway.md)) is how other systems and the workgroup's own tools (IDEs,
+  - The gateway (`/llm/v1`, [Gateway](../../docs/ai/Gateway.md)) is how other systems and the workgroup's own tools (IDEs,
     scripts, other mr-moqui instances) use the helpers' models. They use their own keys and the gateway's quotas,
     usage records and aliases. Once the registry routes pools, the gateway serves them with no change of its own, and
     its `prompt_cache_key` or user is the affinity key.

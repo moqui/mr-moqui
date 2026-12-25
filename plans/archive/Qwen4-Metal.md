@@ -1,5 +1,8 @@
 # Qwen4-35B-A3B on Metal (M1 Pro, 32 GB)
 
+> Archived 2026-12-25: built. The draft count that follows acceptance is built since; what is open is in
+> [ML-Helper-Initial](../ML-Helper-Initial.md#after-010) and the checks on a Mac in [Testing-Needed](../Testing-Needed.md).
+
 Status 2026-12-12: M0 to M5 are built, and M6's first run is done. Qwen4 runs whole on an M1 Pro's GPU with 64k of
 context at fp8, and Assist works on it (`qwen4-iq4` in the dev conf). §"Results" has the numbers, §"What is open" the
 rest.

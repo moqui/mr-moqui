@@ -782,7 +782,7 @@ impl Qwen4 {
         }
     }
 
-    /// Loads with the placement `config` plans for this device and model (plans/Qwen4-Local.md §5): the device by its
+    /// Loads with the placement `config` plans for this device and model (plans/archive/Qwen4-Local.md §5): the device by its
     /// name, its free memory, the model's sizes from the body's header. Gives the plan too, to show.
     pub fn load_with(body: &Path, engram: &Path, config: &PlacementConfig, map_weights: bool) -> Result<(Self, Plan)> {
         let (device, second, plan) = Self::planned(body, config)?;

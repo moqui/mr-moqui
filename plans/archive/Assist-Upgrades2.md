@@ -276,7 +276,7 @@ a read for a worker whose policy only reads, which Plan may use, else a write.
 - After a crash each worker's run is taken over as any run is. `delegate_task` is keyed by its tool call, so a repeat
   finds the task and starts no second one.
 - **A local model** serves workers together: the engine steps up to `contexts` conversations of Qwen4 in one call, and
-  parks the others in RAM ([Qwen4-Local](../Qwen4-Local.md), S4). Measured there with short prompts: about 105 tokens a
+  parks the others in RAM ([Qwen4-Local](Qwen4-Local.md), S4). Measured there with short prompts: about 105 tokens a
   second in all one after another, 178 for 4 callers together, so each is slower and the whole is faster. A manager and
   three workers fit 4 contexts; a manager in `task_wait` makes no calls, so its context can be parked. What is not known
   is workers with long contexts, where fewer fit on the GPUs and the rest wait for a place or are parked. That is the

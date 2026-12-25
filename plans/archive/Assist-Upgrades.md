@@ -1,7 +1,7 @@
 # Assist upgrades: modes, auto-approve, tool lines, the terminal, the page view and vision
 
 Status 2026-12-16: built, all seven batches of [Build order](#build-order), and archived. What it does is in the guides
-below; F's measurements are in [Qwen4-Local](../Qwen4-Local.md) §8. What is left is in
+below; F's measurements are in [Qwen4-Local](Qwen4-Local.md) §8. What is left is in
 [Assist-Upgrades2](Assist-Upgrades2.md#left-from-the-first-plan), [Future-Plans](../Future-Plans.md#assist-after-the-upgrades)
 and [Testing-Needed](../Testing-Needed.md). The user's decisions are in [Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
 user's notes of that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist
@@ -447,7 +447,7 @@ no deepstack layers, projected to the decoder's 2048. An image costs about one t
 
 1. **F1, the tower**: in `moqui-ml` on candle: the patch embedding (two kernels, for a pair of frames), positions
    interpolated to the image's grid, the blocks, the merger. Checked layer by layer against a recorded reference run, as
-   the decoder was. [Candle-Upstream](../Candle-Upstream.md#later-vision-and-image-generation) lists the Qwen3-VL fixes to
+   the decoder was. [Candle-Upstream](Candle-Upstream.md#later-vision-and-image-generation) lists the Qwen3-VL fixes to
    read first.
 2. **F2, the decoder**: image embeddings in place of the image tokens, and real three-part rotary positions.
    `ops/qwen4/attention.rs` now takes the three as equal, which holds for text only; the model's sections are 11, 11 and

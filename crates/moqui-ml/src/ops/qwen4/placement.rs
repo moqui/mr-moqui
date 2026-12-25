@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Where a Qwen4 load puts its weights (plans/Qwen4-Local.md §5): a [`PlacementConfig`] (the device, its memory budget,
+//! Where a Qwen4 load puts its weights (plans/archive/Qwen4-Local.md §5): a [`PlacementConfig`] (the device, its memory budget,
 //! the context and prompt chunk to leave room for, overrides) and the model's sizes read from its GGUF's header
 //! ([`ModelSizes`]) give a [`Plan`]: the dense weights, the state and a working area on the device, then as many
 //! layers' routed experts as fit, from the last layer down; the rest stay on the CPU. With a second GPU the first
@@ -28,7 +28,7 @@
 //! that cannot. Where no GPU has room to keep it, it waits in RAM and is copied to the GPU for an image.
 //!
 //! The working area per prompt token and the fixed reserve are calibrated on the reference box (an RTX 5070 Ti of 16
-//! GB), and hold on an M1 Pro of 32 GB (plans/Qwen4-Metal.md); an 8 GB GPU is the other configuration it is meant for.
+//! GB), and hold on an M1 Pro of 32 GB (plans/archive/Qwen4-Metal.md); an 8 GB GPU is the other configuration it is meant for.
 
 use std::path::Path;
 
@@ -552,7 +552,7 @@ pub fn cache_bytes(config: &PlacementConfig, at_f32: u64) -> u64 {
 pub const RESERVE_OTHERS: u64 = 8 * GIB;
 
 /// The most contexts a plan chooses by itself: each takes its caches for the whole context and its states, and a
-/// step of more callers than this gains little on the reference box (plans/Qwen4-Local.md §4 S4).
+/// step of more callers than this gains little on the reference box (plans/archive/Qwen4-Local.md §4 S4).
 pub const MAX_AUTO_CONTEXTS: usize = 8;
 
 /// The contexts a config holds on the device: its own number, else 1 (what [`Plan::new`] tries first).

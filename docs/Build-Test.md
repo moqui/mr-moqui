@@ -165,7 +165,7 @@ builds it too:
 - **The default helper**, `moqui-ml-helper`, with the package's profile: `cargo build --profile <profile> -p
   moqui-ml-helper`, so it lands beside moqui at `target/<package>/moqui-ml-helper`, where the server looks first. It
   computes on the CPU, with Metal and Accelerate on macOS, and elsewhere on a GPU through candle's Vulkan
-  ([Candle-Vulkan](../plans/Candle-Vulkan.md) VK2, VK3) when `glslc` is found:
+  ([Candle-Vulkan](../plans/archive/Candle-Vulkan.md) VK2, VK3) when `glslc` is found:
   - **glslc** compiles candle's Vulkan shaders when the helper builds, as `nvcc` does CUDA's kernels. The build looks
     for it as candle's build does: `GLSLC` when it is set (a path, or a name on the `PATH`; only it), else `glslc` on
     the `PATH`. It must run and compile a compute shader: the build compiles a small one with it first. Found, the
@@ -224,7 +224,7 @@ of them: it is optional, built where the GPU and its toolkit are and installed b
 ([Built-in models, The helper process](ai/Built-In-Models.md#the-helper-process)), or taken from its download (below).
 Lite has none: it has no built-in engine.
 
-**The helpers' downloads.** A release also ships each helper on its own ([Candle-Vulkan](../plans/Candle-Vulkan.md)
+**The helpers' downloads.** A release also ships each helper on its own ([Candle-Vulkan](../plans/archive/Candle-Vulkan.md)
 §6, RH5): for a machine that runs it alone and serves a server on another ([Ml-Helper,
 Standalone](interfaces/Ml-Helper.md#standalone)), or to put beside a server built without `glslc`, so few need to
 build it. `./moq archive --ml-helper-downloads` (with a runtime archive or `--binary`) writes them in the archive's

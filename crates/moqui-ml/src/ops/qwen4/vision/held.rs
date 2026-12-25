@@ -253,7 +253,7 @@ impl Pace {
 /// The least image (of 640 by 480) whose time tells how long others take.
 const PACE_TOKENS: usize = 300;
 
-/// The seconds an image of `tokens` took on the reference box's CPU (plans/Qwen4-Local.md §8: 2 for 300 tokens, 7 for
+/// The seconds an image of `tokens` took on the reference box's CPU (plans/archive/Qwen4-Local.md §8: 2 for 300 tokens, 7 for
 /// 1,000, 26 for 2,040).
 fn cpu_seconds(tokens: usize) -> f64 {
     let n = tokens as f64;

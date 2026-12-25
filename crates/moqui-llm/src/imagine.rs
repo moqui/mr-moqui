@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Making images (plans/Image-Generation.md; docs/ai/Built-In-Models.md, "Making images"): an image from a prompt, or an
+//! Making images (plans/archive/Image-Generation.md; docs/ai/Built-In-Models.md, "Making images"): an image from a prompt, or an
 //! edit of the images given with it, by the model bound to the `image` feature, on the built-in engine
 //! ([`crate::local::LocalEngine::generate_image`]) or on an OpenAI-compatible endpoint (`POST
 //! <endpoint>/v1/images/generations`, `/v1/images/edits`).

@@ -1,4 +1,4 @@
-# Reference tensors of FLUX.2 klein 4B from diffusers, for the opt-in tests/image_models.rs (plans/Image-Generation.md).
+# Reference tensors of FLUX.2 klein 4B from diffusers, for the opt-in tests/image_models.rs (plans/archive/Image-Generation.md).
 # Run: python -I flux2_klein.py <models dir> <out dir> <gguf name> <size>, in a venv of torch, diffusers, gguf.
 # CC0 1.0 Universal (see LICENSE.md).
 #

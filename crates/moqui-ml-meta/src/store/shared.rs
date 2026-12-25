@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reuse a managed file by SHA-256 (plans/Qwen4-Local.md QV2). A model directory holds a small hint per
+//! Reuse a managed file by SHA-256 (plans/archive/Qwen4-Local.md QV2). A model directory holds a small hint per
 //! digest naming its copy. Removing the directory drops both the hint and the file's link. The last unlink
 //! frees the bytes, even after a crash, with no reference count to reconcile. The hint is never proof:
 //! we verify the linked bytes again before publishing. Custom locations neither contribute nor take links.

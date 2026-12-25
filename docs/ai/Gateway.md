@@ -8,7 +8,7 @@ LLM embedder). The design is [plans/archive/LLM-A2A-Assist.md](../../plans/archi
 
 The code: `crates/moqui-llm/src/gateway/mod.rs` (routes, auth, aliases, admission, the pass-through),
 `crates/moqui-ml-api` (OpenAI's API as the built-in engine's models speak it, which the helper's serve mode shares
-([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6): the allowlists and the reading of requests, the writing of answers
+([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6): the allowlists and the reading of requests, the writing of answers
 and streams, the reading of tool calls from a model's text), `crates/moqui-llm/src/embed.rs` (embeddings and
 `LlmEmbedder`), the host adapter
 `crates/moqui-host/src/llm/gateway.rs`, and the embedder choice in `crates/moqui-host/src/search.rs`. Tests: the unit

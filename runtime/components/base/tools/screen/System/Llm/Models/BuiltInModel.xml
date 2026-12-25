@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- A catalog model's setup, from the Built-in page's Set up (plans/Qwen4-Local.md §6, "Setting up a local model";
+<!-- A catalog model's setup, from the Built-in page's Set up (plans/archive/Qwen4-Local.md §6, "Setting up a local model";
     docs/ai/Built-In-Models.md, "Setting up a model"): where it would load at its settings before a load (a model that
     places itself: its own plan, the model helper's answer) and its last load's refusal with the numbers; the GPU build
     of the model helper it wants when that is not here; the settings its catalog entry offers, each changed alone and

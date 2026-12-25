@@ -1265,7 +1265,7 @@ fn a_familys_variants_are_tried_gpu_first_then_cpu() {
 }
 
 /// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on CUDA and Vulkan the 1.7B variants first
-/// (plans/Candle-Vulkan.md V5); on an integrated GPU, where neither 1.7B keeps up, the smaller; with no GPU, the 0.6B
+/// (plans/archive/Candle-Vulkan.md V5); on an integrated GPU, where neither 1.7B keeps up, the smaller; with no GPU, the 0.6B
 /// on the CPU.
 #[test]
 fn a_family_passes_over_a_variant_on_a_device_it_does_not_keep_up_on() {

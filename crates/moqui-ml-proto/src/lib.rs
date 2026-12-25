@@ -74,7 +74,7 @@ pub const IMAGES: u32 = 5;
 pub const FILES_LOCATIONS: u32 = 3;
 
 /// The first protocol version whose helper says its status, unasked, once its engine is ready after the configure
-/// (plans/Candle-Vulkan.md V6): its devices as `ml@device` `auto` weighs them, an integrated GPU's probe against the CPU
+/// (plans/archive/Candle-Vulkan.md V6): its devices as `ml@device` `auto` weighs them, an integrated GPU's probe against the CPU
 /// with them ([`message::DeviceInfo::beats_cpu`]), which the server waits for before it takes the helper as ready.
 pub const READY_STATUS: u32 = 4;
 

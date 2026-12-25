@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A standalone helper's settings (plans/Candle-Vulkan.md §6, RH3; docs/interfaces/Ml-Helper.md, Standalone): a TOML
+//! A standalone helper's settings (plans/archive/Candle-Vulkan.md §6, RH3; docs/interfaces/Ml-Helper.md, Standalone): a TOML
 //! file (`--config helper.toml`) and the command line's flags over it, read by `serve`, `pull` and `list` alike. The
 //! names are the server's `ml` conf attributes and `LlmLocalModel` fields, in the conf's kebab case; every setting has
 //! a default, so `--models <dir> --model <id>` is enough.

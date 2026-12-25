@@ -34,7 +34,7 @@ fn a_named_helper_is_looked_for_beside_the_servers_executable_first() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// plans/archive/ML-Helper.md H7, plans/Candle-Vulkan.md V6: `auto` takes the CUDA helper by its hello, else the
+/// plans/archive/ML-Helper.md H7, plans/archive/Candle-Vulkan.md V6: `auto` takes the CUDA helper by its hello, else the
 /// default helper (whose own auto weighs its Vulkan GPUs): one that reports a CUDA GPU, of an older protocol version
 /// too, on an engine this server knows. A hello with only a Vulkan GPU is not a CUDA helper's.
 #[test]

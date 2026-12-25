@@ -17,7 +17,7 @@
 //! a chat model on the `local` endpoint, so a desktop in client mode, an agent, another node or another server uses
 //! this server's small models with its own key, client and quotas.
 //!
-//! The translation is moqui-ml-api's, which the helper's serve mode shares (plans/Candle-Vulkan.md §6): the request
+//! The translation is moqui-ml-api's, which the helper's serve mode shares (plans/archive/Candle-Vulkan.md §6): the request
 //! read into an [`Ask`] ([`moqui_ml_api::chat`]), the local protocol's body made of it, and the engine's events written
 //! back as the API's answer ([`moqui_ml_api::answer`]). Here is the server's part:
 //!

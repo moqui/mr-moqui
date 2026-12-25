@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's routes (plans/Candle-Vulkan.md §6, RH2), on the runtime's thread: who may ask (before anything
+//! The serve mode's routes (plans/archive/Candle-Vulkan.md §6, RH2), on the runtime's thread: who may ask (before anything
 //! else), the path and method, the body's type, and the body read within its limit and its time. The request is read
 //! by moqui-ml-api and run on the call's own thread ([`super::calls`]), whose first piece is the answer's start.
 //!

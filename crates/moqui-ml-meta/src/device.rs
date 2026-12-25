@@ -103,7 +103,7 @@ pub struct BuiltWith {
     pub cpu: bool,
     pub metal: bool,
     pub cuda: bool,
-    /// candle's Vulkan (plans/Candle-Vulkan.md).
+    /// candle's Vulkan (plans/archive/Candle-Vulkan.md).
     pub vulkan: bool,
     pub accelerate: bool,
 }

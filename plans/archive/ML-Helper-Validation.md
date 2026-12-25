@@ -1,8 +1,11 @@
 # ML helper integration checks
 
-Use the [setup guide](../docs/ai/Built-In-Models.md#choosing-a-helper) to select a server and
-the [pairing guide](../docs/interfaces/Ml-Helper.md#pairing-with-a-managing-server) for handover
-and recovery. [Deployment](../docs/Run-Deploy.md#provisioning-an-ml-helper) describes container
+> Archived 2026-12-25: the checks are done. The guides are [Ml-Helper](../../docs/interfaces/Ml-Helper.md) and
+> [Built-In-Models](../../docs/ai/Built-In-Models.md); what is left is in [ML-Helper-Initial](../ML-Helper-Initial.md).
+
+Use the [setup guide](../../docs/ai/Built-In-Models.md#choosing-a-helper) to select a server and
+the [pairing guide](../../docs/interfaces/Ml-Helper.md#pairing-with-a-managing-server) for handover
+and recovery. [Deployment](../../docs/Run-Deploy.md#provisioning-an-ml-helper) describes container
 settings. [Glimmer validation](Glimmer-Validation.md) records hardware, model quality, latency
 and cache measurements.
 

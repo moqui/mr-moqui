@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The helper's serve mode (plans/Candle-Vulkan.md §6, RH2; docs/interfaces/Ml-Helper.md, Serve mode):
+//! The helper's serve mode (plans/archive/Candle-Vulkan.md §6, RH2; docs/interfaces/Ml-Helper.md, Serve mode):
 //! `moqui-ml-helper serve`, an HTTP server speaking OpenAI's API from the helper's own engine, so a machine with a GPU
 //! serves a server or a desktop on another. The API is moqui-ml-api's, which the server's gateway speaks too.
 //!

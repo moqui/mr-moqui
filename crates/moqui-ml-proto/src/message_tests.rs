@@ -601,7 +601,7 @@ fn a_helper_of_an_older_version_is_agreed_with_at_its_own() {
     assert_eq!(current.engine, EngineName::Candle);
     assert_eq!(agree(&current), Ok(crate::PACES_CHUNKS));
     assert!(reads_files_locations(&current));
-    // a helper of version 4 says its status once ready (plans/Candle-Vulkan.md V6); one welcomed before it does not
+    // a helper of version 4 says its status once ready (plans/archive/Candle-Vulkan.md V6); one welcomed before it does not
     assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
     // one of version 4 takes no images
     assert!(takes_images(crate::IMAGES) && !takes_images(crate::READY_STATUS));

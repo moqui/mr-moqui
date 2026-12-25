@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// What an image model's script does whatever its transformer (plans/Image-Generation.md):
+// What an image model's script does whatever its transformer (plans/archive/Image-Generation.md):
 // `const I = ec.ml.require('lib/image_model.js')('z_image')`, given the script's name for its errors.
 //
 // - `pick(...values)`: the first that is given. `whole(name, value, min, max)`: a whole number in those bounds.

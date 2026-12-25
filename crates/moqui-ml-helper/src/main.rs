@@ -16,7 +16,7 @@
 //! standard input and output (plans/archive/ML-Helper.md §2.1; docs/interfaces/Ml-Helper.md). With no arguments it is
 //! that: everything it runs with comes in the server's configure. `--version` says its build and what it was built
 //! with; `serve ...` serves
-//! OpenAI's API over HTTP instead (plans/Candle-Vulkan.md §6, RH2; `moqui_ml_helper::api`), and `pull ...` and
+//! OpenAI's API over HTTP instead (plans/archive/Candle-Vulkan.md §6, RH2; `moqui_ml_helper::api`), and `pull ...` and
 //! `list ...` download and list catalog models for it (RH3; `moqui_ml_helper::standalone`).
 
 use std::io::{Read, Write};

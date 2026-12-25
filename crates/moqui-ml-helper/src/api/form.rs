@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A transcription's or an image edit's `multipart/form-data` body read in memory (plans/Candle-Vulkan.md §6, RH2), within the form's
+//! A transcription's or an image edit's `multipart/form-data` body read in memory (plans/archive/Candle-Vulkan.md §6, RH2), within the form's
 //! bounds (moqui-ml-api's `audio`): the parts counted before the parse, at most [`MAX_HEAD`] bytes of headers a part,
 //! each text field and all of them within the API's [`FormText`]. The body was read whole
 //! within the route's own limit; a file part is a range of it, copied once when the audio is taken. The server's

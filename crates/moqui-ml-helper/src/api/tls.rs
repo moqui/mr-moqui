@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's HTTPS (plans/Candle-Vulkan.md §6, RH2): a certificate chain and its private key in PEM, read
+//! The serve mode's HTTPS (plans/archive/Candle-Vulkan.md §6, RH2): a certificate chain and its private key in PEM, read
 //! before the sandbox holds, served by rustls on aws-lc (the workspace's one crypto provider), TLS 1.2 and 1.3,
 //! HTTP/1.1 only.
 

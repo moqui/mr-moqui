@@ -421,7 +421,7 @@ check "build --ml-helper vulkan is gone, naming the default helper's Vulkan" 1 \
 check "build --ml-helper takes cuda" 1 'takes cuda \(the default helper' -- mlh "$M" build --ml-helper gpu
 check "build --ml-helper needs a kind" 1 'needs cuda' -- mlh "$M" build --ml-helper
 check "build --lite --ml-helper is refused" 1 'Lite package has no built-in engine' -- mlh "$M" build --lite --ml-helper cuda
-# candle's Vulkan in the default helper where glslc is found (plans/Candle-Vulkan.md VK2): GLSLC when set, else the
+# candle's Vulkan in the default helper where glslc is found (plans/archive/Candle-Vulkan.md VK2): GLSLC when set, else the
 # PATH; without it a warning naming each system's package, and the helper without Vulkan
 if [ "$(uname -s)" != Darwin ]; then
     check "build gives the ML helper Vulkan with GLSLC" 0 \
@@ -1678,7 +1678,7 @@ check "release-test archives into its results directory" 0 'moq archive .*/targe
 check "release-test writes the ML helpers' downloads with the archive" 0 'moq archive --ml-helper-downloads .*/mr-moqui-9.9.9.zip$' -- \
     dry "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
 if [ "$(uname -s)" != Darwin ]; then
-    # a release's helper has candle's Vulkan (plans/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
+    # a release's helper has candle's Vulkan (plans/archive/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
     check "release-test refuses to start without glslc" 1 \
         "must have candle.s Vulkan: GLSLC is set to $FIX/no-glslc, which does not run \(--skip build runs the rest\)" -- \
         env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,limits,acceptance,clients,android,source
@@ -2363,7 +2363,7 @@ if have zip && have unzip && have tar && have gzip; then
         "$M" archive --binary --no-downloads "$O/b.gz"
     rm -rf "$R/runtime/models" "$R/runtime/chromium" "$R/runtime/worktrees" "$R/runtime/sftp"
     check "archive --conf" 0 'Created' -- "$M" archive -c conf/MoquiDevConf.xml "$O/dev.zip"
-    # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/Candle-Vulkan.md VK3)
+    # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/archive/Candle-Vulkan.md VK3)
     if [ "$(uname -s)" != Darwin ]; then
         check "archive says the ML helper has Vulkan" 0 'The ML helper packaged has candle.s Vulkan' -- \
             "$M" archive "$O/vk.zip"
@@ -2373,7 +2373,7 @@ if have zip && have unzip && have tar && have gzip; then
             env GLSLC="$FIX/no-glslc" "$M" archive --cpu-ml-helper "$O/novk.zip"
         env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
     fi
-    # --ml-helper-downloads: each ML helper beside the archive on its own (plans/Candle-Vulkan.md §6, RH5), with its
+    # --ml-helper-downloads: each ML helper beside the archive on its own (plans/archive/Candle-Vulkan.md §6, RH5), with its
     # sample settings, README, licence, notices (moqui-release notices: the cargo stub here) and SHA-256
     rm -f "$R/target/release/moqui-ml-helper-cuda"
     mkdir -p "$O/dl"
