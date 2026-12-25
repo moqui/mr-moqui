@@ -362,8 +362,9 @@ fn owners_revision(git: &crate::git::Git, main: &Root) -> Option<Revision> {
     })
 }
 
-/// Whose `AGENTS.md` of `root` the agents follow now, for Settings: `branch`, whether it has one (`there`), and where it is not
-/// the branch of the tree (`review`), the `number` of the merge request that is why, where it is known which. None for a root whose instructions are not followed, or with no git.
+/// Whose `AGENTS.md` of `root` the agents follow now, for Settings: `branch`, whether it has one committed (`there`), whether it
+/// is the default branch in place of the tree's for a merge request's commits (`review`), and the merge request's `number`
+/// where it is known. None for a root whose instructions are not followed, or with no git.
 pub(crate) fn followed(context: &Context, root: &Root) -> Option<serde_json::Value> {
     if !root.trusts_instructions() {
         return None;
