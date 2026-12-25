@@ -1854,7 +1854,7 @@ prompt tokens, only on the drawer, and only for a client that answers (`pageView
 | `read` (`ref`, `max_chars`) | The page as text, or the part at `ref` |
 | `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
 | `act` (`ref`, `do`, `value`, `label`) | Works the lists and forms of ordinary screens, where that only changes what the page shows or its fields hold: `click`, `type`, `select`, `check`, `scroll` ([below](#acts-in-the-page)). Answers with the page after it, what opened first |
-| `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`) |
+| `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`, which counts only after that refusal and a later message or answer of the user's) |
 
 | `screenshot` (`ref`) | Gives a picture of what is in the window, or of the part at `ref` ([Screenshots](#screenshots)) |
 

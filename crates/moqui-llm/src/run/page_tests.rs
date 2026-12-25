@@ -215,6 +215,19 @@ fn a_page_that_does_not_answer_or_moved_on_is_said_with_what_to_do_instead() {
     );
     assert_eq!(read.matches("</untrusted>").count(), 1, "{read}");
 
+    // the user has agreed to nothing until they write after that
+    let agreed = || crate::tools::page::agreed_to_lose(&bed.facade, "PG4");
+    assert!(!agreed() && !crate::tools::page::agreed_to_lose(&bed.facade, "PG1"));
+    fake::script(&bed.endpoint, vec![fake::Reply::text("I go.")]);
+    let answered = StartRequest {
+        conversation_id: Some("PG4".to_string()),
+        surface: Surface::Drawer,
+        ..super::request("Yes, leave it")
+    };
+    let run_id = start_run(&bed.factory, &answered).unwrap().run_id;
+    assert_eq!(ended(&bed, &run_id), RunState::Completed);
+    assert!(agreed());
+
     // no tab follows: nothing is asked
     let run_id = asked(&bed, "PG3", "", &json!({"action": "read"}));
     assert_eq!(ended(&bed, &run_id), RunState::Completed);

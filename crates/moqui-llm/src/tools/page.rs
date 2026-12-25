@@ -96,7 +96,8 @@ impl Default for PageTool {
                 Property::optional(
                     "discard",
                     "boolean",
-                    "For go: true only when the user agreed to lose what they typed and have not saved",
+                    "For go: true only when a go was refused for what the user typed and has not saved, and they then \
+                     agreed to lose it",
                 ),
                 Property::optional("max_chars", "integer", "Cut the page text: 12000 default, 4000 for act"),
             ]),
@@ -310,7 +311,7 @@ impl AgentTool for PageTool {
             0 => DEFAULT_MAX_CHARS,
             cap => cap.saturating_sub(AROUND).max(500),
         };
-        let act = match PageAct::parse(&args, room) {
+        let mut act = match PageAct::parse(&args, room) {
             Ok(act) => act,
             Err(problem) => return ToolOutcome::Failed(problem),
         };
@@ -318,6 +319,10 @@ impl AgentTool for PageTool {
             if let Some(problem) = refused_go(ctx, &factory, path) {
                 return ToolOutcome::Failed(problem);
             }
+        }
+        // the tab says what is not saved until its user was asked, whatever the model says they agreed to
+        if let PageAct::Go { discard, .. } = &mut act {
+            *discard = *discard && agreed_to_lose(&facade, &run.conversation_id);
         }
         let pictured = matches!(act, PageAct::Screenshot { .. });
         if pictured {
@@ -407,6 +412,63 @@ impl AgentTool for PageTool {
     }
 }
 
+/// Whether the user wrote or answered after their page was not left for what they had not saved there: in this run, or in
+/// one of the two before it when the model ended with its question. When that cannot be read they did not.
+pub(crate) fn agreed_to_lose(facade: &EntityFacade, conversation_id: &str) -> bool {
+    crate::run::quietly(|| asked_and_answered(facade, conversation_id)).unwrap_or_else(|error| {
+        tracing::error!("what the user of agent conversation {conversation_id} answered could not be read: {error}");
+        false
+    })
+}
+
+fn asked_and_answered(facade: &EntityFacade, conversation_id: &str) -> Result<bool, moqui_lib::error::Error> {
+    use moqui_core::entity::Condition;
+    use moqui_lib::object::Value;
+    let runs: Vec<Value> = facade
+        .find(crate::run::RUN)?
+        .eq("conversationId", Value::string(conversation_id))
+        .select_field("agentRunId")
+        .select_field("submittedDate")
+        .order_by("submittedDate", true)
+        .limit(3)
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| crate::text_of(row, "agentRunId").map(Value::string))
+        .collect();
+    let refused = facade
+        .find(crate::run::TOOL_CALL)?
+        .condition(Condition::is_in("agentRunId", runs.clone()))
+        .eq("statusId", Value::string("AgtcFailed"))
+        .condition(Condition::contains("resultSummary", Value::string(UNSAVED)))
+        .order_by("endedDate", true)
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    let Some(asked) = refused.values().first().and_then(|row| row.get("endedDate")).cloned() else {
+        return Ok(false);
+    };
+    let wrote = facade
+        .find(crate::run::MESSAGE)?
+        .eq("conversationId", Value::string(conversation_id))
+        .eq("role", Value::string("user"))
+        .condition(Condition::greater("createdDate", asked.clone()))
+        .disable_authz()
+        .count()?;
+    if wrote > 0 {
+        return Ok(true);
+    }
+    let answered = facade
+        .find(crate::run::QUESTION)?
+        .condition(Condition::is_in("agentRunId", runs))
+        .eq("statusId", Value::string("AgqAnswered"))
+        .condition(Condition::greater("answeredDate", asked))
+        .disable_authz()
+        .count()?;
+    Ok(answered > 0)
+}
+
 /// Pause the call for what the tab `client_id` is asked.
 fn ask(ctx: &TurnContext<'_>, stamp: &FollowStamp, client_id: String, mut request: Json) -> ToolOutcome {
     let asked = Asked {
@@ -456,6 +518,9 @@ fn came_to(ctx: &TurnContext<'_>, args: &Json, path: &str) -> Option<ScreenBindi
 
 pub(super) const USE_SCREEN: &str =
     "Use the screen tool, which works a page of its own, and tell the user in words where to look.";
+
+/// How the refusal begins of a `go` that would lose what the user has not saved.
+const UNSAVED: &str = "The user has unsaved input on their page";
 
 /// What the tab could not do ([`crate::assist::page`] lets only these codes in), for the model.
 fn problem_text(problem: &str, found: &Json) -> String {
@@ -523,8 +588,8 @@ fn problem_text(problem: &str, found: &Json) -> String {
                 .filter_map(Json::as_str)
                 .collect();
             format!(
-                "The user has unsaved input on their page, so it stays as it is: {}. Ask them first; go with discard: true only \
-                 when they agree to lose it, or use the screen tool.",
+                "{UNSAVED}, so it stays as it is: {}. Ask them first; go with discard: true only when they answered that \
+                 they agree to lose it, or use the screen tool.",
                 untrusted("page", &names.join("; "))
             )
         }
