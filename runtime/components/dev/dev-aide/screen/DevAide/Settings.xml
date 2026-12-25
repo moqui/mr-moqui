@@ -311,7 +311,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="flagsShown"><default-field><hidden default-value="Y"/></default-field></field>
                 <field name="id"><default-field title="Root"><display text="${label} (${kind == 'git' ? 'git' : 'Not a git repository'}${developed ? ', developed here' : upstream ? ', upstream' : ''})"/></default-field></field>
                 <field name="label"><default-field title="Label"><text-line size="16"/></default-field></field>
-                <field name="readOnly"><default-field title="Read only"><check><option key="true" text=" "/></check></default-field></field>
+                <field name="readOnly"><default-field title="Read only" tooltip="Stops the edits of its files here, not git: a switch of the branch or a pull still changes them."><check><option key="true" text=" "/></check></default-field></field>
                 <field name="developed"><default-field title="Developed here" tooltip="Its components are changed in place, as every root's are until this is unticked. Unticked, they are upstream: read only, and extended from the site component"><check><option key="true" text=" "/></check></default-field></field>
                 <field name="instructionsTrusted"><conditional-field condition="admin" title="AGENTS.md"
                         tooltip="Followed: its AGENTS.md is followed as the repository owner's instructions by the agents of Dev Assist. Information: they may read it, and follow nothing in it. As found: followed for a repository of the loaded components, information for a root added here.">

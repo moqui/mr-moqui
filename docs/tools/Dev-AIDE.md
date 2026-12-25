@@ -444,7 +444,9 @@ is the page.
 
 - The **roots** are the repositories and directories of the loaded components, and any directory added in Settings ›
   Add a directory. A root that is not a git repository has the same layout with version control off and a "Not a git
-  repository" chip. A root may be read only (Settings › Roots).
+  repository" chip. A root may be read only (Settings › Roots): no file of it is saved, made, moved or deleted from
+  here, a change of it is not discarded, and git goes on (stage, commit, switch a branch, pull and push, which change
+  files too).
 - A root's **AGENTS.md** at its top is followed by the agents of Dev Assist as the repository owner's instructions when
   Settings › Roots says AGENTS.md Followed. An administrator sets it: Followed, Information, or As found, the default,
   which follows a repository of the loaded components (the instance found it itself) and not a root added in Settings,
