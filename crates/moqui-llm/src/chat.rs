@@ -432,6 +432,7 @@ fn thread_context(
         .disable_authz()
         .list()?;
     let mut lines: Vec<String> = Vec::new();
+    let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
     for row in rows.values().iter().rev() {
         let sender = text_of(row, "senderUserId").unwrap_or_default();
         if sender == agent_user_id || text_of(row, "redactedDate").is_some() {
@@ -444,7 +445,12 @@ fn thread_context(
         // an external actor of a chat bridge has no user: its name on its network
         let name = if sender.is_empty() {
             text_of(row, "senderActorId")
-                .and_then(|actor| external_actor_name(facade, &actor))
+                .and_then(|actor| {
+                    names
+                        .entry(actor)
+                        .or_insert_with_key(|actor| external_actor_name(facade, room_id, actor))
+                        .clone()
+                })
                 .unwrap_or_else(|| "someone outside".to_string())
         } else {
             display_name(facade, &sender)
@@ -459,8 +465,12 @@ fn thread_context(
     Ok(joined)
 }
 
-/// The display name of an external chat actor (`ChatActor` to `ChatExternalUser`), or its id on its network.
-fn external_actor_name(facade: &EntityFacade, actor_id: &str) -> Option<String> {
+/// The name of an external chat actor in a room: in a conversation with another XMPP server as its user named the contact,
+/// else its display name (`ChatActor` to `ChatExternalUser`), or its id on its network.
+fn external_actor_name(facade: &EntityFacade, room_id: &str, actor_id: &str) -> Option<String> {
+    if let Some(name) = moqui_core::service::chat_contact_name(facade, room_id, actor_id) {
+        return Some(name);
+    }
     let actor = facade
         .find("moqui.chat.ChatActor")
         .ok()?

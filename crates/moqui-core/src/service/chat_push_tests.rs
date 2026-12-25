@@ -1627,6 +1627,69 @@ fn a_push_carries_an_outside_senders_number() {
     );
 }
 
+/// A push of a conversation with someone on another XMPP server names them as its user named the contact; with no name
+/// given, or in another room, by the person's own row.
+#[test]
+fn a_push_of_a_federated_conversation_names_the_contact_as_its_user_did() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let jid = "gina@chat.example.org";
+    row(
+        &bed.facade,
+        "moqui.chat.ChatExternalUser",
+        &[
+            ("chatExternalUserId", text("XF1")),
+            ("chatBridgeId", text("XMPP_FEDERATION")),
+            ("externalUserId", text(jid)),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatActor",
+        &[("chatActorId", text("XF1")), ("chatExternalUserId", text("XF1"))],
+    );
+    row(
+        &bed.facade,
+        ROOM,
+        &[("chatRoomId", text("FED")), ("roomTypeEnumId", text("CrtExternal"))],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomMember",
+        &[
+            ("chatRoomId", text("FED")),
+            ("chatActorId", text("BOB")),
+            ("userId", text("bob")),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomBridge",
+        &[
+            ("chatRoomBridgeId", text("FED")),
+            ("chatRoomId", text("FED")),
+            ("chatBridgeId", text("XMPP_FEDERATION")),
+            ("externalRoomId", text(&format!("bob/{jid}"))),
+        ],
+    );
+    let named = |room_id: &str| {
+        let room = rows(&bed.facade, ROOM, &[("chatRoomId", room_id)]).remove(0);
+        let mut event = outside_event(&bed, "XF1", "Hi");
+        event.set("chatRoomId", text(room_id));
+        Content::of(&bed.facade, &room, &event).unwrap().payload(true, 1, false)["senderName"].clone()
+    };
+    assert_eq!(named("FED"), jid);
+    row(
+        &bed.facade,
+        "moqui.xmpp.XmppRosterItem",
+        &[("userId", text("bob")), ("jid", text(jid)), ("name", text("Gina G"))],
+    );
+    assert_eq!(named("FED"), "Gina G");
+    assert_eq!(named(&bed.room), jid, "bob's name for her is his conversation's");
+    assert_eq!(errors(), "");
+}
+
 /// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an
 /// encrypted room's, and is not sent after the message's own time.
 #[test]

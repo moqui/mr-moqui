@@ -2486,6 +2486,10 @@ pub(super) fn sender_name(facade: &EntityFacade, event: &EntityValue) -> Result<
         if let Some(name) = member.and_then(|row| text_of(&row, "memberName")) {
             return Ok(Some(name));
         }
+        // the other of a conversation with another XMPP server: as its user, whom the text goes to, named them
+        if let Some(name) = super::chat::contact_name(facade, &room, &actor) {
+            return Ok(Some(name));
+        }
     }
     let external = facade
         .find(ACTOR)?

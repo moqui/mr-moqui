@@ -241,6 +241,63 @@ fn find_outside_rooms(
     )]))
 }
 
+/// The name the user of a conversation with someone on another XMPP server gave that contact, for a text that goes to
+/// this user: the person's own row, which every user's texts read, has none (`get#ActorNames` with the room). None for an
+/// actor of any other room, for which only the room's link is read, and when the name is not found: the caller has the
+/// row's name or address.
+pub fn contact_name(facade: &EntityFacade, room_id: &str, actor_id: &str) -> Option<String> {
+    let linked = facade
+        .find("moqui.chat.ChatRoomBridge")
+        .and_then(|find| {
+            find.eq("chatRoomId", Value::string(room_id))
+                .eq("chatBridgeId", Value::string(XMPP_FEDERATION))
+                .condition(Condition::is_null("thruDate"))
+                .disable_authz()
+                .list()
+        })
+        .inspect_err(|err| tracing::warn!("the link of room {room_id} was not read for a contact's name: {err}"))
+        .ok()?;
+    // user/jid: a conversation with one person; a room open to other servers has its own address alone
+    let conversation = linked.iter().any(|row| {
+        row.get("externalRoomId")
+            .map(to_plain_string)
+            .is_some_and(|key| key.contains('/'))
+    });
+    if !conversation {
+        return None;
+    }
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let parameters = BTreeMap::from([
+        ("chatRoomId".to_string(), Value::string(room_id)),
+        (
+            "chatActorIdList".to_string(),
+            Value::List(vec![Value::string(actor_id)]),
+        ),
+    ]);
+    // in a transaction of its own, its errors taken back: a text goes out with the row's name rather than not at all
+    let named = super::optional::call("org.moqui.chat.ChatServices.get#ActorNames", parameters, &options);
+    if let Some(failure) = &named.failure {
+        tracing::warn!(
+            "the contact's name in room {room_id} was not read: {}",
+            failure.reason.as_deref().unwrap_or(failure.kind.name())
+        );
+    }
+    let actors = match named.out?.remove("actorMap")? {
+        Value::Map(actors) => actors,
+        _ => return None,
+    };
+    let Some(Value::Map(actor)) = actors.get(actor_id) else {
+        return None;
+    };
+    actor
+        .get("name")
+        .map(to_plain_string)
+        .filter(|name| !name.trim().is_empty())
+}
+
 /// The rooms of `room_ids` that people from outside the organization are in or get, the one rule for all who ask (an
 /// agent keeps out of them: `find#AgentHiddenRooms`, the chat agents and a call's assistant):
 ///
