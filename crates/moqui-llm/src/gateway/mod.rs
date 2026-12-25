@@ -1594,7 +1594,12 @@ impl Upstream<'_> {
 
     /// The whole answer `json` for the caller, or the error it tells: some servers send one with a status of success.
     fn answered(&self, json: &Json, outcome: &mut Outcome) {
-        if let Some(error) = error_in(json) {
+        let answer = ["choices", "output", "data"].iter().any(|part| {
+            json.get(*part)
+                .and_then(Json::as_array)
+                .is_some_and(|list| !list.is_empty())
+        });
+        if let Some(error) = error_in(json).filter(|_| !answer) {
             return self.fail(outcome, error);
         }
         self.read_body(json, outcome);
