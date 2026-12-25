@@ -966,7 +966,8 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                      and seal.json names generation {recorded}: this seal.json is an older one, or the row is another \
                      seal's. Restore the seal from its newest recovery bundle (moqui operator init --from, on a clean \
                      runtime); no key is made over that one. Where the database is a copy of another server's, to be \
-                     used under this seal, give up what is under that key: moqui operator keyring-reset {name} --accept",
+                     used under this seal, give up what is under that key: moqui operator keyring-reset {name} --accept \
+                     (refused where that server has had a rotate-root, whose newer root key its rows are under)",
                     read.highest
                 )));
             }
