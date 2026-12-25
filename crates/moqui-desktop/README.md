@@ -248,7 +248,7 @@ origin, or typed). An account's tabs close when it signs out. On macOS the rende
 helper apps, whose executable is `cef-helper/`, the bundler's helper with the patch's renderer half (no `window.ipc` in
 a tab), which the bundle step builds in place of the bundler's (`scripts/cef-helper-cargo.sh`, SEC-CLI-132). The layout (`browser::layout`)
 covers the app's webview under the tab in front, never hides it, or shows it as a 400 px column (the shell hears
-`moqui-browse` and opens its tray). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
+`moqui-browse` and opens its tray, or the screen of a count, and goes back when the column ends). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
 stays_on`) open in the system browser unless the setting says a tab (off by default, with a warning beside it: the
 tabs' Chromium can fall behind its security releases). History, bookmarks and the settings are JSON
 under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromium's sandbox is off

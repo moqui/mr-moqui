@@ -595,10 +595,12 @@ pub(crate) fn set_expanded(app: &AppHandle, on: bool) {
     relayout(app);
 }
 
-/// Ask for the side panel beside a web tab, or not.
-pub(crate) fn set_panel(app: &AppHandle, on: bool) {
+/// Ask for the side panel beside a web tab, or not. Answers whether the app is laid out as that column now: a window
+/// without room for it ([`PAGE_MIN_WIDTH`]) shows the page alone.
+pub(crate) fn set_panel(app: &AppHandle, on: bool) -> bool {
     moqui_lib::sync::lock(&browser(app).tabs).panel = on;
     relayout(app);
+    moqui_lib::sync::lock(&browser(app).tabs).column_told
 }
 
 fn rect(area: Area) -> Rect {

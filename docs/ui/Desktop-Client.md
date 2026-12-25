@@ -587,8 +587,9 @@ browser is for your MR Moqui servers and sites you trust, and your regular brows
 The strip over the tabs is the app's own: the tabs, ＋
 for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
 beside the page as a column, the counts of the app (each opens the column on its tray tab; mail and messages are one
-count where the app has both, which opens the inbox) and the call you are in, with
-its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
+count where the app has both, which opens the inbox; in a window under 880 px, with no room for the column, a count
+brings the app in front) and the call you are in, with its microphone and Leave. When the column closes, the app goes
+back to the screen a count took it from. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
 the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
 Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
 the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What
