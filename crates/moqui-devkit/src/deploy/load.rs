@@ -907,14 +907,21 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
             format!("{name} was not loaded by a deploy; take it out of its component directory instead"),
         )
     })?;
+    let status = text(&row, "statusId");
+    if status == "DcpRemoved" {
+        return Err(refused(
+            ErrorKind::Conflict,
+            format!("{name} is removed already: take what stands in its component directory out of there yourself"),
+        ));
+    }
     let location = deployed_location(factory, name, &text(&row, "location"))?;
-    // one whose files are where they were staged, never deployed or back there after a deploy that failed, has nothing in
-    // place: what stands there is not its own
+    // one that was only staged, or whose files are back there after a deploy that failed, has nothing in place: what
+    // stands there is not its own
     #[cfg(feature = "git")]
     let staged_files = super::git::staged_of(&row, name, &location).is_some_and(|staged| staged.is_dir());
     #[cfg(not(feature = "git"))]
     let staged_files = false;
-    let staged = staged_files || text(&row, "statusId") == "DcpStaged";
+    let staged = status == "DcpStaged" || (status == "DcpFailed" && staged_files);
     if text(&row, "storage") == "clone" && !staged && location.is_dir() && !confirm_dirty {
         let changes = clone_changes(&location);
         if !changes.is_empty() {

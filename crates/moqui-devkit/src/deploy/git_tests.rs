@@ -1385,14 +1385,19 @@ fn what_is_staged_of_a_component_is_one_deploys_at_a_time() {
 }
 
 /// A removal of a component whose files are where they were staged, not deployed yet or back there after a deploy that
-/// failed, deletes them, and leaves what stands where they would go; its row names no staged files then.
+/// failed, deletes them, and leaves what stands where they would go. What is deployed is moved aside, also when files of a
+/// deploy that failed before are still staged. Its row names no staged files then, and it is not removed twice.
 #[test]
 fn a_removal_of_a_staged_component_deletes_its_staged_files() {
     let (context, entity) = target(&gate_conf());
     let _entered = context.enter();
     let factory = context.factory();
     let addon = factory.runtime_dir().join(super::DEPLOYED_DIR);
-    for (name, status) in [("stagedonly", "DcpStaged"), ("failedonce", "DcpFailed")] {
+    for (name, status, in_place) in [
+        ("stagedonly", "DcpStaged", false),
+        ("failedonce", "DcpFailed", false),
+        ("placedbyhand", "DcpDeployed", true),
+    ] {
         let staging = format!(".staging-{name}-a1");
         let (staged, other) = (addon.join(&staging), addon.join(name));
         for directory in [&staged, &other] {
@@ -1412,15 +1417,22 @@ fn a_removal_of_a_staged_component_deletes_its_staged_files() {
         row.create_or_update(&entity).unwrap();
         let removed = crate::deploy::load::remove(factory, name, false).unwrap();
         assert!(
-            matches!(removed, crate::deploy::load::Removed::MovedTo(ref moved) if moved.is_empty()),
+            matches!(removed, crate::deploy::load::Removed::MovedTo(ref moved) if moved.is_empty() != in_place),
             "{name}"
         );
-        assert!(!staged.exists() && other.join("component.xml").is_file(), "{name}");
+        assert!(
+            !staged.exists() && other.join("component.xml").is_file() != in_place,
+            "{name}"
+        );
         let row = super::deployed_row(factory, name).unwrap().unwrap();
         assert_eq!(
             (&*super::text(&row, "statusId"), &*super::text(&row, "stagedDirectory")),
             ("DcpRemoved", "")
         );
+        std::fs::create_dir_all(&other).unwrap();
+        let again = crate::deploy::load::remove(factory, name, true).err().unwrap();
+        assert_eq!(again.kind(), moqui_core::context::ErrorKind::Conflict, "{again}");
+        assert!(other.is_dir());
         std::fs::remove_dir_all(&other).unwrap();
     }
 }
