@@ -32,7 +32,8 @@
 //!   crash left are picked up) sees which bridges have work and gives each to one of a few threads (`jobs`), so a
 //!   network that is slow, or a person's own server, holds up nobody else's sends. A bridge's work is its adapter's
 //!   start, then each mapping's oldest pending row, claimed with a conditional update that takes a lease
-//!   ([`LEASE_MILLIS`], renewed while the send runs), so one node sends it; rows of other mappings go on when one fails.
+//!   ([`LEASE_MILLIS`], renewed on a thread of its own while the send runs), so one node sends it; rows of other mappings
+//!   go on when one fails.
 //!   After [`JOB_TIME`] the rest waits behind the other bridges. Every
 //!   attempt carries the row's stable idempotency key. A row whose last attempt was lost (its lease ran out with no
 //!   outcome: a crash) is sent again to an adapter that dedupes by that key, and ends `CdsUncertain` for one that
@@ -40,7 +41,8 @@
 //!   a mesh radio's is longer); a permanent one fails at once. A failed or uncertain
 //!   row stays visible with an authorized retry (`ChatBridgeServices.retry#Delivery`). Sends to a bridge are capped
 //!   per minute on each node (the bridge's `sendsPerMinute`, else the adapter's). An adapter that panics is taken as a
-//!   crash: the row keeps its lease and is tried again when it runs out.
+//!   crash: the row keeps its lease and is tried again when it runs out. A node that stops begins no send, and waits
+//!   [`STOP_WAIT`] for those that run; one cut off then is logged and is as a lost one at the next start.
 //! - `get#BridgeCapabilities` (what each bridge's adapter supports, so an edit, delete or reaction it cannot carry is
 //!   refused before the change, and its network's [`Encryption`] for the room's label), `check#BridgeToken` (an
 //!   adapter's inbound token against the bridge's hash) and
@@ -93,9 +95,9 @@ const ACCEPTED: &str = "CdsAccepted";
 const FAILED: &str = "CdsFailed";
 const UNCERTAIN: &str = "CdsUncertain";
 
-/// How long a worker holds a row it is sending; the worker renews it every [`RENEW`] while the send runs.
+/// How long a node holds a row it is sending; it renews it every [`RENEW`] while the send runs ([`renew_while_running`]).
 pub const LEASE_MILLIS: i64 = 60_000;
-/// How often the worker renews the leases of the sends that run.
+/// How often the leases of the sends that run are renewed.
 const RENEW: Duration = Duration::from_secs(20);
 /// How long a bridge's deliveries go on before the rest waits behind the other bridges' work.
 const JOB_TIME: Duration = Duration::from_secs(60);
@@ -969,6 +971,8 @@ struct Worker {
     jobs: Mutex<jobs::Jobs>,
     /// The worker thread, joined by [`shutdown`].
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Wakes [`renew_while_running`], with `state`: a send began, or the worker stopped.
+    renewing: Condvar,
 }
 
 #[derive(Default)]
@@ -978,6 +982,8 @@ struct WorkerState {
     refused_starts: HashMap<String, RefusedStart>,
     /// The deliveries being sent, each with its attempt: their leases are renewed.
     sending: HashMap<String, i64>,
+    /// The worker stopped: no lease is renewed any more.
+    stopped: bool,
     sends: HashMap<String, VecDeque<i64>>,
     cleaned: Option<i64>,
     /// When the provider's contents were last swept ([`provider::sweep_contents`]).
@@ -1067,6 +1073,13 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
         fill_webhook_keys(&facade);
     }
     let weak: Weak<ExecutionContextFactory> = Arc::downgrade(factory);
+    let (renewed, renewer) = (Weak::clone(&weak), Arc::clone(&state));
+    let spawned = std::thread::Builder::new()
+        .name("moqui-chat-lease".to_string())
+        .spawn(framework_thread(move || renew_while_running(&renewed, &renewer)));
+    if let Err(error) = spawned {
+        tracing::error!("the leases of long chat deliveries are not renewed: {error}");
+    }
     let spawned = std::thread::Builder::new()
         .name("moqui-chat-bridge".to_string())
         .spawn(framework_thread(move || {
@@ -1084,27 +1097,17 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                     }
                     worker(&factory)
                 };
-                let mut busy = false;
                 if let Some(at) = looked {
-                    busy = !lock(&worker.jobs).is_idle();
-                    let wait = if busy { RENEW } else { SWEEP };
                     let woken = {
                         let guard = lock(&worker.wake);
                         let (mut guard, _) = worker
                             .signal
-                            .wait_timeout_while(guard, wait, |woken| !*woken)
+                            .wait_timeout_while(guard, SWEEP, |woken| !*woken)
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         std::mem::take(&mut *guard)
                     };
                     let due = woken || worker.active.load(Ordering::SeqCst) && at.elapsed() >= SWEEP;
-                    if !due && !busy {
-                        continue;
-                    }
                     if !due {
-                        let Some(factory) = weak.upgrade() else {
-                            return;
-                        };
-                        in_context(&factory, |facade| renew_leases(&factory, facade));
                         continue;
                     }
                 }
@@ -1117,9 +1120,6 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                     return;
                 }
                 in_context(&factory, |facade| {
-                    if busy {
-                        renew_leases(&factory, facade);
-                    }
                     if let Err(error) = give_out(&factory, facade) {
                         tracing::error!("the chat bridge round failed: {error}");
                     }
@@ -1145,13 +1145,28 @@ pub(crate) fn shutdown(factory: &ExecutionContextFactory) {
     }
 }
 
-/// Stop the adapters, once the sends that run are done or [`STOP_WAIT`] is over.
+/// Stop the adapters, once the sends that run are done or [`STOP_WAIT`] is over; one that still runs then is logged, as
+/// whether its message goes out is not known.
 fn stop_all(factory: &ExecutionContextFactory) {
+    let worker = worker(factory);
     let until = Instant::now() + STOP_WAIT;
-    while !lock(&worker(factory).jobs).is_idle() && Instant::now() < until {
+    while !lock(&worker.jobs).is_idle() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let started: Vec<String> = lock(&worker(factory).state).started_bridges.drain().collect();
+    let (started, cut): (Vec<String>, Vec<String>) = {
+        let mut state = lock(&worker.state);
+        state.stopped = true;
+        let cut = state.sending.keys().cloned().collect();
+        (state.started_bridges.drain().collect(), cut)
+    };
+    worker.renewing.notify_all();
+    if !cut.is_empty() {
+        tracing::warn!(
+            "the server stops while chat deliveries {} are being sent: one whose network cannot tell a repeat ends \
+             uncertain at the next start, the others are sent again",
+            cut.join(", ")
+        );
+    }
     let Some(facade) = factory.entity() else {
         return;
     };
@@ -1211,6 +1226,36 @@ fn in_context(factory: &Arc<ExecutionContextFactory>, work: impl FnOnce(&EntityF
     let _entered = context.enter();
     let _authz = context.disable_authz();
     work(&facade);
+}
+
+/// Renew the leases of the sends that run, every [`RENEW`], until the worker stops: on this thread alone, so nothing else
+/// the node does, however long it takes, lets one run out. It waits while nothing is sent.
+fn renew_while_running(factory: &Weak<ExecutionContextFactory>, worker: &Worker) {
+    loop {
+        let sending = {
+            let state = lock(&worker.state);
+            // a send that began a moment ago has its whole lease; with none, look now and then whether the server is gone
+            let (state, _) = worker
+                .renewing
+                .wait_timeout_while(state, SWEEP, |state| !state.stopped && state.sending.is_empty())
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let sending = !state.sending.is_empty();
+            let (state, _) = worker
+                .renewing
+                .wait_timeout_while(state, RENEW, |state| !state.stopped && sending)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.stopped {
+                return;
+            }
+            sending
+        };
+        let Some(factory) = factory.upgrade() else {
+            return;
+        };
+        if sending {
+            in_context(&factory, |facade| renew_leases(&factory, facade));
+        }
+    }
 }
 
 /// Go on with the leases of the deliveries being sent, which take longer than a lease on a slow network.
@@ -1970,6 +2015,9 @@ fn deliver_head(
         push_state(&room_id, seq);
         return Ok(Step::Done);
     }
+    if factory.is_shutting_down() {
+        return Ok(Step::Hold);
+    }
     // read FOR UPDATE and checked in one transaction: an entity update_all reads and then writes by key, so two members
     // could both claim (plans/archive/Edge-Node2.md §4.4, as the edge queue's claim)
     let claimed = force_new(facade, DELIVERY, || {
@@ -2164,6 +2212,7 @@ struct Sending<'a> {
 impl<'a> Sending<'a> {
     fn new(worker: &'a Worker, delivery_id: &'a str, attempt: i64) -> Sending<'a> {
         lock(&worker.state).sending.insert(delivery_id.to_string(), attempt);
+        worker.renewing.notify_all();
         Sending { worker, delivery_id }
     }
 }
