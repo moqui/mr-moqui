@@ -111,7 +111,7 @@ fn tree(name: &str) -> PathBuf {
     );
     write(
         "Apps/ToolTest/Things.xml",
-        r#"<screen require-authentication="false" default-menu-title="Things">
+        r#"<screen require-authentication="false" default-menu-title="Things" description="Every thing, to find one by its text">
             <actions>
                 <entity-find entity-name="moqui.basic.Enumeration" list="enumList">
                     <search-form-inputs default-order-by="enumId"/>
@@ -341,12 +341,13 @@ fn search_finds_screens_actions_and_palette_rows_with_alias_words() {
                 tool("s1", "search", json!({"text": "things"})),
                 tool("s2", "search", json!({"text": "gadget", "groups": ["Screens"]})),
                 tool("s3", "search", json!({"text": "widget board"})),
+                tool("s4", "search", json!({"text": "tool", "groups": ["Screens"]})),
             ]),
             fake::Reply::text("Found them."),
         ],
         RunState::Completed,
     );
-    assert_eq!(results.len(), 3, "{results:?}");
+    assert_eq!(results.len(), 4, "{results:?}");
     let things = &results[0];
     assert!(
         things.contains("Screens: Things (Tool Test) → /apps/tooltest/Things"),
@@ -373,6 +374,13 @@ fn search_finds_screens_actions_and_palette_rows_with_alias_words() {
         "{}",
         results[2]
     );
+    // of several screens, each says what its author wrote it is for
+    let several = &results[3];
+    assert!(
+        several.contains("Screens: Things (Tool Test): Every thing, to find one by its text → /apps/tooltest/Things"),
+        "{several}"
+    );
+    assert!(several.contains("Widget Board (Tool Test) → "), "{several}");
 }
 
 #[test]

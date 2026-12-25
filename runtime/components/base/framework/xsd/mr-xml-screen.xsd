@@ -49,6 +49,11 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="default-menu-title" type="xs:string"/>
+        <xs:attribute name="description" type="xs:string"><xs:annotation><xs:documentation>
+            What the screen is for, in a phrase of at most 120 characters. An agent's search shows it beside the title
+            when it finds several screens, so give one to screens whose titles are easily taken for each other. It is
+            for agents, not shown to people, and not localized.
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="default-menu-index" type="xs:nonNegativeInteger"/>
         <xs:attribute name="default-menu-group" type="xs:string"><xs:annotation><xs:documentation>
             The group this screen is in, in its parent's menu, when the subscreens-item that mounts it has no menu-group

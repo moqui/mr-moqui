@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Runs" default-menu-index="8">
+        default-menu-title="Runs"
+        description="The runs of agents, with their status" default-menu-index="8">
     <subscreens default-item="RunList"/>
     <widgets>
         <subscreens-panel id="LlmRunsPanel" type="popup"/>

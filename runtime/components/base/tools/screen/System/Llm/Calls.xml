@@ -14,7 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Calls" default-menu-index="4">
+        default-menu-title="Calls"
+        description="The single calls made to models, with tokens and cost" default-menu-index="4">
     <subscreens default-item="CallList"/>
     <widgets>
         <subscreens-panel id="LlmCallsPanel" type="popup"/>
