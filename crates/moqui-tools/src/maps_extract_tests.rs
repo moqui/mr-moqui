@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use std::collections::HashSet;
+
 use moqui_core::resource::source::MemorySource;
 use moqui_lib::pmtiles::{decode_directory, tile_zxy, TileType};
 
@@ -259,6 +261,34 @@ fn a_shared_content_is_cut_once_and_a_box_across_the_antimeridian_is_whole() {
         .unwrap();
     assert_eq!((estimated.contents, estimated.tile_bytes), (1, 3));
     std::fs::remove_file(&path).unwrap();
+}
+
+/// Tiles that share a content are told by its place in the archive; one place with two lengths is no such archive.
+#[test]
+fn a_place_of_the_tile_data_has_one_length() {
+    let source = MemorySource::new(b"sea and land".to_vec());
+    let mut cutter = Cutter {
+        writer: ArchiveWriter::new(Vec::new()),
+        pending: Vec::new(),
+        batch: None,
+        in_batch: HashMap::new(),
+        reads: 0,
+    };
+    let tile = |tile_id: u64, offset: u64, length: u32| Located {
+        tile_id,
+        offset,
+        length,
+    };
+    cutter.add(&source, tile(0, 0, 3)).unwrap();
+    cutter.add(&source, tile(1, 0, 3)).unwrap();
+    cutter.add(&source, tile(2, 8, 4)).unwrap();
+    assert!(cutter.add(&source, tile(3, 0, 12)).is_err(), "in the batch");
+    cutter.flush(&source).unwrap();
+    cutter.add(&source, tile(4, 0, 3)).unwrap();
+    let error = cutter.add(&source, tile(5, 8, 1)).unwrap_err();
+    assert!(error.message().contains("two lengths"), "{error}");
+    cutter.flush(&source).unwrap();
+    assert_eq!((cutter.writer.tile_count(), cutter.writer.data_len()), (4, 7));
 }
 
 #[test]
