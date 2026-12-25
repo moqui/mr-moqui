@@ -504,6 +504,9 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     require_holder_rights()?;
     let mine = my_key(facade, &me)?;
     let session_id = required(params, "recoverySessionId")?;
+    // the vault first, then the session, as whatever ends a vault's sessions locks them
+    let vault_id = field(&session_row(facade, &session_id, false)?, "vaultId");
+    let mut vault = vault_row(facade, &vault_id, true)?;
     let mut row = session_row(facade, &session_id, true)?;
     require_open(&row)?;
     if field(&row, "holderUserId") != me || field(&row, "holderKeyId") != field(&mine, "personalKeyId") {
@@ -522,8 +525,9 @@ fn complete_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
             shares.len()
         )));
     }
-    let vault_id = session.vault_id.clone();
-    let mut vault = vault_row(facade, &vault_id, true)?;
+    if session.vault_id != vault_id {
+        return Err(fail("The session names another vault"));
+    }
     check_revision(params, &vault)?;
     let (mut entries, latest) = latest_with_recovery(facade, &vault_id, &session.recovery_key_id)?;
     let entry = entry_param(params)?;
