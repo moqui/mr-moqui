@@ -188,13 +188,16 @@ function geometryOf(value) {
 const isLocal = url => /^\/(?!\/)/.test(text(url))
 const isWeb = url => /^https?:\/\/[^\/?#@\s]+/i.test(text(url))
 // scheme://host[:port], lower case, without the scheme's default port; null for a URL with credentials (user@host): its
-// host is the part after the @, which a check of the part before it would miss
+// host is the part after the @, which a check of the part before it would miss. The parts are those the parser of an
+// outbound call reads (WebUtilities.urlParts), so an address written as a number is the address here too.
 function originOf(url) {
-    const parts = /^(https?):\/\/([^\/?#@\s\\]+)(?=[\/?#]|$)/i.exec(text(url))
-    if (!parts) return null
-    const scheme = parts[1].toLowerCase()
-    const host = parts[2].toLowerCase().replace(scheme === "https" ? /:443$/ : /:80$/, "")
-    return scheme + "://" + host
+    const value = text(url)
+    if (!/^https?:\/\/[^\/?#@\s\\]+(?=[\/?#]|$)/i.test(value)) return null
+    const parts = WebUtilities.urlParts(value)
+    // nor a host with what ends a source of a page's policy, which names these origins
+    if (!parts || !parts.host || /['";,]/.test(parts.host)) return null
+    const host = parts.host.includes(":") ? "[" + parts.host + "]" : parts.host
+    return parts.scheme + "://" + host + (parts.port === (parts.scheme === "https" ? 443 : 80) ? "" : ":" + parts.port)
 }
 // The concrete URLs of a URL or a tile template: {s} as a, b and c, {a-c} as each letter of the range, any other
 // placeholder of the path ({z}, {fontstack}) as 0.

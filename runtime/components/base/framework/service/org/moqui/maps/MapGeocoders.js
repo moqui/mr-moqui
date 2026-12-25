@@ -470,7 +470,7 @@ const operationAllowed = provider => {
 // the test and readiness, never refused, since an administrator may have an agreement
 const PUBLIC_HOSTS = ["nominatim.openstreetmap.org", "photon.komoot.io"]
 const publicHost = provider => {
-    const host = (/^https?:\/\/([^\/:?#]+)/i.exec(text(provider.endpointUrl))?.[1] || "").toLowerCase()
+    const host = WebUtilities.urlParts(text(provider.endpointUrl))?.host || ""
     return PUBLIC_HOSTS.includes(host) ? host : null
 }
 const publicHostText = host =>

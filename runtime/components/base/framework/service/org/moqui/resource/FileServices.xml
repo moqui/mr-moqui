@@ -329,7 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (storage === 'mirror' && !authzOff && !ec.user.hasPermission('GIT_REPOSITORY_ADMIN')) { ec.message.addError('Only an administrator adds a mirror'); return }
             // a credential in the URL would be kept in clear and shown with the drive: it goes in username and accessToken
             // (SEC-GIT-16); an ssh user (git@host) is not one
-            const userinfo = (/^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)@/i.exec(String(remoteUrl || '')) || [])[1]
+            const userinfo = WebUtilities.urlParts(String(remoteUrl || ''))?.userInfo
             if (storage === 'mirror' && userinfo != null && (userinfo.includes(':') || /^https?:/i.test(String(remoteUrl)))) {
                 ec.message.addError(ec.l10n.localize('A mirror URL has no user or password in it: give them as the username and access token')); return }
             // the access token answers every fetch's credential request: never in clear (SEC-FIL-101)
@@ -415,7 +415,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // SEC-BOS-90: only an administrator points a mirror elsewhere, as only one makes it
                 if (!ec.artifactExecution.authzDisabled() && !ec.user.hasPermission('GIT_REPOSITORY_ADMIN')) {
                     ec.message.addError(ec.l10n.localize('Only an administrator changes the URL of a mirror')); return }
-                const userinfo = (/^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)@/i.exec(String(remoteUrl)) || [])[1]
+                const userinfo = WebUtilities.urlParts(String(remoteUrl))?.userInfo
                 if (userinfo != null && (userinfo.includes(':') || /^https?:/i.test(String(remoteUrl)))) {
                     ec.message.addError(ec.l10n.localize('A mirror URL has no user or password in it: give them as the username and access token')); return }
             }

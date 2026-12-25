@@ -20,9 +20,12 @@
 function moved(entityValue, originalValue, rule) {
     if (originalValue == null || UserSecurityChecks.seedLoadRunning()) return
     const plain = value => (value == null ? "" : String(value))
+    // read by the parser the call that sends the secret uses (WebUtilities.urlParts), so no way of writing an address
+    // passes for the stored one; text that is no URL with a host is compared as it is
     const originOf = text => {
-        const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(text.trim())
-        return match ? (match[1] + "://" + match[2]).toLowerCase() : text.trim()
+        const parts = WebUtilities.urlParts(text.trim())
+        if (!parts || !parts.host) return text.trim()
+        return parts.scheme + "://" + (parts.userInfo == null ? "" : parts.userInfo + "@") + parts.host + ":" + parts.port
     }
     const passThrough = rule.passThrough || []
     const changed = rule.endpoints.filter(name => {

@@ -93,8 +93,8 @@ const enumOptions = enumTypeId =>
         .map(row => ({value: row.enumId, label: row.description || row.enumId}))
 // The host of a URL, for a summary and a test's text: never its path, query or credentials.
 function hostOf(url) {
-    const parts = /^[a-z][a-z0-9+.-]*:\/\/(?:[^\/?#@]*@)?(\[[^\]]+\]|[^\/?#:]+)/i.exec(text(url))
-    return parts ? parts[1].toLowerCase() : ""
+    const host = WebUtilities.urlParts(text(url))?.host || ""
+    return host.includes(":") ? "[" + host + "]" : host
 }
 // A relay's link base URL (the start of every link in the mail it sends, a password reset's and an invitation's among
 // them): an http(s) URL on one of the instance's own names (RelayRules.js linkBaseRefusal, as update#RelayServer holds it
