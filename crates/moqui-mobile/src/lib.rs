@@ -49,6 +49,7 @@ mod calls;
 mod commands;
 mod contacts;
 mod dial;
+mod download;
 mod host;
 mod join;
 mod keystore;
@@ -166,6 +167,8 @@ pub fn run() {
             moqui_client_tauri::speech_speak,
             moqui_client_tauri::speech_models,
             scheme::scheme_fetch,
+            download::download_url,
+            download::download_blob,
             commands::client_show_shell,
             commands::open_in_shell,
             commands::notify,

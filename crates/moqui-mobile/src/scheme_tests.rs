@@ -175,11 +175,11 @@ fn only_the_main_frames_document_and_the_pages_own_marked_fetches_are_same_origi
     );
     assert_eq!(page_site(&headers(&[("origin", "null")]), APP_ORIGIN), "cross-site");
     assert_eq!(
-        MobileHooks.fetch_site(&headers(&[(MAIN_FRAME_HEADER, "1")]), APP_ORIGIN),
+        MobileHooks { main_frame: true }.fetch_site(&headers(&[(MAIN_FRAME_HEADER, "1")]), APP_ORIGIN),
         Some("same-origin")
     );
     assert_eq!(
-        MobileHooks.fetch_site(&HeaderMap::new(), APP_ORIGIN),
+        MobileHooks { main_frame: false }.fetch_site(&HeaderMap::new(), APP_ORIGIN),
         Some("cross-site")
     );
 }

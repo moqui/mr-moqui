@@ -352,6 +352,16 @@ fn an_attachment_is_named_without_a_directory() {
     );
     assert_eq!(attachment_name("attachment; filename=com1").as_deref(), Some("_com1"));
     assert_eq!(attachment_name("inline; filename=a.pdf"), None);
+    // a name longer than a file system takes keeps its extension
+    let long = attachment_name(&format!("attachment; filename=\"{}.pdf\"", "\u{e9}".repeat(200))).unwrap();
+    assert!(
+        long.len() <= 200 && long.starts_with('\u{e9}') && long.ends_with("\u{e9}.pdf"),
+        "{long}"
+    );
+    assert_eq!(file_name(&"x".repeat(300)).len(), 200);
+    // a page's name for a file it made, by the same rules
+    assert_eq!(file_name("../../.profile"), "profile");
+    assert_eq!(file_name(""), "download");
 }
 
 /// SEC-CLI-87: a character that reorders or hides the name's text (a right-to-left override, a zero-width space) is

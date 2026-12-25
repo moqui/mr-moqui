@@ -71,6 +71,8 @@ const COMMANDS: &[&str] = &[
     "speech_speak",
     "speech_models",
     "scheme_fetch",
+    "download_url",
+    "download_blob",
     "client_show_shell",
     "open_in_shell",
     "notify",

@@ -62,7 +62,7 @@ own `/qapps`), never both:
   `notify` is titled after its server too (`commands.rs` `notification_title`); only the shell's, which carries its
   nonce, shows as the app's (SEC-CLI-119).
 - **A camera capture stays in the app.** A page's file input with `capture` (Chat's camera input) has the camera app
-  write the photo or video to `captures/` in the app's cache, the FileProvider's one path, never to shared storage or
+  write the photo or video to `captures/` in the app's cache, a path of the FileProvider's, never to shared storage or
   the camera app's own place; a cancelled capture's file goes at once, the rest when the next webview starts (wry's
   patch, SEC-CLI-89, SEC-CLI-110).
 - **A server page's storage scope** (MoquiLib `scopedKey`) and the scopes it is to clear are asked of the host as the
@@ -85,6 +85,32 @@ own `/qapps`), never both:
   its `Location`.
 - **The shell's files** are embedded in the app (Tauri's assets of `target/mobile-shell`, which `./moq android` stages
   as the desktop bundle's) and served under the same CSP.
+
+## Downloads
+
+The WebView saves nothing by itself, so the host saves what a page downloads in the phone's Downloads (`src/download.rs`,
+the Kotlin `Downloads`):
+
+- **A document that is an attachment**, or that the WebView cannot show (a PDF, a CSV, an archive): the page is answered
+  204 and stays as it is, its call and its sockets with it (`PageState::stayed`).
+- **A link with `download`** to a path on the page's server: the bridge hands it to the host (`download_url`), which asks
+  the account's server for it with the account's key, as a fetch of the page's. A link to another site is not taken.
+- **A file the page made** (a blob or `data:` link, `moqui.saveBlob`): the bridge sends it in parts (`download_blob`).
+
+The body is written as it comes, never held whole. The file is pending in MediaStore, which no other app sees, until it
+is whole; one that is refused, cut or finds no space is deleted, and one left by an ended process goes at the next
+start. The server's name for a file (else the link's) is made a plain one: no directory, leading dot, control character
+or character that reorders the name, at most 200 bytes with its extension kept; MediaStore numbers a name it has already.
+Up to 16 run at once.
+
+A message on the screen and a notification say that the file is in Downloads, or why it was not saved. The
+notification's tap opens the file with an app the person picks, and Share hands it on; nothing opens by itself, and a file the
+phone could install or run (`DownloadRules.runnable`) has its tap show the system's Downloads instead. Android 8 and 9
+have no Downloads an app may write without a permission: there the file is in the app's own Download folder, opened and
+shared through the FileProvider.
+
+A download has the proxy's ten minutes. It goes on while the app is in the background as long as Android lets the
+process run; there is no resume and no cancel.
 
 ## Keys, store, conf and sign-in
 
@@ -1064,7 +1090,9 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - UnifiedPush is not checked with a distributor: the emulator has none, and its opening (the account's keys) is the
   Rust tests'. A real distributor (ntfy) delivering to a phone is not tried yet. A local sender's notification shows initials
   only: the server keeps no user image (above, The sender's face).
-- Downloads and attachments a server page opens are not saved by the host, and an event stream is answered 503.
+- An event stream is answered 503.
+- A download has no resume and no cancel, and nothing keeps the process for it in the background ([Downloads](#downloads)).
+  Its Android 8 and 9 path (the app's own folder) has not been run on one.
 - A form posted by navigation is refused with 405 (above), not sent without its body; the bridge's `fetch` covers the
   webroot's requests.
 - SSO is checked to the hand-back's intent and its refusal of an unknown sign-in; a sign-in through a provider waits
@@ -1148,7 +1176,8 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   again (its build script marked changed) when they still name a SIM plugin, so the default APK never merges the
   plugins.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
-  (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
+  (`PackageDownloadRules`: the map download's constraints and its resume; `DownloadRules`: a saved file's type, number and
+  what is not opened; `CallRules`: the ring's time, an Answer that asked for the camera first, the audio route,
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the
   contacts' question once; `ChatRules`: channels, tags, links, mute; `LocationRules`: live location's interval moving,
   still and approximate, its stop rules, its start only from the app in front, the provider and the notification's

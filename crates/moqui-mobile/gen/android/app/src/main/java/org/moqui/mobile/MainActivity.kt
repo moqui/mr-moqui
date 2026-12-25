@@ -116,6 +116,7 @@ class MainActivity : TauriActivity() {
     Native.work {
       Native.ensure(applicationContext)
       Push.start(applicationContext)
+      Downloads.sweep(applicationContext)
     }
     // The pages (the shell, a server's app) are laid out for a window of their own: the webview stays clear of the
     // status and navigation bars and the keyboard, rather than under them.

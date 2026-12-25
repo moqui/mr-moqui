@@ -33,7 +33,7 @@ Only the main frame can invoke the app's commands.
   refused, so a page of one account's server cannot ask as the app for another account's password (SEC-CLI-119).
   `pageServer` is called by the app's Rust (`src/android.rs`), so its keep rule is in the app's `proguard-rules.pro`.
 - `src/android/kotlin/RustWebChromeClient.kt`: a camera capture from a page's file input, photo or video, is written
-  to `captures/` in the app's cache (`createCaptureFile`), the FileProvider's one path (`res/xml/file_paths.xml`), not
+  to `captures/` in the app's cache (`createCaptureFile`), a path of the FileProvider's (`res/xml/file_paths.xml`), not
   to the external files folder or, for a video, where the camera app puts it; the video takes `EXTRA_OUTPUT` and no
   longer fails on a camera that returns no data. A cancelled capture's file goes at once; one handed to the page stays
   until the next webview's chrome client starts, which empties the folder, since the WebView reads it only when the
