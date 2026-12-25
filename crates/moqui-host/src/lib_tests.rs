@@ -481,7 +481,9 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// engine's read-only map of a GGUF file (moqui-ml `weights/gguf.rs`, sound while the file is not written in place,
 /// which the model store never does), the two Windows calls that read a model file's id and its volume's file system
 /// (moqui-ml-meta `store/checked.rs`, built only for Windows), the two that read and set the console's mode, for a secret
-/// typed with no echo (`echo.rs`, built only for Windows); and the
+/// typed with no echo (`echo.rs`, built only for Windows), the five that hold a
+/// pipeline step's processes in a job object and end them with it (moqui-git `ci/runner/job_object.rs`, built only for
+/// Windows); and the
 /// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
 /// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
 /// until it is reviewed and listed. It does not prove the listed sites right, nor cover the dependencies' unsafe code or
@@ -492,6 +494,7 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         ("crates/moqui-core/src/seal/memory.rs", 1),
         ("crates/moqui-drivers/src/embedded.rs", 1),
         ("crates/moqui-drivers/src/mysql.rs", 4),
+        ("crates/moqui-git/src/ci/runner/job_object.rs", 5),
         ("crates/moqui-host/src/detach.rs", 3),
         ("crates/moqui-host/src/echo.rs", 2),
         ("crates/moqui-host/src/operator/socket.rs", 1),
@@ -638,6 +641,8 @@ fn a_script_compares_the_hash_of_a_secret_with_secret_equals() {
 fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
     let listed: std::collections::BTreeMap<&str, usize> = [
         // ids and transaction or frame tokens, not secrets
+        // a piece of parsed Markdown
+        ("crates/moqui-collab/src/markdown.rs", 1),
         ("crates/moqui-core/src/edge/signal.rs", 1),
         ("crates/moqui-core/src/service/call.rs", 1),
         ("crates/moqui-core/src/service/user_keys.rs", 1),
@@ -655,8 +660,9 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-ml-meta/src/store/shared.rs", 1),
         // the images the container runtime has, by the public digest of each
         ("crates/moqui-instance/src/lifecycle.rs", 1),
-        // the channel secrets a radio holds against the ones it is to have, to choose its slots: both are the server's own
-        ("crates/moqui-channels/src/mesh/drivers/meshcore.rs", 1),
+        // the channel secrets the attached radio reports against the bridge's own, to choose or check a slot; nobody is let in
+        // by it
+        ("crates/moqui-channels/src/mesh/drivers/meshcore.rs", 3),
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),

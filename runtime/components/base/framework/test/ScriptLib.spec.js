@@ -77,7 +77,7 @@ feature("the library is an inert module, kept for the run, and gives Refusals.js
     expect() {
         lib() === lib()
         lib().denied === ec.resource.script("component://framework/service/org/moqui/Refusals.js").denied
-        Object.keys(lib()).length == 45
+        Object.keys(lib()).length == 47
     }
 })
 

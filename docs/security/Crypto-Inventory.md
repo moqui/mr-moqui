@@ -213,7 +213,7 @@ tokens, nonces), by directory.
 - `crates/moqui-host/src/test_client`: `browser.rs` hash; `prelude.js` hash
 - `crates/moqui-host/src/test_client/load`: `pace.rs` random
 - `crates/moqui-host/src/vault_cmd`: `client.rs` random; `mod.rs` random
-- `crates/moqui-instance/src`: `common.rs` random; `deploy.rs` random; `monitor.rs` hash, random; `plan.rs` hash; `provision.rs` hash, random; `ssh.rs` random
+- `crates/moqui-instance/src`: `common.rs` random; `deploy.rs` random; `monitor.rs` hash, random; `plan.rs` hash; `provision.rs` hash, random; `services.rs` hash; `ssh.rs` random
 - `crates/moqui-instance/src/rotate`: `mod.rs` random
 - `crates/moqui-lib/src`: `json.rs` hash; `private_fs.rs` random; `s3.rs` hash; `tls_pin.rs` hash
 - `crates/moqui-lib/src/docker`: `podman.rs` random

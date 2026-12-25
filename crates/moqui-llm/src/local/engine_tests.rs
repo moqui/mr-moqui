@@ -348,7 +348,13 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     assert!(engine.engine().files_locations().is_empty());
     let refused = embed(&engine).unwrap_err();
     assert_eq!(refused.code(), "notDownloaded", "{refused}");
-    assert!(refused.message().contains("has no files to read") && refused.message().contains("is not there"));
+    // the caller is told no path; the Built-in page says why
+    assert!(refused.message().contains("has no files to read") && !refused.message().contains(&own_text));
+    assert!(engine
+        .store()
+        .files_refused("tiny-embed")
+        .unwrap()
+        .contains("is not there"));
     assert!(
         !engine.status(&embedder).downloaded,
         "the store's files are not read in its place"
@@ -369,7 +375,12 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     let refused = embed(&engine).unwrap_err();
     // named as resolved (macOS's /etc is /private/etc)
     let etc = format!("system's {}", std::fs::canonicalize("/etc").unwrap().display());
-    assert!(refused.message().contains(&etc), "{refused}");
+    assert!(
+        refused.message().contains("has no files to read") && !refused.message().contains(&etc),
+        "{refused}"
+    );
+    let why = engine.store().files_refused("tiny-embed").unwrap();
+    assert!(why.contains(&etc), "{why}");
     assert!(
         engine.engine().files_locations().is_empty(),
         "nothing more for the helper to read"
@@ -650,7 +661,7 @@ fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_b
 
     let never = scratch.engine("never", Arc::new(MemoryFetch::default()));
     let refused = never.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap_err();
-    assert!(refused.message().contains("copy its files into"), "{refused}");
+    assert!(refused.message().contains("copies its files into"), "{refused}");
     never.shutdown();
 
     let mut served = MemoryFetch::default();
@@ -687,7 +698,15 @@ fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_b
             .classify(&classifier, "x", &["a".to_string()], None, None, &within())
             .unwrap_err();
         if again.message().contains("its download failed") {
-            assert!(again.message().contains("404"), "{again}");
+            // why is on the Built-in page
+            let Some(FetchState::Failed {
+                message,
+                retry_in: Some(_),
+            }) = auto.fetch_state("tiny-classify")
+            else {
+                panic!("the fetch failed, to be tried again");
+            };
+            assert!(message.contains("404"), "{message}");
             break;
         }
         assert!(Instant::now() < until, "the failed fetch was not reported: {again}");
@@ -786,7 +805,7 @@ fn a_call_waiting_for_a_session_thread_ends_at_its_deadline_or_cancel() {
         )
         .unwrap_err();
     assert_eq!(late.code(), "timeout", "{late}");
-    assert!(late.message().contains("queue"), "{late}");
+    assert!(late.message().contains("ran out of time"), "{late}");
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "not the 60 s queue timeout: {:?}",
@@ -850,7 +869,15 @@ fn a_failed_automatic_fetch_backs_off_and_a_hash_mismatch_is_not_fetched_again()
         std::thread::sleep(Duration::from_millis(10));
     };
     assert!(refused.message().contains("not tried again until"), "{refused}");
-    assert!(refused.message().contains("SHA-256"), "{refused}");
+    // why is on the Built-in page
+    let Some(FetchState::Failed {
+        message,
+        retry_in: None,
+    }) = engine.fetch_state("tiny-embed")
+    else {
+        panic!("the fetch failed for good");
+    };
+    assert!(message.contains("SHA-256"), "{message}");
     for _ in 0..3 {
         let _ = engine.embed(&embedder, &texts, EmbedKind::Query, &within());
     }
@@ -941,6 +968,8 @@ fn the_engine_stopping_is_not_built_in_its_helper_ending_a_failure_and_a_queue_w
         local_error(&error(ErrorKind::Busy("waited".into())), &past, false).code(),
         "timeout"
     );
+    // that it waited in the queue is on the Built-in page
+    assert!(last_failure("m").unwrap().contains("waited"));
     assert_eq!(
         local_error(&error(ErrorKind::Busy("full".into())), &call, false).code(),
         "failed"
@@ -1416,19 +1445,23 @@ fn a_familys_choice_follows_the_gpus_memory() {
     engine.shutdown();
 }
 
-/// A model named plainly, set to a device that does not open, stays an error naming the device and the setting.
+/// Held by the tests that fail `tiny-tts` on its device: the last failure of a model is the process's.
+static TTS_FAILURE: Mutex<()> = Mutex::new(());
+
+/// A model named plainly, set to a device that does not open, stays an error, and the Built-in page names the device and
+/// the setting.
 #[test]
 fn a_plain_model_on_a_device_that_does_not_open_is_an_error_saying_so() {
+    let _held = lock(&TTS_FAILURE);
     let scratch = Scratch::new("family-plain");
     family_catalog(&scratch);
     let engine = engine_claiming(&scratch, "cuda", Vec::new());
     let error = speak_all(&engine, &model("plain", "tiny-tts")).unwrap_err();
     assert_eq!(error.code(), "notBuiltIn", "{error}");
+    let why = last_failure("tiny-tts").unwrap();
     assert!(
-        error
-            .message()
-            .contains("set to run on cuda:0 (ml@device), which does not open here"),
-        "{error}"
+        why.contains("set to run on cuda:0 (ml@device), which does not open here"),
+        "{why}"
     );
     engine.shutdown();
 }
@@ -1519,6 +1552,7 @@ fn a_familys_plan_takes_each_variants_own_device() {
 /// End to end: a GPU variant whose row says `cpu` is passed over on the GPU, so the fallback is the next variant's.
 #[test]
 fn a_variant_whose_row_says_cpu_is_not_tried_on_the_gpu() {
+    let _held = lock(&TTS_FAILURE);
     let scratch = Scratch::new("family-row-cpu");
     family_catalog(&scratch);
     let row = LocalModelRow {
