@@ -757,7 +757,7 @@ left:
 
 - **The organization filter rules** are built ([below](#organization-filter-rules)). The time of the largest lists is
   still to be measured, and a person does an ordinary day's work under them ([Testing-Needed](Testing-Needed.md#apps)).
-- **The open Low findings**: 85, by area ([below](#open-low-findings)), and about 63 smaller points from the
+- **The open Low findings**: 85, by area ([below](#open-low-findings)), and about 37 smaller points from the
   reviews of the fixes and of the filter rules. The owner decided on 2026-12-23 that they are taken up on their own
   after this part.
 - **Pass P7**, whether several small findings together make a larger one, and a second reading of the units that had
@@ -1355,7 +1355,7 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 ### Open Low findings
 
 85 Low findings of the reading of December 23 are open, counted here by area. Their details are kept privately, with
-about 63 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
+about 37 smaller points that the reviews of the fixes and of the filter rules left, and are given to whoever takes
 them up. When one is fixed in master its row joins the table above, and its area's count goes down.
 
 | Area | What it covers | Open Low |
