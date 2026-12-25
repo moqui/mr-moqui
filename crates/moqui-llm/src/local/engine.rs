@@ -3192,12 +3192,14 @@ fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalEr
 /// The last failure of each model since this server started, with its detail, for the Built-in page.
 static FAILURES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
-/// Logs why a call of `model` failed, and keeps it for the Built-in page.
+/// Logs why a call of `model` failed, unless it is what the one before said, and keeps it for the Built-in page.
 fn note_failure(model: &str, detail: &str) {
-    tracing::warn!("the built-in engine: {detail}");
     let at = jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M UTC");
-    let kept = format!("{at}: {}", detail.chars().take(FAILURE_CHARS).collect::<String>());
-    lock(&FAILURES).insert(model.to_string(), kept);
+    let why = format!(": {}", detail.chars().take(FAILURE_CHARS).collect::<String>());
+    let before = lock(&FAILURES).insert(model.to_string(), format!("{at}{why}"));
+    if !before.is_some_and(|before| before.ends_with(&why)) {
+        tracing::warn!("the built-in engine: {detail}");
+    }
 }
 
 /// Why the last failed call of the built-in model `id` failed, and when; `None` when none did since this server started.
