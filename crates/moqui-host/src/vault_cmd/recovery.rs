@@ -337,7 +337,7 @@ fn turn_on(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, key: &
         .map_err(|err| {
             Error::new(format!(
                 "{err}: check the key of {}, who made the recovery key, first (moqui vault key check)",
-                text(&chosen["record"], "maker_user_id")
+                shown_field(&chosen["record"], "maker_user_id")
             ))
         })?;
     let entries = vault["entries"].as_array().cloned().unwrap_or_default();

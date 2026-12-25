@@ -155,9 +155,10 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
 }
 
 /// Whether `c` could drive the terminal or reorder what is shown around it: a control character (a newline, an escape
-/// that moves the cursor or recolors) or a bidirectional override or isolate, as `moqui_tui`'s `clean_text` drops.
+/// that moves the cursor or recolors), a bidirectional override or isolate, or a direction mark (U+061C, U+200E, U+200F).
 fn is_unsafe(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// A server's text, or a name another member wrote, for the terminal: what [`is_unsafe`] names is shown escaped, so a
@@ -469,15 +470,28 @@ fn leases(remote: &mut Remote, vault_id: &str) -> Result<(), Error> {
     let leases = remote.get("/leases", &query)?;
     for lease in leases["leaseList"].as_array().map(Vec::as_slice).unwrap_or_default() {
         println!(
-            "{}  {}  {}  {}  {}",
+            "{}  {}  {}  {}  {}  asked by {}",
             shown_field(lease, "leaseId"),
             shown_field(lease, "statusId"),
             shown_field(lease, "vaultId"),
             shown_field(lease, "operation"),
             shown_field(lease, "bindings"),
+            asked_by(lease),
         );
     }
     Ok(())
+}
+
+/// Who asked for a lease, and the environment it gives machine access to, as the server says: neither is signed in it.
+fn asked_by(lease: &Value) -> String {
+    let user = match shown_field(lease, "requestedByUserId") {
+        user if user.is_empty() => "the server".to_string(),
+        user => user,
+    };
+    match shown_field(lease, "environmentId") {
+        environment if environment.is_empty() => user,
+        environment => format!("{user}, for environment {environment}"),
+    }
 }
 
 /// The time limit of a lease, as a count of minutes from now.
@@ -523,6 +537,7 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
         shown_field(lease, "cluster_member"),
         minutes_left(expires_at)
     );
+    println!("Asked by {} (as the server says).", asked_by(&got));
     println!("These names are checked: an item that is not the one named does not unwrap.");
     open_key(remote, client)?;
     let lease_key = text(&got, "leaseKey");

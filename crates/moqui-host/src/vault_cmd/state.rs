@@ -42,19 +42,23 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// The file's state; none yet, or a file that does not read, is an empty state (logged), so a lost file costs only
-    /// the memory, never the vault.
+    /// The file's state; none yet, or a file that does not read, is an empty state, so a lost file costs only the
+    /// memory, never the vault. The person is told of one that does not read: nothing older is noticed in that run.
     pub(crate) fn read(path: &Path) -> State {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return State::default();
+        let why = match std::fs::read_to_string(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return State::default(),
+            Err(err) => err.to_string(),
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(servers)) => return State { servers },
+                _ => "it is not this command's JSON".to_string(),
+            },
         };
-        match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(servers)) => State { servers },
-            _ => {
-                tracing::error!("vault state {} does not read; starting with none", path.display());
-                State::default()
-            }
-        }
+        eprintln!(
+            "What this client remembers of your vaults, {}, does not read ({why}): it starts anew, so an older copy of a \
+             vault or an item is not noticed now.",
+            path.display()
+        );
+        State::default()
     }
 
     fn vault(&self, server: &str, vault_id: &str) -> Option<&Value> {
@@ -120,26 +124,28 @@ impl State {
         }
     }
 
-    /// Writes the state, readable by its owner only.
+    /// Writes the state, readable by its owner only: into a new file beside it that then takes its name, so a run that
+    /// stops midway, or another run that reads it meanwhile, never finds half of it.
     pub(crate) fn write(&self, path: &Path) -> Result<(), Error> {
         let text = serde_json::to_string_pretty(&Value::Object(self.servers.clone()))
             .map_err(|err| Error::new(format!("vault state: {err}")))?;
         let written = path.parent().map_or(Ok(()), make_dir).and_then(|()| {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
+            let beside = path.with_extension(format!("{}.tmp", std::process::id()));
+            // one a stopped run left goes first: the mode is of the file made here
+            let _ = std::fs::remove_file(&beside);
+            let made = moqui_lib::private_fs::file_options()
+                .write(true)
+                .create_new(true)
+                .open(&beside)
+                .and_then(|mut file| {
+                    std::io::Write::write_all(&mut file, text.as_bytes())?;
+                    file.sync_all()
+                })
+                .and_then(|()| std::fs::rename(&beside, path));
+            if made.is_err() {
+                let _ = std::fs::remove_file(&beside);
             }
-            let mut file = options.open(path)?;
-            // a file made before, or by another tool, is its owner's alone too
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            }
-            std::io::Write::write_all(&mut file, text.as_bytes())
+            made
         });
         written.map_err(|err| Error::new(format!("vault state {}: {err}", path.display())))
     }
