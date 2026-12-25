@@ -252,14 +252,18 @@ waiting for an approval is busy until it is decided.
 ## Pages edited together
 
 Two exposed services let agents of other programs work on one wiki page with people and with each other, as Assist does
-([Assist](Assist.md#pages-edited-together)): `page_read` and `page_edit`. `page` is the page's id, or its space and path (`SPACE/Parent/Page`).
+([Assist](Assist.md#pages-edited-together)): `page_read` and `page_edit`. `page` is the page's id, its space and path (`SPACE/Parent/Page`),
+or its address among the [resources](#resources) (`moqui://wiki/SPACE/Parent/Page`).
 
-- A plan that several agents work on goes like this: each watches the page ([below](#watching-for-changes), with `own` when they share a
-  connection), reads it, takes a section with `working_on`, makes small changes, and gives the section back with an empty `working_on`.
+- A plan that several agents work on goes like this: each has a connection of its own (a login key each), watches the page
+  ([below](#watching-for-changes)), reads it, takes a section with `working_on`, makes small changes, and gives the section back
+  with an empty `working_on`.
 - `page_edit` is a write, so each call waits for the user's approval. An administrator may let the user's agents edit pages with
   no question each time by the exposure's [approval mode](#calls-and-approvals) `AgamPolicy`: that holds for every page the user may change.
+  The approval names the page by its title and place.
 - An agent is known to the others by the name its client gives and the user it works for. Two sessions of one program over one connection
-  are one agent to them.
+  are one agent to them, and hold one section between them: the second to take one gives up the first's, and neither is warned of the
+  other. They can still work on one page, in small changes, and watch it with `own`.
 
 ## Watching for changes
 

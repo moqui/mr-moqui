@@ -66,8 +66,16 @@ pub(super) struct Presence {
     announced: Option<HashMap<u64, u64>>,
     /// Who changed a record that a tab is about last, and when.
     changers: ByKey<(Arc<str>, u64)>,
-    /// The agents at work on a record through this member, which have no tab: what each is known by here, and until when.
-    agents: HashMap<u64, Vec<(Arc<str>, u64)>>,
+    /// The agents at work on a record through this member, which have no tab.
+    agents: HashMap<u64, Vec<Agent>>,
+}
+
+struct Agent {
+    /// What it is known by among the users: another once it goes on to another part of the record, so that this is told.
+    name: Arc<str>,
+    /// Until when it is there, and until when it counts as one who edits: 0 once that is over.
+    until: u64,
+    edits_until: u64,
 }
 
 impl Presence {
@@ -81,14 +89,14 @@ impl Presence {
             + self
                 .agents
                 .values()
-                .map(|agents| 48 + agents.capacity() * 24)
+                .map(|agents| 48 + agents.capacity() * std::mem::size_of::<Agent>())
                 .sum::<usize>()
             + self.moved.capacity() * 9
     }
 }
 
 impl Presence {
-    /// Those whose time is over are gone.
+    /// Those whose time is over are gone, and those who edited nothing lately edit no more.
     fn agents_left(&mut self) {
         if self.agents.is_empty() {
             return;
@@ -97,8 +105,13 @@ impl Presence {
         let moved = &mut self.moved;
         self.agents.retain(|key, agents| {
             let count = agents.len();
-            agents.retain(|(_, until)| *until > now);
-            if agents.len() < count {
+            agents.retain(|agent| agent.until > now);
+            let mut news = agents.len() < count;
+            for agent in agents.iter_mut().filter(|agent| (1..=now).contains(&agent.edits_until)) {
+                agent.edits_until = 0;
+                news = true;
+            }
+            if news {
                 moved.insert(*key);
             }
             !agents.is_empty()
@@ -186,8 +199,8 @@ impl Tabs {
                 join(&mut here, &tab.key.user, tab.editing());
             }
         }
-        for (agent, _) in self.presence.agents.get(&key).into_iter().flatten() {
-            join(&mut here, agent, true);
+        for agent in self.presence.agents.get(&key).into_iter().flatten() {
+            join(&mut here, &agent.name, agent.edits_until > 0);
         }
         here.sort_unstable();
         here
@@ -328,14 +341,19 @@ impl Watches {
         });
     }
 
-    /// The agent known as `agent` works on the record of `key` for `millis` milliseconds more: it is among the people there, as
-    /// one who edits.
-    pub fn agent_at(&self, key: u64, agent: &str, millis: u64) {
-        let until = now().saturating_add(millis);
+    /// The agent known as `agent` works on the part `part` of the record of `key` for `millis` milliseconds more, and is one who
+    /// edits for `edits_millis` of them: it is among the people there, as `<agent>:<part>`.
+    pub fn agent_at(&self, key: u64, (agent, part): (&str, &str), millis: u64, edits_millis: u64) {
+        let now = now();
+        let until = |millis: u64| if millis == 0 { 0 } else { now.saturating_add(millis) };
         self.with_tabs(|tabs| {
             let agents = tabs.presence.agents.entry(key).or_default();
-            agents.retain(|(known, _)| **known != *agent);
-            agents.push((Arc::from(agent), until));
+            agents.retain(|known| known.name.rsplit_once(':').is_none_or(|(known, _)| known != agent));
+            agents.push(Agent {
+                name: Arc::from(format!("{agent}:{part}")),
+                until: until(millis),
+                edits_until: until(edits_millis),
+            });
             tabs.presence.moved.insert(key);
         });
     }
@@ -394,7 +412,7 @@ impl Watches {
             shown: true,
         };
         let agents = tabs.presence.agents.get(&key).into_iter().flatten();
-        out.extend(agents.map(|(agent, _)| no_tab(agent, true)));
+        out.extend(agents.map(|agent| no_tab(&agent.name, agent.edits_until > 0)));
         for there in tabs.presence.elsewhere.values().filter_map(|member| member.get(&key)) {
             out.extend(there.iter().map(|(user, editing)| no_tab(user, *editing)));
         }

@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::WATCH_ALL;
-use crate::mcp::resources::groups_permit;
+use crate::mcp::resources::{groups_permit, MoquiUri};
 use crate::run::quietly;
 use crate::text_of;
 
@@ -682,7 +682,27 @@ fn sections(text: &str) -> Vec<(String, String)> {
     parts
 }
 
-/// The page an argument names: by its id, or as `space/path` or a link of a page's screen.
+/// What the page that an argument names is called and where it is, for who is asked to approve a change of it. None for one that
+/// the current user's agent may not read.
+pub(crate) fn page_called(facade: &EntityFacade, named: &str) -> Result<Option<String>, Error> {
+    let Some(page_id) = find_page(facade, named)? else {
+        return Ok(None);
+    };
+    let Some(page) = page_read(facade, &page_id)? else {
+        return Ok(None);
+    };
+    let place = |name: &str| text_of(&page, name).unwrap_or_default();
+    let (space, path) = (place("wikiSpaceId"), place("pagePath"));
+    let name = path
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&space);
+    let name = crate::prompt::one_line(name, 80);
+    Ok(Some(crate::prompt::one_line(&format!("{name} ({space}/{path})"), 300)))
+}
+
+/// The page an argument names: by its id, as `space/path`, or by its address among the resources of agents outside.
 pub(crate) fn find_page(facade: &EntityFacade, named: &str) -> Result<Option<String>, Error> {
     let by_id = quietly(|| {
         facade
@@ -694,8 +714,20 @@ pub(crate) fn find_page(facade: &EntityFacade, named: &str) -> Result<Option<Str
     if by_id.is_some() {
         return Ok(Some(named.to_string()));
     }
-    let Some((space, path)) = named.trim_start_matches("moqui://wiki/").split_once('/') else {
-        return Ok(None);
+    let (space, path) = if named.starts_with("moqui://") {
+        // a space alone is its root page
+        match MoquiUri::parse(named)
+            .filter(|uri| uri.kind == "wiki")
+            .map(|uri| uri.segments)
+        {
+            Some(segments) if !segments.is_empty() => (segments[0].clone(), segments[1..].join("/")),
+            _ => return Ok(None),
+        }
+    } else {
+        match named.split_once('/') {
+            Some((space, path)) => (space.to_string(), path.to_string()),
+            None => return Ok(None),
+        }
     };
     let found = ask(
         "org.moqui.resource.WikiServices.get#WikiPageId",

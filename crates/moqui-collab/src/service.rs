@@ -151,8 +151,9 @@ fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
     )
 }
 
-/// The parts of a page and the agents at it, as `get#CollabPage` and `edit#CollabPage` answer them.
-fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 2], crate::Refusal> {
+/// The parts of a page, the agents at it and the people whose own changes are in no version yet, as `get#CollabPage` and
+/// `edit#CollabPage` answer them.
+fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 3], crate::Refusal> {
     let sections = crate::page::named(text)
         .into_iter()
         .filter(|part| part.level > 0 || part.end > part.start);
@@ -180,9 +181,20 @@ fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 2], crate::Refu
             ),
         ])
     });
+    let mut editors = crate::stored_editors(key)?;
+    if let Some(room) = crate::room_of(key) {
+        editors.extend(crate::lock(&room).unsaved.iter().cloned());
+    }
+    let people = editors
+        .iter()
+        .filter(|editor| crate::user_of(editor) == editor.as_str());
     Ok([
         ("sectionList".to_string(), Value::List(sections.collect())),
         ("agentList".to_string(), Value::List(agents.collect())),
+        (
+            "editorIdList".to_string(),
+            Value::List(people.map(Value::string).collect()),
+        ),
     ])
 }
 
@@ -247,13 +259,19 @@ fn edit_page(
                 left = kept.into_iter().map(Value::string).collect();
                 edit
             }
-            None if preview => crate::page::preview_page(&key, &user_id, &changes)?,
+            None if preview => crate::page::preview_page(&key, &user_id, &changes, working.as_ref())?,
             None => crate::page::edit_page(&key, &user_id, &changes, working.as_ref())?,
         };
-        let mut was = None;
+        let (mut was, mut gone) = (None, Vec::new());
         let (now, name, list) = match edit {
-            crate::page::PageEdit::Written { text, changed, before } => {
+            crate::page::PageEdit::Written {
+                text,
+                changed,
+                removed,
+                before,
+            } => {
                 was = before;
+                gone = removed.into_iter().map(Value::string).collect();
                 (
                     text,
                     "changedSectionList",
@@ -273,6 +291,7 @@ fn edit_page(
         };
         let mut out: BTreeMap<String, Value> = page_parts(&key, &now)?.into();
         out.insert(name.to_string(), Value::List(list));
+        out.insert("removedSectionList".to_string(), Value::List(gone));
         out.insert("beforeText".to_string(), was.map_or(Value::Null, Value::string));
         out.insert("leftList".to_string(), Value::List(left));
         out.insert("text".to_string(), Value::string(now));

@@ -115,11 +115,12 @@ pub struct Moved {
 /// What [`edit_page`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageEdit {
-    /// The text as it is now, and the names of the parts that are another by it. `before` is the text it was made on, when
-    /// it was changed.
+    /// The text as it is now, and the names of the parts that are another by it, and of those that are gone. `before` is the
+    /// text it was made on, when it was changed.
     Written {
         text: String,
         changed: Vec<String>,
+        removed: Vec<String>,
         before: Option<String>,
     },
     /// Nothing: the text as it is now, for the caller to make its changes anew.
@@ -330,12 +331,18 @@ pub(crate) fn changed(text: &str, changes: &[Json]) -> Result<Result<String, Vec
     Ok(if moved.is_empty() { Ok(now.text) } else { Err(moved) })
 }
 
-/// What `changes` would come to on the page of `key` as it is now, for `user_id`, who may change it. Nothing is written.
+/// What `changes`, and `working`, would come to on the page of `key` as it is now, for `user_id`, who may change it. Nothing is
+/// written.
 ///
 /// # Errors
 ///
 /// As [`edit_page`].
-pub fn preview_page(key: &str, user_id: &str, changes: &[Json]) -> Result<PageEdit, Refusal> {
+pub fn preview_page(
+    key: &str,
+    user_id: &str,
+    changes: &[Json],
+    working: Option<&agents::Working>,
+) -> Result<PageEdit, Refusal> {
     let page = read_page_text(key, user_id)?;
     if !page.markdown {
         return Err(Refusal::new(400, "only a Markdown page is changed this way"));
@@ -347,8 +354,13 @@ pub fn preview_page(key: &str, user_id: &str, changes: &[Json]) -> Result<PageEd
     Ok(match changed(&text, changes)? {
         Ok(wanted) => {
             let wanted = markdown::normal(&wanted);
+            if let Some(working) = working {
+                working.check(&wanted)?;
+            }
+            let (changed, removed) = parts_changed(&markdown::normal(&text), &wanted);
             PageEdit::Written {
-                changed: parts_changed(&markdown::normal(&text), &wanted),
+                changed,
+                removed,
                 text: wanted,
                 before: Some(text),
             }
@@ -373,20 +385,35 @@ pub fn take_back(key: &str, user_id: &str, before: &str, after: &str) -> Result<
     Ok((edit, left))
 }
 
-/// The parts of `now` that `before` does not have as they are, by their names in `now`.
-fn parts_changed(before: &str, now: &str) -> Vec<String> {
-    let mut known = named(before);
+/// The parts of `now` that `before` does not have as they are, by their names in `now`, and those of `before` that are gone, by
+/// their names there.
+fn parts_changed(before: &str, now: &str) -> (Vec<String>, Vec<String>) {
+    let mut gone = named(before);
     let mut changed = Vec::new();
+    let mut headings = Vec::new();
     // a revision is of the heading too, and not of the number that tells it from others
     for part in named(now) {
-        match known.iter().position(|known| known.revision == part.revision) {
+        match gone.iter().position(|known| known.revision == part.revision) {
             Some(at) => {
-                known.remove(at);
+                gone.remove(at);
             }
-            None => changed.push(part.name),
+            None => {
+                changed.push(part.name);
+                headings.push(part.heading);
+            }
         }
     }
-    changed
+    // one that has another text now is not gone
+    gone.retain(
+        |part| match headings.iter().position(|heading| *heading == part.heading) {
+            Some(at) => {
+                headings.swap_remove(at);
+                false
+            }
+            None => true,
+        },
+    );
+    (changed, gone.into_iter().map(|part| part.name).collect())
 }
 
 /// The text of the page of `key` as it is now for `user_id`, open or not. Nothing is written.
@@ -461,11 +488,12 @@ pub fn edit_page(
         check_live(key)?;
         if let Some(working) = working {
             let _own = fence::own_save(&[("wikiPageId", wiki_page_id(key)?)]);
-            agents::note(key, user_id, &page.text, &[], Some(working))?;
+            agents::note(key, user_id, &page.text, None, Some(working))?;
         }
         return Ok(PageEdit::Written {
             text: page.text,
             changed: Vec::new(),
+            removed: Vec::new(),
             before: None,
         });
     }
@@ -514,7 +542,7 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
     if guard.closed {
         return Err(Refusal::new(409, "the page just closed: try again"));
     }
-    let editor = agent_tools::editor_key(user_id);
+    let editor = editor_of(user_id);
     let mut unsaved = guard.unsaved.clone();
     unsaved.insert(editor.clone());
     // what the call comes to, made on the document as it is once what others stored is in it
@@ -573,11 +601,23 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
             update,
         });
     }
-    if let PageEdit::Written { text, changed, .. } = &edit {
-        agents::note(key, user_id, text, changed, working)?;
-        if !changed.is_empty() {
-            tell_watches(key, user_id);
+    if let PageEdit::Written {
+        text,
+        changed,
+        before: Some(_),
+        ..
+    } = &edit
+    {
+        // the edit is made and sent: an agent that is not shown is no reason to have it made again
+        if let Err(refusal) = agents::note(key, user_id, text, Some(changed.as_slice()), working) {
+            tracing::error!(
+                "co-edited {key}: the agent that edited it is not shown there: {}",
+                refusal.message
+            );
         }
+        tell_watches(key, user_id);
+    } else if let PageEdit::Written { text, .. } = &edit {
+        agents::note(key, user_id, text, None, working)?;
     }
     Ok(edit)
 }
@@ -598,7 +638,7 @@ fn change_text(
     check(&wanted)?;
     // an empty line or a space that someone just typed is no change of the call's
     let present = markdown::normal(&text);
-    let changed = parts_changed(&present, &wanted);
+    let (changed, removed) = parts_changed(&present, &wanted);
     let update = if wanted == present {
         Vec::new()
     } else {
@@ -609,6 +649,7 @@ fn change_text(
         before: (!update.is_empty()).then_some(text),
         text: now,
         changed,
+        removed,
     };
     Ok((edit, update))
 }

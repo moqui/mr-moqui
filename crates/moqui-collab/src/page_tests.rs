@@ -187,7 +187,10 @@ fn an_edit_reaches_the_editors_is_stored_at_once_and_never_writes_over_theirs() 
     let done =
         edit(json!([{"insert": "By an agent.", "section": "Notes"}, {"find": "- two", "replace": "- two, done"}]))
             .unwrap();
-    let PageEdit::Written { text, changed, before } = done else {
+    let PageEdit::Written {
+        text, changed, before, ..
+    } = done
+    else {
         panic!("{done:?}")
     };
     assert_eq!(changed, ["Tasks", "Notes"]);
@@ -216,9 +219,20 @@ fn an_edit_reaches_the_editors_is_stored_at_once_and_never_writes_over_theirs() 
         "{left:?} {back}"
     );
     assert!(back.contains("From bob.") && back.contains("Later."), "{back}");
-    let preview = page::preview_page(&key, "alice", &as_changes(&json!([{"insert": "Not written."}]))).unwrap();
+    let preview = page::preview_page(&key, "alice", &as_changes(&json!([{"insert": "Not written."}])), None).unwrap();
     assert!(matches!(preview, PageEdit::Written { text, .. } if text.contains("Not written.")));
     assert!(!crate::snapshot(&key).unwrap().contains("Not written."));
+    // a section it cannot work on is told before anyone is asked, and one that the changes make is there
+    let try_on = |section: &str| {
+        let working = Working {
+            section: section.into(),
+            minutes: None,
+        };
+        let changes = as_changes(&json!([{"insert": "## Ideas\n\nOne."}]));
+        page::preview_page(&key, "alice", &changes, Some(&working))
+    };
+    assert_eq!(try_on("Next steps").unwrap_err().code, 400);
+    assert!(try_on("Ideas").is_ok());
     let again =
         edit(json!([{"insert": "By an agent.", "section": "Notes"}, {"find": "- two", "replace": "- two, done"}]))
             .unwrap();
@@ -443,6 +457,9 @@ fn an_agent_is_shown_at_the_page_it_works_on() {
         (one.agent.as_str(), one.section.as_str(), one.taken),
         ("Assist", "Notes", false)
     );
+    assert!(one.edits);
+    // an agent of another program has no screen whose tool it calls, and its change is not alice's own all the same
+    assert!(crate::stored_editors(&key).unwrap().contains("assist:alice"));
     assert_eq!(agents::own_key().unwrap(), Some(one.agent_key.clone()));
     let id = [("wikiPageId".into(), Value::string(&page_id))].into();
     let record = record_key(&facade, "moqui.resource.wiki.WikiPage", &id)
@@ -450,7 +467,7 @@ fn an_agent_is_shown_at_the_page_it_works_on() {
         .unwrap();
     let there = facade.watches().watchers_of(record);
     assert_eq!(there.len(), 1);
-    assert!(there[0].editing && *there[0].key.user == *format!("agent:{}", one.agent_key));
+    assert!(there[0].editing && there[0].key.user.starts_with(&format!("agent:{}:", one.agent_key)));
 
     // a section it takes stays its own while it edits elsewhere, until it is done with it
     assert_eq!(edit(json!([]), Some("Ideas")).unwrap_err().code, 400);
@@ -462,8 +479,43 @@ fn an_agent_is_shown_at_the_page_it_works_on() {
     origin("OTHER");
     edit(json!([{"insert": "- by another", "section": "Tasks"}]), None).unwrap();
     assert_eq!(here().len(), 2, "it stops nobody");
+    // one that only says where it works edits nothing
+    origin("THIRD");
+    edit(json!([]), Some("Notes")).unwrap();
+    assert_eq!(here().iter().filter(|one| !one.edits).count(), 1);
+    edit(json!([]), Some("")).unwrap();
     origin("DEV");
     edit(json!([]), Some("")).unwrap();
     assert_eq!(here().len(), 1);
+
+    // what it takes out is told, and it is shown for that too
+    let text = page::read_page_text(&key, "alice").unwrap().text;
+    let gone = json!([{"section": "Notes", "delete": true, "revision": revision(&text, "Notes")}]);
+    match edit(gone, None).unwrap() {
+        PageEdit::Written { changed, removed, .. } => {
+            assert_eq!((changed.len(), removed), (0, vec!["Notes".to_string()]));
+        }
+        moved => panic!("{moved:?}"),
+    }
+    assert_eq!(here().len(), 2);
     crate::lock(crate::rooms()).clear();
+}
+
+/// An agent of another program that signed in by OAuth gets another key each hour, and is the same one.
+#[test]
+fn an_agent_with_a_new_key_of_its_grant_is_the_same_one() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let mut grant = facade.make_value("moqui.agent.AgentMcpOAuthGrant").unwrap();
+    grant.set("mcpOAuthGrantId", Value::string("GRANT_1"));
+    grant.set("loginKey", Value::string("key-1"));
+    grant.create(&facade).unwrap();
+    let known_by = |key: &str| agents::signed_in_with(&facade, Some(key)).unwrap();
+    let before = known_by("key-1");
+    grant.set("loginKey", Value::string("key-2"));
+    grant.update(&facade).unwrap();
+    assert_eq!(known_by("key-2"), before);
+    assert_eq!(known_by("a key of no grant"), "a key of no grant");
 }

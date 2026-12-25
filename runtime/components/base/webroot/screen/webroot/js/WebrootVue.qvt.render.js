@@ -8519,8 +8519,8 @@
               ], 10, ["id"]))
             }
         } },
-        "m-coedit": { hash: "3e72bfcd", make: function (Vue) {
-            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, createBlock: _createBlock, createElementVNode: _createElementVNode, mergeProps: _mergeProps } = Vue
+        "m-coedit": { hash: "241321a5", make: function (Vue) {
+            const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, createBlock: _createBlock, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_icon = _resolveComponent("q-icon")
@@ -8542,15 +8542,24 @@
                       (person.agent)
                         ? (_openBlock(), _createElementBlock("span", {
                             key: 0,
-                            class: "m-coedit-peer m-coedit-agent text-caption"
+                            class: "m-coedit-peer m-coedit-agent text-caption",
+                            title: person.label
                           }, [
                             _createVNode(_component_q_icon, {
                               name: "sym_o_smart_toy",
                               size: "16px",
                               "aria-hidden": "true"
                             }),
-                            _createTextVNode(" " + _toDisplayString(person.label), 1)
-                          ]))
+                            _createElementVNode("span", { class: "m-coedit-agent-for" }, _toDisplayString(person.parts[0]), 1),
+                            _createElementVNode("span", { class: "m-coedit-agent-name" }, _toDisplayString(person.parts[1]), 1),
+                            _createElementVNode("span", { class: "m-coedit-agent-for" }, _toDisplayString(person.parts[2]), 1),
+                            (person.section)
+                              ? (_openBlock(), _createElementBlock("span", {
+                                  key: 0,
+                                  class: "m-coedit-agent-section"
+                                }, _toDisplayString(person.section), 1))
+                              : _createCommentVNode("", true)
+                          ], 8, ["title"]))
                         : (_openBlock(), _createBlock(_component_m_avatar, {
                             key: 1,
                             class: _normalizeClass(["m-coedit-peer", { 'm-coedit-looks-on': !person.edits }]),
@@ -18431,7 +18440,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "ff7a8e01", make: function (Vue) {
+        "m-watch-layer": { hash: "b7d29d82", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -18466,13 +18475,13 @@
                       }, null, 8, ["bar", "class"]))
                     : _createCommentVNode("", true)
                 ], 8, ["to", "disabled"])),
-                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed) || (_ctx.peopleCount && !_ctx.s.peopleOpen))
+                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed) || (_ctx.peopleChip && !_ctx.s.peopleOpen))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 0,
                       class: "m-watch-chips",
                       role: "status"
                     }, [
-                      (_ctx.peopleCount && !_ctx.s.peopleOpen)
+                      (_ctx.peopleChip && !_ctx.s.peopleOpen)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 0,
                             dense: "",
@@ -18483,7 +18492,7 @@
                             icon: "sym_o_group",
                             class: "q-px-sm",
                             "data-watch": "people",
-                            label: _ctx.peopleCount === 1 ? _ctx.t('1 other here') : _ctx.t('${n} others here').replace('${n}', _ctx.peopleCount),
+                            label: _ctx.peopleChip,
                             onClick: _ctx.people
                           }, null, 8, ["label", "onClick"]))
                         : _createCommentVNode("", true),

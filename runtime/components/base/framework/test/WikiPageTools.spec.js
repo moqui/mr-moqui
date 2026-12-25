@@ -5,6 +5,7 @@
 const COLLAB = "org.moqui.resource.CollabServices."
 const ANA = "WPT_ANA"
 const BEN = "WPT_BEN"
+const CID = "WPT_CID"
 const SPACE = "SPWPT"
 const TEXT = "# Plan\n\nIntro.\n\n## Tasks\n\n- one\n- two\n\n## Notes\n\nNone.\n"
 const shared = {}
@@ -22,7 +23,7 @@ const service = (userId, name, parameters) => as(userId, () => {
     const out = ec.service.sync().name(COLLAB + name).parameters(parameters).call() || {}
     return out.result || out
 })
-const read = (userId, page, sections) => service(userId, "read#Page", {page, sections})
+const read = (userId, page, sections, from) => service(userId, "read#Page", {page, sections, from})
 const change = (userId, page, changes, more) => service(userId, "change#Page", Object.assign({page, changes}, more))
 const tools = () => ec.resource.script("component://framework/service/org/moqui/resource/WikiPageTools.js")
 
@@ -31,7 +32,7 @@ spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
-        for (const userId of [ANA, BEN]) make("moqui.security.UserAccount", {userId, username: userId.toLowerCase(), userFullName: userId})
+        for (const userId of [ANA, BEN, CID]) make("moqui.security.UserAccount", {userId, username: userId.toLowerCase(), userFullName: userId})
         as(ANA, () => ec.service.sync().name("org.moqui.resource.WikiServices.create#WikiSpace").parameters({wikiSpaceId: SPACE, description: "Spec page tools", restrictView: "Y"}).call())
         const page = as(ANA, () => ec.service.sync().name("org.moqui.resource.WikiServices.update#WikiPage")
             .parameters({wikiSpaceId: SPACE, pageName: "Plan", pageText: TEXT}).call())
@@ -136,5 +137,80 @@ feature("a section read by its name has its heading as the page has it", {
         part.text == "## Budget (2026)\n\n- one\n"
         done.written === true
         after.text == "# Costs\n\n## Budget (2026)\n\n- one\n- two\n"
+    }
+})
+
+feature("a page is found by its address among the resources, and the text of a long one is read on from where the last answer ended", {
+    when() {
+        const long = "word ".repeat(13000).trim()
+        const text = `# Costs\n\nAll of them.\n\n## Budget (2026)\n\n- one\n\n## Log\n\n${long}\n`
+        const save = (pageName, pageText) => as(ANA, () => ec.service.sync().name("org.moqui.resource.WikiServices.update#WikiPage")
+            .parameters({wikiSpaceId: SPACE, pageName, pageText}).call())
+        const {wikiPageId} = save("Costs of 2026, all", text)
+        save(SPACE, "The first page.\n")
+        const address = `moqui://wiki/${SPACE}/Costs%20of%202026%2C%20all`
+        const cut = read(ANA, wikiPageId, ["Log"])
+        return {
+            wikiPageId,
+            all: read(ANA, address + "?version=1"),
+            root: read(ANA, "moqui://wiki/" + SPACE),
+            bad: read(ANA, address + "%"),
+            cut,
+            rest: read(ANA, wikiPageId, ["Log"], 60000),
+            long: `## Log\n\n${long}\n`
+        }
+    },
+    then({wikiPageId, all, root, bad, cut, rest, long}) {
+        all.page == wikiPageId
+        all.text === undefined
+        all.sections.map(one => one.section) == ["Costs", "Budget (2026)", "Log"]
+        root.text == "The first page.\n"
+        bad.errors.includes("There is no such page")
+        cut.text.length == 60000
+        !!cut.revisions.Log
+        cut.note.includes("from 60000")
+        rest.note === undefined
+        cut.text + rest.text == long
+    }
+})
+
+feature("those who edit a page are told as people for what they wrote themselves, and what an edit takes out is told with a word on who works there", {
+    when() {
+        const documentKey = "WikiPage:" + shared.page
+        as(ANA, () => {
+            for (const [userId, byAssist] of [[BEN, "Y"], [CID, "N"]]) make("moqui.resource.CollabDocumentEditor", {documentKey, userId, byAssist})
+        })
+        const now = read(ANA, shared.page)
+        const done = change(ANA, shared.page, [{section: "Notes", delete: true, revision: now.revisions.Notes}])
+        return {now, done, after: read(ANA, shared.page)}
+    },
+    then({now, done, after}) {
+        now.people_editing == [CID.toLowerCase()]
+        done.written === true
+        done.changed == []
+        done.removed == ["Notes"]
+        /Dev for .* on "Notes"/.test(done.warning)
+        !after.text.includes("## Notes")
+    }
+})
+
+feature("a card says which part of the page is meant, and what its call could not do is told before it", {
+    when() {
+        const preview = more => as(ANA, () => tools().preview(Object.assign({wikiPageId: shared.page}, more)))
+        const root = read(ANA, "moqui://wiki/" + SPACE)
+        return {
+            blank: preview({changes: [{insert: "The end.", section: ""}]}),
+            whole: preview({wikiPageId: root.page, changes: [{section: "", text: "Another.", revision: root.revisions[""]}]}),
+            path: preview({wikiPageId: SPACE + "/Plan", changes: [{insert: "x"}]}),
+            nowhere: preview({changes: [{insert: "x"}], working_on: "Next steps"}),
+            there: preview({working_on: "Tasks"})
+        }
+    },
+    then({blank, whole, path, nowhere, there}) {
+        blank.words == 'Adds at the end of the page: "The end."'
+        whole.words == 'Replaces what is before the first heading with: "Another."'
+        path.errors.includes(shared.page)
+        nowhere.errors.includes("Next steps")
+        there.words.includes('"Tasks"')
     }
 })

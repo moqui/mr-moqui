@@ -766,17 +766,21 @@ for any screen that includes them:
 
 | Tool | Does | Asks |
 | --- | --- | --- |
-| `page_read` | The page as it is now, with what people are writing that is in no version yet: its Markdown, a revision for each section, who else edits it, and the sections agents work on | no |
+| `page_read` | The page as it is now, with what people are writing that is in no version yet: its Markdown, a revision for each section, whose own changes are in no version yet, and the sections agents work on | no |
 | `page_edit` | Changes to it: replace an exact text, insert in a section, replace or delete a section. With `working_on` it says which section the agent goes on with | once for the page |
 
 - **Beside the others.** A change is made in the live document, only where the text differs, so whoever writes elsewhere on the page keeps
   their caret and what they typed. All the changes of a call are made or none. When the text or the section meant is another since it was read,
   nothing is written and the answer has that part as it is now.
 - **A section** is a heading and what is under it up to the next heading, of any level. One whose heading is there twice is named "Tasks (2)".
+  A call names the sections as they were read, whatever its changes make of them. The answer has the sections that are another by it
+  (`changed`) and those that are gone (`removed`).
+- **A long page** is read by its sections, and a section of over 60,000 characters in parts, with `from`.
 - **Taking a section** (`working_on`, for 15 minutes after the last change, 120 at most with `minutes`) is a word to the others, no lock: they see
   it on the page and in `page_read`, watches tell of it, and an edit there is made with a warning.
 - **Shown on the page.** An agent that edits is among the people at the page, as "Dev for Ana", with its section, for two minutes after an edit
-  or as long as it has the section. The version names the user it works for as an editor.
+  or as long as it has the section. One that only took a section is there, but is not one who writes. The version's note
+  names Assist for the user.
 - **Access** is the page's (`get#WikiPageAccess`); the page of a chat room whose members do not let agents read it is told as one that is not
   there. **Take back** puts the text back that was there, but for what someone changed since.
 

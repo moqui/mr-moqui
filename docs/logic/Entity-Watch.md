@@ -157,8 +157,9 @@ or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-c
 for none of the limits below, and shows nobody as being at a record.
 
 An agent that edits a page is at it, though: the window "Also here" and the line over the editor name it with the user it works for and the section it
-is on ([Assist, Pages edited together](../ai/Assist.md#pages-edited-together)). There is no chat with it, and it is told to those who see the
-people of the page, by the names they may see.
+is on ([Assist, Pages edited together](../ai/Assist.md#pages-edited-together)). It counts as one who edits for two minutes after an edit, not
+while it only said which section it works on. There is no chat with it, and it is told to those who see the
+people of the page, by the names they may see. The window does not open by itself for the user's own agent.
 
 ## What is watched
 

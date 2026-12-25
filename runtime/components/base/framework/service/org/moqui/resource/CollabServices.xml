@@ -88,6 +88,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="agent"/><parameter name="userId"/><parameter name="section"/>
                 <parameter name="taken" type="Boolean"><description>It said that it works on that section</description></parameter>
                 <parameter name="untilDate" type="Timestamp"/><parameter name="own" type="Boolean"/></parameter></parameter>
+            <parameter name="editorIdList" type="List"><description>The users whose own changes, not an agent's for them, are in no
+                version yet</description></parameter>
         </out-parameters>
     </service>
     <service verb="edit" noun="CollabPage" type="rust" location="moqui_collab::service::edit_page" allow-remote="false">
@@ -116,7 +118,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="text"/>
             <parameter name="sectionList" type="List"/>
             <parameter name="agentList" type="List"/>
+            <parameter name="editorIdList" type="List"/>
             <parameter name="changedSectionList" type="List"><description>The sections that are another by it</description></parameter>
+            <parameter name="removedSectionList" type="List"><description>The sections that are gone by it, as they were called</description></parameter>
             <parameter name="beforeText"><description>The text the changes were made on, when there are any</description></parameter>
             <parameter name="leftList" type="List"><description>Of takeBack: the lines someone changed since, left as they are</description></parameter>
             <parameter name="movedList" type="List"><description>Given when nothing was written, as what a change is of is another since
@@ -130,6 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="page" required="true"><description>The page's id, or its space and path as SPACE/Parent/Page</description></parameter>
             <parameter name="sections" type="List"><description>Only these, by their headings</description><parameter name="section"/></parameter>
+            <parameter name="from" type="Integer"><description>Of a long text, the character to read on from, as the note of the last answer says</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="result" type="Map"/></out-parameters>
         <actions><script>result = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageTools.js').read(context)</script></actions>

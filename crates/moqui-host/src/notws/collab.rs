@@ -145,8 +145,9 @@ const AGENTS_EVERY: Duration = Duration::from_secs(3);
 
 fn agent_peer(one: &moqui_collab::agents::AgentHere) -> Json {
     json!({"client": format!("agent:{}", one.agent_key), "userId": one.user_id, "name": names::public(&one.user_id),
-        "agent": one.agent, "section": one.section, "taken": one.taken, "awareness": null, "canEdit": true, "follows": false,
-        "legId": null})
+        "agent": one.agent, "section": one.section, "taken": one.taken, "awareness": null, "canEdit": true,
+        // one that only said which section it works on writes nothing: who reads the page goes on reading it
+        "follows": !one.edits, "legId": null})
 }
 
 /// Tell the editors here of the agents that came to their pages, went on to another section or are done. On a request
@@ -494,10 +495,12 @@ fn server_update(doc: &str, update: &[u8]) -> Json {
 /// Ask what `user_id` is told those in `doc` are called, and they of `user_id`.
 fn ask_names(doc: &str, user_id: &str) {
     let here = users_of(doc);
-    let there: Vec<String> = lock(remote())
+    let mut there: Vec<String> = lock(remote())
         .get(doc)
         .map(|list| list.iter().map(|one| user_of(&one.peer)).collect())
         .unwrap_or_default();
+    // and those whom the agents there work for, who need not be there
+    there.extend(lock(agents()).get(doc).into_iter().flatten().map(user_of));
     names::ask(user_id, here.iter().chain(&there).map(String::as_str));
     for viewer in &here {
         names::ask(viewer, [user_id]);
@@ -1049,16 +1052,17 @@ mod tests {
 
     #[test]
     fn the_editors_of_a_page_are_told_of_agents_that_come_go_on_and_leave() {
-        let one = |section: &str| moqui_collab::agents::AgentHere {
+        let one = |section: &str, edits: bool| moqui_collab::agents::AgentHere {
             document_key: "WikiPage:1".into(),
             agent_key: "k".into(),
             user_id: String::new(),
             agent: "Dev".into(),
             section: section.into(),
             taken: true,
+            edits,
             until: 0,
         };
-        let at = |section: &str| Agents::from([("WikiPage:1".to_string(), vec![agent_peer(&one(section))])]);
+        let at = |section: &str| Agents::from([("WikiPage:1".to_string(), vec![agent_peer(&one(section, true))])]);
         let none = Agents::new();
         let told = |was: &Agents, now: &Agents| {
             let frames = agent_news(was, now);
@@ -1072,6 +1076,8 @@ mod tests {
         assert_eq!(told(&at("Tasks"), &at("Tasks")), []);
         assert_eq!(told(&at("Tasks"), &at("Notes")), [(true, Some("Notes".to_string()))]);
         assert_eq!(told(&at("Notes"), &none), [(false, None)]);
+        assert_eq!(agent_peer(&one("Notes", true))["follows"], false);
+        assert_eq!(agent_peer(&one("Notes", false))["follows"], true, "it writes nothing");
     }
 
     #[test]

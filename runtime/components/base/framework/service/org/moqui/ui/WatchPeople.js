@@ -110,17 +110,22 @@ function names({userIdList}) {
 }
 
 /**
- * The agents at a page, which stand among the watchers as agent:<key> (moqui_collab::agents): what each is called, whom it works
- * for as the current user may be told, and the section it works on.
+ * The agents at a page, which stand among the watchers as agent:<key>:<mark of its section> (moqui_collab::agents), editing for a
+ * while after an edit: what each is called, whom it works for as the current user may be told, and the section it works on.
  */
 function agentsAt(id, watchers) {
-    const keys = [...new Set(Array.from(watchers || []).map(one => String(one.userId)).filter(id => id.startsWith("agent:")).map(id => id.slice(6)))]
+    const edits = {}
+    for (const one of Array.from(watchers || [])) {
+        const [kind, key] = String(one.userId).split(":")
+        if (kind === "agent") edits[key] = !!edits[key] || !!one.editing
+    }
+    const keys = Object.keys(edits)
     if (!keys.length) return []
     const rows = Array.from(ec.entity.find("moqui.resource.CollabDocumentAgent").condition("documentKey", "WikiPage:" + id).condition("agentKey", "in", keys)
         .condition("thruDate", "greater", ec.user.nowTimestamp).disableAuthz().list())
     const known = names({userIdList: rows.map(row => row.userId)}).nameMap
     return rows.map(row => ({agent: row.agentName, name: known[row.userId] ?? null, username: null, outside: false, chat: false, userId: null,
-        own: row.userId === ec.user.userId, section: row.sectionHeading ?? null, editing: true, mark: null})).sort((a, b) => (a.agent < b.agent ? -1 : 1))
+        own: row.userId === ec.user.userId, section: row.sectionHeading ?? null, editing: edits[row.agentKey], mark: null})).sort((a, b) => (a.agent < b.agent ? -1 : 1))
 }
 
 /** The other people at a record: {userId, editing, mark} each once (mark: what stands for them where a form is edited together). Null when no screen of the current user's own is about it. */

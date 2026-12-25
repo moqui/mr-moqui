@@ -188,12 +188,14 @@ pub fn document_changed(facade: &EntityFacade, key: &str, editor: &str) {
     }
 }
 
-/// How what stands for an agent among the users at a record begins ([`agent_at`]); its key there is the rest.
+/// How what stands for an agent among the users at a record begins ([`agent_at`]); its key there follows, and after another
+/// colon the part it works on.
 pub const AGENT_AT: &str = "agent:";
 
-/// The agent with the key `agent` of `moqui_collab::agents` works on the document `key` for `millis` milliseconds more:
-/// those who have its page open are told that it is there.
-pub fn agent_at(facade: &EntityFacade, key: &str, agent: &str, millis: i64) {
+/// The agent with the key `agent` of `moqui_collab::agents` works on the document `key` for `millis` milliseconds more, on the
+/// part known as `part`, and edits it for `edits` of them: those who have its page open are told that it is there, and when it
+/// goes on to another part.
+pub fn agent_at(facade: &EntityFacade, key: &str, (agent, part): (&str, &str), (millis, edits): (i64, i64)) {
     let watches = facade.watches();
     let Some(page_id) = key.strip_prefix("WikiPage:").filter(|_| watches.settings().enabled) else {
         return;
@@ -201,11 +203,9 @@ pub fn agent_at(facade: &EntityFacade, key: &str, agent: &str, millis: i64) {
     let values = FieldMap::from([(Arc::from(PAGE.1), Value::string(page_id))]);
     match record_key(facade, PAGE.0, &values) {
         Ok(Some(record)) => {
-            watches.agent_at(
-                record,
-                &format!("{AGENT_AT}{agent}"),
-                u64::try_from(millis).unwrap_or(0),
-            );
+            let span = |millis: i64| u64::try_from(millis).unwrap_or(0);
+            let agent = format!("{AGENT_AT}{agent}");
+            watches.agent_at(record, (&agent, part), span(millis), span(edits));
         }
         Ok(None) => {}
         Err(err) => tracing::warn!("Those at {key} were not told of an agent there: {err}"),

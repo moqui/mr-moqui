@@ -230,7 +230,7 @@ struct Room {
     dirty: Option<Instant>,
     changed_at: Instant,
     /// The editors whose changes are in no version yet, and the last of them: a user's id, or the editor key of an
-    /// agent's changes for one ([`agent_tools::editor_key`]).
+    /// agent's changes for one ([`editor_of`]).
     unsaved: BTreeSet<String>,
     meeting_names: BTreeSet<String>,
     last_editor: Option<String>,
@@ -448,6 +448,19 @@ fn stored(key: &str) -> Result<Option<moqui_core::entity::EntityValue>, Error> {
         .find(COLLAB_DOCUMENT)?
         .eq("documentKey", Value::string(key))
         .one()?)
+}
+
+/// Whose a change is that is made on this thread for `user_id`: an agent's are told from its user's own, by a tool of a screen
+/// ([`agent_tools::editor_key`]) as by a call of an agent of another program, which has no screen.
+fn editor_of(user_id: &str) -> String {
+    if ExecutionContext::with_current(ExecutionContext::agent_origin)
+        .flatten()
+        .is_some()
+    {
+        format!("{ASSIST_EDITOR}{user_id}")
+    } else {
+        agent_tools::editor_key(user_id)
+    }
 }
 
 /// The user an editor is, or changes the document for.
@@ -1246,7 +1259,7 @@ pub fn append(key: &str, user_id: &str, markdown: &str) -> Result<bool, Refusal>
     let update = room.doc.transact().encode_state_as_update_v1(&before);
     room.state_bytes = room.state_bytes.saturating_add(update.len());
     room.touched();
-    let editor = agent_tools::editor_key(user_id);
+    let editor = editor_of(user_id);
     room.unsaved.insert(editor.clone());
     room.last_editor = Some(editor);
     drop(room);

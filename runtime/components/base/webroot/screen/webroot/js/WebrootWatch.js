@@ -315,13 +315,15 @@
                     watch.peopleTimer = setTimeout(() => { watch.peopleDue = true; watch.askPeople(); }, 15 * SECOND);
             }
         },
-        // Someone new at a record opens the window, unless the user closed it for that record since the page was loaded.
+        // Someone new at a record opens the window, unless the user closed it for that record since the page was loaded. An agent
+        // that works for the user is no news.
         setPeople(list) {
             const state = watch.state;
             const keyOf = (record) => record.entity + " " + record.id;
-            const before = new Set(state.people.map(keyOf));
+            const others = (records) => records.filter((record) => record.people.some((person) => !person.own));
+            const before = new Set(others(state.people).map(keyOf));
             const now = list.filter((record) => record.people.length);
-            const came = now.some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
+            const came = others(now).some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
             state.people = now;
             if (came && watch.floating()) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
             // the fields others are in show their names
@@ -350,6 +352,12 @@
             const state = watch.state;
             if (state.peopleOpen && !watch.shownRecords().length) state.peopleOpen = false;
             watch.draw(PEOPLE, state.peopleOpen);
+        },
+        // How many people a record has, at least one but where only agents are at work on it, and how many agents.
+        countOf(record) {
+            const agents = record.people.filter((person) => person.agent).length;
+            const people = record.people.length - agents + (record.more || 0);
+            return { agents, people: people || agents ? people : 1 };
         },
         // How a person is called: by a name this user may see, or not at all.
         personName: (person) => person.agent ? moqui.agentLabel(person.agent, person.name, person.own) : person.name || person.username || (person.outside ? moqui.t("Someone in another organization") : moqui.t("Someone")),
@@ -1074,9 +1082,10 @@
                 return this.t("Editing together: ${names}").replace("${names}", () => names);
             },
             headline(record) {
-                const count = Math.max(1, record.people.length + (record.more || 0));
-                const text = count === 1 ? this.t("Someone else has \"${name}\" open") : this.t("${n} others have \"${name}\" open");
-                return text.replace("${n}", String(count)).replace("${name}", () => watch.titleOf(record));
+                const { people, agents } = watch.countOf(record);
+                const text = people === 1 ? this.t("Someone else has \"${name}\" open") : people ? this.t("${n} others have \"${name}\" open")
+                    : agents === 1 ? this.t("An agent works on \"${name}\"") : this.t("${n} agents work on \"${name}\"");
+                return text.replace("${n}", String(people || agents)).replace("${name}", () => watch.titleOf(record));
             },
             chatLabel(person) { return this.t("Chat with ${name}").replace("${name}", () => this.nameOf(person)); },
             chat(record, person) {
@@ -1098,7 +1107,14 @@
             bar() { return !watch.floating(); },
             peopleTarget() { return moqui.floats && moqui.floats.target ? moqui.floats.target(PEOPLE, "") : null; },
             peopleShown() { return this.s.peopleOpen && watch.shownRecords().length > 0 && (!!this.peopleTarget || this.bar); },
-            peopleCount() { return watch.shownRecords().reduce((most, record) => Math.max(most, 1, record.people.length + (record.more || 0)), 0); },
+            // of the record with the most people, or where there is none of the one with the most agents
+            peopleChip() {
+                const most = (of) => Math.max(0, ...watch.shownRecords().map((record) => watch.countOf(record)[of]));
+                const people = most("people");
+                const agents = most("agents");
+                const text = people === 1 ? this.t("1 other here") : people ? this.t("${n} others here") : agents === 1 ? this.t("1 agent here") : agents ? this.t("${n} agents here") : "";
+                return text.replace("${n}", String(people || agents));
+            },
             shown() { return !!this.s.notice && !this.s.postponed && (!!this.target || this.bar); },
             decided() { return this.s.conflicts.every((item) => item.choice); }
         },
@@ -1106,8 +1122,8 @@
             '<div class="m-watch-layer">' +
                 '<teleport :to="target || \'body\'" :disabled="!target"><m-watch-notice v-if="shown" :class="{ \'m-watch-bar\': !target, \'m-watch-bar--over\': s.overDialog }"></m-watch-notice></teleport>' +
                 '<teleport :to="peopleTarget || \'body\'" :disabled="!peopleTarget"><m-watch-people v-if="peopleShown" :bar="!peopleTarget" :class="{ \'m-watch-bar\': !peopleTarget }"></m-watch-people></teleport>' +
-                '<div v-if="s.lists || (s.notice && s.postponed) || (peopleCount && !s.peopleOpen)" class="m-watch-chips" role="status">' +
-                    '<q-btn v-if="peopleCount && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleCount === 1 ? t(\'1 other here\') : t(\'${n} others here\').replace(\'${n}\', peopleCount)" @click="people"></q-btn>' +
+                '<div v-if="s.lists || (s.notice && s.postponed) || (peopleChip && !s.peopleOpen)" class="m-watch-chips" role="status">' +
+                    '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'List changed: refresh\')" @click="refresh"></q-btn></div>' +
                 '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="t(\'Changed by you and someone else\')" width="720" @on-hide="closed">' +
