@@ -1025,48 +1025,48 @@ pub fn join_scoped(
         StateVector::decode_v1(client_state_vector)
             .map_err(|err| Refusal::new(400, format!("not a Yjs state vector: {err}")))?
     };
-    // a room the tick closed between the load and the lock is loaded again, or the member would be in no room
-    let room = loop {
+    loop {
         let room = load(key, page_id, on_database)?;
-        if !lock(&room).closed {
-            break room;
+        let room = lock(&room);
+        // one the tick closed between the load and the lock is loaded again, or the member would be in no room
+        if room.closed {
+            continue;
         }
-    };
-    let room = lock(&room);
-    if meeting.is_some() && !matches!(room.target.codec, Codec::Board) {
-        return Err(Refusal::new(404, "board not found"));
-    }
-    let mut present = lock(&room.present);
-    present.members += 1;
-    let now = Instant::now();
-    let clients = present.grants.get(&key_of_actor).map_or(0, |grant| grant.clients) + 1;
-    present.grants.insert(
-        key_of_actor,
-        Grant {
-            meeting,
-            writer,
-            name: name.clone(),
+        if meeting.is_some() && !matches!(room.target.codec, Codec::Board) {
+            return Err(Refusal::new(404, "board not found"));
+        }
+        let mut present = lock(&room.present);
+        present.members += 1;
+        let now = Instant::now();
+        let clients = present.grants.get(&key_of_actor).map_or(0, |grant| grant.clients) + 1;
+        present.grants.insert(
+            key_of_actor,
+            Grant {
+                meeting,
+                writer,
+                name: name.clone(),
+                can_edit,
+                checked: now,
+                retry_at: now,
+                failures: 0,
+                clients,
+                nudged: false,
+            },
+        );
+        drop(present);
+        let txn = room.doc.transact();
+        let update = txn.encode_state_as_update_v1(&vector);
+        let state_vector = txn.state_vector().encode_v1();
+        drop(txn);
+        return Ok(Joined {
             can_edit,
-            checked: now,
-            retry_at: now,
-            failures: 0,
-            clients,
-            nudged: false,
-        },
-    );
-    drop(present);
-    let txn = room.doc.transact();
-    let update = txn.encode_state_as_update_v1(&vector);
-    let state_vector = txn.state_vector().encode_v1();
-    drop(txn);
-    Ok(Joined {
-        can_edit,
-        update,
-        state_vector,
-        user_name: name,
-        seed: None,
-        base_hash: None,
-    })
+            update,
+            state_vector,
+            user_name: name,
+            seed: None,
+            base_hash: None,
+        });
+    }
 }
 
 /// What was written in the open document since `state_vector` ([`Joined::state_vector`]); none when nothing was. A client
