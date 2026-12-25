@@ -310,6 +310,10 @@ impl Session {
             })
             .collect();
         for (key, id) in back {
+            // what was typed there since is the later one: the other stays apart, as the user was told
+            if keys.values().any(|to| *to == id) {
+                continue;
+            }
             self.rows_apart.remove(&key);
             keys.insert(key, id);
         }

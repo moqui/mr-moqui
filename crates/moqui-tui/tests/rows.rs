@@ -293,6 +293,27 @@ fn an_id_changed_by_another_loses_no_row() {
     assert_eq!([ben.shows(0), ben.shows(1)], ["1", "17"]);
 }
 
+/// Text put apart does not come back over what was typed in that row since.
+#[test]
+fn text_put_apart_does_not_go_over_a_later_one() {
+    let row = |record: usize, sequence: &str| {
+        let name = format!("K{record}");
+        Row::new(record, &[("name", &name), ("sequence", sequence)], &name, "1")
+    };
+    // alone, and with another value: nothing says that it is the same record
+    let mut ben = Ben::new(&[row(5, "F3")]);
+    ben.edit(0);
+    ben.typed(0, "7");
+    ben.reads(&[row(5, "F1"), row(1, "F1")]);
+    assert_eq!(ben.shows(0), "1");
+    assert!(ben.message().contains("17"), "{}", ben.message());
+    ben.edit(0);
+    ben.typed(0, "8");
+    // as it was when the first was typed
+    ben.reads(&[row(5, "F3"), row(1, "F1")]);
+    assert_eq!(ben.shows(0), "18");
+}
+
 /// Text of a row that is gone is not put in the one that is left, which has the same parent.
 #[test]
 fn text_put_apart_goes_to_no_other_record() {
