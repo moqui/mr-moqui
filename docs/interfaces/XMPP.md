@@ -242,7 +242,9 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
 - **DNS.** `_xmpp-server._tcp.<domain>` names this server's host and `s2s-port`. Behind an edge node federation is to
   be the edge node's (J4); a local node behind one keeps `s2s-enabled` off.
 - **Cluster.** Each node of a domain runs its own streams; `dialback-secret` is generated once in the seal's store, so
-  every node verifies the others' keys. Without it each process makes its own and warns.
+  every node verifies the others' keys. Without it each process makes its own and warns. Every node that runs the chat
+  bridges' worker has to federate (`s2s-enabled`): a correction or retraction that waited for its message is passed on
+  to a room's other servers by the node that applies it, and one with no streams of its own tells nobody.
 
 
 ### Federation behind an edge node
