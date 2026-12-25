@@ -3376,7 +3376,9 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   mention of the presenter's chat user in the call's room (`handle#ChatMessage` hands it to the presenter, which
   answers anyone else with how to ask), or `request#Presenter`. Anyone else signed in to the call uses `ask#Presenter`;
   a host decides it (`decide#PresenterAsk`: `once`, `director`, `decline`), drops a waiting one
-  (`drop#PresenterRequest`) or cancels the running one (`cancel#PresenterRequest`). Requests are queued; one runs at a
+  (`drop#PresenterRequest`) or cancels the running one (`cancel#PresenterRequest`). A person's waiting and running
+  requests end when a host takes back their leave to direct or removes them from the call; an ask a host approved goes on.
+  Requests are queued; one runs at a
   time, as its requester, in the requester's own conversation with the profile in the call's room (a mention's thread),
   on the `presenter` surface: approvals by the room's cards and the `browser` tool, and no form questions (a request answers
   in text rather than holding the call's queue). The run's first line before its

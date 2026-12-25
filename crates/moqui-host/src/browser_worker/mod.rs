@@ -565,6 +565,11 @@ async fn handle(
         "start" => {
             lock(owned).push(session_id.clone());
             match worker.start(&message, events).await {
+                // the node ended it, or its connection closed, while its browser started
+                Ok(_) if !lock(owned).contains(&session_id) => {
+                    worker.end(&session_id).await;
+                    refusal(&id, "notFound", "the session was ended while it started")
+                }
                 Ok(session) => protocol::answer(&id, json!({ "captureTitle": session.capture_title })),
                 Err((error, why)) => {
                     lock(owned).retain(|owned| *owned != session_id);

@@ -126,6 +126,15 @@ pub(crate) fn may_direct(facade: &EntityFacade, session: &EntityValue, user_id: 
         || (is_director(facade, &text(session, "presenterSessionId"), user_id)? && in_call(facade, session, user_id)?))
 }
 
+/// Why a request ended with its sender's leave to direct.
+pub(crate) const NO_DIRECTOR: &str = "the person who asked no longer directs the presenter";
+
+/// Whether `request` may start, or go on: its sender still directs the session, or a host approved it as an ask, which
+/// needs no director.
+pub(crate) fn may_go_on(facade: &EntityFacade, session: &EntityValue, request: &EntityValue) -> Result<bool, LibError> {
+    Ok(text(request, "isAsk") == "Y" || may_direct(facade, session, &text(request, "requestedByUserId"))?)
+}
+
 /// Whether `user_id` is a signed-in participant of the session's call (an ask's sender); guests and phones are not.
 fn in_call(facade: &EntityFacade, session: &EntityValue, user_id: &str) -> Result<bool, LibError> {
     if user_id.is_empty() {
@@ -242,6 +251,7 @@ fn change_director(parameters: &Parameters, facade: &EntityFacade, granting: boo
             }
             row.set("thruDate", instant);
             row.update(facade)?;
+            super::services::end_requests_of(facade, &session, &user)?;
         }
         id
     } else if granting {
@@ -265,7 +275,7 @@ fn grant_presenter_director(parameters: &Parameters, facade: &EntityFacade) -> O
     change_director(parameters, facade, true)
 }
 
-/// `revoke#PresenterDirector`.
+/// `revoke#PresenterDirector`: the person's waiting and running requests end with it, but for an ask a host approved.
 fn revoke_presenter_director(parameters: &Parameters, facade: &EntityFacade) -> Out {
     change_director(parameters, facade, false)
 }

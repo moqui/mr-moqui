@@ -220,7 +220,8 @@ impl BrowserSessions for Provider {
 
 /// The session a command of the run `run_id` (or an MCP client's hold, by its key) goes to, when it may: the request
 /// is `user_id`'s and still running (a request done, cancelled or let go sends nothing, so it never drives the browser
-/// beside the next one), its session is live, a size is the hosts' leave, and this node works its browser.
+/// beside the next one), its session is live and still directed by them (or a host approved the request as an ask), a
+/// size is the hosts' leave, and this node works its browser.
 pub(crate) fn commanded(
     factory: &ExecutionContextFactory,
     facade: &moqui_core::entity::EntityFacade,
@@ -246,6 +247,9 @@ pub(crate) fn commanded(
         "AgpnLive" => {}
         "AgpnPaused" => return Err(BrowserError::Paused),
         _ => return Err(BrowserError::NoSession),
+    }
+    if !direct::may_go_on(facade, &session, &request).map_err(|err| BrowserError::Failed(err.to_string()))? {
+        return Err(BrowserError::Refused(direct::NO_DIRECTOR.into()));
     }
     if let BrowserCommand::Size { .. } = command {
         if services::text(&session, "agentMayResize") != "Y" {

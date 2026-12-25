@@ -638,6 +638,59 @@ fn the_queue_starts_nothing_beside_a_hold() {
     );
 }
 
+#[test]
+fn a_directors_requests_end_with_the_grant_and_an_approved_ask_goes_on() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let request = |id: &str, user: &str, status: &str, ask: &str, minutes_ago: i64| {
+        row(
+            &bed.facade,
+            REQUEST,
+            &[
+                ("presenterRequestId", s(id)),
+                ("presenterSessionId", s("P1")),
+                ("requestedByUserId", s(user)),
+                ("statusId", s(status)),
+                ("isAsk", s(ask)),
+                ("agentRunId", s(&format!("RUN-{id}"))),
+                ("requestDate", stamp(minutes_ago)),
+            ],
+        );
+    };
+    let read = moqui_llm::browser::BrowserCommand::Read { max_chars: None };
+    let commanded = |run: &str, user: &str| {
+        crate::presenter::commanded(&bed.factory, &bed.facade, run, user, &read).map(|(session, _)| session)
+    };
+    request("Q1", DIRECTOR, "AgpqRunning", "N", 5);
+    request("Q2", DIRECTOR, "AgpqQueued", "N", 4);
+    request("Q3", MEMBER, "AgpqQueued", "Y", 3);
+    assert_eq!(commanded("RUN-Q1", DIRECTOR), Ok("P1".to_string()));
+    crate::presenter::services::TEST_START.with(|start| start.set(Some(fake_start)));
+    presenter_service(
+        HOST,
+        "revoke#PresenterDirector",
+        &[("presenterSessionId", "P1"), ("userId", DIRECTOR)],
+    );
+    assert_eq!(request_of(&bed, "Q1").0, "AgpqCancelled");
+    assert_eq!(request_of(&bed, "Q2").0, "AgpqDropped");
+    // the member's ask, which a host approved, is next, and its run works the browser
+    assert_eq!(request_of(&bed, "Q3").0, "AgpqRunning");
+    assert_eq!(commanded("RUN-Q3", MEMBER), Ok("P1".to_string()));
+    // one whose leave ended in another way (out of the call): the next command, and the queue, see it
+    set_request_by_id(&bed, "Q3", "statusId", s("AgpqDone"));
+    request("Q4", DIRECTOR, "AgpqRunning", "N", 2);
+    assert!(matches!(
+        commanded("RUN-Q4", DIRECTOR),
+        Err(moqui_llm::browser::BrowserError::Refused(_))
+    ));
+    set_request_by_id(&bed, "Q4", "statusId", s("AgpqQueued"));
+    request("Q5", HOST, "AgpqQueued", "N", 1);
+    crate::presenter::services::start_next_here(&bed.factory, &bed.facade, "P1");
+    crate::presenter::services::TEST_START.with(|start| start.set(None));
+    assert_eq!(request_of(&bed, "Q4").0, "AgpqDropped");
+    assert_eq!(request_of(&bed, "Q5").0, "AgpqRunning");
+}
+
 /// A request's run as the queue starts it, in place of the presenter's: its run id from the request's.
 fn fake_start(
     _factory: &Arc<ExecutionContextFactory>,
