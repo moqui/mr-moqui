@@ -8,7 +8,7 @@
 const S = "org.moqui.maps.LocationServices."
 const SAM = "LRA_SAM"
 const ANA = "LRA_ANA"
-const USERNAMES = {LRA_SAM: "lra.sam", LRA_ANA: "lra.ana"}
+const USERNAMES = {LRA_SAM: "lra.sam", LRA_ANA: "lra.ana", LRA_LUIS: "lra.luis"}
 const shared = {}
 
 function sys(run) {
@@ -184,5 +184,68 @@ feature("replaying an approximate position within its stored minute cannot repla
         retry.taken == 0
         retry.duplicates == 2
         pushes.length == 0
+    }
+})
+
+feature("a person added while the device had no network sees and is pushed only what it took from then on; the owner and those before see all", {
+    when() {
+        later(6000)
+        const start = shared.now
+        const {shareId} = as(SAM, "create#Share", {audienceList: [{audienceTypeEnumId: "LsaUser", userId: ANA}],
+            thruDate: new Date(shared.now + 3600000), keepTrail: true})
+        later(600000)
+        const added = as(SAM, "update#Share", {shareId, addAudienceList: [{audienceTypeEnumId: "LsaUser", userId: "LRA_LUIS"}]})
+        later(60000)
+        const at = (seconds, latitude) => ({latitude, longitude: -111.9, accuracy: 5, observedDate: start + seconds * 1000})
+        const to = () => capture().getMessages("locationShare:" + shareId)
+            .filter(row => (typeof row.message === "string" ? JSON.parse(row.message) : row.message).event === "position")
+            .flatMap(row => Array.from(row.userIds || row.userIdList || []))
+        capture().clear()
+        const early = batch(shareId, [at(60, 41.1), at(120, 41.2)])
+        const earlyTo = to()
+        const luisEarly = as("LRA_LUIS", "get#Share", {shareId})
+        const luisListed = Array.from(as("LRA_LUIS", "find#SharedWithMe").shareList).find(row => row.shareId === shareId)
+        const anaEarly = as(ANA, "get#Share", {shareId})
+        later(6000)
+        capture().clear()
+        const late = batch(shareId, [at(180, 41.3), at(630, 41.4)])
+        const lateTo = to()
+        const luisLate = as("LRA_LUIS", "get#Share", {shareId})
+        const owner = as(SAM, "get#Share", {shareId})
+        return {added, early, earlyTo, luisEarly, luisListed, anaEarly, late, lateTo, luisLate, owner}
+    },
+    then({added, early, earlyTo, luisEarly, luisListed, anaEarly, late, lateTo, luisLate, owner}) {
+        added.errors == ""
+        early.taken == 2
+        earlyTo.join() == ANA
+        luisEarly.latest == null
+        luisEarly.trailCount == 0
+        luisListed.latest == null
+        anaEarly.latest.latitude == 41.2
+        anaEarly.trailCount == 2
+        late.taken == 2
+        lateTo.sort().join() == ANA + ",LRA_LUIS"
+        luisLate.latest.latitude == 41.4
+        luisLate.trailList.map(row => row.latitude).join() == "41.4"
+        owner.trailCount == 4
+    }
+})
+
+feature("a batch's positions go on the trail at the pace of single reports, and the newest is the latest all the same", {
+    when() {
+        later(6000)
+        const start = shared.now
+        const {shareId} = as(SAM, "create#Share", {audienceList: [{audienceTypeEnumId: "LsaUser", userId: ANA}],
+            thruDate: new Date(shared.now + 3600000), keepTrail: true})
+        later(600000)
+        const sent = batch(shareId, Array.from({length: 101}, (_, i) =>
+            ({latitude: 41 + i / 1000, longitude: -111.9, accuracy: 5, observedDate: start + 1000 + i * 100})))
+        return {sent, read: as(ANA, "get#Share", {shareId})}
+    },
+    then({sent, read}) {
+        sent.taken == 101
+        read.latest.latitude == 41.1
+        // one each 2.5 seconds of the ten
+        read.trailList.map(row => row.latitude).join() == "41,41.025,41.05,41.075,41.1"
     }
 })
