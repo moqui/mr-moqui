@@ -83,6 +83,11 @@ const ownerDrive = () =>
         .condition({ownerUserId: OWNER, driveKindEnumId: "RdkPersonal"})
         .disableAuthz()
         .one()
+// the owner's share of a path of their drive with the reader: a share works while its maker may edit the path
+const shareByOwner = (resourceShareId, path) => as(OWNER, () => {
+    ec.artifactExecution.disableAuthz()
+    make("moqui.resource.ResourceShare", {resourceShareId, driveId: ownerDrive().driveId, path, userId: READER, permissionEnumId: "RspView"})
+})
 const fileText = (drive, path) => {
     const ref = ec.resource.getLocationReference(drive.rootLocation + "/" + path)
     return ref.getExists() ? String(ref.getText()) : null
@@ -182,15 +187,7 @@ feature(
             out.owner = overlay(OWNER, state.overlayId)
             out.before = overlay(READER, state.overlayId)
             ec.artifactExecution.disableAuthz()
-            make("moqui.resource.ResourceShare", {
-                resourceShareId: SHARE,
-                driveId: ownerDrive().driveId,
-                path: "Maps/overlays",
-                userId: READER,
-                permissionEnumId: "RspView",
-                createdByUserId: OWNER,
-                createdDate: ec.user.nowTimestamp
-            })
+            shareByOwner(SHARE, "Maps/overlays")
             out.recentBefore = recentCount(READER)
             out.holder = overlay(READER, state.overlayId)
             out.readerList = as(READER, () => invoke(S + "find#Overlays").overlayList || [])
@@ -541,15 +538,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         const drive = ownerDrive()
         out.archive = !!out.row.tilesPath && ec.resource.getLocationReference(drive.rootLocation + "/" + out.row.tilesPath).getExists()
         // a holder of the file's share reads its tiles, and may not simplify it (no file of theirs can go beside it)
-        make("moqui.resource.ResourceShare", {
-            resourceShareId: FILE_SHARE,
-            driveId: drive.driveId,
-            path: "Maps/overlays/many.geojson",
-            userId: READER,
-            permissionEnumId: "RspView",
-            createdByUserId: OWNER,
-            createdDate: ec.user.nowTimestamp
-        })
+        shareByOwner(FILE_SHARE, "Maps/overlays/many.geojson")
         out.holder = tile(READER, out.listed.tileUrl, "0/0/0")
         const pick = {driveId: drive.driveId, path: "Maps/overlays/many.geojson", generalize: true}
         out.notWritable = withConf("maps@max-features", "2", () => as(READER, () => invoke(S + "store#Overlay", pick)))

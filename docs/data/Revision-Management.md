@@ -275,7 +275,12 @@ root location with an owner, members and a quota:
 **Access.** These are `moqui.*` entities, which entity filters never apply to, so the services check every call: a user
 reaches a drive they own or are a current `ResourceDriveMember` of (a user or a user group) with `RdpView`, `RdpEdit` or
 `RdpManage`; a `ResourceShare` to the user, one of their groups or their party grants its permission on its path and
-below (`RspView`, `RspEdit`, or `RspUpload`: files may only be added). A mirror and an archived drive are read only. What
+below (`RspView`, `RspEdit`, or `RspUpload`: files may only be added). A share gives this while the one who made it still
+has the edit right on its path themselves, as a member or by a share that works, and a share an application made with no
+maker always does; nobody shares with themselves. A share with a group or a party is declined by each member for
+themselves (`ResourceShareDecline`), and the others have it as before. The shares and links of an item in the trash give
+nothing, also when something new is at its path: a restore brings them back, and a delete for good ends them
+(`resource/Shares.js`). A mirror and an archived drive are read only. What
 the user cannot reach is "not found". `get#DriveAccess` answers the level, and every service asks it, so a records drive's
 rule (below) holds for every caller.
 
