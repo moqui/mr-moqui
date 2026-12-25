@@ -134,7 +134,7 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
 | `branch` | The branch read and written; `main` when empty |
 | `localPath` | The bare repository of a `local` or `remote` kind: a name under `runtime/git`, or an absolute path under a root `git-server@repository-roots` lists; `runtime/git/<repositoryId>` when empty. Set by a holder of `GIT_REPOSITORY_ADMIN` |
 | `remoteUrl` | Fetched from by `remote`; the default source of `import#GitRepository` |
-| `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty |
+| `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty. A fetch from another server, or as another user, needs the token given again: the stored one is cleared (a repository renamed or moved on its server keeps it) |
 | `fetchIntervalMinutes` | For `remote`: how often the fetch job fetches it; never when empty |
 | `lastFetchDate`, `lastFetchError`, `headCommitId` | Written by fetches and commits, on the repository's state (`GitRepositoryState`, with `lastUpdateDate`, `objectCount`, `storedBytes`, `lastGcDate`, `lastGcResult`), not its row; `GitRepositoryAndState` reads both |
 

@@ -2,7 +2,8 @@
 // beside the address it is sent to, on every write path (plans/archive/Security-Review-Low.md SEC-TLS-116): the Security.eecas.xml
 // rules *SecretMoves of LlmEndpoint (apiKey), EntitySync (targetPassword), SystemMessageRemote (password, the shared
 // secrets, privateKey), ScrapeTarget (bearerToken), EmailServer (the passwords and the OAuth refresh token),
-// AgentMcpServer and AgentRemoteA2a (authJson).
+// AgentMcpServer and AgentRemoteA2a (authJson), AgentRemoteEndpoint (token), MapProvider (apiKey) and GitRepository
+// (accessToken).
 //
 // moved(entityValue, originalValue, rule), run before an update. rule: {endpoints: the fields the secrets are sent to or
 // with (a URL, a host, a port, a user, an auth header), secrets: the secret fields, admin: a change is ADMIN's only,
