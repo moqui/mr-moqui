@@ -94,11 +94,23 @@ object LocationRules {
 
     /**
      * Whether the phone asks the person about a share at the end they said Send for (`thruMs`): its server now says a
-     * later one (`laterMs`), which nobody confirmed here. Until that end it is sent as confirmed; an ongoing share was
-     * confirmed with no end.
+     * later one (`laterMs`), which nobody answered here. Until that end it is sent as confirmed; an ongoing share was
+     * confirmed with no end. `refusedMs` is the later end they said Not now to.
      */
-    fun asksAtEnd(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long): Boolean =
-        endsHere(ongoing, thruMs, nowMs) && laterMs > nowMs
+    fun asksAtEnd(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
+        endsHere(ongoing, thruMs, nowMs) && laterMs > nowMs && laterMs != refusedMs
+
+    /** Whether the person is asked about that later end before the end they said Send for: as soon as it is heard. */
+    fun asksAhead(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
+        !ongoing && nowMs < thruMs && laterMs > thruMs && laterMs != refusedMs
+
+    /** Whether the share is stopped on its server at the end they said Send for, as they said Not now to the later one. */
+    fun stopsAtEnd(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long): Boolean =
+        endsHere(ongoing, thruMs, nowMs) && laterMs > nowMs && laterMs == refusedMs
+
+    /** Whether `later` is the share `now` with a later end and nothing else changed: the person's own Extend here. */
+    fun extends(now: Scope, later: Scope): Boolean =
+        !now.ongoing && later.thru > now.thru && now.copy(thru = later.thru) == later
 
     /** Faster than this (metres a second) is moving: a walk is about 1.4. */
     const val MOVING_SPEED = 0.8

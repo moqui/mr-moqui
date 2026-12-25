@@ -1362,18 +1362,7 @@ pub(crate) async fn location_share_start(
 /// app's confirmation and its service. A share begun here is let go again when the start fails or panics after that.
 fn start_share(app: &AppHandle, account: &str, share: &crate::location::ShareAsk) -> Result<String, String> {
     let account = account.to_string();
-    let state = moqui_client_tauri::state(app)?;
-    let signed_in = crate::native::asked(&state.core)
-        .into_iter()
-        .find(|asked| asked.account.id == account)
-        .ok_or("The account is not signed in here")?;
-    let share = crate::location::read_share(
-        share.share_id.trim(),
-        (&signed_in.account, signed_in.key.as_str()),
-        &crate::native::LocationPoster(&state.core),
-        crate::native::now_ms(),
-    )
-    .map_err(|refused| refused.reason().to_string())?;
+    let share = asked_share(app, &account, share)?;
     // a share already sent from here goes on as it was when the person says Not now (or the service cannot take it);
     // a new one is begun before the service may report it, and let go again unless it starts
     let was = crate::location::sending(&account).contains(&share.share_id);
@@ -1409,6 +1398,54 @@ fn start_share(app: &AppHandle, account: &str, share: &crate::location::ShareAsk
         crate::location::forget_share(&account, &share.share_id);
     }
     Ok(answer)
+}
+
+/// The page extended a share sent from this phone: its new end, read from the server with the account's device key, is
+/// agreed to with no question (`LocationShare.extendedHere`), as the person chose it here. Only after a tap of theirs
+/// ([`crate::download_ask`], which the native code says); without one, or when anything else of the share changed, the
+/// phone asks about the later end as about one made elsewhere. Whether it was taken.
+#[tauri::command]
+pub(crate) async fn location_share_extended(
+    app: AppHandle,
+    webview: tauri::Webview,
+    share: crate::location::ShareAsk,
+) -> Result<bool, String> {
+    let account = page_account(&app, &webview)?;
+    let gate = crate::download_ask::gate();
+    if !gate.take_tap(gate.began(std::time::Instant::now())) {
+        return Ok(false);
+    }
+    moqui_client_tauri::commands::blocking(move || {
+        let share = asked_share(&app, &account, &share)?;
+        #[cfg(target_os = "android")]
+        return crate::android::location_extended(&share.to_json(&account));
+        #[cfg(not(target_os = "android"))]
+        {
+            log::info!("No location service here for share {}", share.share_id);
+            Ok(false)
+        }
+    })
+    .await
+}
+
+/// The share a page names, read from its server with the device key of `account`.
+fn asked_share(
+    app: &AppHandle,
+    account: &str,
+    share: &crate::location::ShareAsk,
+) -> Result<crate::location::ShareAsk, String> {
+    let state = moqui_client_tauri::state(app)?;
+    let signed_in = crate::native::asked(&state.core)
+        .into_iter()
+        .find(|asked| asked.account.id == account)
+        .ok_or("The account is not signed in here")?;
+    crate::location::read_share(
+        share.share_id.trim(),
+        (&signed_in.account, signed_in.key.as_str()),
+        &crate::native::LocationPoster(&state.core),
+        crate::native::now_ms(),
+    )
+    .map_err(|refused| refused.reason().to_string())
 }
 
 /// The page stopped a share (its Stop), or it is sent from another device or page now: this phone no longer sends it.

@@ -108,6 +108,7 @@ const COMMANDS: &[&str] = &[
     "contacts_sync_disable",
     "location_allow",
     "location_share_start",
+    "location_share_extended",
     "location_share_stop",
     "location_share_status",
     "web_request",

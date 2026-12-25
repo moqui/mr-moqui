@@ -14,16 +14,17 @@ import java.util.concurrent.TimeUnit
 /**
  * A question of the app's own that a page's request waits for ([VaultConfirm], [LocationShare]'s Send,
  * [DownloadQuestion]): a dialog of the app's activity, guarded against other apps' windows (`LocationShare.guardWindow`,
- * `guardSend`), whose positive button alone is a yes. It goes with its activity, as a no.
+ * `guardSend`), whose positive button alone is a yes. It goes with its activity, with no answer.
  */
 object AppQuestion {
-    enum class Said { YES, NO, NOT_SHOWN }
+    /** `NO` is the button pressed; `NONE` no answer: none in time, or the dialog gone without one. */
+    enum class Said { YES, NO, NONE, NOT_SHOWN }
 
     private val main = Handler(Looper.getMainLooper())
 
     /**
      * The person's answer in a dialog of [activity] with the title [title], [text] and the buttons [accept] and [refuse];
-     * none in [waitS] seconds is a no. [wanted], asked on the main thread as the dialog would show, may have it not shown;
+     * none in [waitS] seconds is [Said.NONE]. [wanted], asked on the main thread as the dialog would show, may have it not shown;
      * [opened] is given the open question there. Waits for the answer, so never on the main thread.
      */
     fun ask(
@@ -44,13 +45,13 @@ object AppQuestion {
                 waiting.countDown()
                 return@post
             }
-            said = Said.NO
+            said = Said.NONE
             val dialog = ObscuredTouches.show(
                 AlertDialog.Builder(activity)
                     .setTitle(title)
                     .setMessage(text)
                     .setPositiveButton(accept) { _, _ -> said = Said.YES }
-                    .setNegativeButton(refuse, null)
+                    .setNegativeButton(refuse) { _, _ -> said = Said.NO }
                     .setOnDismissListener {
                         question?.gone()
                         waiting.countDown()
@@ -61,7 +62,7 @@ object AppQuestion {
             LocationShare.guardSend(dialog)
         }
         val answered = waiting.await(waitS, TimeUnit.SECONDS)
-        val answer = if (answered) said else Said.NO
+        val answer = if (answered) said else Said.NONE
         main.post {
             question?.close()
             app.unregisterActivityLifecycleCallbacks(end)

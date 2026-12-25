@@ -205,6 +205,7 @@ pub fn run() {
             commands::contacts_sync_disable,
             commands::location_allow,
             commands::location_share_start,
+            commands::location_share_extended,
             commands::location_share_stop,
             commands::location_share_status,
             commands::web_request,

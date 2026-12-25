@@ -891,8 +891,8 @@ which panics in a debug build and blocks a runtime worker in release when run on
 for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tests](#tests)).
 
 - **Started by the person's Send in the app's own dialog.** A server page has `moquiDesktop.location` (`allow`, `start`,
-  `stop`, `status`; the host commands `location_allow`, `location_share_start`, `location_share_stop`,
-  `location_share_status`, each for the page's account while it is the current one). Browse's Share asks `allow` first:
+  `extended`, `stop`, `status`; the host commands `location_allow`, `location_share_start`,
+  `location_share_extended`, `location_share_stop`, `location_share_status`, each for the page's account while it is the current one). Browse's Share asks `allow` first:
   without the location permission the app shows a dialog that says why (to send where you are to the people you chose,
   until the time you chose, with a notification and Stop while it does), then Android's question: for an exact share
   precise and approximate (the person may give either; given approximate only it sends the phone's approximate fixes;
@@ -916,11 +916,14 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   refuses a report of another version, or of none from a share sent from a device, with 409 `AUDIENCE_CHANGED` before it
   writes or pushes anything. On that 409 the phone pauses the share, and a notification asks the person to open the app
   (at once when it is in front), where the same dialog asks again with the server's words (Send sends it to that
-  version; Not now stops the share on the server; a share not read for want of a network stays paused for the next
-  time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
+  version; Not now stops the share on the server; a share not answered, or not read for want of a network, stays paused
+  for the next time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
   what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). The end is
-  the one the person said Send for: a later one on the server (the share extended on a page or another device) is asked
-  about at that end, the same way (`LocationRules.asksAtEnd`); an ongoing share, confirmed with no end, goes on. It does
+  the one the person said Send for. Extended in a page of this app after a tap (`extended`), the share goes on to its
+  new end with no question. Extended elsewhere, the person is asked in the same dialog when the phone first hears of it
+  (the app in front, else a notice asks to open it), and the share is sent to the end they agreed to meanwhile: Send
+  takes the later end, Not now stops the share on the server at the agreed one, and with no answer it is paused there
+  and asked about again (`LocationRules.asksAhead`, `asksAtEnd`). An ongoing share, confirmed with no end, goes on. It does
   not guard what the server does with the reports it gets, nor the shares a browser or another device sends. Nor does it
   guard a page in front: with the location permission given, a server page the app shows gets the WebView's geolocation
   with no prompt (`RustWebChromeClient` answers for the app's own origins), as any browser page with the permission

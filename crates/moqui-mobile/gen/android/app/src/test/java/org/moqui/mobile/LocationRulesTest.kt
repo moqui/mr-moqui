@@ -315,6 +315,30 @@ class LocationRulesTest {
         assertFalse("the later end passed too", LocationRules.asksAtEnd(false, 1_000L, 9_000L, 9_000L))
         assertFalse("no later end", LocationRules.asksAtEnd(false, 1_000L, 0L, 1_000L))
         assertFalse("an ongoing one", LocationRules.asksAtEnd(true, 1_000L, 9_000L, 5_000L))
+    }
+
+    /** A later end on the server is asked about when it is heard; Not now to it ends the share where it was agreed to. */
+    @Test
+    fun aLaterEndIsAskedAboutAtOnceAndARefusedOneEndsTheShare() {
+        assertTrue(LocationRules.asksAhead(false, 1_000L, 9_000L, 999L))
+        assertFalse("at the end it is asked as paused", LocationRules.asksAhead(false, 1_000L, 9_000L, 1_000L))
+        assertFalse("no later end", LocationRules.asksAhead(false, 1_000L, 0L, 500L))
+        assertFalse("an ongoing one", LocationRules.asksAhead(true, 1_000L, 9_000L, 500L))
+        assertFalse("answered", LocationRules.asksAhead(false, 1_000L, 9_000L, 500L, 9_000L))
+        assertTrue("extended once more", LocationRules.asksAhead(false, 1_000L, 12_000L, 500L, 9_000L))
+        assertFalse(LocationRules.asksAtEnd(false, 1_000L, 9_000L, 1_000L, 9_000L))
+        assertTrue(LocationRules.stopsAtEnd(false, 1_000L, 9_000L, 1_000L, 9_000L))
+        assertFalse(LocationRules.stopsAtEnd(false, 1_000L, 9_000L, 999L, 9_000L))
+        assertFalse("not answered", LocationRules.stopsAtEnd(false, 1_000L, 9_000L, 1_000L, 0L))
+        val now = LocationRules.Scope("a", "S1", "Sam (sam)", 1L, false, false, false, 1_000L)
+        assertTrue(LocationRules.extends(now, now.copy(thru = 9_000L)))
+        assertFalse("not later", LocationRules.extends(now, now))
+        assertFalse("other people", LocationRules.extends(now, now.copy(thru = 9_000L, version = 2L)))
+        assertFalse("exact now", LocationRules.extends(now.copy(approximate = true), now.copy(thru = 9_000L)))
+    }
+
+    @Test
+    fun theWaitingPositionsAreSaid() {
         assertNull(LocationRules.waitingText(0))
         assertEquals("1 position waiting to send", LocationRules.waitingText(1))
         assertEquals("12 positions waiting to send", LocationRules.waitingText(12))

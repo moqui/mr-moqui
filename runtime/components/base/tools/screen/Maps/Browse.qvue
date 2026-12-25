@@ -1582,10 +1582,14 @@ module.exports = {
             this.stopNative(share.shareId);
             this.shareAction('stopShare', { shareId: share.shareId }, () => moqui.notifyMessages([{ type: 'success', message: t('Sharing stopped') }], null));
         },
-        // Extend sends the new end alone, never the audience again
+        // Extend sends the new end alone, never the audience again; the app that sends the share learns that it was chosen
+        // on this phone, so it does not ask about it
         extendShare(share, hours) {
-            this.shareAction('extendShare', { shareId: share.shareId, thruDate: String(Date.now() + hours * 3600000) },
-                (json) => moqui.notifyMessages([{ type: 'success', message: t('Shared until') + ' ' + this.untilText(json.thruDate) }], null));
+            this.shareAction('extendShare', { shareId: share.shareId, thruDate: String(Date.now() + hours * 3600000) }, (json) => {
+                const native = this.nativeLocation();
+                if (native && typeof native.extended === 'function') native.extended(share.shareId);
+                moqui.notifyMessages([{ type: 'success', message: t('Shared until') + ' ' + this.untilText(json.thruDate) }], null);
+            });
         },
         addGroupAgain(share, entry) {
             this.shareAction('addGroupAgain', { shareId: share.shareId, userGroupId: entry.userGroupId }, (json) => {
