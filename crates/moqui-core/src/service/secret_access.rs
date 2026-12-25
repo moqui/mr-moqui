@@ -32,7 +32,7 @@ pub(in crate::service) fn register(
     Ok(())
 }
 
-/// `purge#SecretAccessLog`: delete the rows older than the retention (`purgedCount`); a page that fails is left for the
+/// `purge#SecretAccessLog`: delete the rows older than the retention (`purgedCount`); a chunk that fails is left for the
 /// next run.
 fn purge_secret_access_log(
     _parameters: &BTreeMap<String, Value>,
