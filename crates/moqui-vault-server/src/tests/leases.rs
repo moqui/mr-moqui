@@ -731,6 +731,21 @@ fn deleting_an_item_or_a_vault_ends_what_the_server_held_of_it() {
     assert!(kinds.contains(&format!("leases had opened: {PASSWORD}")), "{kinds:?}");
 }
 
+/// Names that do not fit one event's detail go on in the next, none cut off.
+#[test]
+fn an_events_names_go_on_in_as_many_events_as_they_need() {
+    let names: Vec<String> = (0..40).map(|at| format!("service/password-{at:02}")).collect();
+    let details = crate::events::naming("had: ", names.iter().cloned());
+    assert!(details.len() > 1);
+    assert!(details.iter().all(|detail| detail.chars().count() <= 250));
+    let named: Vec<&str> = details
+        .iter()
+        .flat_map(|detail| detail.strip_prefix("had: ").unwrap().split(", "))
+        .collect();
+    assert_eq!(named, names);
+    assert!(crate::events::naming("had: ", std::iter::empty()).is_empty());
+}
+
 /// The registry is named by the member's cluster id once the cluster starts, and the start ends only that member's
 /// leases left open, never another member's.
 #[test]
